@@ -1977,6 +1977,10 @@ class CloudWorld
     public edt_d      : vec f32
     public tx_blue    : Texture
     public tx_starcell : Texture
+    # the shadow map has been drawn with the island map made
+    # (before, its memory is blank or every cloud reads as there:
+    # read as full shadow)
+    public shadow_drawn : bool
 
     func sat [ v: f32 ] -> f32
         return (v < 0.0) ? 0.0 : ((v > 1.0) ? 1.0 : v)
@@ -2444,7 +2448,12 @@ class CloudWorld
         sky.env = vec4f [ 2.0, shadow_side, shadow_strength, 0.0 ]
         shadow_render.update[]
         shadow_render.draw[]
+        # sent now and made readable: the ground reads it this frame
+        # (drawn alone, the batch went out later or never: a
+        # half-drawn map read as shadow)
+        shadow_render.seal[]
         sky.env = was
+        if [ tx_island ] shadow_drawn = true
 
     public func env_pass [ jitter: vec4f ]
         sky.env    = vec4f [ 1.0, 0.0, 0.0, 0.0 ]
@@ -2693,7 +2702,8 @@ element SkyView
     # the clouds' shadow on the ground (see CloudWorld.shadow_render)
     # and the metres its square spans round the eye
     public func shadow_map [] -> Texture
-        if [ !world || !world.shadow_render ] return null
+        if [ !world || !world.shadow_render || !world.shadow_drawn ]
+            return null
         return world.shadow_render.color
 
     public func shadow_side [] -> f32

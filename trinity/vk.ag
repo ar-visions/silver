@@ -221,6 +221,9 @@ class Render
     public  ink_x1                         : f32
     public  ink_y1                         : f32
     intern  ink_noted                      : bool
+    # a caller's own GPU timestamps (stamp, stamps_read)
+    intern  stamp_pool                     : VkQueryPool
+    intern  stamp_ms                       : f32
 
     public func hash[] -> u64
         return u64[handle[a]]
@@ -601,7 +604,41 @@ class Render
     public func draw [ ]
         draw_with[ models ]
 
-    # record mods into this render's batch, in call order
+    # a GPU timestamp q (of 32) in this render's open batch
+    # (between draws: what came before it has finished there)
+    public func stamp [ q: u32 ]
+        if [ !stamp_pool ]
+            vkCreateQueryPool[ vk.device, VkQueryPoolCreateInfo [
+                sType:      VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                queryType:  VK_QUERY_TYPE_TIMESTAMP,
+                queryCount: 32 ], null, @stamp_pool ]
+            props : VkPhysicalDeviceProperties
+            vkGetPhysicalDeviceProperties[ vk.physical_device, @props ]
+            stamp_ms = props.limits.timestampPeriod / 1000000.0
+        begin_record[]
+        # a query resets outside a render pass; the next draw opens
+        # it again
+        if [ pass_open ]
+            vkCmdEndRenderPass[ vk_command_buffer ]
+            pass_open = false
+        vkCmdResetQueryPool[ vk_command_buffer, stamp_pool, q, 1 ]
+        vkCmdWriteTimestamp[ vk_command_buffer,
+            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, stamp_pool, q ]
+
+    # the ms between stamps q0 .. q0 + n - 1, once the GPU has them
+    # all (else none)
+    public func stamps_read [ q0: u32, n: i32 ] -> vec f32
+        res : vec f32 []
+        if [ !stamp_pool || n < 2 ] return res
+        ts : vec u64 [ 32 ]
+        qr : vkGetQueryPoolResults[ vk.device, stamp_pool, q0, u32[ n ],
+                                    i64[ n ] * 8, @ts[ 0 ], 8,
+                                    VK_QUERY_RESULT_64_BIT ]
+        if [ qr != VK_SUCCESS ] return res
+        for [ k: i32 0, k < n - 1, k += 1 ]
+            res.push[ f32[ ts[ k + 1 ] - ts[ k ] ] * stamp_ms ]
+        return res
+
     public func draw_with [ mods: vec Model ]
         # a draw that did not say where it lands: the ink is unknown
         if [ !ink_noted ] ink_known = false
@@ -3794,7 +3831,9 @@ class Pipeline
         ]
         vkCmdPipelineBarrier[ frame,
                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT
+            | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+            | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             0, 1, @mem_barrier, 0, null, 0, null ]
         # in-band barrier: now that the compute write is recorded,
         # transition storage images to SHADER_READ_ONLY_OPTIMAL so

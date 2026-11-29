@@ -211,9 +211,8 @@ Plant PineTree
             sv : vec3f unit[ cross3[ d, vec3f [ 0.0, 1.0, 0.0 ] ] ]
             uv : vec3f cross3[ sv, d ]
             si += 1
-            if [ ord < 3 && (si - 1) % gi == 0
-                 && (ord == 1 || level < 2) && (fr < 0.7 || level < 2)
-                 && level < 4 ]
+            # coarse levels: no branch wood, the needles carry them
+            if [ ord < 3 && (si - 1) % gi == 0 && level < 2 ]
                 wt : f32 [ 0.9 + 0.1 * noise[ s * 3.0, sd, 2.0 ] ]
                 # bark from its root, its own wood, then the needles'
                 # green toward its tip
@@ -323,7 +322,8 @@ Plant PineTree
         gv : f32 [ 0.85 + 0.3 * noise[ p.x * 0.7, p.y * 0.7,
                                        p.z * 0.7 ] ]
         wf_t = sd + 1.0
-        solid = 0.25 + 0.2 * lt
+        # a clump's kind (0.2-0.24): light through it, no shine
+        solid = 0.2 + 0.04 * lt
         put[ p, 0.9, a1, a2, a3,
              vec3f [ 0.045 * gv * sh * (1.0 + 0.25 * hue),
                      0.0845 * gv * sh * (1.0 + 0.05 * hue),
@@ -506,7 +506,7 @@ Plant PineTree
         real : i64 [ i64[ shoot * 2000.0 ] ]
         log 'pine: level {level}: {n} Gaussians so far, {needles} needles on {shoot} m of shoot (a spruce: ~{real})'
 
-# the app: one spruce in the flora viewer
+# the app: a stand of spruces in the flora viewer
 element pine : trinity
     width  : i32    [ 1280 ]
     height : i32    [ 800 ]
@@ -517,8 +517,9 @@ element pine : trinity
     public [ Launch ] wind : f32 [ 1.0 ]
     # branches up: 0 level and drooping, 1 reaching up
     public [ Launch ] lift : f32 [ 0.5 ]
-    # the level of detail shown: -1 by distance, else 0 (full) .. 6
-    public [ Launch ] detail : i32 [ -1 ]
+    # the level of detail: 0 by the tree's size on screen, else
+    # 1 (full) .. 7 (coarsest)
+    public [ Launch, Live ] detail : i32 [ 0 ]
     # crown width, droop, share of branches, needle hue, lean (m),
     # crown outline's power; variant: one of the forest's 32 (its
     # own settings), -1 these
@@ -529,6 +530,11 @@ element pine : trinity
     public [ Launch ] lean  : f32 [ 0.0 ]
     public [ Launch ] shape : f32 [ 0.85 ]
     public [ Launch ] variant : i32 [ -1 ]
+    # spruces in the stand (1..64), apart by spacing x their height
+    public [ Launch ] count   : i32 [ 64 ]
+    public [ Launch ] spacing : f32 [ 0.45 ]
+    # the trees drawn from voxels (a far tree's form), not splats
+    public [ Launch, Live ] voxels : bool [ false ]
     mutable tree : PineTree
 
     public func render [] -> Elements
@@ -538,6 +544,8 @@ element pine : trinity
                 lean: lean, shape: shape ]
             if [ variant >= 0 ] tree.vary[ variant ]
         e : Elements [ ]
-        e['view'] = PlantView [ plant: tree, detail: detail,
-                                wind: wind ]
+        e['view'] = PlantView [ plant: tree,
+                                detail: (detail > 0) ? detail - 1 : -1,
+                                wind: wind, count: count,
+                                spacing: spacing, voxels: voxels ]
         return e
