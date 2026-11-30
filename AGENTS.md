@@ -14410,6 +14410,11 @@ first square Anchorage to Seward (204.8 km). Order:
    Trees (Oct 31, the user's design): real geometry, 1 to 4
    low-poly cones stacked, placed where the forest layer is.
 6. OPEN light and water.
+   DONE (Nov 30, his: the sea badly aliased; "very pretty")
+   clouds' sea: each wave cut by the pixel's footprint along its
+   own way (a pixel stretches 1 / sin(angle down) along the view),
+   and where the surface turns within a pixel the mirror leans
+   flat and widens by that spread (dFdx / dFdy of its normal).
    Water (Oct 31, the user's design): see-through where shallow, the
    bottom seen (mud under it), deep parts dark by depth. Needs the
    ground under the sea (3DEP reads it 0: a bathymetry source, e.g.
@@ -14420,8 +14425,28 @@ first square Anchorage to Seward (204.8 km). Order:
    (how clear: glacial silt milky, open sea clear), colour and the
    like. Order: the ground (seabed included) draws first, then the
    water over it, its thickness from the ground's depth there.
-
-## player (Oct 21 2026)
+   Again (Nov 29, his): the water a mesh that ends at the coast, not
+   a plane at sea level everywhere; every shore its own coastal
+   product (sand, gravel, eroded rock shelf ...) true to that part of
+   the map, seen through the water to a depth in the coastal cut.
+   Found with it (Nov 29, all in, seen in a hidden shot from the
+   deck): the coastline cut ate cliff faces above the water (the
+   cut keeps ground over 4 m now); the sky pass painted black under
+   a partly covered shore pixel (it reads the ground's cover now);
+   skirts are cut at sea level and hang the tile's whole relief.
+   The probe: `app probe x y` logs what ground drew that pixel.
+   DONE (Nov 29, his: "looks amazing") the coast, seen in the shore
+   tour (`flightsim --shores true`, 60 shores, 12 s each): seabed
+   inferred from the land in the bake (seabed-3: depth by each
+   shore's steepness and size, sand bars, river silt fans), the
+   coast pack C0..C8 (distance to water 16 bits, shelter, river
+   mouth), gravel band, cove sand, silt, the bottom seen through
+   the water over the clouds' sea, waves turning in toward the
+   beach, glint, soft foam, trees thinned within 25 m of the sea.
+   Demos: `--demo_rec <name>` / `--demo <name>` (F5 / F6 too),
+   control inputs a physics step, replayed exactly.
+   OPEN: L8.dat grows each rebake (compact); the shore's stair
+   steps (6.25 m posts); grainy sand close up.
 
 1. DONE (an h264 viewer that loads mp4, h264, etc)
    `silver player <file>`: mp4 / mov / m4v (plain or fragmented)
@@ -15937,6 +15962,237 @@ windowing, mobile, agents, silver-host and its debugging / reload.
    export rebakes them). Also: cones unrolled flat so the tile keeps
    its scale (6 side rings, seam at the ring's end).
    Tried and removed: slope rules measured over a fixed 50 m.
+
+## Meadow carpets on the ground — live list (Nov 30 2026)
+
+his: patches sat as flat squares off the hills; a grid of species.
+1. DONE each patch carries its corners' ground heights (flora
+   PlantStand.set_corners, buffer icorn); the shader meets the
+   view with the ground's tangent there, the meeting kept on the
+   patch's square, slope capped at 1 (grazing rays had bent
+   patches into tall sheets).
+2. DONE species by their own perlin field each (about 100 m); a
+   cell draws its two strongest, the second by its share, off
+   centre and turned its own way.
+3. DONE no grid: a patch's plants fill 1.5 cells, faded round its
+   middle (0.45..0.75 cells), placed off its cell's middle, any
+   turn; a meadow's edge cell fades by its ground's share.
+   Seen hidden from 130 m, ahead and straight down. NOT seen on
+   a hillside (no hidden camera there).
+4. DONE (Nov 30, his: no patch edges) a patch fades to nothing
+   where its plants end: each bake keeps its plants' reach across
+   the ground (info's 6th number), the fade 0.3..0.95 of it; the
+   meadow bakes were made again. Seen hidden: no round rims.
+
+## Grass and meadow flowers from botany data — live list (Nov 29 2026)
+
+his: a grassy field grown from botany databases, each species from
+its taxonomic description; then meadow flowers the same way. His
+picks: Alaska's natives, the 8 commonest of each.
+1. DONE grass/Book.ag, export grass_book: GBIF's Poaceae records in
+   Alaska (commonest first), USDA PLANTS for native status and traits,
+   Grass Genera of the World's DELTA files for each genus, Wikipedia
+   for the species' own numbers; read in that order (species over
+   genus); the first 8 native: book.agi in the share (GrassKind:
+   habit, height, blades, head kind and openness, spikelets, florets,
+   awns, hairs, colours). Downloads in ~/.local/state/grass. Kew,
+   eFloras and the Flora of North America block automated access: not
+   used. Grass Genera's terms: not for direct commercial advantage.
+   Found: Au's JSON reader takes a "Type" key as the class (USDA's
+   records): renamed as each file is read; a top-level JSON list comes
+   back with elements that are not maps (wrapped in an object).
+   tls Http waited forever on a stalled answer: its clients read with
+   a 30 s limit now.
+2. DONE grass/grass.ag GrassField (flora Plant): each plant by its
+   species' habit (tuft, sod, runner, sprawl), blades that arch and
+   dry at the tips (rolled ones narrow), stems, heads (spike, spike-
+   like, open or tight panicles, racemes, digitate; nodding,
+   hair-fine branches), spikelets, straight or bent awns, base hairs.
+   `silver grass`: the 8 mixed by their records; n / p one species
+   alone, m the mix; the view's keys (space, i, [ ], s). Seen hidden:
+   the mix, arctic bluegrass, tufted hairgrass, dunegrass, polargrass.
+3. OPEN read again: Festuca's blades come from the genus mean (7.6
+   mm; fescues are fine); a genus's state lists are wide.
+4. DONE (Nov 29, his: low, mid and tall ones, 2 or 3 each; parts
+   whose settings bring in more species) meadow/Book.ag, export
+   flower_book: GBIF's Alaska plants commonest first, kept when USDA
+   says native forb and not woody; each read from its family's form
+   (from_family, 25 families: a daisy's head of rays, a pea's raceme
+   and leaflets, a carrot's umbel ...), USDA's traits, then its
+   Wikipedia text (its genus's when it has none): height (said tall,
+   high, in height), petals, rays, heads in a cluster, colour named
+   first, flower size, arrangement and form, leaf kind, outline,
+   length, width, basal, opposite, leaflets. Left out: no height
+   measured (no band from a guess), a forest plant (its text names
+   forest and no open ground). Bands: low under 0.2 m, mid to 0.6,
+   tall over; 3 low, 3 mid, 2 tall: fireweed, yarrow; arctic sweet
+   coltsfoot, beach pea, lyrate rockcress; alpine bistort, narrowleaf
+   saw-wort, purple mountain saxifrage. flowers.agi in the share.
+   meadow/meadow.ag MeadowField (flora Plant), parts by the kind's
+   settings: stems (single, clump, mat; leaning, wind), leaves up the
+   stem a third of a leaf apart (alternate or paired; simple blades
+   rolled about their length, pinnate rows, palmate fans, grass-like),
+   a basal rosette, the arrangement (raceme on stalks, spike,
+   umbel rays, corymb, cyme, panicle, head, solitary) and the flower
+   (flat, cup, bell, star, tube, pea's banner and wings, a daisy's
+   rays round its disk). A patch alone is sized to its plants.
+   `silver meadow`: n / p one species, m all. Seen hidden: all eight.
+   Found: grass's length reader took only cm / mm / m (not metres,
+   centimetres, '5-to-25-centimetre'); fixed there (unit_at).
+   A plant built with one level must be drawn at detail 0: the
+   viewer's cut (700 px) sends a framed patch to the voxel level.
+5. OPEN monkshood, the Alaska paintbrush, the harebell, moss campion
+   and others have no measured height in any source we read (no
+   English article, no GBIF description; eFloras and the Flora of
+   North America block us); they wait for a source.
+6. OPEN the flowers in flightsim's meadows (as the grass is).
+
+## Tree impostors — live list (Nov 29 2026)
+
+his: a tree baked from 64 ways round it, with its surface's way so
+every light still works; shown in the pine demo first.
+1. BUILT, seen hidden (Nov 29) flora/Impostor.ag ImpostorBake: each
+   variant from 8 x 8 views on a hemi-octahedron (side views at the
+   edges, straight down in the middle), drawn on the CPU from its
+   Gaussians front to back (wood where the view's ray meets its
+   ellipsoid), 256 px a tile for one variant (128 for more), from
+   level 1 (2 for more). Three pictures: colour unlit (square root)
+   and coverage; the surface's way (tree frame) and depth along the
+   view; needle share, needle shine, how alike the ways in the pixel
+   are. Empty pixels take their neighbours' colour (no black edges at
+   filtering). One spruce: 5.5 s. Written beside the app as
+   impostor-color / -normal / -extra.png.
+2. BUILT, seen hidden: ImpostorLit, one quad a tree facing the eye:
+   the four views nearest the eye's way, each read where the eye's
+   ray meets its picture (two steps along its depth), blended, then
+   lit as the Gaussians are (sun, sky, light through needles, shine,
+   cloud shadow, air); where the needles' ways spread the light is
+   their mean. Its depth written, so it overlaps as a tree does.
+   PlantStand.imp_mode (1 all, 2 every other tree) takes the voxel
+   trees' place in the draw.
+3. BUILT pine: --impostor 0 / 1 / 2 (Live), --sun_turn (degrees),
+   --sun_spin; keys: i cycles, [ and ] turn the sun 15 degrees, s
+   spins it. Measured on one spruce, same view: the impostor 7%
+   brighter than the real tree; a 90 degree sun turn changes both
+   alike (+3%, +4%).
+4. DONE (Nov 29, his shot: ghosts round the tree) the nearest view
+   finds the one surface point the eye's ray meets (four depth steps
+   from the reach's front in) and all four views read that point, so
+   they line up; coverage only where the views agree (one view's
+   stray branch cut, the edge soft); the quad at the reach's front,
+   so close views keep the whole tree. A few specks remain under the
+   crown from above.
+4b. DONE (Nov 29, his: in flora, for pine and fireweed) PlantView
+   holds the impostor state and keys: space on and off, i cycles
+   real / all / every other, [ ] the sun 15 degrees, s spins; pine
+   and fireweed hand their keys to it. views (views a side, the
+   grid is square: 12 = 144 views, his 128 asked) a PlantView and
+   PlantStand setting, pine and fireweed --views. One spruce at 144:
+   3072 x 3072, 12 s. The pine --impostor / --sun_* flags are gone.
+4c. DONE (Nov 29) a view's tile side: --bake_px (PlantView
+   bake_px, PlantStand imp_px; 0: 256 for one variant, else 128),
+   the pictures kept to 16384 px a side; the level baked from follows
+   it (512 px and up level 0, 256 level 1, 128 level 2 ...). One
+   spruce, 144 views at 128 px: 1536 x 1536 from level 2, 2.5 s.
+4e. DONE (Nov 29, his shot: pieces beside the trees phasing in and
+   out at angles) the shared surface point fell back to the middle's
+   plane where the nearest view's ray missed the tree, and the other
+   views drew tree there. Each view finds its own surface point again
+   (four steps from the reach's front), and a pixel is drawn only
+   where most views (by weight) see tree, its coverage the seeing
+   views' own (edges soft). Seen hidden on 25 spruces from above and
+   at 45 degrees: no loose pieces.
+4f. DONE (Nov 29, his: softer edges) the outline (coverage) read a
+   mip softer than the colour; the views' agreement ramp 25%-75%
+   (was 35%-65%). Seen hidden on 25 spruces: soft edges, no pieces.
+4d. DONE (Nov 29, his shot: the ground over the impostor trees)
+   PlantDraw.draw drew every stand's far trees, then every stand's
+   tufts, and tufts write no depth: the ground's covered the far
+   trees (voxels too). Now stand by stand, the ground's first. Seen
+   hidden: 25 spruces as impostors stand on the ground.
+5. PARTLY DONE (Nov 29) a saved bake loads (PlantStand imp_file);
+   flightsim's is made at its build. The pine and fireweed viewers
+   still bake at each start.
+6. DONE (Nov 29, his: Alaska on the baked trees unless nearly
+   touching) PlantStand imp_mode 3: every tree past imp_near (m)
+   is its impostor, nearer ones real. flightsim's spruces: imp_bake,
+   mode 3, 30 m (16 variants, 144 views of 128 px).
+   Then (his: the bake an install export) flightsim `export func
+   spruce_impostors` bakes them once into share/silver-flightsim/
+   spruce-impostors (.bin and three png, 6144 px); the stand's
+   imp_file reads them (1.3 s, was a 7.2 s bake). flora
+   ImpostorBake bake_all, save, load.
+   Seen hidden in --trees: 6,883 of 7,141 trees impostors, the
+   forest whole. Frame time about the same as the voxels (hidden).
+
+7. DONE (Nov 29, his: trees come in at half the distance; the
+   meadow always seen as its render, mipmapped) spruces to 3000 m
+   (were 1500), fireweed to 300 m (150), grass to 90 m (45); the
+   fireweed past 20 m and grass past 12 m are baked impostors
+   (export meadow_impostors: share fireweed- / grass-impostors).
+   Chunks found nearest first (cells_near), keyed by number, a
+   chunk out of view skipped whole; past 100 m every 2nd fireweed
+   patch, past 200 m every 4th, grown to cover the ground. Hidden
+   --trees: 14.5 -> 19 fps; lists 23 + 28 ms -> 10 + 7 ms a frame.
+   Then (his: z fighting, the bakes shuffling, clouds over them)
+   the impostors were `transparent` (no depth written): what
+   showed was draw order, the clouds saw through them. Now two
+   passes: every stand's solid core (al >= 0.5, depth written),
+   then every faint edge (blended, no depth), then the tufts.
+   Hidden --trees: no pixel changes between frames; 16 fps.
+   Tufts (fireweed under 20 m, grass under 12 m) still write no
+   depth: a cloud nearer than the land can show over them.
+   Then (his: the trees keep changing their picture; a much
+   higher res one) a tree's "in a forest" shading came from its
+   neighbours in this frame's list, which change as trees leave
+   the view: the chunk now fixes it (forest brush over 0.7).
+   Spruce bake 192 px views, from a level fine enough for twice
+   the tile (bake_all), 9216 px square. That ran out of GPU
+   memory (11.9 GB): the stands' rooms cut to what they draw
+   (spruce 8M, fireweed 6M, grass 6M Gaussians; were 16, 30,
+   40M at 32 bytes each): peak 7.2 GB.
+   Then (his: the same trees flip to another shape 20-30 times
+   as we approach) the variant went to the fragment stage as an
+   interpolated whole number, came out a hair under it and floor
+   took the variant before: now + 0.5 (impostor and voxel
+   shaders). Seen hidden on a walk: every tree keeps its shape.
+   With it: tbuf holds 8 copies of the rows, one a frame in
+   flight; clouds' env map sealed after its mips (it was never
+   sent before the land and trees read it).
+   Then (his: grass and meadows packed into quads that grow
+   larger, always their summed picture) flightsim Carpet: each
+   kind (fireweed, grass) a pyramid of baked patches, 2, 8, 32 m
+   cells (bakes <kind>-<n>m-impostors, export meadow_impostors);
+   a cell drawn when its own middle is past the size before's
+   reach and its parent's within its own (fireweed 80, 320,
+   1200 m; grass 60, 240, 1000 m): the sizes tile. Real plants
+   within 20 m / 12 m. Big cells: plants in their whole square
+   (Fireweed and GrassField `square`), the 2 m density, 4
+   variants (grass: blends), quarter turns, filled where the
+   ground is mostly the kind; fireweed's big ones at level 2
+   (level 3's round blobs baked no normals: cells lit at random).
+   The terrain's own blades only the 28 m band now (its flat far
+   mounds made the hard edge on hills). Peak 10.1 GB.
+   OPEN: a big square sits at its middle's height (slopes);
+   faint cell lines; a size change is a pop.
+   Then (his: no z between plants, painted far to near; fields
+   with no ground showing; mostly baked): impostors one blended
+   pass again (tested against the land, never written), every
+   stand's together far to near in 41 bands of distance (4 km x
+   0.82^k); grass 2 m squares tile too, 44 plants a m2 at every
+   size, filled from a quarter grass; real grass within 3 m,
+   fireweed 5 m; the 2 m grass baked 384 px, 8 x 8 views; the
+   terrain's own blades off (grass_blades). Hidden: 0 pixels
+   change between frames; ~15 fps.
+   OPEN: clouds nearer than the land can show over plants again.
+   Then (his: groups of plants appear and vanish at once) the
+   sizes cross-fade: a patch fades in as its cell's middle passes
+   the size before's reach and out as its parent's passes its
+   own, across 15% of each reach (carpet_shown -> 0..1); the fade
+   rides as the variant's fraction (/ 0.98) into the impostor
+   row's w (tree_row), the shader scales its alpha by it.
+   NOT seen moving (the hidden walk's view is all near grass).
+   OPEN: real plants to pictures at 3 m / 5 m is still a switch.
 
 ## Alaska in Gaussian splats — live list (Nov 27 2026)
 
@@ -17666,6 +17922,46 @@ session (sampler, /proc per thread), ~24% -> ~2% in the box.
 OPEN: support/test-windows.py not run to the end since 3 and 4.
 OPEN: a test box shares install/: it rewrites install/stores/*/.watch
 with its own home, and leaves its dbus-daemon running.
+
+## orbiter every day: the navigator — live list (Nov 29 2026)
+
+his: orbiter as the OS he uses daily; the navigator first (module
+folders could not be entered; no select state; no right-click menu).
+His picks: a click chooses, a double-click or Enter opens; a run
+mark on a module's row; simple explorer-like behaviour.
+1. DONE a click chooses a row (pickers' blue), ctrl / cmd one more
+   or less, shift a range; a double-click opens: folders and module
+   folders entered, files open, programs run. Seen hidden.
+2. DONE a module row's run mark (green play, the row's right end,
+   on hover) runs its app (open_module). Seen hidden.
+3. DONE right-click menu (trinity PopMenu): Open, Open in a new tab,
+   Run, Rename (its box takes the keys with the name in it), Copy,
+   Cut, Paste (into one chosen folder, else the shown one; a taken
+   name gets ' copy'), New folder, New file, Copy path, Delete (to
+   ~/.local/share/Trash with its .trashinfo). Checked on a scratch
+   folder: copy and paste, delete to a scratch home's trash, rename.
+   The folder orbiter runs in, or one holding it, is never moved,
+   renamed or deleted from here.
+4. DONE (Nov 29) the arrows move the choice by the rows' places
+   (up / down, left / right across columns; in a pane's navigator
+   left / right only with nothing typed), Enter opens it, ctrl /
+   cmd + Enter runs a module, Escape lets the choice go. The app
+   and the pane's navigator (orbiter nav_list_key, from its title)
+   alike. Seen hidden: down, up, right, Enter into a folder.
+   The module row's edit (pencil) mark is gone, at his word.
+4b. DONE (Nov 29) ctrl / cmd + c, x, v: the chosen files and
+    folders go on the system clipboard as their paths (a line each),
+    so a paste elsewhere gets the paths and a path list copied
+    elsewhere pastes here; v pastes into the folder shown (the menu's
+    Paste into the folder pressed); a name taken gets ' (copy)', then
+    ' (copy 2)', before the extension; a cut entry draws faint until
+    pasted, then is moved; a folder never into itself; what was made
+    is chosen. In the pane's navigator the title field hands these
+    keys to the list first. Seen hidden on a scratch folder: a file
+    and a folder copied, a cut file moved into a folder, a folder into
+    itself refused. Big copies run on the main thread (OPEN).
+4c. OPEN Delete and rename from the keys (never F keys: his rule).
+5. OPEN the icon view (phone): right-click and the choice there.
 
 ## Window drag speed — CRITICAL, live list (Nov 19 2026)
 

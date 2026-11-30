@@ -478,7 +478,8 @@ class Http
         u : UrlParts [ ]
         u.from_url[ url ]
         if [ !u.valid ] return -1
-        t : TLSClient [ host: u.host, port: u.port ]
+        t : TLSClient [ host: u.host, port: u.port,
+                             read_ms: 30000 ]
         if [ !t.connected ]
             t.close[]
             return -1
@@ -588,7 +589,8 @@ class Http
             return -1
         for [ hop: i32 0, hop < 6, hop += 1 ]
             log 'net: {method} {u.host}{u.query}'
-            t : TLSClient [ host: u.host, port: u.port ]
+            t : TLSClient [ host: u.host, port: u.port,
+                             read_ms: 30000 ]
             if [ !t.connected ]
                 log 'net: no tls connection to {u.host}:{u.port}'
                 t.close[]

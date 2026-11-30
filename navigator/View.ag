@@ -634,10 +634,14 @@ Layer CommitLayer
         # this pass finds the hint under the pointer afresh
         cb.hint_cut = null
         cb.hint_row = -1
+        # a cut entry draws faint until it is pasted
+        op_ : f32 cv.get_opacity[]
         if [ nav.find_hits ]
             for [ hi: i32 0, hi < nav.find_hits.count, hi += 1 ]
                 h : FindHit nav.find_hits[hi]
                 if [ !h ] continue
+                cv.set_opacity[
+                    (h.file && nav.is_cut[ '{h.file}' ]) ? op_ * 0.4 : op_ ]
                 # continuation rows of double-height headers: not ours
                 if [
                     h.is_header && !h.is_spacer && !h.is_newfile
@@ -720,6 +724,12 @@ Layer CommitLayer
                 # the icon view's cell: drawn whole below
                 cell_ : bool [ nav.icons && h.file && !h.card[]
                                && !(!h.is_header && h.line > 0) ]
+                # a chosen entry: the pickers' blue
+                if [ cb.is_sel[ h ] && !cell_ ]
+                    sl_ : f32 [ (h.file && h.line <= 0) ? 32.0 * u : 2.0 * u ]
+                    nav_hover_paint[ cv, cb, xr0 + sl_, ry + 1.0,
+                        xe - xr0 - 20.0 * u - sl_, rh - 2.0 * u,
+                        rgba['#4d3dbcaa'], rgba['#806bff'], 0.0 ]
                 if [ nls - 1 == cb.hov_list && !h.card[] && !cell_ ]
                     # an entry's highlight starts at its icon: the 30px
                     # before it is the delete mark's, never painted
@@ -793,6 +803,10 @@ Layer CommitLayer
                         if [ mim ] ico = mim
                 if [ cell_ ]
                     cw_ : f32 [ cb.lay_w[ nls - 1 ] ]
+                    if [ cb.is_sel[ h ] ]
+                        nav_hover_paint[ cv, cb, cx_ + 4.0 * u,
+                            ry + 2.0 * u, cw_ - 8.0 * u, rh - 4.0 * u,
+                            rgba['#4d3dbcaa'], rgba['#806bff'], 0.0 ]
                     if [ nls - 1 == cb.hov_list ]
                         nav_hover_paint[ cv, cb, cx_ + 4.0 * u,
                             ry + 2.0 * u, cw_ - 8.0 * u, rh - 4.0 * u,
@@ -882,28 +896,30 @@ Layer CommitLayer
                                     round[ ry + 9.5 * u ], 1.5,
                                     11.0 * u ]
                         cv.paint[ ]
-                # a module's row under the pointer, no shift: its edit
-                # mark in the pin's slot (opens its source, not its app)
+                # and its run mark at the row's right end: its app runs
                 if [
-                    drs <= 0.0 && h.is_dir && h.is_module
+                    h.is_dir && h.is_module && h.text != '..'
                     && nls - 1 == cb.hov_list && cb.ux && !cb.ux.shift ]
-                    if [ !cb.edit_svg ]
-                        cb.edit_svg = SVGModel [ path 'images/edit.svg' ]
+                    rbx : f32 [ round[ xe - 24.0 * u - 30.0 * u ] ]
+                    rby : f32 [ round[ ry + 4.5 * u ] ]
                     cv.save[ ]
                     cv.rounded[ 4.0 * u, 4.0 * u, 4.0 * u, 4.0 * u ]
                     cv.fill_color[
-                        (cb.hov_edit) ? rgba['#8fd0ff33'] : rgba['#0000'] ]
+                        (cb.hov_run) ? rgba['#7ee08a33'] : rgba['#0000'] ]
                     cv.stroke_width[ 1.0 ]
                     cv.stroke_offset[ -0.5 ]
-                    cv.stroke_color[ rgba['#8fd0ffaa'] ]
-                    cv.rect_to[ xr0 + 9.0 * u, round[ ry + 5.5 * u ],
-                                19.0 * u, 19.0 * u ]
+                    cv.stroke_color[ rgba['#7ee08aaa'] ]
+                    cv.rect_to[ rbx, rby, 22.0 * u, 21.0 * u ]
                     cv.paint[ ]
                     cv.restore[ ]
-                    es : f32 [ round[ 13.0 * u ] ]
-                    cv.draw_svg[ cb.edit_svg,
-                        round[ xr0 + 18.5 * u - es * 0.5 ],
-                        round[ ry + 15.0 * u - es * 0.5 ], es, es ]
+                    cv.save[ ]
+                    cv.fill_color[ rgba['#7ee08a'] ]
+                    cv.move_to[ rbx + 8.0 * u, rby + 5.5 * u ]
+                    cv.line_to[ rbx + 16.0 * u, rby + 10.5 * u ]
+                    cv.line_to[ rbx + 8.0 * u, rby + 15.5 * u ]
+                    cv.close_path[ ]
+                    cv.paint[ ]
+                    cv.restore[ ]
                 # a module with an icon of its own shows it
                 mi_ : AppIcon (h.is_dir && h.is_module && h.file)
                     ? nav.nav_mod_icon[ h.file ] : null
@@ -1029,6 +1045,7 @@ Layer CommitLayer
                     cv.paint[]
                     cv.text_grad[
                         rgba [ r: 0.0, g: 0.0, b: 0.0, a: 0.0 ] ]
+        cv.set_opacity[ op_ ]
         cb.list_st = nls
         # 16px of air after the last row (the create buttons)
         cb.content_h = f32[
@@ -1056,6 +1073,20 @@ element CommitView
     mutable hov_ctl : i32 [ -1 ]
     # hovered browse-list display row
     mutable hov_list : i32 [ -1 ]
+    # the chosen rows (their files) and the last chosen (shift's
+    # start); a press's time and file (a second on it soon opens it)
+    mutable sel      : vec string [ ]
+    mutable sel_last : string
+    mutable click_ms : i64
+    mutable click_f  : string
+    # the right-click menu: where, the row it was for, and its kind
+    # ('' the actions, 'rename' its text box)
+    mutable ctx_on   : bool
+    mutable ctx_x    : f32
+    mutable ctx_y    : f32
+    mutable ctx_kind : string
+    # the rename's box to take the keys once it is mounted
+    mutable ctx_focus : bool
     mutable chip_hov : i32 [ -1 ]
     # the search text the list last showed: a new one starts it at
     # its top, at once
@@ -1114,9 +1145,8 @@ element CommitView
     # the + on the users header opens an editing row: enter adds, esc
     # drops
     mutable hov_plus  : bool
-    # the edit mark of a module row: its icon, and the pointer on it
-    mutable edit_svg  : SVGModel
-    mutable hov_edit  : bool
+    # the pointer on a module row's run mark
+    mutable hov_run   : bool
     mutable add_user  : bool
     mutable add_text  : string
     mutable plus_y    : f32 [ 0.0 ]
@@ -1175,13 +1205,12 @@ element CommitView
         u : f32 ux_unit[ ux ]
         return shift_hit[ ev, 8.0 * u, 38.0 * u, false ]
 
-    # a module's row, no shift: its edit mark in the pin's slot; the
-    # press opens its source, not its app
-    func edit_hit [ ev: Event ] -> FindHit
+    # a module's row, the pointer on its run mark at the right end
+    func run_hit [ ev: Event ] -> FindHit
         u : f32 ux_unit[ ux ]
         if [ !ux || ux.shift ] return null
-        h : FindHit row_hit[ ev, 8.0 * u, 38.0 * u, false ]
-        return (h && h.is_dir && h.is_module) ? h : null
+        h : FindHit row_hit[ ev, -32.0 * u, -6.0 * u, true ]
+        return (h && h.is_dir && h.is_module && h.text != '..') ? h : null
 
     # shift held, the pointer between x0 and x1 of an entry row (from
     # its column's left, or its right with from_right): that entry
@@ -1223,6 +1252,15 @@ element CommitView
     public func draw [ w: Window ]
         u : f32 ux_unit[ ux ]
         if [ w.draw_stage != CanvasType.screen ] return
+        # the rename's box, once mounted: the keys, the name in it
+        if [ ctx_focus ]
+            cm : element (elements) ? elements[ 'ctx' ] : null
+            fe : element (cm && cm.elements) ? cm.elements[ 'field' ] : null
+            if [ fe ]
+                one : FindHit sel_hit[]
+                if [ one ] fe.edit = one.text
+                ux.set_focus[ fe ]
+                ctx_focus = false
         if [ scroll_speed <= 0.0 ] scroll_speed = 72.0 * u
         # the column repaints with the view (hover, its scroll, picks)
         sd_ : element (elements) ? elements['side'] : null
@@ -1309,12 +1347,205 @@ element CommitView
             hov_list    = -1
         # the file's views are the system bar's
         rail_w = 0.0
-        if [ side_w <= 0.0 ] return null
-        return Elements [
+        e : Elements []
+        if [ side_w > 0.0 ]
             # the column: presses and the wheel are the view's
-            'side' : NavSide [ no_scroll: true, ghost: true,
+            e[ 'side' ] = NavSide [ no_scroll: true, ghost: true,
                 scroll_fade: 24.0,
-                area: Region [ 'l0 t0 w{6.0 * u + side_w}px b0' ] ] ]
+                area: Region [ 'l0 t0 w{6.0 * u + side_w}px b0' ] ]
+        if [ ctx_on && bounds ]
+            its : vec PopItem ctx_items[]
+            e[ 'ctx' ] = PopMenu [
+                area: pop_region[ ctx_x, ctx_y, bounds.w, bounds.h, its ],
+                items: its, pick: lambda ctx_pick[ a ],
+                enter: lambda ctx_given[ a ], quit: lambda ctx_quit[ a ] ]
+        return e
+
+    # the menu's rows for the chosen rows
+    func ctx_items [] -> vec PopItem
+        its : vec PopItem []
+        if [ ctx_kind == 'rename' ]
+            its.push[ PopItem [ label: 'a new name', field: true ] ]
+            return its
+        o : Navigator nav
+        n : i32 [ i32[ sel.count ] ]
+        one : FindHit sel_hit[]
+        if [ n > 0 ]
+            its.push[ PopItem [ label: 'Open', act: 'open' ] ]
+            if [ one && !one.is_dir ]
+                its.push[ PopItem [ label: 'Open in a new tab', act: 'tab' ] ]
+            if [ one && one.is_dir && one.is_module ]
+                its.push[ PopItem [ label: 'Run', act: 'run' ] ]
+            if [ n == 1 ]
+                its.push[ PopItem [ label: 'Rename', act: 'rename' ] ]
+            its.push[ PopItem [ label: 'Copy', act: 'copy' ] ]
+            its.push[ PopItem [ label: 'Cut', act: 'cut' ] ]
+        if [ o && ux && o.clip_take[ ux.get_clipboard[] ] ]
+            its.push[ PopItem [ label: 'Paste', act: 'paste' ] ]
+        its.push[ PopItem [ label: 'New folder', act: 'newdir' ] ]
+        its.push[ PopItem [ label: 'New file', act: 'newfile' ] ]
+        if [ n > 0 ]
+            its.push[ PopItem [ label: 'Copy path', act: 'path' ] ]
+            its.push[ PopItem [ label: 'Delete', act: 'delete',
+                                danger: true ] ]
+        return its
+
+    func ctx_pick [ act: string :: v: CommitView ] -> none
+        v.ctx_act[ act ]
+    func ctx_given [ t: string :: v: CommitView ] -> none
+        v.ctx_rename[ t ]
+    func ctx_quit [ :: v: CommitView ] -> none
+        v.ctx_close[]
+
+    func ctx_close []
+        ctx_on = false
+        ctx_kind = ''
+        pristine = false
+        if [ ux ] ux.restyle = true
+
+    # the one chosen row (its hit), else null
+    func sel_hit [] -> FindHit
+        o : Navigator nav
+        if [ !o || !o.find_hits || sel.count != 1 ] return null
+        for [ h: FindHit ] in o.find_hits
+            if [ h.file && '{h.file}' == sel[ 0 ] ] return h
+        return null
+
+    # the folder a paste or new file goes in: one chosen folder, else
+    # the folder shown
+    func ctx_dir [] -> path
+        one : FindHit sel_hit[]
+        if [ one && one.is_dir && one.file ] return one.file
+        return nav.nav_root
+
+    # a menu row pressed
+    public func ctx_act [ act: string ]
+        o : Navigator nav
+        if [ !o ] return
+        host : NavHost o.host
+        if [ act == 'rename' ]
+            ctx_kind = 'rename'
+            ctx_focus = true
+            pristine = false
+            if [ ux ] ux.restyle = true
+            return
+        ctx_close[]
+        if [ act == 'open' ]
+            hs : vec FindHit []
+            for [ h: FindHit ] in o.find_hits
+                if [ h.file && is_sel[ h ] ] hs.push[ h ]
+            for [ h: FindHit ] in hs
+                open_entry[ h ]
+        el [ act == 'tab' ]
+            for [ f: string ] in sel
+                host.open_file_tab*[ path f ]
+            host.exit_finder*[]
+        el [ act == 'run' ]
+            one : FindHit sel_hit[]
+            if [ one ]
+                host.open_module*[ path '{one.file}/{one.text}.ag' ]
+                host.exit_finder*[]
+        el [ act == 'copy' || act == 'cut' ]
+            o.clip_set[ sel, act == 'cut' ]
+        el [ act == 'paste' ] paste_to[ ctx_dir[] ]
+        el [ act == 'newdir' ] host.new_file*[ ctx_dir[], true ]
+        el [ act == 'newfile' ] host.new_file*[ ctx_dir[], false ]
+        el [ act == 'path' ]
+            t : string [ '' ]
+            for [ f: string ] in sel
+                t = (t.count > 0) ? '{t}\n{f}' : f
+            if [ ux ] ux.set_clipboard[ t ]
+        el [ act == 'delete' ]
+            gone : vec string []
+            for [ f: string ] in sel
+                gone.push[ f ]
+            sel.clear[]
+            for [ f: string ] in gone
+                o.trash[ path f ]
+
+    # the rename's words: the one chosen row takes the name
+    public func ctx_rename [ t: string ]
+        one : FindHit sel_hit[]
+        nm : string [ (t) ? t.trim[] : '' ]
+        ctx_close[]
+        if [ one && nm.count > 0 ]
+            sel.clear[]
+            nav.rename_to[ one.file, nm ]
+
+    # a chosen row
+    func is_sel [ h: FindHit ] -> bool
+        if [ !h || !h.file || !sel || sel.count == 0 ] return false
+        fs : string '{h.file}'
+        for [ f: string ] in sel
+            if [ f == fs ] return true
+        return false
+
+    # a press on an entry: alone, with ctrl / cmd one more or less,
+    # with shift every row from the last chosen to it
+    func choose [ h: FindHit ]
+        o : Navigator nav
+        fs : string '{h.file}'
+        if [ !sel ] sel = vec string []
+        if [ ux && ux.shift && sel_last && o && o.find_hits ]
+            a0 : i32 [ -1 ]
+            a1 : i32 [ -1 ]
+            for [ i: i32 0, i < o.find_hits.count, i += 1 ]
+                hh : FindHit o.find_hits[ i ]
+                if [ !hh.file ] continue
+                if [ '{hh.file}' == sel_last ] a0 = i
+                if [ '{hh.file}' == fs ] a1 = i
+            if [ a0 >= 0 && a1 >= 0 ]
+                sel.clear[]
+                lo : i32 [ min[ a0, a1 ] ]
+                hi : i32 [ max[ a0, a1 ] ]
+                for [ i: i32 lo, i <= hi, i += 1 ]
+                    hh : FindHit o.find_hits[ i ]
+                    if [ hh.file && hh.line <= 0 && hh.text != '..' ]
+                        sel.push[ '{hh.file}' ]
+                pristine = false
+                return
+        if [ ux && ux.cmd ]
+            if [ is_sel[ h ] ]
+                kept : vec string []
+                for [ f: string ] in sel
+                    if [ f != fs ] kept.push[ f ]
+                sel = kept
+            el
+                sel.push[ fs ]
+        el
+            sel.clear[]
+            sel.push[ fs ]
+        sel_last = fs
+        pristine = false
+
+    # an entry opened: a folder (a module's too) is gone into, a
+    # program runs, a file opens (shift: in a new tab)
+    func open_entry [ h: FindHit ]
+        o : Navigator nav
+        host : NavHost o.host
+        if [ h.is_dir && h.file ]
+            o.nav_root = h.file
+            sel.clear[]
+            scroll.y    = 0.0
+            scroll_goal = 0.0
+            scroll_anim = false
+            hov_list = -1
+            host.research*[]
+            host.focus_title*[ o.find_text ]
+            pristine = false
+            return
+        if [ !h.is_header && h.line > 0 && h.file ]
+            host.open_line*[ h.file, h.line ]
+            host.exit_finder*[]
+            return
+        if [ h.file && o.is_program[ h.file ] ]
+            host.run_program*[ h.file ]
+            host.exit_finder*[]
+            return
+        if [ h.file ]
+            if [ !(ux.shift && host.open_file_tab*[ h.file ]) ]
+                host.open_file*[ h.file ]
+            host.exit_finder*[]
 
     # the display row under y (band rows then list rows), -1 outside.
     # event y already includes the element's own scroll offset
@@ -1521,9 +1752,9 @@ element CommitView
             hov_plus = nplus
             pristine = false
             ux.will_animate = true
-        nedit : bool [ edit_hit[ ev ] != null ]
-        if [ nedit != hov_edit ]
-            hov_edit = nedit
+        nrun : bool [ run_hit[ ev ] != null ]
+        if [ nrun != hov_run ]
+            hov_run = nrun
             pristine = false
             ux.will_animate = true
         if [ nsid >= 0 ]
@@ -1666,6 +1897,30 @@ element CommitView
     # for the release
     func on_press [ ev: Event ]
         ev.no_default = true
+        # a press in the menu is its own (its text box's too); one
+        # beside it puts it away
+        if [ ctx_on && pop_holds[ ev.origin ] ] return
+        if [ ctx_on ]
+            ctx_close[]
+            if [ ev.mouse.button == 1 ] return
+        # the right button: the menu for the row under it (chosen
+        # first, unless it already is), or the folder's
+        if [ ev.mouse.button == 1 ]
+            h : FindHit row_hit[ ev, 0.0, 100000.0, false ]
+            if [ h && h.file && h.line <= 0 && h.text != '..' ]
+                if [ !is_sel[ h ] ]
+                    if [ !sel ] sel = vec string []
+                    sel.clear[]
+                    sel.push[ '{h.file}' ]
+                    sel_last = '{h.file}'
+            el [ sel ] sel.clear[]
+            ctx_on = true
+            ctx_kind = ''
+            ctx_x = ev.mouse.pos.x
+            ctx_y = ev.mouse.pos.y
+            pristine = false
+            if [ ux ] ux.restyle = true
+            return
         if [ press_now[ ev ] ]
             press_act[ ev ]
             return
@@ -1822,13 +2077,6 @@ element CommitView
                 o.pin_toggle[ ph_.file ]
                 pristine = false
                 return
-            eh_ : FindHit edit_hit[ ev ]
-            if [ eh_ ]
-                mp : path '{eh_.file}/{eh_.file.filename[]}.ag'
-                host.open_file*[ mp ]
-                host.exit_finder*[]
-                pristine = false
-                return
             dh_ : FindHit delete_hit[ ev ]
             # shift over a path hint: to the folder drawn blue, as a
             # folder row's press goes to its folder
@@ -1878,45 +2126,121 @@ element CommitView
                 o.repo_checkout[ h.repo ]
                 pristine = false
                 return
-            # an app's module runs in the pane (its running instance,
-            # else a new one); any other module opens its source; shift,
-            # its source in a new tab (the edit mark: its source here)
-            if [
-                h.is_dir && h.file && h.is_module && h.text.count > 0
-                && h.text != '..' ]
-                mp_ : path '{h.file}/{h.text}.ag'
-                if [ ux.shift ]
-                    if [ !host.open_file_tab*[ mp_ ] ]
-                        host.open_file*[ mp_ ]
-                el
-                    host.open_module*[ mp_ ]
+            # a module's run mark (the row's right end): its app runs
+            # in the pane (its running instance, else a new one)
+            if [ run_hit[ ev ] ]
+                host.open_module*[ path '{h.file}/{h.text}.ag' ]
                 host.exit_finder*[]
                 return
-            if [ h.is_dir && h.file ]
-                o.nav_root = h.file
-                scroll.y    = 0.0
-                scroll_goal = 0.0
-                scroll_anim = false
-                hov_list = -1
-                host.research*[]
-                host.focus_title*[ o.find_text ]
+            # an entry: a press chooses it, a second soon on it opens
+            # it; '..' and a found line open at once
+            if [ h.file && h.line <= 0 && h.text != '..' ]
+                now : i64 epoch_millis[]
+                fs : string '{h.file}'
+                if [ click_f && click_f == fs && now - click_ms < 450 ]
+                    click_ms = 0
+                    open_entry[ h ]
+                    return
+                click_ms = now
+                click_f  = fs
+                choose[ h ]
+                return
+            open_entry[ h ]
+
+    # the clipboard into a folder; what it made is the choice
+    func paste_to [ dir: path ]
+        made : vec string nav.paste_into[ dir ]
+        if [ !sel ] sel = vec string []
+        if [ made.count > 0 ]
+            sel.clear[]
+            for [ f: string ] in made
+                sel.push[ f ]
+            sel_last = made[ made.count - 1 ]
+        pristine = false
+
+    # the list's keys: arrows move the choice by the rows' places,
+    # enter opens it (ctrl / cmd: runs a module), escape lets it go
+    func list_key [ ev: Event ] -> bool
+        o : Navigator nav
+        if [ !o || !o.find_hits || !lay_x || ctx_on ] return false
+        k : i32 [ i32 ev.key.unicode ]
+        # ctrl / cmd + c, x: the chosen files; v: into the folder shown
+        if [ ev.key.ctrl || ev.key.meta ]
+            if [ (k == 67 || k == 88) && sel && sel.count > 0 ]
+                o.clip_set[ sel, k == 88 ]
                 pristine = false
-                return
-            # find-result line: jump straight to it
-            if [ !h.is_header && h.line > 0 && h.file ]
-                host.open_line*[ h.file, h.line ]
-                host.exit_finder*[]
-                return
-            # a program runs; a window it opens takes the pane
-            if [ h.file && o.is_program[ h.file ] ]
-                host.run_program*[ h.file ]
-                host.exit_finder*[]
-                return
-            if [ h.file ]
-                # shift opens it in a new editor tab
-                if [ !(ux.shift && host.open_file_tab*[ h.file ]) ]
-                    host.open_file*[ h.file ]
-                host.exit_finder*[]
+                return true
+            if [ k == 86 && ux && o.clip_take[ ux.get_clipboard[] ] ]
+                paste_to[ o.nav_root ]
+                return true
+            if [ k != 257 ] return false
+        if [ k == 257 ]
+            h : FindHit sel_hit[]
+            if [ !h ] return false
+            if [ (ev.key.ctrl || ev.key.meta) && h.is_dir && h.is_module ]
+                nav.host.open_module*[ path '{h.file}/{h.text}.ag' ]
+                nav.host.exit_finder*[]
+            el
+                open_entry[ h ]
+            return true
+        if [ k == 256 && sel && sel.count > 0 ]
+            sel.clear[]
+            pristine = false
+            return true
+        dx : i32 [ (k == 262) ? 1 : (k == 263) ? -1 : 0 ]
+        dy : i32 [ (k == 264) ? 1 : (k == 265) ? -1 : 0 ]
+        if [ dx == 0 && dy == 0 ] return false
+        n : i32 [ i32[ lay_x.count ] ]
+        at : i32 [ -1 ]
+        for [ dr: i32 0, dr < n, dr += 1 ]
+            hi : i32 [ list_hit[ dr ] ]
+            if [ hi < 0 ] continue
+            h : FindHit o.find_hits[ hi ]
+            if [ h.file && sel_last && '{h.file}' == sel_last ] at = dr
+        best : i32 [ -1 ]
+        bd : f32 [ 1e30 ]
+        for [ dr: i32 0, dr < n, dr += 1 ]
+            hi : i32 [ list_hit[ dr ] ]
+            if [ hi < 0 || dr == at ] continue
+            h : FindHit o.find_hits[ hi ]
+            if [ !h.file || h.card[] ] continue
+            if [ at < 0 ]
+                best = dr
+                break
+            ex : f32 [ lay_x[ dr ] - lay_x[ at ] ]
+            ey : f32 [ lay_y[ dr ] - lay_y[ at ] ]
+            along : f32 [ f32[ dx ] * ex + f32[ dy ] * ey ]
+            if [ along <= 0.5 ] continue
+            side : f32 [ (dx != 0) ? abs[ ey ] : abs[ ex ] ]
+            d : f32 [ along + side * 4.0 ]
+            if [ d < bd ]
+                bd   = d
+                best = dr
+        if [ best < 0 ] return true
+        h : FindHit o.find_hits[ list_hit[ best ] ]
+        if [ !sel ] sel = vec string []
+        sel.clear[]
+        sel.push[ '{h.file}' ]
+        sel_last = '{h.file}'
+        show_row[ best ]
+        pristine = false
+        return true
+
+    # the row dr kept in view: the scroll goes just far enough
+    func show_row [ dr: i32 ]
+        u : f32 ux_unit[ ux ]
+        if [ !bounds ] return
+        top : f32 [
+            4.0 * u + f32[ band_st ] * (36.0 * u)
+            + ((band_st > 0) ? 8.0 * u : 0.0) + lay_y[ dr ] ]
+        bot : f32 [ top + lay_h[ dr ] ]
+        goal : f32 [ scroll_goal ]
+        if [ top < goal ] goal = top
+        el [ bot > goal + bounds.h ] goal = bot - bounds.h
+        if [ goal == scroll_goal ] return
+        scroll_goal = goal
+        scroll_anim = true
+        if [ ux ] ux.will_animate = true
 
     func on_char [ ev: Event ]
         if [ add_user ]
@@ -1939,6 +2263,9 @@ element CommitView
 
     func on_key [ ev: Event ]
         if [ !ev.key.state ] return
+        if [ !add_user && !commit_open && list_key[ ev ] ]
+            ev.no_default = true
+            return
         if [ add_user ]
             ka : i32 [ i32 ev.key.unicode ]
             if [ ka == 256 ]           # esc: the row goes

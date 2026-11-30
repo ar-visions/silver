@@ -1,0 +1,605 @@
+extend grass
+
+# one grass species as the field grows it, read from its
+# descriptions: Wikipedia's text (the species' own numbers) over
+# USDA PLANTS' traits over its genus in Grass Genera of the World
+# (Watson, Macfarlane and Dallwitz); source: which ones gave it
+class GrassKind
+    # a name safe as a key, the taxon, its genus, common name; its
+    # records in Alaska (GBIF): how common it is
+    public ident    : string
+    public taxon    : string
+    public genus    : string
+    public common   : string
+    public records  : i32
+    public perennial : bool [ true ]
+    # tuft (caespitose), sod (rhizomatous), runner (stoloniferous),
+    # sprawl (decumbent)
+    public habit    : string [ 'tuft' ]
+    # its flowering stems' height (m), lowest to tallest
+    public tall_lo  : f32 [ 0.3 ]
+    public tall_hi  : f32 [ 0.6 ]
+    # a leaf blade's width (mm) and length (cm); 0 flat, 1 folded,
+    # 2 rolled, 3 bristle-like; leaves mostly at the foot
+    public blade_w  : f32 [ 4.0 ]
+    public blade_l  : f32 [ 0.0 ]
+    public blade_roll : i32 [ 0 ]
+    public basal    : bool [ false ]
+    # the flower head: panicle, spike, spikelike (a contracted
+    # panicle), raceme, digitate; how open (0 tight .. 1 open),
+    # nodding, its branches hair-fine; its length (cm)
+    public head     : string [ 'panicle' ]
+    public head_open : f32 [ 0.5 ]
+    public nodding  : bool [ false ]
+    public capillary : bool [ false ]
+    public head_l   : f32 [ 0.0 ]
+    # a spikelet's length (mm), its florets; the awn's length (mm,
+    # 0 none) and whether bent; long hairs at the florets' base
+    public spikelet : f32 [ 5.0 ]
+    public florets  : i32 [ 2 ]
+    public awn      : f32 [ 0.0 ]
+    public awn_bent : bool [ false ]
+    public hairs    : bool [ false ]
+    # the leaves' colour, the heads' colour (linear), the leaves'
+    # texture (0 fine .. 1 coarse); upright (1) .. lying (0);
+    # source: which descriptions gave it
+    public leaf_r   : f32 [ 0.07 ]
+    public leaf_g   : f32 [ 0.16 ]
+    public leaf_b   : f32 [ 0.04 ]
+    public head_r   : f32 [ 0.24 ]
+    public head_g   : f32 [ 0.22 ]
+    public head_b   : f32 [ 0.10 ]
+    public texture  : f32 [ 0.5 ]
+    public upright  : f32 [ 1.0 ]
+    public source   : string [ '' ]
+
+class GrassBook
+    public kinds : vec GrassKind
+
+# the book as its build wrote it: in this app's share, else beside
+# it in grass's (an app that grows grass)
+func grass_book_read [] -> GrassBook
+    bk : GrassBook [ kinds: vec GrassKind [] ]
+    f : path 'book.agi'
+    if [ !f.exists[] ] f = path '../silver-grass/book.agi'
+    tx : string f.load[ typeid[ string ], null ]
+    if [ !tx ]
+        log 'grass: no book.agi (the grass build gathers it)'
+        return bk
+    Au.parse_agi[ null, tx.chars, bk ]
+    return bk
+
+# a downloaded file's text, fetched once into the user's cache
+func book_fetch [ url: string, file: path ] -> string
+    # a stalled or failed answer: twice more
+    tries : i32 [ 0 ]
+    while [ !file.exists[] && tries < 3 ]
+        n : i64 [ Http.download[ url, file ] ]
+        if [ n <= 0 ]
+            log 'grass: {url}: {n}'
+            file.remove[]
+        tries += 1
+    if [ !file.exists[] ] return null
+    tx : string file.load[ typeid[ string ], null ]
+    # their "Type" field is Au's class key: renamed
+    return (tx) ? book_swap[ tx, '"Type":', '"Kind":' ] : null
+
+func book_json [ raw: string ] -> Au
+    if [ !raw || raw.count == 0 ] return null
+    # Au's reader takes a "Type" key as the class to make
+    tx : string book_swap[ raw, '"Type":', '"Kind":' ]
+    lead : i32 [ tx[ 0 ] ]
+    # a list: read inside an object, as nested lists are
+    if [ lead == 91 ]
+        wrap : string '{{"r":{tx}}}'
+        wm : Au Au.parse[ typeid[ map ], wrap.chars, null ]
+        if [ !wm || !(wm inherits map) ] return null
+        mm : map wm
+        return mm[ 'r' ]
+    if [ lead == 123 ] return Au.parse[ typeid[ map ], tx.chars, null ]
+    return null
+
+func book_str [ m: map, k: string ] -> string
+    if [ !m || !m.contains[ k ] ] return ''
+    v : Au m[ k ]
+    if [ !v ] return ''
+    return string [ v ]
+
+# every occurrence of was in s as to
+func book_swap [ s: string, was: string, to: string ] -> string
+    out : string [ '' ]
+    rest : string [ s ]
+    while [ true ]
+        i : i32 [ i32[ rest.index_of[ was.chars ] ] ]
+        if [ i < 0 ] break
+        out = '{out}{rest.mid[ 0, i ]}{to}'
+        rest = rest.mid[ i + was.count, rest.count - i - was.count ]
+    return '{out}{rest}'
+
+# a range of numbers as written ('30-90', "7", '(30-)40-50(-60)':
+# the parts in brackets left out): low and high
+func book_range [ t: string ] -> vec f32
+    s : string [ '' ]
+    depth : i32 [ 0 ]
+    for [ i: i32 0, i < t.count, i += 1 ]
+        c : i32 [ t[ i ] ]
+        if [ c == 40 ] depth += 1
+        el [ c == 41 ] depth -= 1
+        el [ depth == 0 && ((c >= 48 && c <= 57) || c == 46
+                             || c == 45) ]
+            s = '{s}{t.mid[ i, 1 ]}'
+    v : vec f32 []
+    if [ s.count == 0 ] return v
+    parts : array s.split[ "-" ]
+    for [ p: Au ] in parts
+        ps : string [ p ]
+        if [ ps.count > 0 && ps != "." ]
+            v.push[ f32[ ps.real_value[] ] ]
+    return v
+
+# a metric unit at s[ i ] (after a space): its mm, its length
+# (written short, or as a word: metre, centimetres, millimeter)
+func unit_at [ s: string, i: i32 ] -> vec f32
+    names : vec string [] [ 'millimetre', 'millimeter', 'centimetre',
+                            'centimeter', 'metre', 'meter', 'mm', 'cm',
+                            "m" ]
+    mms : vec f32 [] [ 1.0, 1.0, 10.0, 10.0, 1000.0, 1000.0, 1.0, 10.0,
+                       1000.0 ]
+    for [ k: i32 0, k < 9, k += 1 ]
+        nm : string names[ k ]
+        if [ i + nm.count > s.count ] continue
+        if [ s.mid[ i, nm.count ] != nm ] continue
+        e : i32 [ i + nm.count ]
+        # a plural's s; then no more letters (not the start of a word)
+        if [ k < 6 && e < s.count && s[ e ] == 115 ] e += 1
+        if [ e < s.count && s[ e ] >= 97 && s[ e ] <= 122 ] continue
+        return vec f32 [] [ mms[ k ], f32[ e - i ] ]
+    return vec f32 []
+
+# the metric length written last before at in s (mm), as a range;
+# empty when none: a number then its unit
+func book_len [ s: string, at: i32 ] -> vec f32
+    best : i32 [ -1 ]
+    unit : f32 [ 0.0 ]
+    for [ i: i32 0, i + 2 < at, i += 1 ]
+        # after a space, or a hyphen ('5-to-25-centimetre')
+        if [ s[ i ] != 32 && s[ i ] != 45 ] continue
+        uw : vec f32 unit_at[ s, i + 1 ]
+        if [ uw.count == 0 ] continue
+        u : f32 [ uw[ 0 ] ]
+        # a number right before it
+        j : i32 [ i - 1 ]
+        if [ j < 0 || s[ j ] < 48 || s[ j ] > 57 ] continue
+        best = i
+        unit = u
+    v : vec f32 []
+    if [ best < 0 ] return v
+    j : i32 [ best - 1 ]
+    while [ j >= 0 && ((s[ j ] >= 48 && s[ j ] <= 57) || s[ j ] == 46
+                       || s[ j ] == 45) ]
+        j -= 1
+    r : vec f32 book_range[ s.mid[ j + 1, best - j - 1 ] ]
+    for [ x: f32 ] in r
+        v.push[ x * unit ]
+    return v
+
+# whether s holds any of the words (apart by |)
+func book_any [ s: string, ws: string ] -> bool
+    for [ w: Au ] in ws.split[ "|" ]
+        ww : string [ w ]
+        if [ s.index_of[ ww.chars ] >= 0 ] return true
+    return false
+
+func book_has [ s: string, w: string ] -> bool
+    return s.index_of[ w.chars ] >= 0
+
+# a DELTA attribute's states: whether state k is among them
+# ('1/3', '3&4', '1-3', "2")
+func delta_state [ v: string, k: i32 ] -> bool
+    if [ !v ] return false
+    t : string book_swap[ book_swap[ v, "&", "/" ], " ", '' ]
+    for [ p: Au ] in t.split[ "/" ]
+        ps : string [ p ]
+        dk : i32 [ i32[ ps.index_of[ "-" ] ] ]
+        if [ dk > 0 ]
+            ls : string ps.mid[ 0, dk ]
+            hs : string ps.mid[ dk + 1, ps.count - dk - 1 ]
+            lo : i32 [ i32[ ls.integer_value[] ] ]
+            hi : i32 [ i32[ hs.integer_value[] ] ]
+            if [ k >= lo && k <= hi ] return true
+        el [ ps.count > 0 && i32[ ps.integer_value[] ] == k ]
+            return true
+    return false
+
+# a DELTA attribute with state k alone (a trait the whole genus
+# has, not some of its species)
+func delta_only [ v: string, k: i32 ] -> bool
+    if [ !v ] return false
+    one : bool [ v.index_of[ "/" ] < 0 && v.index_of[ "-" ] < 0 ]
+    return one && delta_state[ v, k ]
+
+# a genus's attributes in the DELTA items file: number to value
+func delta_genus [ items: string, genus: string ] -> map
+    key : string '# \\i{{}}{genus}\\i0{{}}'
+    at : i32 [ i32[ items.index_of[ key.chars ] ] ]
+    if [ at < 0 ] return null
+    rest : string items.mid[ at + 2, items.count - at - 2 ]
+    nx : i32 [ i32[ rest.index_of[ '\n# ' ] ] ]
+    rec : string (nx > 0) ? rest.mid[ 0, nx ] : rest
+    # the name's line ends at its first "/"
+    sl : i32 [ i32[ rec.index_of[ "/" ] ] ]
+    if [ sl < 0 ] return null
+    body : string rec.mid[ sl + 1, rec.count - sl - 1 ]
+    # comments in <> (nested) out
+    flat : string [ '' ]
+    depth : i32 [ 0 ]
+    for [ i: i32 0, i < body.count, i += 1 ]
+        c : i32 [ body[ i ] ]
+        if [ c == 60 ] depth += 1
+        el [ c == 62 ] depth = max[ depth - 1, 0 ]
+        el [ depth == 0 ]
+            if [ c == 10 || c == 13 ] flat = '{flat} '
+            el flat = '{flat}{body.mid[ i, 1 ]}'
+    m : map Au [ string ] [ ]
+    for [ p: Au ] in flat.split[ " " ]
+        ps : string [ p ]
+        if [ ps.count == 0 ] continue
+        cm : i32 [ i32[ ps.index_of[ "," ] ] ]
+        if [ cm <= 0 ] continue
+        m[ ps.mid[ 0, cm ] ] = ps.mid[ cm + 1, ps.count - cm - 1 ]
+    return m
+
+func delta_val [ m: map, k: string ] -> string
+    if [ !m || !m.contains[ k ] ] return null
+    return string [ m[ k ] ]
+
+# a colour word in s (heads): its colour, else none (x below 0)
+func head_colour [ s: string ] -> vec3f
+    if [ book_has[ s, 'purpl' ] || book_has[ s, 'violet' ] ]
+        return vec3f [ 0.20, 0.08, 0.18 ]
+    if [ book_has[ s, 'bronze' ] || book_has[ s, 'brown' ] ]
+        return vec3f [ 0.20, 0.12, 0.06 ]
+    if [ book_has[ s, 'golden' ] || book_has[ s, 'straw' ]
+         || book_has[ s, 'yellow' ] || book_has[ s, 'tan' ] ]
+        return vec3f [ 0.40, 0.33, 0.16 ]
+    if [ book_has[ s, 'silver' ] || book_has[ s, 'white' ] ]
+        return vec3f [ 0.45, 0.45, 0.40 ]
+    if [ book_has[ s, 'red' ] ]
+        return vec3f [ 0.30, 0.08, 0.06 ]
+    if [ book_has[ s, 'black' ] ]
+        return vec3f [ 0.06, 0.05, 0.05 ]
+    if [ book_has[ s, 'green' ] ]
+        return vec3f [ 0.14, 0.20, 0.07 ]
+    return vec3f [ -1.0, 0.0, 0.0 ]
+
+# USDA's foliage colour names
+func leaf_colour [ s: string ] -> vec3f
+    if [ s == 'Dark Green' ] return vec3f [ 0.04, 0.11, 0.03 ]
+    if [ s == 'Gray-Green' ] return vec3f [ 0.10, 0.15, 0.10 ]
+    if [ s == 'Yellow-Green' ] return vec3f [ 0.13, 0.18, 0.04 ]
+    if [ s == 'White-Gray' ] return vec3f [ 0.25, 0.27, 0.24 ]
+    if [ s == 'Red' ] return vec3f [ 0.18, 0.06, 0.04 ]
+    return vec3f [ 0.07, 0.16, 0.04 ]
+
+# the genus's record over the defaults
+func from_genus [ g: GrassKind, d: map ]
+    if [ !d ] return
+    g.source = 'genus'
+    lv : string delta_val[ d, "7" ]
+    g.perennial = !delta_only[ lv, 1 ]
+    hb : string delta_val[ d, "9" ]
+    if [ delta_state[ hb, 3 ] ] g.habit = 'tuft'
+    el [ delta_state[ hb, 1 ] ] g.habit = 'sod'
+    el [ delta_state[ hb, 2 ] ] g.habit = 'runner'
+    el [ delta_state[ hb, 4 ] ] g.habit = 'sprawl'
+    if [ delta_state[ delta_val[ d, '18' ], 2 ] ] g.upright = 0.4
+    hv : string delta_val[ d, '13' ]
+    hr : vec f32 book_range[ (hv) ? hv : '' ]
+    if [ hr.count > 0 ]
+        g.tall_lo = hr[ 0 ] / 100.0
+        g.tall_hi = hr[ hr.count - 1 ] / 100.0
+    g.basal = delta_state[ delta_val[ d, '44' ], 1 ]
+    wv : string delta_val[ d, '56' ]
+    wr : vec f32 book_range[ (wv) ? wv : '' ]
+    if [ wr.count > 0 ]
+        g.blade_w = (wr[ 0 ] + wr[ wr.count - 1 ]) * 0.5
+    el [ delta_state[ delta_val[ d, '55' ], 1 ] ] g.blade_w = 12.0
+    el [ delta_state[ delta_val[ d, '55' ], 2 ] ] g.blade_w = 4.0
+    rl : string delta_val[ d, '59' ]
+    # bristle-like only where the whole genus is
+    if [ delta_only[ delta_val[ d, '58' ], 1 ] ] g.blade_roll = 3
+    el [ delta_state[ rl, 1 ] ] g.blade_roll = 0
+    el [ delta_state[ rl, 3 ] ] g.blade_roll = 2
+    el [ delta_state[ rl, 2 ] ] g.blade_roll = 1
+    # the head: a single spike, spicate branches (racemes), else a
+    # panicle; open or contracted; spike-like when compact
+    fm : string delta_val[ d, '89' ]
+    if [ delta_state[ fm, 1 ] ] g.head = 'spike'
+    el [ delta_state[ fm, 2 ] ] g.head = 'raceme'
+    el g.head = 'panicle'
+    if [ delta_state[ delta_val[ d, '95' ], 1 ] ] g.head = 'digitate'
+    op : string delta_val[ d, '91' ]
+    if [ g.head == 'panicle' ]
+        if [ delta_state[ op, 2 ] && !delta_state[ op, 1 ] ]
+            g.head_open = 0.15
+            if [ delta_state[ delta_val[ d, '92' ], 3 ]
+                 || delta_state[ delta_val[ d, '92' ], 1 ] ]
+                g.head = 'spikelike'
+        el [ delta_state[ op, 1 ] && !delta_state[ op, 2 ] ]
+            g.head_open = 0.85
+    g.capillary = delta_state[ delta_val[ d, '94' ], 1 ]
+    sr : vec f32 book_range[ (delta_val[ d, '141' ])
+                             ? delta_val[ d, '141' ] : '' ]
+    if [ sr.count > 0 ]
+        g.spikelet = (sr[ 0 ] + sr[ sr.count - 1 ]) * 0.5
+    fr : vec f32 book_range[ (delta_val[ d, '208' ])
+                             ? delta_val[ d, '208' ] : '' ]
+    if [ fr.count > 0 ]
+        g.florets = max[ 1,
+                         i32[ (fr[ 0 ] + fr[ fr.count - 1 ]) * 0.5 ] ]
+    aw : string delta_val[ d, '223' ]
+    if [ delta_state[ aw, 3 ] ]
+        # its length by the lemma's (the spikelet over its florets)
+        rel : string delta_val[ d, '234' ]
+        lm : f32 [ g.spikelet / f32[ max[ g.florets, 1 ] ] ]
+        g.awn = lm * 1.5
+        if [ delta_state[ rel, 1 ] ] g.awn = lm * 0.4
+        el [ delta_state[ rel, 2 ] ] g.awn = lm
+        el [ delta_state[ rel, 3 ] ] g.awn = lm * 3.0
+        g.awn_bent = delta_state[ delta_val[ d, '231' ], 2 ]
+    el [ delta_state[ aw, 2 ] ] g.awn = 0.5
+    g.hairs = delta_state[ delta_val[ d, '158' ], 1 ]
+
+# USDA's traits for the species over the genus's
+func from_usda [ g: GrassKind, cs: array ]
+    if [ !cs || cs.count == 0 ] return
+    g.source = '{g.source} usda'
+    for [ c: Au ] in cs
+        cm : map c
+        nm : string book_str[ cm, 'PlantCharacteristicName' ]
+        v  : string book_str[ cm, 'PlantCharacteristicValue' ]
+        if [ nm == 'Height, Mature (feet)' ]
+            h : f32 [ f32[ v.real_value[] ] * 0.3048 ]
+            if [ h > 0.0 ]
+                g.tall_hi = h
+                g.tall_lo = h * 0.6
+        el [ nm == 'Growth Form' ]
+            if [ v == 'Bunch' || v == 'Single Crown'
+                 || v == 'Multiple Stem' ]
+                g.habit = 'tuft'
+            el [ v == 'Rhizomatous' ] g.habit = 'sod'
+            el [ v == 'Stoloniferous' ] g.habit = 'runner'
+        el [ nm == 'Foliage Color' ]
+            lc : vec3f leaf_colour[ v ]
+            g.leaf_r = lc.x
+            g.leaf_g = lc.y
+            g.leaf_b = lc.z
+        el [ nm == 'Foliage Texture' ]
+            g.texture = (v == 'Fine') ? 0.0 : ((v == 'Coarse') ? 1.0
+                                                : 0.5)
+        el [ nm == 'Shape and Orientation' ]
+            if [ v == 'Prostrate' ] g.upright = 0.2
+            el [ v == 'Semi-Erect' || v == 'Decumbent' ] g.upright = 0.6
+        el [ nm == 'Flower Color' || nm == 'Fruit/Seed Color' ]
+            hc : vec3f head_colour[ v.lcase[] ]
+            if [ hc.x >= 0.0 && nm == 'Flower Color' ]
+                g.head_r = hc.x
+                g.head_g = hc.y
+                g.head_b = hc.z
+
+# the species' own words (Wikipedia's text, lower case): its
+# numbers and kinds over the others, sentence by sentence
+func from_text [ g: GrassKind, t: string ]
+    if [ !t || t.count < 40 ] return
+    tx : string book_swap[ book_swap[ book_swap[ t.lcase[], "–", "-" ],
+                                       "—", "-" ], "\n", " " ]
+    used : bool [ false ]
+    hc_set : bool [ false ]
+    for [ p: Au ] in tx.split[ '. ' ]
+        s : string [ p ]
+        s = ' {s} '
+        nopart : bool [ !book_any[ s, 'rhizome|ligule|spikelet|panicle' ]
+                        && !book_any[ s, 'inflorescence|blade|leaf|awn' ]
+                        && !book_any[ s, 'lemma|glume|root|sheath' ] ]
+        # the stems' height
+        if [ nopart && book_any[ s, 'culm|stem| tall|grows to|height' ] ]
+            h : vec f32 book_len[ s, s.count ]
+            if [ h.count > 0 && h[ h.count - 1 ] >= 20.0
+                 && h[ h.count - 1 ] <= 4000.0 ]
+                g.tall_hi = h[ h.count - 1 ] / 1000.0
+                g.tall_lo = h[ 0 ] / 1000.0
+                if [ h.count == 1 ] g.tall_lo = g.tall_hi * 0.5
+                used = true
+        lf : bool [ book_has[ s, 'blade' ] || book_has[ s, 'leaf' ]
+                    || book_has[ s, 'leaves' ] ]
+        wd : i32 [ i32[ s.index_of[ ' wide' ] ] ]
+        if [ lf && wd > 0 ]
+            w : vec f32 book_len[ s, wd ]
+            if [ w.count > 0 && w[ w.count - 1 ] <= 40.0 ]
+                g.blade_w = (w[ 0 ] + w[ w.count - 1 ]) * 0.5
+                used = true
+        lg : i32 [ i32[ s.index_of[ ' long' ] ] ]
+        if [ lf && lg > 0 && !book_has[ s, 'ligule' ] ]
+            l : vec f32 book_len[ s, lg ]
+            if [ l.count > 0 && l[ l.count - 1 ] >= 10.0 ]
+                g.blade_l = (l[ 0 ] + l[ l.count - 1 ]) * 0.05
+                used = true
+        hd : bool [ book_any[ s, 'panicle|inflorescence|spike |spikes ' ] ]
+        if [ hd && lg > 0 ]
+            l : vec f32 book_len[ s, lg ]
+            if [ l.count > 0 && l[ l.count - 1 ] >= 5.0 ]
+                g.head_l = (l[ 0 ] + l[ l.count - 1 ]) * 0.05
+                used = true
+        if [ hd ]
+            if [ book_has[ s, 'open' ] || book_has[ s, 'spreading' ]
+                 || book_has[ s, 'loose' ] || book_has[ s, 'sparse' ] ]
+                g.head_open = 0.85
+            if [ book_has[ s, 'narrow' ] || book_has[ s, 'contracted' ]
+                 || book_has[ s, 'dense' ] || book_has[ s, 'compact' ] ]
+                g.head_open = 0.15
+            if [ book_any[ s, 'spike-like|cylindric' ] ]
+                g.head = 'spikelike'
+            if [ book_has[ s, 'nodding' ] || book_has[ s, 'drooping' ] ]
+                g.nodding = true
+        if [ hd || book_has[ s, 'spikelet' ] ]
+            hc : vec3f head_colour[ s ]
+            if [ hc.x >= 0.0 && !hc_set ]
+                g.head_r = hc.x
+                g.head_g = hc.y
+                g.head_b = hc.z
+                hc_set = true
+                used = true
+        if [ book_has[ s, 'spikelet' ] && lg > 0 ]
+            l : vec f32 book_len[ s, lg ]
+            if [ l.count > 0 && l[ l.count - 1 ] <= 40.0 ]
+                g.spikelet = (l[ 0 ] + l[ l.count - 1 ]) * 0.5
+                used = true
+        fl : i32 [ i32[ s.index_of[ ' floret' ] ] ]
+        if [ fl > 0 ]
+            # the numbers just before 'florets' ('2-6', '3 to 6')
+            j : i32 [ fl - 1 ]
+            while [ j >= 0 && ((s[ j ] >= 48 && s[ j ] <= 57)
+                               || s[ j ] == 45 || s[ j ] == 32
+                               || s[ j ] == 116 || s[ j ] == 111) ]
+                j -= 1
+            r : vec f32 book_range[ book_swap[ s.mid[ j + 1,
+                                                      fl - j - 1 ],
+                                               ' to ', "-" ] ]
+            if [ r.count > 0 && r[ r.count - 1 ] <= 20.0 ]
+                g.florets = max[ 1, i32[ (r[ 0 ] + r[ r.count - 1 ])
+                                         * 0.5 ] ]
+                used = true
+        if [ book_has[ s, ' awn' ] ]
+            aw : i32 [ i32[ s.index_of[ ' awn' ] ] ]
+            l : vec f32 book_len[ s, s.count ]
+            if [ book_any[ s, 'awnless|without awn' ] ]
+                g.awn = 0.0
+            el [ l.count > 0 && l[ l.count - 1 ] <= 60.0 && aw >= 0 ]
+                g.awn = l[ l.count - 1 ]
+                used = true
+            if [ book_has[ s, 'bent' ] || book_has[ s, 'geniculate' ]
+                 || book_has[ s, 'twisted' ] ]
+                g.awn_bent = true
+        if [ book_any[ s, 'tufted|tussock|caespitose|bunchgrass' ] ]
+            g.habit = 'tuft'
+        el [ book_any[ s, 'rhizomatous|creeping rhizome' ] ]
+            g.habit = 'sod'
+        el [ book_has[ s, 'stolon' ] ] g.habit = 'runner'
+    if [ used ] g.source = '{g.source} text'
+
+# the eight commonest grasses native to Alaska, read and
+# interpreted once: GBIF's records in Alaska name the species,
+# USDA PLANTS says which are native and gives their traits,
+# Grass Genera of the World each genus's form, Wikipedia the
+# species' own numbers. Downloads go to the user's cache; the
+# book is book.agi in the share
+export func grass_book []
+    dir : path.path_storage[ 'grass' ]
+    dir.make_dir[]
+    out : path 'book.agi'
+    t0 : i64 [ Au.epoch_micros[] ]
+    # the genus records
+    zf : path '{dir}/grassdata.zip'
+    it : path '{dir}/items'
+    if [ !it.exists[] ]
+        book_fetch[ 'https://www.delta-intkey.com/grass/grassdata.zip', zf ]
+        run : command {
+            unzip -o -q {zf} items -d {dir}
+        }
+        run.exec[ false ]
+    items : string it.load[ typeid[ string ], null ]
+    if [ !items ] items = ''
+    # GBIF: every grass species recorded in Alaska, with its count
+    list_url : string 'https://api.gbif.org/v1/occurrence/search?familyKey=3073&country=US&stateProvince=Alaska&facet=speciesKey&facetLimit=1000&limit=0'
+    list_file : path '{dir}/gbif-ak.json'
+    gf : string book_fetch[ list_url, list_file ]
+    gm : map book_json[ gf ]
+    if [ !gm || !gm.contains[ 'facets' ] ]
+        log 'grass: no species list from GBIF'
+        return
+    fa : array gm[ 'facets' ]
+    first : map fa[ 0 ]
+    counts : array first[ 'counts' ]
+    book : GrassBook [ kinds: vec GrassKind [] ]
+    n_seen : i32 [ 0 ]
+    n_text : i32 [ 0 ]
+    n_usda : i32 [ 0 ]
+    n_gen  : i32 [ 0 ]
+    for [ ce: Au ] in counts
+        cm : map ce
+        key : string book_str[ cm, 'name' ]
+        recs : i32 [ i32[ book_str[ cm, 'count' ].integer_value[] ] ]
+        n_seen += 1
+        sp_url : string 'https://api.gbif.org/v1/species/{key}'
+        sp_file : path '{dir}/gbif-{key}.json'
+        sp : map book_json[ book_fetch[ sp_url, sp_file ] ]
+        name : string book_str[ sp, 'canonicalName' ]
+        genus : string book_str[ sp, 'genus' ]
+        if [ name.count == 0 || book_str[ sp, 'rank' ] != 'SPECIES' ]
+            continue
+        q : string book_swap[ name, " ", '%20' ]
+        find_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantSearch?searchText={q}'
+        find_file : path '{dir}/usda-s-{key}.json'
+        us : array book_json[ book_fetch[ find_url, find_file ] ]
+        if [ !us ] continue
+        sym : string [ '' ]
+        pid : string [ '' ]
+        common : string [ '' ]
+        for [ r: Au ] in us
+            rm : map r
+            rp : map rm[ 'Plant' ]
+            sn : string book_swap[ book_swap[
+                book_str[ rp, 'ScientificName' ], '<i>', '' ],
+                '</i>', '' ]
+            if [ sn.starts_with[ '{name} '.chars ] || sn == name ]
+                sym = book_str[ rp, 'Symbol' ]
+                pid = book_str[ rp, 'Id' ]
+                common = book_str[ rp, 'CommonName' ]
+                break
+        if [ sym.count == 0 ] continue
+        prof_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantProfile?symbol={sym}'
+        prof_file : path '{dir}/usda-p-{sym}.json'
+        pr : map book_json[ book_fetch[ prof_url, prof_file ] ]
+        if [ !pr || !pr.contains[ 'NativeStatuses' ] ] continue
+        native : bool [ false ]
+        ns : array pr[ 'NativeStatuses' ]
+        if [ ns ]
+            for [ s: Au ] in ns
+                sm : map s
+                if [ book_str[ sm, 'Region' ] == 'AK'
+                     && book_str[ sm, 'Status' ] == "N" ]
+                    native = true
+        if [ !native ] continue
+        g : GrassKind [ ident: book_swap[ name.lcase[], " ", "_" ],
+                        taxon: name, genus: genus, common: common,
+                        records: recs ]
+        dm : map delta_genus[ items, genus ]
+        from_genus[ g, dm ]
+        if [ dm ] n_gen += 1
+        hcs : string book_str[ pr, 'HasCharacteristics' ]
+        if [ hcs == 'true' || hcs == "1" ]
+            trait_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantCharacteristics/{pid}'
+            trait_file : path '{dir}/usda-c-{pid}.json'
+            cs : array book_json[ book_fetch[ trait_url, trait_file ] ]
+            from_usda[ g, cs ]
+            if [ cs && cs.count > 0 ] n_usda += 1
+        wt : string book_swap[ name, " ", "_" ]
+        wiki_url : string 'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles={wt}'
+        wiki_file : path '{dir}/wiki-{key}.json'
+        wj : map book_json[ book_fetch[ wiki_url, wiki_file ] ]
+        if [ wj && wj.contains[ 'query' ] ]
+            qm : map wj[ 'query' ]
+            pages : map qm[ 'pages' ]
+            if [ pages ]
+                for [ pv: Au, pk: string ] in pages
+                    pm : map pv
+                    ex : string book_str[ pm, 'extract' ]
+                    was_src : string g.source
+                    from_text[ g, ex ]
+                    if [ g.source != was_src ] n_text += 1
+        if [ g.tall_hi < g.tall_lo ] g.tall_hi = g.tall_lo
+        book.kinds.push[ g ]
+        # the commonest eight (GBIF's list runs commonest first)
+        if [ book.kinds.count >= 8 ] break
+    out.save[ Au.string_agi[ book ], null ]
+    log 'grass: {book.kinds.count} native grasses of {n_seen} recorded in Alaska; {n_gen} with a genus record, {n_usda} with USDA traits, {n_text} with their own text; in {(Au.epoch_micros[] - t0) / 1000000} s'

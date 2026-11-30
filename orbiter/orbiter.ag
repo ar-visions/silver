@@ -1651,6 +1651,8 @@ element orbiter : trinity # implements compiler
 
     func nav_type_key [ ev: Event ] -> bool
 
+    func nav_list_key [ ev: Event ] -> bool
+
     func nav_type_char [ ev: Event ] -> bool
 
     func nav_app_sync []

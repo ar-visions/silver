@@ -1,0 +1,484 @@
+# meadow: Alaska's meadow flowers, each grown by rules from its
+# descriptions (the book, Book.ag) as parts with settings: stems,
+# leaves, its flowers' arrangement and the flower; drawn as 3D
+# Gaussian splats (flora)
+export 1.0.0
+
+import vec
+import img
+import gltf
+import trinity
+import tls
+import flora
+import grass
+
+# a patch of meadow flowers from the book: one species, or the
+# book's mixed by their records; each plant its stems, leaves and
+# flowers by its kind's settings
+Plant MeadowField
+    public book    : FlowerBook
+    # one species (its ident) or empty: all of them
+    public species : string [ '' ]
+    # plants, the patch's radius (m)
+    public count   : i32 [ 90 ]
+    public radius  : f32 [ 1.6 ]
+    mutable kinds  : vec FlowerKind
+    mutable f      : FlowerKind
+    # the stem being grown: foot, lean way and amount, height, seed
+    mutable foot   : vec3f
+    mutable lean_a : f32
+    mutable lean   : f32
+    mutable sh_H   : f32
+    mutable sd     : f32
+
+    func pick_kinds []
+        kinds = vec FlowerKind []
+        if [ !book || !book.kinds ] return
+        for [ k: FlowerKind ] in book.kinds
+            if [ species.count == 0 || k.ident == species ]
+                kinds.push[ k ]
+
+    # a kind by weight: its records' root, so the rare still show
+    func draw_kind [] -> FlowerKind
+        tot : f32 [ 0.0 ]
+        for [ k: FlowerKind ] in kinds
+            tot += sqrt[ f32[ max[ k.records, 1 ] ] ]
+        x : f32 [ rnd[] * tot ]
+        for [ k: FlowerKind ] in kinds
+            x -= sqrt[ f32[ max[ k.records, 1 ] ] ]
+            if [ x <= 0.0 ] return k
+        return kinds[ kinds.count - 1 ]
+
+    func build []
+        rs = i64[ seed ] * 7919 + 17
+        pick_kinds[]
+        # the patch sized to its plants: a cushion's is a hand
+        # across, fireweed's the whole radius
+        top : f32 [ 0.0 ]
+        for [ k: FlowerKind ] in kinds
+            top = max[ top, k.tall_hi ]
+        rad : f32 [ min[ radius, max[ 0.35, top * 2.5 ] ] ]
+        tall = max[ rad, top * 1.2 ]
+        wf_h = 0.0
+        wf_s = 0.0
+        wf_b = 0.0
+        wf_t = 0.0
+        ground_disc[ rad * 1.4 ]
+        if [ kinds.count == 0 ] return
+        np : i32 [ max[ 2, count >> level ] ]
+        for [ p: i32 0, p < np, p += 1 ]
+            an : f32 [ rnd[] * 6.2831853 ]
+            r  : f32 [ sqrt[ rnd[] ] * rad ]
+            grow_plant[ vec3f [ cos[ an ] * r, 0.0, sin[ an ] * r ],
+                        draw_kind[], p ]
+
+    # one plant: its stems by habit (one, a clump, a low mat), a
+    # rosette at the foot when its leaves are basal
+    func grow_plant [ p: vec3f, k: FlowerKind, n: i32 ]
+        keep : i64 [ rs ]
+        rs = (keep + i64[ n ] * 2654435761) % 4294967296
+        f = k
+        H : f32 [ k.tall_lo + (k.tall_hi - k.tall_lo) * rnd[] ]
+        ns : i32 [ 1 ]
+        reach : f32 [ 0.02 ]
+        if [ k.habit == 'clump' ]
+            ns = max[ 1, k.stems + i32[ rnd[] * 2.0 ] - 1 ]
+            reach = 0.06
+        el [ k.habit == 'mat' ]
+            ns = 4 + i32[ rnd[] * 4.0 ]
+            reach = 0.15
+        if [ k.basal ]
+            nr : i32 [ 5 + i32[ rnd[] * 4.0 ] ]
+            for [ j: i32 0, j < nr, j += 1 ]
+                leaf[ p, f32[ j ] * 2.39996 + rnd[] * 0.5,
+                      k.leaf_l * 0.01 * (0.7 + 0.5 * rnd[]), 0.25, 0.0 ]
+        for [ t: i32 0, t < ns, t += 1 ]
+            sa : f32 [ rnd[] * 6.2831853 ]
+            sr : f32 [ reach * sqrt[ rnd[] ] ]
+            sd = f32[ n ] * 3.7 + f32[ t ] * 1.3
+            wf_b = sd
+            stalk[ vec3f [ p.x + cos[ sa ] * sr, 0.0,
+                           p.z + sin[ sa ] * sr ],
+                   H * (0.8 + 0.35 * rnd[]), sa ]
+        rs = keep
+
+    # the stem's middle at height share u (0 foot .. 1 tip)
+    func stem_at [ u: f32 ] -> vec3f
+        lb : f32 [ lean * sh_H * u * u
+                   + 0.012 * noise[ u * 3.0, sd, 1.7 ] * sh_H ]
+        return vec3f [ foot.x + cos[ lean_a ] * lb, foot.y + u * sh_H,
+                       foot.z + sin[ lean_a ] * lb ]
+
+    # one flowering stem: its line, its leaves up it (alternate or
+    # in pairs, smaller upward), its flowers at the top
+    func stalk [ fp: vec3f, H: f32, way: f32 ]
+        foot   = fp
+        lean_a = way
+        lean   = 0.06 + 0.12 * rnd[] + ((f.habit == 'mat') ? 0.3 : 0.0)
+        sh_H   = H
+        cz : f32 [ coarse ]
+        st : f32 [ 0.012 * cz ]
+        nseg : i32 [ max[ 3, i32[ H / st ] ] ]
+        rr : f32 [ 0.0008 + 0.0015 * min[ H, 1.5 ] ]
+        for [ q: i32 0, q < nseg, q += 1 ]
+            ua : f32 [ f32[ q ] / f32[ nseg ] ]
+            ub : f32 [ f32[ q + 1 ] / f32[ nseg ] ]
+            lo_p : vec3f stem_at[ ua ]
+            hi_p : vec3f stem_at[ ub ]
+            d  : vec3f unit[ vec3f [ hi_p.x - lo_p.x, hi_p.y - lo_p.y,
+                                     hi_p.z - lo_p.z ] ]
+            sv : vec3f unit[ cross3[ d, vec3f [ 1.0, 0.0, 0.0 ] ] ]
+            uv : vec3f cross3[ sv, d ]
+            wf_s = ua * 0.8
+            wf_t = 0.0
+            solid = 0.0
+            put[ vec3f [ (lo_p.x + hi_p.x) * 0.5,
+                         (lo_p.y + hi_p.y) * 0.5,
+                         (lo_p.z + hi_p.z) * 0.5 ], 0.95,
+                 sc[ d, H / f32[ nseg ] * 0.6 ],
+                 sc[ sv, rr * (1.0 - 0.5 * ua) ],
+                 sc[ uv, rr * (1.0 - 0.5 * ua) ],
+                 vec3f [ f.leaf_r * 1.2, f.leaf_g * 1.1,
+                         f.leaf_b * 1.1 ] ]
+        # leaves up the stem, under its flowers
+        top : f32 [ 1.0 - flower_share[] ]
+        # a leaf every third of a leaf's length up the stem (fewer
+        # far off), a few when its leaves are at the foot
+        gap : f32 [ max[ f.leaf_l * 0.003, 0.012 ] * coarse ]
+        nl : i32 [ min[ 60, i32[ (top - 0.12) * H / gap ] ] ]
+        if [ f.basal || f.leaf == 'grass' ] nl = min[ nl, 3 ]
+        for [ j: i32 0, j < nl, j += 1 ]
+            u : f32 [ 0.12 + (top - 0.15) * f32[ j ] / f32[ max[ nl,
+                                                                 1 ] ] ]
+            ph : f32 [ f32[ j ] * ((f.opposite) ? 1.5708 : 2.39996) ]
+            sz : f32 [ f.leaf_l * 0.01 * (1.1 - 0.5 * u / max[ top,
+                                                               0.2 ]) ]
+            leaf[ stem_at[ u ], ph + sd, sz, 0.6, u ]
+            if [ f.opposite ]
+                leaf[ stem_at[ u ], ph + sd + 3.14159, sz, 0.6, u ]
+        if [ f.branched ]
+            for [ j: i32 0, j < 2, j += 1 ]
+                u : f32 [ 0.55 + 0.15 * f32[ j ] ]
+                side_cyme[ stem_at[ u ], way + 2.0 + 2.3 * f32[ j ], u ]
+        flowers_at_top[]
+
+    # the share of the stem its flowers take
+    func flower_share [] -> f32
+        if [ f.inflo == 'raceme' || f.inflo == 'spike' ]
+            if [ f.inflo_l > 0.0 ]
+                return clamp[ f.inflo_l * 0.01 / sh_H, 0.1, 0.6 ]
+            return 0.35
+        return 0.1
+
+    # a leaf from at, its way ph, length L (m), its rise (0 flat ..
+    # 1 up), up the stem at u: by its kind, a blade, a row of
+    # leaflets, a fan of them, or grass-like
+    func leaf [ at: vec3f, ph: f32, L: f32, rise: f32, u: f32 ]
+        if [ L <= 0.002 ] return
+        out : vec3f [ cos[ ph ], 0.0, sin[ ph ] ]
+        d   : vec3f unit[ vec3f [ out.x, rise, out.z ] ]
+        if [ f.leaf == 'pinnate' ]
+            # the rachis, leaflets in pairs along it, one at its tip
+            nl : i32 [ max[ 1, f.leaflets / 2 ] ]
+            for [ j: i32 0, j < nl, j += 1 ]
+                t : f32 [ (f32[ j ] + 0.6) / f32[ nl + 1 ] ]
+                c : vec3f [ at.x + d.x * L * t, at.y + d.y * L * t,
+                            at.z + d.z * L * t ]
+                for [ s: i32 0, s < 2, s += 1 ]
+                    sg : f32 [ (s == 0) ? 1.0 : -1.0 ]
+                    side : vec3f [ 0.0 - out.z * sg, 0.0, out.x * sg ]
+                    blade[ c, unit[ vec3f [ side.x + d.x * 0.6,
+                                            d.y * 0.3,
+                                            side.z + d.z * 0.6 ] ],
+                           L * 0.32 * (1.1 - 0.4 * t), u ]
+            blade[ vec3f [ at.x + d.x * L, at.y + d.y * L,
+                           at.z + d.z * L ], d, L * 0.3, u ]
+            stem_line[ at, d, L, 0.0006 ]
+            return
+        if [ f.leaf == 'palmate' ]
+            # a stalk, then leaflets fanned from its end
+            pl : f32 [ L * 0.6 ]
+            c : vec3f [ at.x + d.x * pl, at.y + d.y * pl + L * 0.15,
+                        at.z + d.z * pl ]
+            stem_line[ at, unit[ vec3f [ d.x, d.y + 0.25, d.z ] ],
+                       pl, 0.0006 ]
+            nf : i32 [ max[ 3, f.leaflets ] ]
+            for [ j: i32 0, j < nf, j += 1 ]
+                an : f32 [ ph + (f32[ j ] / f32[ nf ] - 0.5) * 3.6 ]
+                blade[ c, unit[ vec3f [ cos[ an ], 0.15, sin[ an ] ] ],
+                       L * 0.45, u ]
+            return
+        blade[ at, d, L, u ]
+
+    # one flat blade from at along d, length L, its width by the
+    # kind's outline, its tip falling
+    func blade [ at: vec3f, d: vec3f, L: f32, u: f32 ]
+        cz : f32 [ coarse ]
+        wr : f32 [ 0.2 ]
+        if [ f.leaf == 'grass' || f.outline == 'linear' ] wr = 0.06
+        el [ f.outline == 'ovate' ] wr = 0.45
+        el [ f.outline == 'round' ] wr = 0.8
+        W : f32 [ L * wr * 0.5 * (0.85 + 0.3 * rnd[]) * sqrt[ cz ] ]
+        flat : vec3f unit[ cross3[ d, vec3f [ 0.0, 1.0, 0.0 ] ] ]
+        if [ abs[ d.y ] > 0.95 ] flat = vec3f [ 1.0, 0.0, 0.0 ]
+        # rolled about its own length, no two alike
+        ro : f32 [ (rnd[] - 0.5) * 1.6 ]
+        lift : vec3f cross3[ d, flat ]
+        rc : f32 [ cos[ ro ] ]
+        rsn : f32 [ sin[ ro ] ]
+        tw : vec3f unit[ vec3f [ flat.x * rc + lift.x * rsn,
+                                 flat.y * rc + lift.y * rsn,
+                                 flat.z * rc + lift.z * rsn ] ]
+        ns : i32 [ max[ 2, i32[ L / (0.02 * cz) ] ] ]
+        ps : vec3f at
+        for [ q: i32 0, q < ns, q += 1 ]
+            t  : f32 [ (f32[ q ] + 0.5) / f32[ ns ] ]
+            dd : vec3f unit[ vec3f [ d.x, d.y - 0.9 * t * t, d.z ] ]
+            sl : f32 [ L / f32[ ns ] ]
+            c  : vec3f [ ps.x + dd.x * sl * 0.5, ps.y + dd.y * sl * 0.5,
+                         ps.z + dd.z * sl * 0.5 ]
+            ps = vec3f [ ps.x + dd.x * sl, ps.y + dd.y * sl,
+                         ps.z + dd.z * sl ]
+            nm : vec3f unit[ cross3[ dd, tw ] ]
+            # widest at its middle (a round one near its base)
+            pk : f32 [ (f.outline == 'round') ? 0.35 : 0.45 ]
+            ww : f32 [ W * max[ 0.12, 1.0 - abs[ t - pk ] / 0.6 ] ]
+            gv : f32 [ 0.85 + 0.3 * rnd[] ]
+            wf_s = u * 0.6 + t * 0.4
+            wf_t = sd + d.x * 3.0
+            solid = 0.35
+            put[ c, 0.95, sc[ dd, sl * 0.62 ], sc[ tw, ww ],
+                 sc[ nm, 0.0005 ],
+                 vec3f [ f.leaf_r * gv, f.leaf_g * gv, f.leaf_b * gv ] ]
+        solid = 0.0
+
+    # a thin green line (a leaf's stalk)
+    func stem_line [ at: vec3f, d: vec3f, L: f32, r: f32 ]
+        sv : vec3f unit[ cross3[ d, vec3f [ 0.0, 1.0, 0.0 ] ] ]
+        uv : vec3f unit[ cross3[ sv, d ] ]
+        solid = 0.0
+        put[ vec3f [ at.x + d.x * L * 0.5, at.y + d.y * L * 0.5,
+                     at.z + d.z * L * 0.5 ], 0.9,
+             sc[ d, L * 0.5 ], sc[ sv, r ], sc[ uv, r ],
+             vec3f [ f.leaf_r, f.leaf_g, f.leaf_b ] ]
+
+    # the flowers at the stem's top by their arrangement
+    func flowers_at_top []
+        top : vec3f stem_at[ 1.0 ]
+        up  : vec3f unit[ vec3f [ top.x - stem_at[ 0.95 ].x,
+                                  top.y - stem_at[ 0.95 ].y,
+                                  top.z - stem_at[ 0.95 ].z ] ]
+        sz : f32 [ f.across * 0.001 * sqrt[ coarse ] ]
+        nf : i32 [ max[ 1, f.flowers ] ]
+        if [ f.inflo == 'solitary' || f.inflo == 'head' ]
+            flower[ top, unit[ vec3f [ up.x + cos[ lean_a ] * 0.3, up.y,
+                                       up.z + sin[ lean_a ] * 0.3 ] ],
+                    sz, 1.0 ]
+            return
+        if [ f.inflo == 'raceme' || f.inflo == 'spike' ]
+            sh : f32 [ flower_share[] ]
+            for [ j: i32 0, j < nf, j += 1 ]
+                t : f32 [ f32[ j ] / f32[ nf ] ]
+                u : f32 [ 1.0 - sh + t * sh ]
+                c : vec3f stem_at[ u ]
+                ph : f32 [ f32[ j ] * 2.39996 + sd ]
+                o : vec3f [ cos[ ph ], 0.0, sin[ ph ] ]
+                # a raceme's flowers on stalks, a spike's against it
+                pd : f32 [ (f.inflo == 'raceme') ? sz * 0.8 : sz * 0.3 ]
+                # the lowest open first: smaller up toward the tip
+                fs : f32 [ sz * (1.0 - 0.45 * t) ]
+                if [ pd > 0.002 ]
+                    stem_line[ c, unit[ vec3f [ o.x, 0.35, o.z ] ], pd,
+                               0.0004 ]
+                flower[ vec3f [ c.x + o.x * pd, c.y, c.z + o.z * pd ],
+                        unit[ vec3f [ o.x, 0.35, o.z ] ], fs, 1.0 - t ]
+            return
+        if [ f.inflo == 'umbel' || f.inflo == 'corymb' ]
+            # rays from one point (umbel) or a flat top (corymb)
+            rd : f32 [ sz * sqrt[ f32[ nf ] ] * 0.7 ]
+            for [ j: i32 0, j < nf, j += 1 ]
+                ph : f32 [ f32[ j ] * 2.39996 + sd ]
+                rr : f32 [ rd * sqrt[ (f32[ j ] + 0.5) / f32[ nf ] ] ]
+                hy : f32 [ (f.inflo == 'umbel') ? rd * 0.5
+                           * (1.0 - (rr / max[ rd, 1e-5 ])
+                                    * (rr / max[ rd, 1e-5 ]))
+                           : 0.0 ]
+                c : vec3f [ top.x + cos[ ph ] * rr,
+                            top.y + hy + sz * 0.5,
+                            top.z + sin[ ph ] * rr ]
+                if [ f.inflo == 'umbel' ]
+                    stem_line[ top, unit[ vec3f [ c.x - top.x,
+                                                  c.y - top.y,
+                                                  c.z - top.z ] ],
+                               sqrt[ rr * rr + (hy + sz * 0.5)
+                                     * (hy + sz * 0.5) ], 0.0003 ]
+                flower[ c, unit[ vec3f [ cos[ ph ] * 0.3, 1.0,
+                                         sin[ ph ] * 0.3 ] ], sz, 1.0 ]
+            return
+        # a cyme or panicle: flowers on short branches at the top
+        side_cyme[ top, lean_a, 1.0 ]
+
+    # a few flowers on short branches from at
+    func side_cyme [ at: vec3f, way: f32, u: f32 ]
+        sz : f32 [ f.across * 0.001 * sqrt[ coarse ] ]
+        most : i32 [ (f.inflo == 'panicle') ? 9 : 5 ]
+        nf : i32 [ max[ 1, min[ f.flowers, most ] ] ]
+        for [ j: i32 0, j < nf, j += 1 ]
+            ph : f32 [ way + f32[ j ] * 2.39996 ]
+            bl : f32 [ (j == 0) ? 0.0 : sz * (1.2 + 0.8 * rnd[]) ]
+            d : vec3f unit[ vec3f [ cos[ ph ] * 0.6, 1.0,
+                                    sin[ ph ] * 0.6 ] ]
+            c : vec3f [ at.x + d.x * bl, at.y + d.y * bl + sz * 0.3,
+                        at.z + d.z * bl ]
+            if [ bl > 0.0 ] stem_line[ at, d, bl, 0.0004 ]
+            flower[ c, unit[ vec3f [ d.x * 0.5, 1.0, d.z * 0.5 ] ], sz,
+                    1.0 ]
+
+    # one flower at c facing fd, across sz (m); open (1) or a bud
+    # (under it, smaller and closed): its petals by form, its middle
+    func flower [ c: vec3f, fd: vec3f, sz: f32, open: f32 ]
+        t1 : vec3f unit[ cross3[ fd, vec3f [ 0.0, 0.0, 1.0 ] ] ]
+        if [ abs[ fd.z ] > 0.95 ] t1 = vec3f [ 1.0, 0.0, 0.0 ]
+        t2 : vec3f unit[ cross3[ fd, t1 ] ]
+        v  : f32 [ 0.85 + 0.3 * rnd[] ]
+        col : vec3f [ f.col_r * v, f.col_g * v, f.col_b * v ]
+        mid : vec3f [ f.mid_r, f.mid_g, f.mid_b ]
+        wf_s = 1.0
+        wf_t = sd + c.y * 13.0
+        solid = 0.4
+        r : f32 [ sz * 0.5 ]
+        if [ level >= 1 || open < 0.3 ]
+            # far or a bud: one blob of its colour
+            put[ c, 0.95, sc[ fd, r * 0.6 ], sc[ t1, r * 0.8 ],
+                 sc[ t2, r * 0.8 ], col ]
+            solid = 0.0
+            return
+        if [ f.form == 'tube' ]
+            put[ vec3f [ c.x + fd.x * r, c.y + fd.y * r,
+                         c.z + fd.z * r ],
+                 0.95, sc[ fd, r ], sc[ t1, r * 0.3 ], sc[ t2,
+                                                           r * 0.3 ],
+                 col ]
+            solid = 0.0
+            return
+        if [ f.form == 'pea' ]
+            # the banner up, two wings below it
+            up : vec3f unit[ vec3f [ t2.x + fd.x * 0.3,
+                                     t2.y + fd.y * 0.3,
+                                     t2.z + fd.z * 0.3 ] ]
+            put[ vec3f [ c.x + up.x * r * 0.5, c.y + up.y * r * 0.5,
+                         c.z + up.z * r * 0.5 ], 0.95,
+                 sc[ up, r * 0.5 ], sc[ t1, r * 0.5 ], sc[ fd,
+                                                           r * 0.06 ],
+                 col ]
+            for [ s: i32 0, s < 2, s += 1 ]
+                sg : f32 [ ((s == 0) ? 0.5 : -0.5) * r ]
+                fo : f32 [ r * 0.3 ]
+                put[ vec3f [ c.x + t1.x * sg + fd.x * fo,
+                             c.y + t1.y * sg + fd.y * fo,
+                             c.z + t1.z * sg + fd.z * fo ], 0.95,
+                     sc[ fd, r * 0.4 ], sc[ t1, r * 0.22 ],
+                     sc[ t2, r * 0.18 ], col ]
+            solid = 0.0
+            return
+        # petals round the middle: a ray's many thin ones, else its
+        # count; tilted up for a cup, more for a bell
+        np : i32 [ max[ 3, f.petals ] ]
+        tilt : f32 [ 0.1 ]
+        pw : f32 [ 0.42 ]
+        if [ f.form == 'cup' ] tilt = 0.6
+        el [ f.form == 'bell' ] tilt = 1.1
+        el [ f.form == 'star' ] pw = 0.22
+        el [ f.form == 'ray' ] pw = 0.16
+        tu : f32 [ rnd[] * 6.28 ]
+        for [ q: i32 0, q < np, q += 1 ]
+            aq : f32 [ tu + f32[ q ] * 6.2831853 / f32[ np ] ]
+            rd : vec3f [ t1.x * cos[ aq ] + t2.x * sin[ aq ],
+                         t1.y * cos[ aq ] + t2.y * sin[ aq ],
+                         t1.z * cos[ aq ] + t2.z * sin[ aq ] ]
+            ct : f32 [ cos[ tilt ] ]
+            st : f32 [ sin[ tilt ] ]
+            pd : vec3f unit[ vec3f [ rd.x * ct + fd.x * st,
+                                     rd.y * ct + fd.y * st,
+                                     rd.z * ct + fd.z * st ] ]
+            pn : vec3f unit[ cross3[ pd, cross3[ fd, rd ] ] ]
+            put[ vec3f [ c.x + pd.x * r * 0.5, c.y + pd.y * r * 0.5,
+                         c.z + pd.z * r * 0.5 ], 0.95,
+                 sc[ pd, r * 0.5 ],
+                 sc[ unit[ cross3[ fd, rd ] ],
+                     r * pw * 6.0 / f32[ max[ np, 5 ] ] + r * 0.05 ],
+                 sc[ pn, r * 0.03 ], col ]
+        # its middle: a daisy's disk wide, else a small eye
+        md : f32 [ (f.form == 'ray') ? r * 0.32 : r * 0.12 ]
+        put[ c, 0.95, sc[ t1, md ], sc[ t2, md ], sc[ fd, md * 0.4 ],
+             mid ]
+        solid = 0.0
+
+    # lower in the patch, less light
+    func shade [ c: vec3f ] -> f32
+        if [ c.y < 0.0 ] return 1.0
+        h : f32 [ clamp[ c.y / max[ sh_H, 0.05 ], 0.0, 1.0 ] ]
+        k : f32 [ 0.35 + 0.65 * h ]
+        if [ rnd[] < (1.0 - h) * 0.6 ] k *= 0.6
+        return k
+
+# the app: a meadow patch of Alaska's flowers in the flora viewer;
+# n and p step through them one at a time, m all again
+element meadow : trinity
+    width  : i32    [ 1280 ]
+    height : i32    [ 800 ]
+    public title : string [ 'meadow' ]
+    public [ Launch ] seed   : i32 [ 7 ]
+    public [ Launch ] wind   : f32 [ 1.0 ]
+    # its level of detail: the one it builds (0)
+    public [ Launch ] detail : i32 [ 0 ]
+    public [ Launch ] count  : i32 [ 90 ]
+    public [ Launch ] radius : f32 [ 1.6 ]
+    # one species (its ident: lupinus_arcticus), else all of them
+    public [ Launch, Live ] species : string [ '' ]
+    # the impostors' views baked a side, a view's tile side (px)
+    public [ Launch ] views  : i32 [ 12 ]
+    public [ Launch ] bake_px : i32 [ 0 ]
+    mutable book  : FlowerBook
+    mutable patch : MeadowField
+    mutable grown : string
+    mutable at    : i32 [ -1 ]
+
+    public func render [] -> Elements
+        if [ !book ]
+            book = flower_book_read[]
+            log 'meadow: {book.kinds.count} flowers in the book'
+        sp : string (species) ? species : ''
+        if [ !patch || !grown || grown != sp ]
+            grown = sp
+            patch = MeadowField [ book: book, species: sp, seed: seed,
+                count: count, radius: radius, levels: 1 ]
+            for [ k: FlowerKind ] in book.kinds
+                if [ k.ident == sp ]
+                    log 'meadow: {k.taxon} ({k.common}, {k.family}): {k.band}, {k.tall_lo}-{k.tall_hi} m, {k.habit}; leaves {k.leaf} {k.outline} {k.leaf_l} cm; {k.inflo} of {k.flowers}, {k.petals} petals {k.form} {k.across} mm; from {k.source}'
+        e : Elements [ ]
+        e[ 'view {grown}' ] = PlantView [ plant: patch, detail: detail,
+            wind: wind, views: views, bake_px: bake_px ]
+        return e
+
+    # n, p: the next or last flower alone; m: all; the rest are the
+    # view's (impostors, the sun)
+    func on_key [ ev: Event ]
+        if [ ev.key.state && book && book.kinds.count > 0 ]
+            k : i32 [ i32 ev.key.unicode ]
+            nk : i32 [ i32[ book.kinds.count ] ]
+            if [ k == 78 || k == 80 ]
+                at = (k == 78) ? (at + 1) % nk : (at + nk - 1) % nk
+                species = book.kinds[ at ].ident
+                ev.no_default = true
+                if [ ux ] ux.restyle = true
+                return
+            if [ k == 77 ]
+                species = ''
+                ev.no_default = true
+                if [ ux ] ux.restyle = true
+                return
+        v : element (elements) ? elements[ 'view {grown}' ] : null
+        if [ v ] v.on_key*[ ev ]
+
+import Book

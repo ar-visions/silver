@@ -8,6 +8,7 @@ import img
 import gltf
 import trinity
 import <vulkan/vulkan.h>
+import <stdio.h>
     # a module that calls vulkan must name the library it links
     -lvulkan
 
@@ -23,7 +24,13 @@ enum PlantMap
     rim    : 8
     cshadow : 10
     vinfo  : 11
+    iinfo  : 12
+    imp_col : 13
+    imp_nrm : 14
+    imp_ext : 15
+    icorn   : 16
 
+# splat LOD is not pursued: far trees go to impostors
 # the height on screen (px) under which a plant takes level c + 1
 func plant_cut [ c: i32 ] -> f64
     if [ c == 0 ] return 700.0
@@ -888,7 +895,9 @@ PlantLook VoxelLit
         if (dot(R * nl, ubo.eye.xyz - w) > 0.0) return;
         v_p  = w;
         v_tp = tp;
-        v_tq = vec3(tq.xy, vv + 0.25 * step(0.25, fract(tq.z)));
+        // a half over the variant: interpolated, a whole number
+        // came out a hair under it and floor took the one before
+        v_tq = vec3(tq.xy, vv + 0.5 + 0.25 * step(0.25, fract(tq.z)));
         gl_Position = ubo.proj * ubo.view * vec4(w, 1.0);
     }
 
@@ -905,7 +914,7 @@ PlantLook VoxelLit
         vec3  ld3 = vec3(c * rd.x - sn * rd.z, rd.y,
                          sn * rd.x + c * rd.z) / s;
         float vv = floor(v_tq.z);
-        float fo = step(0.1, fract(v_tq.z));
+        float fo = step(0.6, fract(v_tq.z));
         vec4  gi = vinfo[int(vv)];
         vec3  lo = gi.xyz;
         float cs = gi.w;
@@ -1263,6 +1272,27 @@ class PlantStand
     mutable vinfo   : Buffer
     mutable vl      : VoxelLit
     mutable mvox    : Model
+    # the trees from their impostors: 1 all, 2 every other one, 3
+    # all past imp_near (m) (0 none); the baked views, their
+    # pictures and draw
+    public imp_mode : i32 [ 0 ]
+    public imp_near : f32 [ 30.0 ]
+    # baked at setup only when asked (the bake takes seconds)
+    public imp_bake : bool [ false ]
+    # the views baked a side (views x views over the dome)
+    public imp_views : i32 [ 12 ]
+    # a view's tile side (px); 0: 256 for one variant, else 128
+    public imp_px : i32 [ 0 ]
+    # a bake saved at the build (ImpostorBake.save's base): read,
+    # never baked here
+    public imp_file : string
+    mutable ib      : ImpostorBake
+    mutable ibuf    : Buffer
+    mutable itc     : Texture
+    mutable itn     : Texture
+    mutable ite     : Texture
+    mutable il      : ImpostorLit
+    mutable mimp    : Model
     # this frame: each level's trees (far first), where its
     # results, boxes and trees start
     mutable lists   : vec Au
@@ -1285,6 +1315,19 @@ class PlantStand
     mutable per_soft : vec i32
     mutable per_hard : vec i32
     mutable hard_lv  : vec i32
+    # each impostor row's distance (m), far first, as drawn
+    mutable vox_d    : vec f32
+    # which of tbuf's copies this frame writes (one a frame in
+    # flight: the GPU never reads rows while they change)
+    mutable tcopy    : i32
+    # a field (grass, flowers): its bake's views packed near the
+    # horizon (ImpostorBake field), read so
+    public field     : bool
+    # a host's ground under each tree (4 a tree: its corners'
+    # heights over its middle at -x -z, +x -z, -x +z, +x +z), or
+    # none; to the GPU a row each, as tbuf's rows
+    public corners   : vec f32
+    mutable kbuf     : Buffer
 
     # a tree's tufts in a set (every variant padded to the most)
     func tuft_count [ lv: i32 ] -> i32
@@ -1575,7 +1618,10 @@ class PlantStand
         hard_lv.push[ i32[ hf.count ] ]
         hbuf = host_floats[ vk, hf ]
         cbuf = host_floats[ vk, tufts ]
-        tbuf = Buffer [ vk: vk, size: i64[ nt + 1 ] * 32,
+        tbuf = Buffer [ vk: vk, size: i64[ nt + 1 ] * 32 * 8,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        kbuf = Buffer [ vk: vk, size: i64[ nt + 1 ] * 16 * 8,
             u_storage: true, m_host_visible: true,
             m_host_coherent: true ]
         obuf = Buffer [ vk: vk, size: i64[ at + 4 ] * 4,
@@ -1617,6 +1663,7 @@ class PlantStand
                     'vox': vox, 'vinfo': vinfo, 'rim': sky_tex,
                     'cshadow': shade_tex ] ]
             mvox.id = q
+            if [ imp_bake || imp_file ] impostorize[ vk, w, q ]
         cl = ClusterLit [ vk: vk, name: 'flora-tufts',
                           transparent: true ]
         mclu = Model [ vk: vk, w: w, s: cl, cull_none: true,
@@ -1714,17 +1761,17 @@ class PlantStand
         # the same trees in the same order wherever the camera turns
         m : i32 [ i32[ near.count / 2 ] ]
         cnt : vec i32 []
-        for [ c: i32 0, c < 2002, c += 1 ]
+        for [ c: i32 0, c < 4002, c += 1 ]
             cnt.push[ 0 ]
         for [ i: i32 0, i < m, i += 1 ]
-            cnt[ min[ i32[ near[ i * 2 ] ], 2000 ] + 1 ] += 1
-        for [ c: i32 1, c < 2002, c += 1 ]
+            cnt[ min[ i32[ near[ i * 2 ] ], 4000 ] + 1 ] += 1
+        for [ c: i32 1, c < 4002, c += 1 ]
             cnt[ c ] += cnt[ c - 1 ]
         by : vec f32 []
         for [ i: i32 0, i < m * 2, i += 1 ]
             by.push[ 0.0 ]
         for [ i: i32 0, i < m, i += 1 ]
-            c : i32 [ min[ i32[ near[ i * 2 ] ], 2000 ] ]
+            c : i32 [ min[ i32[ near[ i * 2 ] ], 4000 ] ]
             by[ cnt[ c ] * 2 ]     = near[ i * 2 ]
             by[ cnt[ c ] * 2 + 1 ] = near[ i * 2 + 1 ]
             cnt[ c ] += 1
@@ -1733,7 +1780,7 @@ class PlantStand
         # grown one's height): a nearer tree is never coarser, so
         # coarse first draws the whole stand far to near. Voxels
         # past the last level: one more step down the table
-        past : i32 [ (mvox && vox_from > top) ? 1 : 0 ]
+        past : i32 [ (mvox && vox_from == top + 1) ? 1 : 0 ]
         for [ t: i32 0, t < nt, t += 1 ]
             tlev[ t ] = -1
         fill : i64 [ 0 ]
@@ -1750,7 +1797,17 @@ class PlantStand
             el
                 lv = plant_level[ px, top + 1 + past, -1,
                                   plant.first ]
+            # the baked impostor far, one level near: no switching
+            if [ mimp && imp_mode == 3 ] lv = 0
             lev_want[ t ] = lv
+            # its impostor: all trees, every other one, or the far
+            if [ mimp && (imp_mode == 1
+                          || (imp_mode == 2 && t % 2 == 1)
+                          || (imp_mode == 3
+                              && near[ i * 2 ] > imp_near)) ]
+                tlev[ t ] = lv
+                tgrp[ t ] = -2
+                continue
             # past room (it never should be): the rest as voxels
             if [ lv < vox_from && (full
                  || fill + i64[ gauss[ lv ] ] > room) ]
@@ -1782,7 +1839,8 @@ class PlantStand
         box_at = vec i32 []
         tree_at = vec i32 []
         td : @f32 [ tbuf.data ]
-        row : i32 [ 0 ]
+        tcopy = (tcopy + 1) % 8
+        row : i32 [ tcopy * (max_trees + 1) ]
         sa : i32 [ 0 ]
         ba : i32 [ 0 ]
         for [ gr: i32 0, gr < ngrp[], gr += 1 ]
@@ -1822,10 +1880,20 @@ class PlantStand
         # the voxel trees after them, far first
         vox_row = row
         vox_n   = 0
+        vox_d   = vec f32 []
         for [ i: i32 m - 1, i >= 0, i -= 1 ]
             t : i32 [ i32[ near[ i * 2 + 1 ] ] ]
             if [ tgrp[ t ] != -2 ] continue
-            tree_row[ row, t, 0.0 ]
+            vox_d.push[ near[ i * 2 ] ]
+            # a host's fade (the variant's fraction / 0.98): how
+            # far the picture has faded out
+            vf : f32 [ trees[ t * 8 + 6 ] ]
+            tree_row[ row, t, (vf - floor[ vf ]) / 0.98 ]
+            kd : @f32 [ kbuf.data ]
+            for [ k: i32 0, k < 4, k += 1 ]
+                kd[ row * 4 + k ] = (corners
+                    && i32[ corners.count ] >= t * 4 + 4)
+                    ? corners[ t * 4 + k ] : 0.0
             row   += 1
             vox_n += 1
 
@@ -1879,10 +1947,16 @@ class PlantStand
         lm.push[ msol ]
         lm.push[ mwd ]
         if [ mvox ] lm.push[ mvox ]
+        if [ mimp ] lm.push[ mimp ]
         for [ m: Model ] in lm
             m.samplers[ 'rim' ]     = sky
             m.samplers[ 'cshadow' ] = shade
             m.rebind_model[]
+
+    # the ground under the trees set next (4 numbers a tree, as
+    # corners)
+    public func set_corners [ v: vec f32 ]
+        corners = v
 
     # the trees drawn from now (8 numbers a tree, as trees); the
     # first max_trees kept
@@ -1933,7 +2007,10 @@ class PlantStand
                         if [ j != t && ex * ex + ez * ez < 256.0 ]
                             near += 1
                         j = cnext[ j ]
-            inner[ t ] = crowd && near >= 3
+            # the host's own word (1 in a forest, -1 alone) wins:
+            # the list's neighbours change as trees leave the view
+            fl : f32 [ trees[ t * 8 + 7 ] ]
+            inner[ t ] = (fl != 0.0) ? fl > 0.0 : (crowd && near >= 3)
 
     # a 16 m cell's bucket
     func cell_of [ x: f32, z: f32 ] -> i32
@@ -2076,6 +2153,36 @@ class PlantStand
                         mip_levels: 4, linear: true ]
         vdim = vec4f [ f32[ nx ], f32[ ny ], f32[ nz ], f32[ nv ] ]
         log 'flora: voxels {nv} grids of {nx} x {ny} x {nz}, in {(epoch_micros[] - t0) / 1000} ms'
+
+    # every variant baked from imp_views x imp_views ways above it
+    # (ImpostorBake.bake_all), or read from imp_file
+    func impostorize [ vk: vk_context, w: Window, q: GltfModel ]
+        t0 : i64 [ epoch_micros[] ]
+        ib = ImpostorBake [ ]
+        got : bool [ imp_file && ib.load[ imp_file ] ]
+        if [ imp_file && !got ]
+            log 'flora: no impostors at {imp_file}: baked here'
+        if [ !got ] ib.bake_all[ variants, nlev[], imp_views, imp_px ]
+        ibuf = host_floats[ vk, ib.info ]
+        itc = Texture [ vk: vk, w: w, sampler: ib.col, mip_levels: 5,
+                        linear: true ]
+        itn = Texture [ vk: vk, w: w, sampler: ib.nrm, mip_levels: 5,
+                        linear: true ]
+        ite = Texture [ vk: vk, w: w, sampler: ib.ext, mip_levels: 5,
+                        linear: true ]
+        # blended, painted far to near (so one never fails another's
+        # test), its depth written: clouds before the land stay
+        # behind the plants
+        il = ImpostorLit [ vk: vk, name: 'flora-impostors' ]
+        mimp = Model [ vk: vk, w: w, s: il, cull_none: true,
+            straight_alpha: true,
+            samplers: map Au[string] [ 'trees': tbuf, 'iinfo': ibuf,
+                'icorn': kbuf,
+                'imp_col': itc, 'imp_nrm': itn, 'imp_ext': ite,
+                'rim': sky_tex, 'cshadow': shade_tex ] ]
+        mimp.id = q
+        wd : string (got) ? 'read' : 'baked'
+        log 'flora: impostors {nv} x {ib.views * ib.views} views of {ib.res} px, {ib.W} x {ib.H}, {wd} in {(epoch_micros[] - t0) / 1000} ms'
 
     # variant v's grid into the row at d (W cells across); its low
     # corner and cell size back
@@ -2235,8 +2342,36 @@ class PlantStand
             d[ di + 3 ] = u8[ clamp[ a, 0.0, 1.0 ] * 255.0 + 0.5 ]
         return vec4f [ lo.x, lo.y, lo.z, cs ]
 
+    # this frame's impostor trees from row start, n of them (far
+    # first), one quad each
+    func impostors_draw [ r: Render, src: SplatLit, start: i32,
+                          n: i32 ]
+        if [ n <= 0 ] return
+        one : vec Model []
+        one.push[ mimp ]
+        il.model = src.model
+        il.view  = src.view
+        il.proj  = src.proj
+        il.eye   = src.eye
+        il.sun   = src.sun
+        il.look_sun = src.look_sun
+        il.look_sky = src.look_sky
+        il.look_air = src.look_air
+        il.look_fin = src.look_fin
+        il.look_wld = src.look_wld
+        il.stand = vec4f [ 0.0, f32[ vox_row + start ],
+                           f32[ ib.views ], (field) ? 1.0 : 0.0 ]
+        il.idim  = vec4f [ f32[ ib.res ], f32[ ib.cols ], f32[ ib.W ],
+                           f32[ ib.H ] ]
+        for [ pp: Pipeline ] in mimp.pipelines
+            pp.instances = n
+        r.draw_with[ one ]
+
     # this frame's voxel trees (far first), one draw
     func voxels_draw [ r: Render, src: SplatLit ]
+        if [ mimp && imp_mode > 0 ]
+            impostors_draw[ r, src, 0, vox_n ]
+            return
         if [ !mvox || vox_n == 0 ] return
         one : vec Model []
         one.push[ mvox ]
@@ -2332,6 +2467,7 @@ class PlantDraw
             ms.push[ st.mcore ]
             ms.push[ st.mclu ]
             if [ st.mvox ] ms.push[ st.mvox ]
+            if [ st.mimp ] ms.push[ st.mimp ]
         return ms
 
     # into a picture made before the stands: finished for it
@@ -2364,9 +2500,28 @@ class PlantDraw
         wd : f32 [ (wood_drawn > 0) ? 1.0 : 0.0 ]
         for [ st: PlantStand ] in stands
             st.wood[ r, lit, st.sl, st.msol ]
-        # the far voxel trees, then the tufts coarse (far) to fine
+        # the voxel trees; then every stand's impostors painted
+        # far to near together, a band of distance at a time (no
+        # depth between plants); then stand by stand its tufts
+        # coarse (far) to fine
         for [ st: PlantStand ] in stands
-            st.voxels_draw[ r, lit ]
+            if [ !st.mimp || st.imp_mode == 0 ]
+                st.voxels_draw[ r, lit ]
+        at : vec i32 []
+        for [ st: PlantStand ] in stands
+            at.push[ 0 ]
+        lo : f32 [ 4000.0 ]
+        for [ k: i32 0, k <= 40, k += 1 ]
+            lo = (k == 40) ? -1.0 : lo * 0.82
+            for [ si: i32 0, si < i32[ stands.count ], si += 1 ]
+                st : PlantStand stands[ si ]
+                if [ !st.mimp || st.imp_mode == 0 ] continue
+                a : i32 [ at[ si ] ]
+                b : i32 [ a ]
+                while [ b < st.vox_n && st.vox_d[ b ] >= lo ]
+                    b += 1
+                st.impostors_draw[ r, lit, a, b - a ]
+                at[ si ] = b
         for [ st: PlantStand ] in stands
             for [ gr: i32 st.ngrp[] - 1, gr >= 0, gr -= 1 ]
                 st.tufts_draw[ r, lit, gr, wd ]
@@ -2451,6 +2606,17 @@ element PlantView
     public spacing : f32 [ 0.45 ]
     # the trees drawn from their voxels, not their Gaussians
     public voxels  : bool [ false ]
+    # the views baked a side for the impostors
+    public views    : i32 [ 12 ]
+    # a view's tile side (px) in the bake; 0: by the variants
+    public bake_px  : i32 [ 0 ]
+    # the trees as impostors: 1 all, 2 every other one, the mode
+    # space brings back; the sun's turn about up (degrees), and
+    # turning by itself. The keys set them (on_key)
+    mutable impostor : i32 [ 0 ]
+    mutable imp_last : i32 [ 1 ]
+    mutable sun_turn : f32 [ 0.0 ]
+    mutable sun_spin : bool [ false ]
     public layer   : PlantLayer
     # the stands (the ground with many trees, then the trees),
     # drawn into target
@@ -2460,10 +2626,10 @@ element PlantView
     mutable shown_at : i64
     mutable started : i64
     mutable yaw    : f32
-    mutable pitch  : f32    [ 0.12 ]
+    mutable pitch  : f32    [ 0.3 ]
     mutable dist   : f32    [ 26.0 ]
     mutable yaw_to   : f32
-    mutable pitch_to : f32  [ 0.12 ]
+    mutable pitch_to : f32  [ 0.3 ]
     mutable dist_to  : f32  [ 26.0 ]
     mutable dragging : bool
     mutable lastx  : f32
@@ -2495,6 +2661,24 @@ element PlantView
     public func on_wheel [ ev: Event ]
         zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.06 ]
         dist_to = clamp[ dist_to * zf, 0.5, 400.0 ]
+
+    # space: impostors on and off; i: real, impostors, side by
+    # side; [ and ]: the sun 15 degrees round; s: the sun spinning
+    public func on_key [ ev: Event ]
+        if [ !ev.key.state ] return
+        k : i32 [ i32 ev.key.unicode ]
+        if [ k == 32 ]
+            if [ impostor > 0 ]
+                imp_last = impostor
+                impostor = 0
+            el
+                impostor = imp_last
+        el [ k == 73 ] impostor = (impostor + 1) % 3
+        el [ k == 91 ] sun_turn -= 15.0
+        el [ k == 93 ] sun_turn += 15.0
+        el [ k == 83 ] sun_spin = !sun_spin
+        el return
+        ev.no_default = true
 
 
     # the stands made: the trees on a jittered grid, each its own
@@ -2534,7 +2718,8 @@ element PlantView
                                     0.0, 0.0 ] ]
             pd.add[ cv.vk, w, fs, 4096 ]
         ts : PlantStand [ plant: plant, trees: tr,
-                          turns: (n > 1) ? 8 : 1 ]
+                          turns: (n > 1) ? 8 : 1, imp_views: views,
+                          imp_px: bake_px, imp_bake: true ]
         pd.add[ cv.vk, w, ts, 12000000 ]
         log 'flora: {n} built in {(epoch_micros[] - t0) / 1000} ms'
         # framed to the stand
@@ -2559,6 +2744,11 @@ element PlantView
         pitch += (pitch_to - pitch) * 0.2
         dist  += (dist_to  - dist)  * 0.2
         tgt : vec3f [ 0.0, plant.tall * 0.45, 0.0 ]
+        # the eye kept a twentieth of the distance over the ground
+        lo : f32 [ asin[ clamp[ (0.05 * dist - tgt.y) / dist,
+                                -1.0, 1.0 ] ] ]
+        if [ pitch < lo ] pitch = lo
+        if [ pitch_to < lo ] pitch_to = lo
         cp  : f32 [ cos[ pitch ] ]
         eye : vec3f [ tgt.x + sin[ yaw ] * cp * dist,
                       tgt.y + sin[ pitch ] * dist,
@@ -2573,18 +2763,26 @@ element PlantView
                       rt.x * fw.y - rt.y * fw.x ]
         asp : f32 [ bounds.w / bounds.h ]
         kp  : f32 [ bounds.h / (2.0 * 0.4228) ]
-        prj : mat4f [ mat4f.perspective[ 0.8f, asp, 0.05f, 500.0f ] ]
+        nr  : f32 [ clamp[ dist * 0.004, 0.002, 0.05 ] ]
+        prj : mat4f [ mat4f.perspective[ 0.8f, asp, nr, 500.0f ] ]
         prj.m[5] = 0.0 - prj.m[5]
         lit : SplatLit pd.lit
         lit.view  = mat4f.look_at[ eye, tgt, vec3f [ 0.0, 1.0, 0.0 ] ]
         lit.proj  = prj
-        lit.sun   = vec4f [ 0.5, 0.75, 0.35, bounds.h * 2.0 ]
+        # the sun: its old way, turned about up by sun_turn (and
+        # 20 degrees a second spinning)
+        sa : f32 [ 0.6107 + sun_turn * 0.0174533
+                   + ((sun_spin) ? f32[ epoch_micros[] - started ]
+                       / 1000000.0 * 0.349 : 0.0) ]
+        lit.sun   = vec4f [ 0.6103 * cos[ sa ], 0.75, 0.6103 * sin[ sa ],
+                            bounds.h * 2.0 ]
         lit.wind  = vec4f [ f32[ epoch_micros[] - started ] / 1000000.0,
                             wind, 0.0, 0.0 ]
         pd.detail = detail
         # the trees as voxels: all of them, else past every level
         for [ st: PlantStand ] in pd.stands
             if [ st.mvox ] st.vox_from = (voxels) ? 0 : st.nlev[]
+            st.imp_mode = impostor
         pd.prepare[ target, eye, fw, rt, up, 0.4228, asp, kp ]
         pd.draw[ target ]
         target.seal[]
@@ -2599,3 +2797,5 @@ element PlantView
         e : Elements [ ]
         e['layer'] = PlantLayer [ animated: true ]
         return e
+
+import Impostor

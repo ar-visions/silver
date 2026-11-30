@@ -1,0 +1,777 @@
+extend flora
+
+# a tree baked from many ways above it (a hemi-octahedron, views x
+# views):
+# each way a tile of three pictures, so a far tree is one flat quad
+# lit live as the Gaussians are. col: the colour unlit (its square
+# root) and coverage; nrm: the surface's way (the tree's frame) and
+# its depth along the view (-R..R as 0..1); ext: the needle share,
+# the needles' own light (their shine), how much the ways in the
+# pixel agree (1 one way, 0 every way), 1
+class ImpostorBake
+    # a tile's side (px), the views a side, variants a row
+    public res   : i32 [ 256 ]
+    public views : i32 [ 8 ]
+    public cols  : i32 [ 1 ]
+    public W     : i32
+    public H     : i32
+    public col   : Image
+    public nrm   : Image
+    public ext   : Image
+    # each variant: middle (tree frame) and reach, then its height
+    public info  : vec f32
+    # a field's layout: i the compass way, j the height, packed
+    # near the horizon (height share squared), where a field is seen
+    public field : bool
+
+    # the view at tile (i, j): a way up from the middle
+    func dir_of [ i: i32, j: i32 ] -> vec3f
+        if [ field ]
+            az : f32 [ (f32[ i ] + 0.5) / f32[ views ] * 6.2831853 ]
+            t  : f32 [ f32[ j ] / f32[ views - 1 ] ]
+            up : f32 [ t * t * 1.5707963 ]
+            return vec3f [ cos[ up ] * cos[ az ], sin[ up ],
+                           cos[ up ] * sin[ az ] ]
+        ex : f32 [ (f32[ i ] + 0.5) / f32[ views ] * 2.0 - 1.0 ]
+        ey : f32 [ (f32[ j ] + 0.5) / f32[ views ] * 2.0 - 1.0 ]
+        px : f32 [ (ex + ey) * 0.5 ]
+        pz : f32 [ (ex - ey) * 0.5 ]
+        py : f32 [ 1.0 - abs[ px ] - abs[ pz ] ]
+        l  : f32 [ sqrt[ px * px + py * py + pz * pz ] ]
+        return vec3f [ px / l, py / l, pz / l ]
+
+    # the view's right on the picture (up is d x right)
+    func right_of [ d: vec3f ] -> vec3f
+        rx : f32 [ d.z ]
+        rz : f32 [ 0.0 - d.x ]
+        l  : f32 [ sqrt[ rx * rx + rz * rz ] ]
+        if [ l < 1e-3 ] return vec3f [ 1.0, 0.0, 0.0 ]
+        return vec3f [ rx / l, 0.0, rz / l ]
+
+    # the pictures for nv variants
+    func open [ nv: i32 ]
+        cols = i32[ ceil[ sqrt[ f32[ nv ] ] ] ]
+        rws : i32 [ (nv + cols - 1) / cols ]
+        W = cols * views * res
+        H = rws * views * res
+        col = Image [ width: W, height: H, format: Pixel.rgba8,
+                      linear: true ]
+        nrm = Image [ width: W, height: H, format: Pixel.rgba8,
+                      linear: true ]
+        ext = Image [ width: W, height: H, format: Pixel.rgba8,
+                      linear: true ]
+        info = vec f32 []
+
+    # every variant (made) from the level a tile's pixels match (512
+    # px and up the first, 256 the second ...), the pictures at
+    # most 16384 px a side; nl the levels each has
+    func bake_all [ ps: vec Plant, nl: i32, vw: i32, tile: i32 ]
+        nv : i32 [ i32[ ps.count ] ]
+        views = clamp[ vw, 2, 16 ]
+        cl : i32 [ i32[ ceil[ sqrt[ f32[ nv ] ] ] ] ]
+        res = (tile > 0) ? tile : ((nv == 1) ? 256 : 128)
+        res = clamp[ res, 16, 16384 / (views * cl) ]
+        open[ nv ]
+        lv : i32 [ 0 ]
+        sz : i32 [ 512 ]
+        # a level fine enough for twice the tile's pixels
+        while [ res * 2 < sz && lv < nl - 1 ]
+            lv += 1
+            sz = sz / 2
+        for [ v: i32 0, v < nv, v += 1 ]
+            bake[ ps[ v ], lv, v ]
+
+    # the pictures as <base>-color, -normal, -extra .png, the sizes
+    # and info as <base>.bin
+    func save [ base: string ]
+        col.png[ path '{base}-color.png' ]
+        nrm.png[ path '{base}-normal.png' ]
+        ext.png[ path '{base}-extra.png' ]
+        hd : vec f32 [] [ f32[ res ], f32[ views ], f32[ cols ],
+                          f32[ W ], f32[ H ], f32[ info.count ] ]
+        part : string '{base}.bin.part'
+        fh : handle [ fopen[ part.chars, 'wb' ] ]
+        fwrite[ @hd[ 0 ], 4, hd.count, fh ]
+        fwrite[ @info[ 0 ], 4, info.count, fh ]
+        fclose[ fh ]
+        rename[ part.chars, '{base}.bin'.chars ]
+
+    # a bake saved before; false when there is none
+    func load [ base: string ] -> bool
+        bp : path '{base}.bin'
+        if [ !bp.exists[] ] return false
+        fh : handle [ fopen[ '{bp}'.chars, 'rb' ] ]
+        hd : vec f32 [] [ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 ]
+        fread[ @hd[ 0 ], 4, 6, fh ]
+        res   = i32[ hd[ 0 ] ]
+        views = i32[ hd[ 1 ] ]
+        cols  = i32[ hd[ 2 ] ]
+        W     = i32[ hd[ 3 ] ]
+        H     = i32[ hd[ 4 ] ]
+        n : i32 [ i32[ hd[ 5 ] ] ]
+        info = vec f32 []
+        for [ i: i32 0, i < n, i += 1 ]
+            info.push[ 0.0 ]
+        fread[ @info[ 0 ], 4, n, fh ]
+        fclose[ fh ]
+        col = Image [ uri: path '{base}-color.png', linear: true ]
+        nrm = Image [ uri: path '{base}-normal.png', linear: true ]
+        ext = Image [ uri: path '{base}-extra.png', linear: true ]
+        return col.width == W && nrm.width == W && ext.width == W
+
+    # variant v, from its level lv (its own index)
+    func bake [ p: Plant, lv: i32, v: i32 ]
+        g0 : i32 [ p.level_at[ lv ] ]
+        g1 : i32 [ p.level_at[ lv + 1 ] ]
+        sr : vec f32 p.src
+        lo : vec3f [ 1e30, 1e30, 1e30 ]
+        hi : vec3f [ -1e30, -1e30, -1e30 ]
+        for [ i: i32 g0, i < g1, i += 1 ]
+            o : i32 [ i * 24 ]
+            if [ sr[ o + 1 ] < 0.0 ] continue
+            lo = vec3f [ min[ lo.x, sr[ o ] ], min[ lo.y, sr[ o + 1 ] ],
+                         min[ lo.z, sr[ o + 2 ] ] ]
+            hi = vec3f [ max[ hi.x, sr[ o ] ], max[ hi.y, sr[ o + 1 ] ],
+                         max[ hi.z, sr[ o + 2 ] ] ]
+        c : vec3f [ (lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5,
+                    (lo.z + hi.z) * 0.5 ]
+        ex3 : vec3f [ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z ]
+        R : f32 [ 0.5 * sqrt[ ex3.x * ex3.x + ex3.y * ex3.y
+                               + ex3.z * ex3.z ] + 0.2 ]
+        # how far its plants reach across the ground from 0, and
+        # how far its farthest one is (a square's corners: 1.41 x)
+        rg : f32 [ max[ max[ abs[ lo.x ], abs[ hi.x ] ],
+                        max[ abs[ lo.z ], abs[ hi.z ] ] ] ]
+        rf : f32 [ 0.0 ]
+        for [ i: i32 g0, i < g1, i += 1 ]
+            o : i32 [ i * 24 ]
+            if [ sr[ o + 1 ] < 0.0 ] continue
+            rf = max[ rf, sqrt[ sr[ o ] * sr[ o ]
+                                + sr[ o + 2 ] * sr[ o + 2 ] ] ]
+        vs : vec f32 [] [ c.x, c.y, c.z, R, hi.y, rg, rf / rg, 0.0 ]
+        for [ f: f32 ] in vs
+            info.push[ f ]
+        np : i32 [ res * res ]
+        ps : f32 [ 2.0 * R / f32[ res ] ]
+        # one view's sums, front to back
+        tt : vec f32 []
+        ar : vec f32 []
+        ag : vec f32 []
+        ab : vec f32 []
+        nx : vec f32 []
+        ny : vec f32 []
+        nz : vec f32 []
+        nd : vec f32 []
+        oc : vec f32 []
+        zf : vec f32 []
+        zw : vec f32 []
+        for [ k: i32 0, k < np, k += 1 ]
+            tt.push[ 1.0 ]
+            ar.push[ 0.0 ]
+            ag.push[ 0.0 ]
+            ab.push[ 0.0 ]
+            nx.push[ 0.0 ]
+            ny.push[ 0.0 ]
+            nz.push[ 0.0 ]
+            nd.push[ 0.0 ]
+            oc.push[ 0.0 ]
+            zf.push[ -9.0 ]
+            zw.push[ 0.0 ]
+        ng : i32 [ g1 - g0 ]
+        zs : vec f32 []
+        ord : vec i32 []
+        for [ k: i32 0, k < ng, k += 1 ]
+            zs.push[ 0.0 ]
+            ord.push[ 0 ]
+        nb : i32 [ 4096 ]
+        cnt : vec i32 []
+        for [ k: i32 0, k < nb + 1, k += 1 ]
+            cnt.push[ 0 ]
+        cp : @u8 [ col.vdata[] ]
+        np8 : @u8 [ nrm.vdata[] ]
+        ep : @u8 [ ext.vdata[] ]
+        vx0 : i32 [ (v % cols) * views * res ]
+        vy0 : i32 [ (v / cols) * views * res ]
+        for [ tj: i32 0, tj < views, tj += 1 ]
+            for [ ti: i32 0, ti < views, ti += 1 ]
+                d : vec3f dir_of[ ti, tj ]
+                r : vec3f right_of[ d ]
+                u : vec3f [ d.y * r.z - d.z * r.y, d.z * r.x - d.x * r.z,
+                            d.x * r.y - d.y * r.x ]
+                for [ k: i32 0, k < np, k += 1 ]
+                    tt[ k ] = 1.0
+                    ar[ k ] = 0.0
+                    ag[ k ] = 0.0
+                    ab[ k ] = 0.0
+                    nx[ k ] = 0.0
+                    ny[ k ] = 0.0
+                    nz[ k ] = 0.0
+                    nd[ k ] = 0.0
+                    oc[ k ] = 0.0
+                    zf[ k ] = -9.0
+                    zw[ k ] = 0.0
+                # nearest first: by depth along d, bucketed
+                for [ k: i32 0, k < nb + 1, k += 1 ]
+                    cnt[ k ] = 0
+                for [ k: i32 0, k < ng, k += 1 ]
+                    o : i32 [ (g0 + k) * 24 ]
+                    zz : f32 [ (sr[ o ] - c.x) * d.x
+                               + (sr[ o + 1 ] - c.y) * d.y
+                               + (sr[ o + 2 ] - c.z) * d.z ]
+                    zs[ k ] = zz
+                    bk : i32 [ clamp[ i32[ (1.0 - (zz / R * 0.5 + 0.5))
+                                           * f32[ nb ] ], 0, nb - 1 ] ]
+                    cnt[ bk + 1 ] += 1
+                for [ k: i32 1, k < nb + 1, k += 1 ]
+                    cnt[ k ] += cnt[ k - 1 ]
+                for [ k: i32 0, k < ng, k += 1 ]
+                    zz : f32 [ zs[ k ] ]
+                    bk : i32 [ clamp[ i32[ (1.0 - (zz / R * 0.5 + 0.5))
+                                           * f32[ nb ] ], 0, nb - 1 ] ]
+                    ord[ cnt[ bk ] ] = k
+                    cnt[ bk ] += 1
+                for [ q: i32 0, q < ng, q += 1 ]
+                    k : i32 [ ord[ q ] ]
+                    splat[ sr, (g0 + k) * 24, c, R, d, r, u, ps, tt, ar,
+                           ag, ab, nx, ny, nz, nd, oc, zf, zw ]
+                # the tile written
+                for [ y: i32 0, y < res, y += 1 ]
+                    for [ x: i32 0, x < res, x += 1 ]
+                        k : i32 [ y * res + x ]
+                        al : f32 [ 1.0 - tt[ k ] ]
+                        di : i32 [ ((vy0 + tj * res + y) * W
+                                    + vx0 + ti * res + x) * 4 ]
+                        if [ al < 0.004 ]
+                            cp[ di + 3 ] = u8[ 0 ]
+                            np8[ di + 3 ] = u8[ 128 ]
+                            ep[ di + 3 ] = u8[ 255 ]
+                            continue
+                        iv : f32 [ 1.0 / al ]
+                        cp[ di ]     = u8[ min[ sqrt[ ar[ k ] * iv ], 1.0 ]
+                                           * 255.0 + 0.5 ]
+                        cp[ di + 1 ] = u8[ min[ sqrt[ ag[ k ] * iv ], 1.0 ]
+                                           * 255.0 + 0.5 ]
+                        cp[ di + 2 ] = u8[ min[ sqrt[ ab[ k ] * iv ], 1.0 ]
+                                           * 255.0 + 0.5 ]
+                        cp[ di + 3 ] = u8[ min[ al, 1.0 ] * 255.0 + 0.5 ]
+                        nl : f32 [ max[ sqrt[ nx[ k ] * nx[ k ]
+                                               + ny[ k ] * ny[ k ]
+                                               + nz[ k ] * nz[ k ] ],
+                                         1e-6 ] ]
+                        dz : f32 [ zf[ k ] ]
+                        if [ dz < -8.0 ] dz = zw[ k ] * iv
+                        dz = clamp[ dz / R * 0.5 + 0.5, 0.0, 1.0 ]
+                        np8[ di ]     = u8[ (nx[ k ] / nl * 0.5 + 0.5)
+                                            * 255.0 + 0.5 ]
+                        np8[ di + 1 ] = u8[ (ny[ k ] / nl * 0.5 + 0.5)
+                                            * 255.0 + 0.5 ]
+                        np8[ di + 2 ] = u8[ (nz[ k ] / nl * 0.5 + 0.5)
+                                            * 255.0 + 0.5 ]
+                        np8[ di + 3 ] = u8[ dz * 255.0 + 0.5 ]
+                        ep[ di ]     = u8[ clamp[ nd[ k ] * iv, 0.0, 1.0 ]
+                                           * 255.0 + 0.5 ]
+                        ep[ di + 1 ] = u8[ clamp[ oc[ k ] * iv, 0.0, 1.0 ]
+                                           * 255.0 + 0.5 ]
+                        ep[ di + 2 ] = u8[ clamp[ nl * iv, 0.0, 1.0 ]
+                                           * 255.0 + 0.5 ]
+                        ep[ di + 3 ] = u8[ 255 ]
+                grow_edges[ vx0 + ti * res, vy0 + tj * res ]
+
+    # one Gaussian (src at o) over the view's sums: soft ones by
+    # their footprint, wood where the view's ray meets its ellipsoid
+    func splat [ sr: vec f32, o: i32, c: vec3f, R: f32, d: vec3f,
+                 r: vec3f, u: vec3f, ps: f32, tt: vec f32, ar: vec f32,
+                 ag: vec f32, ab: vec f32, nx: vec f32, ny: vec f32,
+                 nz: vec f32, nd: vec f32, oc: vec f32, zf: vec f32,
+                 zw: vec f32 ]
+        if [ sr[ o + 1 ] < 0.0 ] return
+        gx : f32 [ sr[ o ] - c.x ]
+        gy : f32 [ sr[ o + 1 ] - c.y ]
+        gz : f32 [ sr[ o + 2 ] - c.z ]
+        cx : f32 [ (gx * r.x + gy * r.y + gz * r.z) / ps
+                   + f32[ res ] * 0.5 ]
+        cy : f32 [ f32[ res ] * 0.5
+                   - (gx * u.x + gy * u.y + gz * u.z) / ps ]
+        z0 : f32 [ gx * d.x + gy * d.y + gz * d.z ]
+        # the three axes on the picture (px)
+        a1x : f32 [ (sr[ o + 4 ] * r.x + sr[ o + 5 ] * r.y
+                     + sr[ o + 6 ] * r.z) / ps ]
+        a1y : f32 [ 0.0 - (sr[ o + 4 ] * u.x + sr[ o + 5 ] * u.y
+                           + sr[ o + 6 ] * u.z) / ps ]
+        a2x : f32 [ (sr[ o + 8 ] * r.x + sr[ o + 9 ] * r.y
+                     + sr[ o + 10 ] * r.z) / ps ]
+        a2y : f32 [ 0.0 - (sr[ o + 8 ] * u.x + sr[ o + 9 ] * u.y
+                           + sr[ o + 10 ] * u.z) / ps ]
+        a3x : f32 [ (sr[ o + 12 ] * r.x + sr[ o + 13 ] * r.y
+                     + sr[ o + 14 ] * r.z) / ps ]
+        a3y : f32 [ 0.0 - (sr[ o + 12 ] * u.x + sr[ o + 13 ] * u.y
+                           + sr[ o + 14 ] * u.z) / ps ]
+        sxx : f32 [ a1x * a1x + a2x * a2x + a3x * a3x ]
+        sxy : f32 [ a1x * a1y + a2x * a2y + a3x * a3y ]
+        syy : f32 [ a1y * a1y + a2y * a2y + a3y * a3y ]
+        d0 : f32 [ max[ sxx * syy - sxy * sxy, 1e-8 ] ]
+        sxx += 0.3
+        syy += 0.3
+        d1 : f32 [ sxx * syy - sxy * sxy ]
+        kind : f32 [ sr[ o + 19 ] ]
+        wood : bool [ kind > 0.5 ]
+        op : f32 [ sr[ o + 3 ] * sqrt[ d0 / d1 ] ]
+        if [ !wood && op < 0.004 ] return
+        # the box: 3 sigma along each picture axis
+        bx : i32 [ i32[ 3.0 * sqrt[ sxx ] ] + 1 ]
+        by : i32 [ i32[ 3.0 * sqrt[ syy ] ] + 1 ]
+        x0 : i32 [ max[ i32[ cx ] - bx, 0 ] ]
+        x1 : i32 [ min[ i32[ cx ] + bx, res - 1 ] ]
+        y0 : i32 [ max[ i32[ cy ] - by, 0 ] ]
+        y1 : i32 [ min[ i32[ cy ] + by, res - 1 ] ]
+        if [ x0 > x1 || y0 > y1 ] return
+        ia : f32 [ syy / d1 ]
+        ib : f32 [ 0.0 - sxy / d1 ]
+        ic : f32 [ sxx / d1 ]
+        # its own way: the thin axis; a needle shows the face seen
+        l3 : f32 [ max[ sqrt[ sr[ o + 12 ] * sr[ o + 12 ]
+                               + sr[ o + 13 ] * sr[ o + 13 ]
+                               + sr[ o + 14 ] * sr[ o + 14 ] ], 1e-9 ] ]
+        sn : vec3f [ sr[ o + 12 ] / l3, sr[ o + 13 ] / l3,
+                     sr[ o + 14 ] / l3 ]
+        needle : bool [ kind > 0.2 && kind < 0.5 ]
+        if [ needle && sn.x * d.x + sn.y * d.y + sn.z * d.z < 0.0 ]
+            sn = vec3f [ 0.0 - sn.x, 0.0 - sn.y, 0.0 - sn.z ]
+        nf : f32 [ (needle) ? 1.0 : 0.0 ]
+        of : f32 [ (needle) ? (kind - 0.25) / 0.2 : 0.0 ]
+        rr : f32 [ sr[ o + 16 ] ]
+        rg : f32 [ sr[ o + 17 ] ]
+        rb : f32 [ sr[ o + 18 ] ]
+        # wood: its axes over 1.6 sigma, scaled to meet as one
+        i1 : vec3f [ 0.0, 0.0, 0.0 ]
+        i2 : vec3f [ 0.0, 0.0, 0.0 ]
+        i3 : vec3f [ 0.0, 0.0, 0.0 ]
+        if [ wood ]
+            i1 = inv_axis[ sr, o + 4 ]
+            i2 = inv_axis[ sr, o + 8 ]
+            i3 = inv_axis[ sr, o + 12 ]
+        for [ y: i32 y0, y <= y1, y += 1 ]
+            for [ x: i32 x0, x <= x1, x += 1 ]
+                k : i32 [ y * res + x ]
+                T : f32 [ tt[ k ] ]
+                if [ T < 0.01 ] continue
+                dx : f32 [ f32[ x ] + 0.5 - cx ]
+                dy : f32 [ f32[ y ] + 0.5 - cy ]
+                al : f32 [ 0.0 ]
+                zz : f32 [ z0 ]
+                wn : vec3f sn
+                if [ wood ]
+                    # the ray along -d through the pixel
+                    px : f32 [ (f32[ x ] + 0.5 - f32[ res ] * 0.5) * ps ]
+                    py : f32 [ (f32[ res ] * 0.5 - f32[ y ] - 0.5) * ps ]
+                    wx : f32 [ r.x * px + u.x * py - gx ]
+                    wy : f32 [ r.y * px + u.y * py - gy ]
+                    wz : f32 [ r.z * px + u.z * py - gz ]
+                    q1 : f32 [ wx * i1.x + wy * i1.y + wz * i1.z ]
+                    q2 : f32 [ wx * i2.x + wy * i2.y + wz * i2.z ]
+                    q3 : f32 [ wx * i3.x + wy * i3.y + wz * i3.z ]
+                    e1 : f32 [ d.x * i1.x + d.y * i1.y + d.z * i1.z ]
+                    e2 : f32 [ d.x * i2.x + d.y * i2.y + d.z * i2.z ]
+                    e3 : f32 [ d.x * i3.x + d.y * i3.y + d.z * i3.z ]
+                    qa : f32 [ e1 * e1 + e2 * e2 + e3 * e3 ]
+                    qb : f32 [ q1 * e1 + q2 * e2 + q3 * e3 ]
+                    qc : f32 [ q1 * q1 + q2 * q2 + q3 * q3 - 1.0 ]
+                    ds : f32 [ qb * qb - qa * qc ]
+                    if [ ds < 0.0 || qa < 1e-12 ] continue
+                    t : f32 [ (0.0 - qb + sqrt[ ds ]) / qa ]
+                    zz = t
+                    h1 : f32 [ q1 + e1 * t ]
+                    h2 : f32 [ q2 + e2 * t ]
+                    h3 : f32 [ q3 + e3 * t ]
+                    hx : f32 [ i1.x * h1 + i2.x * h2 + i3.x * h3 ]
+                    hy : f32 [ i1.y * h1 + i2.y * h2 + i3.y * h3 ]
+                    hz : f32 [ i1.z * h1 + i2.z * h2 + i3.z * h3 ]
+                    hl : f32 [ max[ sqrt[ hx * hx + hy * hy + hz * hz ],
+                                    1e-9 ] ]
+                    wn = vec3f [ hx / hl, hy / hl, hz / hl ]
+                    al = 1.0
+                el
+                    pw : f32 [ ia * dx * dx + 2.0 * ib * dx * dy
+                               + ic * dy * dy ]
+                    if [ pw > 9.0 ] continue
+                    al = min[ op * exp[ -0.5 * pw ], 0.99 ]
+                    if [ al < 0.004 ] continue
+                w : f32 [ T * al ]
+                ar[ k ] += rr * w
+                ag[ k ] += rg * w
+                ab[ k ] += rb * w
+                nx[ k ] += wn.x * w
+                ny[ k ] += wn.y * w
+                nz[ k ] += wn.z * w
+                nd[ k ] += nf * w
+                oc[ k ] += of * w
+                zw[ k ] += zz * w
+                # the depth where the view is half covered
+                if [ T >= 0.5 && T * (1.0 - al) < 0.5 ] zf[ k ] = zz
+                tt[ k ] = T * (1.0 - al)
+
+    # a wood axis over its length squared, at 1.6 sigma
+    func inv_axis [ sr: vec f32, o: i32 ] -> vec3f
+        l2 : f32 [ max[ sr[ o ] * sr[ o ] + sr[ o + 1 ] * sr[ o + 1 ]
+                         + sr[ o + 2 ] * sr[ o + 2 ], 1e-12 ] * 1.6 ]
+        return vec3f [ sr[ o ] / l2, sr[ o + 1 ] / l2, sr[ o + 2 ] / l2 ]
+
+    # the tile at (x0, y0): its empty pixels take their filled
+    # neighbours' colour, way and depth (coverage kept 0), so the
+    # filtering at an edge reads no black
+    func grow_edges [ x0: i32, y0: i32 ]
+        cp : @u8 [ col.vdata[] ]
+        np8 : @u8 [ nrm.vdata[] ]
+        ep : @u8 [ ext.vdata[] ]
+        done : vec bool []
+        for [ k: i32 0, k < res * res, k += 1 ]
+            y : i32 [ k / res ]
+            x : i32 [ k - y * res ]
+            di : i32 [ ((y0 + y) * W + x0 + x) * 4 ]
+            done.push[ cp[ di + 3 ] > u8[ 0 ] ]
+        for [ pass: i32 0, pass < 8, pass += 1 ]
+            add : vec i32 []
+            for [ y: i32 0, y < res, y += 1 ]
+                for [ x: i32 0, x < res, x += 1 ]
+                    if [ done[ y * res + x ] ] continue
+                    s0 : i32 [ 0 ]
+                    s1 : i32 [ 0 ]
+                    s2 : i32 [ 0 ]
+                    s3 : i32 [ 0 ]
+                    s4 : i32 [ 0 ]
+                    s5 : i32 [ 0 ]
+                    s6 : i32 [ 0 ]
+                    s7 : i32 [ 0 ]
+                    s8 : i32 [ 0 ]
+                    s9 : i32 [ 0 ]
+                    hn : i32 [ 0 ]
+                    for [ j: i32 -1, j <= 1, j += 1 ]
+                        for [ i: i32 -1, i <= 1, i += 1 ]
+                            xx : i32 [ x + i ]
+                            yy : i32 [ y + j ]
+                            if [ xx < 0 || yy < 0 || xx >= res
+                                 || yy >= res ]
+                                continue
+                            if [ !done[ yy * res + xx ] ] continue
+                            si : i32 [ ((y0 + yy) * W + x0 + xx) * 4 ]
+                            s0 += i32[ cp[ si ] ]
+                            s1 += i32[ cp[ si + 1 ] ]
+                            s2 += i32[ cp[ si + 2 ] ]
+                            s3 += i32[ np8[ si ] ]
+                            s4 += i32[ np8[ si + 1 ] ]
+                            s5 += i32[ np8[ si + 2 ] ]
+                            s6 += i32[ np8[ si + 3 ] ]
+                            s7 += i32[ ep[ si ] ]
+                            s8 += i32[ ep[ si + 1 ] ]
+                            s9 += i32[ ep[ si + 2 ] ]
+                            hn += 1
+                    if [ hn == 0 ] continue
+                    di : i32 [ ((y0 + y) * W + x0 + x) * 4 ]
+                    cp[ di ]      = u8[ s0 / hn ]
+                    cp[ di + 1 ]  = u8[ s1 / hn ]
+                    cp[ di + 2 ]  = u8[ s2 / hn ]
+                    np8[ di ]     = u8[ s3 / hn ]
+                    np8[ di + 1 ] = u8[ s4 / hn ]
+                    np8[ di + 2 ] = u8[ s5 / hn ]
+                    np8[ di + 3 ] = u8[ s6 / hn ]
+                    ep[ di ]      = u8[ s7 / hn ]
+                    ep[ di + 1 ]  = u8[ s8 / hn ]
+                    ep[ di + 2 ]  = u8[ s9 / hn ]
+                    add.push[ y * res + x ]
+            for [ k: i32 ] in add
+                done[ k ] = true
+
+# a tree from its impostor: a quad facing the eye round its reach;
+# each pixel blends the four baked views nearest the eye's way,
+# each read where the eye's ray meets its picture's surface (two
+# steps along its depth), then lit as the Gaussians are
+PlantLook ImpostorLit
+    mutable eye   : vec4f
+    # x y z: the sun's way; w: the view's height (px)
+    mutable sun   : vec4f
+    # y: the first tree's row; z: the views a side
+    mutable stand : vec4f
+    # a tile's side (px), variants a row, the pictures' size (px)
+    mutable idim  : vec4f
+
+    attrib trees : StorageBuffer [ type:typeid[ PlantMap ],
+        id:PlantMap.trees, count:1, format: typeid[ vec4f ] ]
+    # a field patch's corners' heights over its middle (m)
+    attrib icorn : StorageBuffer [ type:typeid[ PlantMap ],
+        id:PlantMap.icorn, count:1, format: typeid[ vec4f ] ]
+    # each variant: middle (tree frame) and reach; its height
+    attrib iinfo : StorageBuffer [ type:typeid[ PlantMap ],
+        id:PlantMap.iinfo, count:1, format: typeid[ vec4f ] ]
+    attrib imp_col : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.imp_col, count:1, format: typeid[ rgba8 ] ]
+    attrib imp_nrm : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.imp_nrm, count:1, format: typeid[ rgba8 ] ]
+    attrib imp_ext : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.imp_ext, count:1, format: typeid[ rgba8 ] ]
+
+    attrib a_pos    : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+
+    attrib v_p   : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_tp  : VertexOutput [ type:typeid[ vec4f ] ]
+    # cos, sin of its turn; its variant (+ 0.25 in a forest)
+    attrib v_tq  : VertexOutput [ type:typeid[ vec4f ] ]
+    # a field patch's corners' heights; its cell's side (m)
+    attrib v_k   : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib v_cl  : VertexOutput [ type:typeid[ f32 ] ]
+
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init [ ]
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    # the baked view at tile (i, j), as ImpostorBake.dir_of
+    func imp_dir [ ij: vec2f ] -> GLSL vec3f {
+        if (ubo.stand.w > 0.5) {
+            float az = (ij.x + 0.5) / ubo.stand.z * 6.2831853;
+            float t  = ij.y / (ubo.stand.z - 1.0);
+            float el = t * t * 1.5707963;
+            return vec3(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+        }
+        vec2  e = (ij + 0.5) / ubo.stand.z * 2.0 - 1.0;
+        float px = (e.x + e.y) * 0.5;
+        float pz = (e.x - e.y) * 0.5;
+        return normalize(vec3(px, 1.0 - abs(px) - abs(pz), pz));
+    }
+
+    func imp_right [ d: vec3f ] -> GLSL vec3f {
+        vec2  r = vec2(d.z, -d.x);
+        float l = length(r);
+        if (l < 1e-3) return vec3(1.0, 0.0, 0.0);
+        return vec3(r.x / l, 0.0, r.y / l);
+    }
+
+    func vertex [] -> GLSL none {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        int   ti = gl_InstanceIndex;
+        int   tb = (int(ubo.stand.y) + ti) * 2;
+        vec4  tp = trees[tb];
+        vec4  tq = trees[tb + 1];
+        mat3  R  = mat3(tq.x, 0.0, -tq.y, 0.0, 1.0, 0.0,
+                        tq.y, 0.0, tq.x) * tp.w;
+        float vv = floor(tq.z / 1000.0);
+        vec4  inf = iinfo[int(vv) * 2];
+        vec3  cw = R * inf.xyz + tp.xyz;
+        // a field: its cell's side (the phase's whole part) and its
+        // corners' heights; bent to them, its reach grows so
+        bool  fld = ubo.stand.w > 0.5;
+        vec4  kc  = fld ? icorn[int(ubo.stand.y) + ti] : vec4(0.0);
+        float rad = inf.w * tp.w * 1.02
+                  + max(max(abs(kc.x), abs(kc.y)),
+                        max(abs(kc.z), abs(kc.w)));
+        vec3  vr = vec3(ubo.view[0][0], ubo.view[1][0], ubo.view[2][0]);
+        vec3  vu = vec3(ubo.view[0][1], ubo.view[1][1], ubo.view[2][1]);
+        // at the reach's front, where a quad its size holds all of
+        // it from any eye outside it
+        vec3  te = ubo.eye.xyz - cw;
+        float tl = length(te);
+        vec3  fr = (tl > rad * 1.05) ? te / tl * rad : vec3(0.0);
+        vec3  w  = cw + fr + (vr * a_pos.x + vu * a_pos.y) * rad;
+        v_p  = w;
+        v_tp = tp;
+        // a half over the variant: interpolated, a whole number
+        // came out a hair under it and floor took the one before
+        v_tq = vec4(tq.xy, vv + 0.5 + 0.25 * step(0.25, fract(tq.z)),
+                    tq.w);
+        v_k  = kc;
+        v_cl = fld ? max(floor(mod(tq.z, 1000.0)), 1.0) : 0.0;
+        gl_Position = ubo.proj * ubo.view * vec4(w, 1.0);
+    }
+
+    func fragment [] -> GLSL none {
+        float c  = v_tq.x;
+        float sn = v_tq.y;
+        float s  = v_tp.w;
+        vec3  ro = ubo.eye.xyz;
+        vec3  rd = normalize(v_p - ro);
+        vec3  d0 = ro - v_tp.xyz;
+        // a field patch lies on its ground: the height under each
+        // point the corners' bilinear blend (neighbours share their
+        // corners). The ray meets it near p; there the ground's
+        // tangent plane is taken from the heights (t unchanged: the
+        // world point is still ro + rd t)
+        vec3  wd = rd;
+        if (v_cl > 0.0) {
+            // the meeting kept on the patch's square (a grazing ray
+            // would send it far off and bend the picture wildly)
+            float hw = 0.75 * v_cl;
+            vec2 p = clamp(d0.xz - rd.xz * (d0.y / min(rd.y, -1e-3)),
+                           -hw, hw);
+            float hh = 0.0;
+            vec2  gg = vec2(0.0);
+            for (int it = 0; it < 3; it++) {
+                // the corners 1.5 cells apart (the patch's square)
+                vec2 u = clamp(p / (1.5 * v_cl) + 0.5, 0.0, 1.0);
+                float a0 = mix(v_k.x, v_k.y, u.x);
+                float a1 = mix(v_k.z, v_k.w, u.x);
+                hh = mix(a0, a1, u.y);
+                gg = clamp(vec2(mix(v_k.y - v_k.x, v_k.w - v_k.z, u.y),
+                                a1 - a0) / (1.5 * v_cl), -1.0, 1.0);
+                // the ray's meeting with that tangent plane
+                float py = d0.y - hh - dot(gg, d0.xz - p);
+                float dy = rd.y - dot(gg, rd.xz);
+                p = clamp(d0.xz - rd.xz * (py / min(dy, -1e-3)),
+                          -hw, hw);
+            }
+            d0.y -= hh + dot(gg, d0.xz - p);
+            wd.y -= dot(gg, rd.xz);
+        }
+        // into the tree's frame; t stays in world metres
+        vec3  lo3 = vec3(c * d0.x - sn * d0.z, d0.y,
+                         sn * d0.x + c * d0.z) / s;
+        vec3  ld3 = vec3(c * wd.x - sn * wd.z, wd.y,
+                         sn * wd.x + c * wd.z) / s;
+        float vv = floor(v_tq.z);
+        float fo = step(0.6, fract(v_tq.z));
+        vec4  inf = iinfo[int(vv) * 2];
+        vec4  in2 = iinfo[int(vv) * 2 + 1];
+        vec3  C  = inf.xyz;
+        float Rr = inf.w;
+        // the eye's way from the middle on the hemi-octahedron
+        vec3  vd = lo3 - C;
+        vd.y = max(vd.y, 0.0);
+        vd = normalize(vd + vec3(0.0, 1e-4, 0.0));
+        float ss = abs(vd.x) + abs(vd.y) + abs(vd.z);
+        vec2  pe = vec2(vd.x, vd.z) / ss;
+        float nvw = ubo.stand.z;
+        vec2  g  = (vec2(pe.x + pe.y, pe.x - pe.y) * 0.5 + 0.5) * nvw
+                 - 0.5;
+        // a field: the compass way across, the height's root up
+        if (ubo.stand.w > 0.5)
+            g = vec2(atan(vd.z, vd.x) / 6.2831853 * nvw - 0.5,
+                     sqrt(asin(vd.y) / 1.5707963) * (nvw - 1.0));
+        vec2  gi = floor(g);
+        vec2  gf = g - gi;
+        float res = ubo.idim.x;
+        vec2  sz = ubo.idim.zw;
+        vec2  base = vec2(mod(vv, ubo.idim.y), floor(vv / ubo.idim.y))
+                   * nvw * res;
+        // a pixel's footprint on a tile: its mip
+        float pa = 2.0 / (abs(ubo.proj[1][1]) * ubo.sun.w);
+        float dist = length(lo3 - C) * s;
+        float lod = max(log2(dist * pa * res / (2.0 * Rr * s)), 0.0);
+        float hm = 0.5 * exp2(lod);
+        vec3  cs = vec3(0.0);
+        vec3  ns = vec3(0.0);
+        vec3  xs = vec3(0.0);
+        float ts = 0.0;
+        float cov = 0.0;
+        float wsum = 0.0;
+        float hs = 0.0;
+        // each view finds the surface the ray meets in it (its
+        // depth, four steps from the reach's front in: a ray over
+        // the crown's top meets the middle's plane off the picture)
+        float seen = 0.0;
+        float wseen = 0.0;
+        for (int k = 0; k < 4; k++) {
+            vec2  o  = vec2(float(k & 1), float(k >> 1));
+            vec2  ij = clamp(gi + o, vec2(0.0), vec2(nvw - 1.0));
+            if (ubo.stand.w > 0.5)
+                ij.x = mod(gi.x + o.x, nvw);
+            vec2  wt = mix(1.0 - gf, gf, o);
+            float w  = wt.x * wt.y;
+            if (w <= 0.0) continue;
+            vec3  dk = imp_dir(ij);
+            vec3  rk = imp_right(dk);
+            vec3  uk = cross(dk, rk);
+            float den = dot(ld3, dk);
+            if (abs(den) < 1e-4) continue;
+            wsum += w;
+            float z  = 0.8 * Rr;
+            float t  = 0.0;
+            vec2  uv = vec2(0.0);
+            vec2  au = vec2(0.0);
+            for (int it = 0; it < 4; it++) {
+                t = dot(C + dk * z - lo3, dk) / den;
+                vec3 q = lo3 + ld3 * t - C;
+                uv = vec2(dot(q, rk), -dot(q, uk)) / Rr * 0.5 + 0.5;
+                vec2 px = clamp(uv * res, vec2(hm), vec2(res - hm));
+                au = (base + ij * res + px) / sz;
+                z = (textureLod(imp_nrm, au, lod).a * 2.0 - 1.0) * Rr;
+            }
+            t = dot(C + dk * z - lo3, dk) / den;
+            if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
+                continue;
+            vec4  cl = textureLod(imp_col, au, lod);
+            vec4  nr = textureLod(imp_nrm, au, lod);
+            vec4  ex = textureLod(imp_ext, au, lod);
+            // the outline a mip softer than the colour and its light
+            cl.a = textureLod(imp_col, au, lod + 1.0).a;
+            float a  = cl.a * w;
+            if (cl.a > 0.03) {
+                seen  += w;
+                wseen += w;
+            }
+            cs += cl.rgb * cl.rgb * a;
+            ns += (nr.rgb * 2.0 - 1.0) * a;
+            xs += ex.rgb * a;
+            ts += t * a;
+            hs += (lo3.y + ld3.y * t) * a;
+            cov += a;
+        }
+        // drawn where most of the views see the tree (a piece in one
+        // or two of them only is cut); its own coverage there, so an
+        // edge stays soft
+        float al = cov / max(wseen, 1e-4)
+                 * smoothstep(0.25, 0.75, seen / max(wsum, 1e-4));
+        // a patch fading out as its size gives way (w: how far)
+        al *= 1.0 - v_tq.w;
+        if (al < 0.004 || cov < 1e-4) discard;
+        al = min(al, 1.0);
+        vec3  col = cs / cov;
+        vec3  nl  = normalize(ns);
+        float nd  = xs.x / cov;
+        float oc  = xs.y / cov;
+        // the ways the needles in the pixel face, how alike: where
+        // they spread, the light is their mean, not one surface's
+        float kc  = xs.z / cov;
+        float t   = ts / cov;
+        float hy  = hs / cov;
+        // a forest's crown darker low on its sides
+        col *= 1.0 - fo * 0.85 * (1.0 - smoothstep(0.3, 0.95,
+                                                   hy / in2.x));
+        vec3  nw = vec3(c * nl.x + sn * nl.z, nl.y, -sn * nl.x + c * nl.z);
+        vec3  X  = ro + rd * t;
+        vec3  V  = -rd;
+        if (nd > 0.5 && dot(nw, V) < 0.0) nw = -nw;
+        vec3  L   = normalize(ubo.sun.xyz);
+        float wr  = 0.25 * nd + 0.05;
+        float lam = clamp((dot(nw, L) + wr) / (1.0 + wr), 0.0, 1.0);
+        float tr  = max(dot(-nw, L), 0.0) * 0.45 * nd;
+        lam = mix((0.25 + wr) / (1.0 + wr) * 0.6, lam, kc * kc);
+        tr  = mix(0.08 * nd, tr, kc * kc);
+        vec2  sh  = look_shade(X);
+        vec3  li  = col * (ubo.look_sun.rgb * sh.x
+                           * (lam + tr * vec3(0.8, 1.0, 0.45))
+                         + look_skylight(nw, sh.y) * (0.3 + 0.3 * nd));
+        vec3  H   = normalize(L + V);
+        float sp  = pow(max(dot(nw, H), 0.0), 90.0);
+        float fr  = 0.04 + 0.96 * pow(1.0 - max(dot(nw, V), 0.0), 5.0);
+        li += ubo.look_sun.rgb * sh.x * sp * (0.25 + 0.75 * fr)
+            * 0.2 * oc * nd * pow(kc, 4.0);
+        vec4  xc = ubo.proj * ubo.view * vec4(X, 1.0);
+        gl_FragDepth = look_depth(xc.w, xc.z / xc.w);
+        // a field patch fades out round its middle (it reaches past
+        // its cell, so neighbours overlap with no edge between)
+        if (v_cl > 0.0) {
+            // gone where its plants end (an older bake: its square)
+            float rg = (in2.y > 0.0) ? in2.y * s : 0.75 * v_cl;
+            vec2  dw = X.xz - v_tp.xz;
+            vec2  dq = abs(vec2(c * dw.x - sn * dw.y,
+                                sn * dw.x + c * dw.y)) / rg;
+            // a square fills to its sides (it overlaps its
+            // neighbours: no circles); a round patch fades round
+            float rr = (in2.z > 1.2) ? max(dq.x, dq.y) : length(dq);
+            float r0 = (in2.z > 1.2) ? 0.6 : 0.3;
+            al *= 1.0 - smoothstep(r0, 0.97, rr);
+            if (al < 0.004) discard;
+        }
+        fragColor = vec4(look_end(li, X), al);
+    }

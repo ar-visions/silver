@@ -1362,8 +1362,13 @@ element EditorTitle
         ev.no_default = true
 
     func on_key [ ev: Event ]
-        field_key[ a, ev ]
         orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        # the shown list's keys first (arrows, enter, copy, paste)
+        if [ orb && ev.key.state && orb.nav_showing
+             && !orb.newfile_view[ a ] && orb.nav_list_key[ ev ] ]
+            ev.no_default = true
+            return
+        field_key[ a, ev ]
         if [ orb ] orb.on_key[ ev ]
         ev.no_default = true
     public blur : TitleBlur []

@@ -299,8 +299,20 @@ class NavHost
 # the navigator's model: the index and its watches, the rows, the
 # git snapshot, the commit form's work, repositories and the lists.
 # the host sets host, ux and project before start
+# a path for a shell line: in single quotes, its own quotes kept
+func sh_quote [ p: string ] -> string
+    q : string [ "'" ]
+    for [ i: i32 0, i < p.count, i += 1 ]
+        c : i32 [ p.chars[ i ] ]
+        if [ c == 39 ] q = q + "'\\''"
+        el q = q + p.mid[ i, 1 ]
+    return q + "'"
+
 class Navigator
     public host    : NavHost
+    # the files copied or cut (Copy, Cut), pasted into a folder
+    mutable clip     : vec string
+    mutable clip_cut : bool
     public ux      : Window
     # the project: where the search roots and git reads
     public project : path
@@ -1352,6 +1364,146 @@ class Navigator
         side_projects = null
         host.research*[]
 
+    # the project orbiter runs in, or a folder holding it: never
+    # deleted, moved or renamed from here
+    func keeps_project [ ds: string ] -> bool
+        ps_ : string '{project}'
+        return ds.compare[ ps_ ] == 0 || ps_.starts_with[ '{ds}/' ]
+
+    # the clipboard's files into the folder: copied, or moved (cut:
+    # the clipboard then empty). a name taken there gets ' (copy)',
+    # then ' (copy 2)' ..., before its extension; a folder is never
+    # put inside itself. what was made, for the choice
+    public func paste_into [ dir: path ] -> vec string
+        made : vec string []
+        if [ !clip || clip.count == 0 || !dir ] return made
+        ds : string '{dir}'
+        for [ src: string ] in clip
+            sp : path src
+            if [ !sp.exists[] ]
+                log 'navigator: {src} is gone; not pasted'
+                continue
+            if [ ds.compare[ src ] == 0 || ds.starts_with[ '{src}/' ] ]
+                log 'navigator: {src} cannot go inside itself'
+                continue
+            nm : string sp.filename[]
+            dst : string '{ds}/{nm}'
+            if [ dst.compare[ src ] == 0 && clip_cut ] continue
+            dp : path dst
+            if [ dp.exists[] ] dst = '{ds}/{copy_name[ dir, nm ]}'
+            if [ clip_cut && keeps_project[ src ] ]
+                log 'navigator: {src} holds the project; not moved'
+                continue
+            ln : string [ (clip_cut) ? 'mv -n' : 'cp -a' ]
+            ln = '{ln} {sh_quote[ src ]} {sh_quote[ dst ]}'
+            run : command [ ln ]
+            st : i32 run.exec[ false ]
+            log 'navigator: {ln}: {st}'
+            if [ st == 0 ] made.push[ dst ]
+        if [ clip_cut ] clip.clear[]
+        host.research*[]
+        return made
+
+    # a free name in dir for a copy of nm: 'a (copy).txt', then
+    # 'a (copy 2).txt'; a folder or a dot file keeps its name whole
+    func copy_name [ dir: path, nm: string ] -> string
+        dot : i32 [ -1 ]
+        for [ i: i32 1, i < nm.count, i += 1 ]
+            if [ nm[ i ] == 46 ] dot = i
+        whole : path '{dir}/{nm}'
+        if [ whole.is_dir[] ] dot = -1
+        stem : string (dot > 0) ? nm.mid[ 0, dot ] : nm
+        ext  : string (dot > 0) ? nm.mid[ dot, nm.count - dot ] : ''
+        k : i32 [ 1 ]
+        while [ true ]
+            tag : string (k == 1) ? ' (copy)' : ' (copy {k})'
+            c : string '{stem}{tag}{ext}'
+            cp : path '{dir}/{c}'
+            if [ !cp.exists[] ] return c
+            k += 1
+        return nm
+
+    # the clipboard's text read as files: each line a path that
+    # exists; our own cut stays a cut while the text is ours
+    public func clip_take [ t: string ] -> bool
+        # no clipboard to read (no display): ours alone
+        if [ !t || t.count == 0 ] return clip != null && clip.count > 0
+        got : vec string []
+        for [ ln: string ] in t.split[ '\n' ]
+            l : string ln.trim[]
+            if [ l.count == 0 ] continue
+            lp : path l
+            if [ l[ 0 ] != 47 || !lp.exists[] ] return false
+            got.push[ l ]
+        if [ got.count == 0 ] return false
+        same : bool [ clip && clip.count == got.count ]
+        if [ same ]
+            for [ i: i32 0, i < got.count, i += 1 ]
+                if [ got[ i ].compare[ clip[ i ] ] != 0 ] same = false
+        if [ !same ]
+            clip     = got
+            clip_cut = false
+        return true
+
+    # the chosen files on the clipboard, theirs and the system's
+    public func clip_set [ files: vec string, cut: bool ]
+        clip = vec string []
+        t : string [ '' ]
+        for [ f: string ] in files
+            clip.push[ f ]
+            t = (t.count > 0) ? '{t}\n{f}' : f
+        clip_cut = cut
+        if [ ux ] ux.set_clipboard[ t ]
+
+    # cut and still waiting: its row draws dim
+    public func is_cut [ f: string ] -> bool
+        if [ !clip_cut || !clip || !f ] return false
+        for [ c: string ] in clip
+            if [ c.compare[ f ] == 0 ] return true
+        return false
+
+    # a file or folder to a new name beside it
+    public func rename_to [ p: path, nm: string ]
+        if [ !p || !nm || nm.count == 0 || nm.index_of[ '/' ] >= 0 ]
+            return
+        src : string '{p}'
+        if [ keeps_project[ src ] ]
+            log 'navigator: {src} holds the project; not renamed'
+            return
+        dst : string '{p.directory[]}/{nm}'
+        if [ (path dst).exists[] ]
+            log 'navigator: {dst} is taken; not renamed'
+            return
+        ok : bool [ rename[ src.chars, dst.chars ] == 0 ]
+        log 'navigator: renamed {src} to {dst}: {ok}'
+        host.research*[]
+
+    # a file or folder to the trash (freedesktop's: its files and a
+    # note of where it was, so it can be put back)
+    public func trash [ p: path ]
+        if [ !p ] return
+        src : string '{p}'
+        if [ keeps_project[ src ] ]
+            log 'navigator: {src} holds the project; not deleted'
+            return
+        hm : string getenv[ 'HOME' ]
+        tr : string '{hm}/.local/share/Trash'
+        nm : string p.filename[]
+        k : i32 [ 1 ]
+        while [ (path '{tr}/files/{nm}').exists[] ]
+            k += 1
+            nm = '{p.filename[]}.{k}'
+        run : command {
+            mkdir -p {sh_quote[ '{tr}/files' ]} {sh_quote[ '{tr}/info' ]}
+            && mv {sh_quote[ src ]} {sh_quote[ '{tr}/files/{nm}' ]}
+            && printf '[Trash Info]\nPath=%s\nDeletionDate=%s\n'
+            {sh_quote[ src ]} "$(date +%Y-%m-%dT%H:%M:%S)"
+            > {sh_quote[ '{tr}/info/{nm}.trashinfo' ]}
+        }
+        st : i32 run.exec[ false ]
+        log 'navigator: {src} to the trash: {st}'
+        host.research*[]
+
     # a user listed once stays in the navigation column
     func repo_remember [ user: string ]
         if [ !repo_users ] repo_users = vec string []
@@ -2257,6 +2409,11 @@ element navigator : trinity
             find_seen   = fi
             n.find_text = fi
             host.research[]
+
+    # keys with no focus go to the list (its arrows, enter)
+    func on_key [ ev: Event ]
+        cv : element (elements) ? elements[ 'list' ] : null
+        if [ cv ] cv.on_key*[ ev ]
 
     # the saved lists go with the app's own state
     func saved []

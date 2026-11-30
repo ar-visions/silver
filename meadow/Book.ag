@@ -1,0 +1,624 @@
+extend meadow
+
+# one meadow flower as the field grows it: its parts' settings, read
+# from its family's form (as a botanist knows it), USDA PLANTS'
+# traits and its own words (Wikipedia); any flower is these parts
+# with other settings
+class FlowerKind
+    # a name safe as a key, the taxon, genus, family, common name;
+    # its records in Alaska; its height band (low, mid, tall)
+    public ident    : string
+    public taxon    : string
+    public genus    : string
+    public family   : string
+    public common   : string
+    public records  : i32
+    public band     : string
+    # its height (m: 0 until measured); stems a plant; one (single),
+    # a clump of them, a mat (low and spreading); branched above
+    public tall_lo  : f32 [ 0.0 ]
+    public tall_hi  : f32 [ 0.0 ]
+    public stems    : i32 [ 3 ]
+    public habit    : string [ 'clump' ]
+    public branched : bool [ false ]
+    # its leaves: simple, pinnate, palmate or grass (long and
+    # narrow); their outline (linear, lanceolate, ovate, round), a
+    # leaf's length and width (cm), leaflets of a compound one; at
+    # the foot (basal) and opposite each other up the stem
+    public leaf     : string [ 'simple' ]
+    public outline  : string [ 'lanceolate' ]
+    public leaf_l   : f32 [ 5.0 ]
+    public leaf_w   : f32 [ 1.0 ]
+    public leaflets : i32 [ 7 ]
+    public basal    : bool [ false ]
+    public opposite : bool [ false ]
+    # the flowers' arrangement: raceme, spike, umbel, corymb, head,
+    # panicle, cyme, solitary; flowers in it; its length (cm)
+    public inflo    : string [ 'cyme' ]
+    public flowers  : i32 [ 5 ]
+    public inflo_l  : f32 [ 0.0 ]
+    # a flower: its petals, their form (flat, cup, bell, tube, pea,
+    # ray, star), across (mm); its colour, its middle's (linear)
+    public petals   : i32 [ 5 ]
+    public form     : string [ 'flat' ]
+    public across   : f32 [ 15.0 ]
+    public col_r    : f32 [ 0.8 ]
+    public col_g    : f32 [ 0.8 ]
+    public col_b    : f32 [ 0.75 ]
+    public mid_r    : f32 [ 0.8 ]
+    public mid_g    : f32 [ 0.6 ]
+    public mid_b    : f32 [ 0.1 ]
+    public leaf_r   : f32 [ 0.06 ]
+    public leaf_g   : f32 [ 0.14 ]
+    public leaf_b   : f32 [ 0.04 ]
+    public source   : string [ '' ]
+
+class FlowerBook
+    public kinds : vec FlowerKind
+
+func set_col [ f: FlowerKind, c: vec3f ]
+    f.col_r = c.x
+    f.col_g = c.y
+    f.col_b = c.z
+
+func set_mid [ f: FlowerKind, c: vec3f ]
+    f.mid_r = c.x
+    f.mid_g = c.y
+    f.mid_b = c.z
+
+# the flower colour named first in s ('white to pink': white),
+# else none (x below 0)
+func petal_colour [ s: string ] -> vec3f
+    names : vec string [] [ 'magenta', 'lavender', 'lilac', 'violet',
+                            'purpl', 'blue', 'pink', 'rose', 'orange',
+                            'yellow', 'golden', 'cream', 'red',
+                            'white' ]
+    cols : vec vec3f [] [ vec3f [ 0.70, 0.08, 0.35 ],
+                          vec3f [ 0.45, 0.35, 0.70 ],
+                          vec3f [ 0.45, 0.35, 0.70 ],
+                          vec3f [ 0.22, 0.10, 0.55 ],
+                          vec3f [ 0.30, 0.08, 0.45 ],
+                          vec3f [ 0.10, 0.18, 0.62 ],
+                          vec3f [ 0.80, 0.28, 0.42 ],
+                          vec3f [ 0.80, 0.28, 0.42 ],
+                          vec3f [ 0.85, 0.30, 0.03 ],
+                          vec3f [ 0.85, 0.65, 0.05 ],
+                          vec3f [ 0.85, 0.65, 0.05 ],
+                          vec3f [ 0.85, 0.80, 0.60 ],
+                          vec3f [ 0.70, 0.05, 0.04 ],
+                          vec3f [ 0.85, 0.85, 0.82 ] ]
+    best : i32 [ -1 ]
+    at : i32 [ 100000 ]
+    for [ k: i32 0, k < 14, k += 1 ]
+        w : i32 [ i32[ s.index_of[ names[ k ].chars ] ] ]
+        if [ w >= 0 && w < at ]
+            at = w
+            best = k
+    if [ best < 0 ] return vec3f [ -1.0, 0.0, 0.0 ]
+    return cols[ best ]
+
+# a count written as a word or a figure just before at ('four
+# magenta to pink petals', '5 petals'): the first in the 40
+# characters before it ('five (rarely up to seven)': five); 0 none
+func count_before [ s: string, at: i32 ] -> i32
+    words : vec string [] [ 'one', 'two', 'three', 'four', 'five',
+                            'six', 'seven', 'eight', 'nine', 'ten',
+                            'eleven', 'twelve' ]
+    st : i32 [ max[ at - 40, 0 ] ]
+    pre : string ' {s.mid[ st, at - st ]} '
+    best : i32 [ 0 ]
+    first : i32 [ 100000 ]
+    for [ i: i32 0, i < 12, i += 1 ]
+        w : i32 [ i32[ pre.index_of[ ' {words[ i ]} '.chars ] ] ]
+        if [ w >= 0 && w < first ]
+            first = w
+            best = i + 1
+    if [ best > 0 ] return best
+    # else the figure nearest the word, a range's first ('5-12': 5)
+    tail : string book_swap[ pre, ' to ', '-' ]
+    r : vec f32 book_range[ tail.mid[ max[ tail.count - 12, 0 ],
+                                      min[ 12, tail.count ] ] ]
+    if [ r.count > 0 ] return i32[ r[ 0 ] ]
+    return 0
+
+# the length right before a word (' tall', ' high'): the last
+# metric length in the 60 characters before it
+func len_by [ s: string, word: string ] -> vec f32
+    at : i32 [ i32[ s.index_of[ word.chars ] ] ]
+    if [ at < 0 ] return vec f32 []
+    st : i32 [ max[ at - 60, 0 ] ]
+    part : string ' {s.mid[ st, at - st ]}'
+    return book_len[ part, part.count ]
+
+# the first metric length in the 45 characters after a word
+# ('a maximum height near 30 centimeters')
+func len_after [ s: string, word: string ] -> vec f32
+    at : i32 [ i32[ s.index_of[ word.chars ] ] ]
+    if [ at < 0 ] return vec f32 []
+    st : i32 [ at + word.count ]
+    part : string ' {s.mid[ st, min[ 45, s.count - st ] ]}'
+    # the first: cut after its unit
+    v : vec f32 []
+    for [ e: i32 4, e <= part.count, e += 1 ]
+        v = book_len[ part, e ]
+        if [ v.count > 0 ] return v
+    return v
+
+# a colour said of the flowers in s: by its petals, its flowers
+# being, its rays; none (x below 0) when s says no such thing
+func flower_said [ s: string ] -> vec3f
+    keys : vec string [] [ ' petal', 'flowers are', 'flower is',
+                           'flowers which are', 'ray flower',
+                           'corolla', 'flowers, ', 'whitish flower' ]
+    for [ k: string ] in keys
+        at : i32 [ i32[ s.index_of[ k.chars ] ] ]
+        if [ at < 0 ] continue
+        st : i32 [ max[ at - 40, 0 ] ]
+        en : i32 [ min[ at + k.count + 30, s.count ] ]
+        c : vec3f petal_colour[ s.mid[ st, en - st ] ]
+        if [ c.x >= 0.0 ] return c
+    return vec3f [ -1.0, 0.0, 0.0 ]
+
+# the family's form: what a botanist knows of a flower by its
+# family before reading the species
+func from_family [ f: FlowerKind, fam: string ]
+    f.source = 'family'
+    if [ fam == 'Asteraceae' ]
+        f.inflo = 'head'
+        f.form = 'ray'
+        f.petals = 13
+        f.across = 30.0
+        f.flowers = 1
+        set_mid[ f, vec3f [ 0.75, 0.50, 0.04 ] ]
+    el [ fam == 'Fabaceae' ]
+        f.inflo = 'raceme'
+        f.form = 'pea'
+        f.flowers = 18
+        f.across = 12.0
+        f.leaf = 'pinnate'
+        f.leaflets = 11
+        set_col[ f, vec3f [ 0.25, 0.12, 0.60 ] ]
+    el [ fam == 'Apiaceae' ]
+        f.inflo = 'umbel'
+        f.flowers = 40
+        f.across = 3.0
+        f.leaf = 'pinnate'
+    el [ fam == 'Onagraceae' ]
+        f.inflo = 'raceme'
+        f.petals = 4
+        f.across = 25.0
+        f.flowers = 14
+        set_col[ f, vec3f [ 0.80, 0.10, 0.45 ] ]
+    el [ fam == 'Rosaceae' ]
+        f.inflo = 'cyme'
+        f.across = 20.0
+        f.leaf = 'pinnate'
+        f.leaflets = 5
+    el [ fam == 'Ranunculaceae' ]
+        f.form = 'cup'
+        f.across = 18.0
+        set_col[ f, vec3f [ 0.85, 0.65, 0.05 ] ]
+        f.leaf = 'palmate'
+    el [ fam == 'Polemoniaceae' ]
+        f.across = 15.0
+        f.form = 'cup'
+        f.leaf = 'pinnate'
+        f.leaflets = 15
+        set_col[ f, vec3f [ 0.15, 0.20, 0.62 ] ]
+    el [ fam == 'Boraginaceae' ]
+        f.form = 'bell'
+        f.across = 8.0
+        f.flowers = 12
+        set_col[ f, vec3f [ 0.12, 0.25, 0.65 ] ]
+    el [ fam == 'Campanulaceae' ]
+        f.inflo = 'raceme'
+        f.form = 'bell'
+        f.across = 20.0
+        f.flowers = 4
+        set_col[ f, vec3f [ 0.25, 0.15, 0.60 ] ]
+    el [ fam == 'Geraniaceae' ]
+        f.across = 28.0
+        f.leaf = 'palmate'
+        set_col[ f, vec3f [ 0.45, 0.20, 0.60 ] ]
+    el [ fam == 'Orobanchaceae' || fam == 'Lamiaceae'
+         || fam == 'Plantaginaceae' ]
+        f.inflo = 'spike'
+        f.form = 'tube'
+        f.across = 12.0
+        f.flowers = 14
+        f.opposite = (fam == 'Lamiaceae')
+    el [ fam == 'Caryophyllaceae' ]
+        f.across = 10.0
+        f.opposite = true
+        f.outline = 'linear'
+    el [ fam == 'Saxifragaceae' ]
+        f.across = 10.0
+        f.basal = true
+        f.outline = 'round'
+    el [ fam == 'Primulaceae' ]
+        f.inflo = 'umbel'
+        f.flowers = 6
+        f.across = 14.0
+        f.basal = true
+        set_col[ f, vec3f [ 0.75, 0.30, 0.50 ] ]
+    el [ fam == 'Papaveraceae' ]
+        f.inflo = 'solitary'
+        f.petals = 4
+        f.form = 'cup'
+        f.across = 40.0
+        f.basal = true
+        set_col[ f, vec3f [ 0.85, 0.70, 0.10 ] ]
+    el [ fam == 'Polygonaceae' ]
+        f.inflo = 'spike'
+        f.across = 4.0
+        f.flowers = 60
+        f.basal = true
+        set_col[ f, vec3f [ 0.80, 0.50, 0.55 ] ]
+    el [ fam == 'Brassicaceae' ]
+        f.inflo = 'raceme'
+        f.petals = 4
+        f.across = 8.0
+        f.flowers = 12
+    el [ fam == 'Iridaceae' ]
+        f.inflo = 'solitary'
+        f.petals = 3
+        f.across = 70.0
+        f.leaf = 'grass'
+        set_col[ f, vec3f [ 0.22, 0.12, 0.60 ] ]
+    el [ fam == 'Liliaceae' || fam == 'Melanthiaceae' ]
+        f.inflo = 'raceme'
+        f.petals = 6
+        f.form = 'star'
+        f.leaf = 'grass'
+    el [ fam == 'Gentianaceae' ]
+        f.form = 'tube'
+        f.across = 20.0
+        set_col[ f, vec3f [ 0.12, 0.18, 0.60 ] ]
+    el [ fam == 'Violaceae' ]
+        f.inflo = 'solitary'
+        f.form = 'pea'
+        f.across = 15.0
+        f.basal = true
+        f.outline = 'round'
+        set_col[ f, vec3f [ 0.30, 0.15, 0.60 ] ]
+    el [ fam == 'Caprifoliaceae' || fam == 'Valerianaceae' ]
+        f.inflo = 'corymb'
+        f.across = 4.0
+        f.flowers = 40
+        f.opposite = true
+    el [ fam == 'Orchidaceae' ]
+        f.inflo = 'raceme'
+        f.form = 'pea'
+        f.across = 12.0
+        f.flowers = 15
+        f.leaf = 'grass'
+    el [ fam == 'Rubiaceae' ]
+        f.inflo = 'panicle'
+        f.petals = 4
+        f.across = 4.0
+        f.flowers = 40
+        f.opposite = true
+
+# USDA's traits over the family's
+func flower_usda [ f: FlowerKind, cs: array ]
+    if [ !cs || cs.count == 0 ] return
+    f.source = '{f.source} usda'
+    for [ c: Au ] in cs
+        cm : map c
+        nm : string book_str[ cm, 'PlantCharacteristicName' ]
+        v  : string book_str[ cm, 'PlantCharacteristicValue' ]
+        if [ nm == 'Height, Mature (feet)' ]
+            h : f32 [ f32[ v.real_value[] ] * 0.3048 ]
+            if [ h > 0.0 ]
+                f.tall_hi = h
+                f.tall_lo = h * 0.6
+        el [ nm == 'Flower Color' ]
+            pc : vec3f petal_colour[ v.lcase[] ]
+            if [ pc.x >= 0.0 ] set_col[ f, pc ]
+        el [ nm == 'Foliage Color' ]
+            lc : vec3f leaf_colour[ v ]
+            f.leaf_r = lc.x
+            f.leaf_g = lc.y
+            f.leaf_b = lc.z
+        el [ nm == 'Growth Form' ]
+            if [ v == 'Single Stem' || v == 'Single Crown' ]
+                f.habit = 'single'
+            el [ v == 'Rhizomatous' || v == 'Multiple Stem' ]
+                f.habit = 'clump'
+
+# the species' own words over the rest, sentence by sentence
+func flower_text [ f: FlowerKind, t: string ]
+    if [ !t || t.count < 40 ] return
+    tx : string book_swap[ book_swap[ book_swap[ t.lcase[], "–", "-" ],
+                                       "—", "-" ], "\n", " " ]
+    used : bool [ false ]
+    col_set : bool [ false ]
+    ray_mm : f32 [ 0.0 ]
+    for [ p: Au ] in tx.split[ ". " ]
+        s : string [ p ]
+        s = ' {s} '
+        # its height: the length said tall or high (no part's: a
+        # stem's, the plant's)
+        h : vec f32 len_by[ s, ' tall' ]
+        if [ h.count == 0 ] h = len_by[ s, ' high' ]
+        if [ h.count == 0 ] h = len_by[ s, ' in height' ]
+        if [ h.count == 0 ] h = len_after[ s, ' height' ]
+        if [ h.count > 0 && h[ h.count - 1 ] >= 20.0
+             && h[ h.count - 1 ] <= 3000.0 ]
+            f.tall_hi = h[ h.count - 1 ] / 1000.0
+            f.tall_lo = (h.count > 1) ? h[ 0 ] / 1000.0
+                        : f.tall_hi * 0.5
+            used = true
+        pt : i32 [ i32[ s.index_of[ ' petal' ] ] ]
+        if [ pt > 0 ]
+            n : i32 count_before[ s, pt ]
+            if [ n >= 3 && n <= 12 ]
+                f.petals = n
+                used = true
+        # a daisy's rays: their count, a ray's length
+        rf : i32 [ i32[ s.index_of[ ' ray flower' ] ] ]
+        if [ rf > 0 ]
+            n : i32 count_before[ s, rf ]
+            if [ n >= 3 && n <= 40 ]
+                f.petals = n
+                used = true
+            l : vec f32 len_by[ s, ' long' ]
+            if [ l.count > 0 && l[ l.count - 1 ] <= 40.0 ]
+                ray_mm = l[ l.count - 1 ]
+        # its heads (a daisy's) in a cluster
+        hc : i32 [ i32[ s.index_of[ ' inflorescences' ] ] ]
+        if [ hc > 0 && f.inflo == 'head' ]
+            n : i32 count_before[ s, hc ]
+            if [ n >= 3 ]
+                f.inflo = 'corymb'
+                f.flowers = n
+                f.across = 12.0
+                used = true
+        if [ !col_set ]
+            pc : vec3f flower_said[ s ]
+            if [ pc.x >= 0.0 ]
+                set_col[ f, pc ]
+                col_set = true
+                used = true
+        fl : bool [ book_any[ s, 'flowers |flower |petal|corolla' ] ]
+        if [ fl ]
+            ac : vec f32 len_by[ s, ' diameter' ]
+            if [ ac.count == 0 ] ac = len_by[ s, ' across' ]
+            if [ ac.count > 0 && ac[ ac.count - 1 ] <= 150.0 ]
+                f.across = (ac[ 0 ] + ac[ ac.count - 1 ]) * 0.5
+                used = true
+            if [ book_has[ s, 'raceme' ] ] f.inflo = 'raceme'
+            el [ book_has[ s, 'umbel' ] ] f.inflo = 'umbel'
+            el [ book_has[ s, 'corymb' ] ] f.inflo = 'corymb'
+            el [ book_has[ s, 'panicle' ] ] f.inflo = 'panicle'
+            el [ book_has[ s, ' spike' ] ] f.inflo = 'spike'
+            el [ book_has[ s, 'solitary' ] || book_has[ s, 'singly' ] ]
+                f.inflo = 'solitary'
+            if [ book_has[ s, 'bell' ] ] f.form = 'bell'
+            el [ book_has[ s, 'helmet' ] || book_has[ s, 'hood' ] ]
+                f.form = 'pea'
+            el [ book_has[ s, 'tubular' ] ] f.form = 'tube'
+            el [ book_has[ s, 'cup-shaped' ] ] f.form = 'cup'
+        lf : bool [ book_has[ s, 'leaf' ] || book_has[ s, 'leaves' ]
+                    || book_has[ s, 'leaflet' ] ]
+        if [ lf ]
+            # pinnately veined is a simple leaf's veins, not leaflets
+            if [ book_has[ s, 'pinnate' ]
+                 && !book_has[ s, 'pinnately veined' ] ]
+                f.leaf = 'pinnate'
+            el [ book_has[ s, 'palmate' ] ] f.leaf = 'palmate'
+            el [ book_any[ s, 'entire|pinnately veined' ] ]
+                f.leaf = 'simple'
+            if [ book_has[ s, 'linear' ] ] f.outline = 'linear'
+            el [ book_has[ s, 'lanceolate' ] ] f.outline = 'lanceolate'
+            el [ book_has[ s, 'ovate' ] || book_has[ s, ' oval' ] ]
+                f.outline = 'ovate'
+            el [ book_has[ s, 'kidney' ] || book_has[ s, 'heart' ]
+                 || book_has[ s, 'rounded' ] ]
+                f.outline = 'round'
+            if [ book_any[ s, 'basal|rosette|rise directly' ]
+                 || book_has[ s, 'rootstock' ] ]
+                f.basal = true
+            bw : vec f32 len_by[ s, ' broad' ]
+            if [ bw.count == 0 ] bw = len_by[ s, ' wide' ]
+            if [ bw.count > 0 && bw[ bw.count - 1 ] <= 600.0 ]
+                f.leaf_w = (bw[ 0 ] + bw[ bw.count - 1 ]) * 0.05
+                if [ f.outline == 'round' ] f.leaf_l = f.leaf_w
+                used = true
+            if [ book_has[ s, 'opposite' ]
+                 && !book_has[ s, 'rather than opposite' ] ]
+                f.opposite = true
+            lt : i32 [ i32[ s.index_of[ ' leaflet' ] ] ]
+            if [ lt > 0 ]
+                n : i32 count_before[ s, lt ]
+                if [ n >= 3 && n <= 25 ]
+                    f.leaflets = n
+                    used = true
+            l : vec f32 len_by[ s, ' long' ]
+            if [ l.count > 0 && l[ l.count - 1 ] >= 5.0
+                 && l[ l.count - 1 ] <= 600.0 ]
+                f.leaf_l = (l[ 0 ] + l[ l.count - 1 ]) * 0.05
+                used = true
+    # a daisy whose rays are short is many small heads in a flat
+    # cluster (yarrow's), not one big head
+    if [ ray_mm > 0.0 && f.family == 'Asteraceae' ]
+        f.across = ray_mm * 2.6
+        if [ f.across < 12.0 ]
+            f.inflo = 'corymb'
+            f.flowers = 30
+    if [ used ] f.source = '{f.source} text'
+
+# where its text says it grows: 1 open ground (meadow, tundra,
+# slopes, burns), -1 forest alone, 0 not said
+func open_ground [ t: string ] -> i32
+    if [ !t ] return 0
+    tx : string t.lcase[]
+    if [ book_any[ tx, 'meadow|tundra|alpine|arctic|grassland|field' ]
+         || book_any[ tx, 'clearing|disturbed|burn|roadside|slope' ]
+         || book_any[ tx, 'heath|open ground|open area|mountain' ] ]
+        return 1
+    if [ book_any[ tx, 'forest|woodland|shade' ] ] return -1
+    return 0
+
+# its band by its tallest
+func band_of [ f: FlowerKind ] -> string
+    if [ f.tall_hi < 0.2 ] return 'low'
+    if [ f.tall_hi <= 0.6 ] return 'mid'
+    return 'tall'
+
+# families that are not meadow flowers (grasses, sedges, rushes)
+func not_flower [ fam: string ] -> bool
+    return fam == 'Poaceae' || fam == 'Cyperaceae' || fam == 'Juncaceae'
+        || fam.count == 0
+
+# meadow flowers of Alaska: its plant records commonest first
+# (GBIF), kept when USDA says native there and a forb; each read
+# (family, USDA, its own words) and put in its height band until 3
+# low, 3 mid and 2 tall. Downloads in the user's cache (shared with
+# grass); the book is flowers.agi in the share
+export func flower_book []
+    dir : path.path_storage[ 'grass' ]
+    dir.make_dir[]
+    out : path 'flowers.agi'
+    t0 : i64 [ Au.epoch_micros[] ]
+    list_url : string 'https://api.gbif.org/v1/occurrence/search?kingdomKey=6&country=US&stateProvince=Alaska&facet=speciesKey&facetLimit=1000&limit=0'
+    list_file : path '{dir}/gbif-ak-plants.json'
+    gm : map book_json[ book_fetch[ list_url, list_file ] ]
+    if [ !gm || !gm.contains[ 'facets' ] ]
+        log 'meadow: no species list from GBIF'
+        return
+    fa : array gm[ 'facets' ]
+    first : map fa[ 0 ]
+    counts : array first[ 'counts' ]
+    book : FlowerBook [ kinds: vec FlowerKind [] ]
+    have_low : i32 [ 0 ]
+    have_mid : i32 [ 0 ]
+    have_tall : i32 [ 0 ]
+    looked : i32 [ 0 ]
+    for [ ce: Au ] in counts
+        if [ have_low >= 3 && have_mid >= 3 && have_tall >= 2 ] break
+        if [ looked >= 400 ] break
+        cm : map ce
+        key : string book_str[ cm, 'name' ]
+        recs : i32 [ i32[ book_str[ cm, 'count' ].integer_value[] ] ]
+        sp_url : string 'https://api.gbif.org/v1/species/{key}'
+        sp_file : path '{dir}/gbif-{key}.json'
+        sp : map book_json[ book_fetch[ sp_url, sp_file ] ]
+        name : string book_str[ sp, 'canonicalName' ]
+        fam : string book_str[ sp, 'family' ]
+        cls : string book_str[ sp, 'class' ]
+        if [ name.count == 0 || book_str[ sp, 'rank' ] != 'SPECIES' ]
+            continue
+        if [ cls != 'Magnoliopsida' && cls != 'Liliopsida' ] continue
+        if [ not_flower[ fam ] ] continue
+        looked += 1
+        q : string book_swap[ name, " ", '%20' ]
+        find_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantSearch?searchText={q}'
+        find_file : path '{dir}/usda-s-{key}.json'
+        us : array book_json[ book_fetch[ find_url, find_file ] ]
+        if [ !us ] continue
+        sym : string [ '' ]
+        pid : string [ '' ]
+        common : string [ '' ]
+        for [ r: Au ] in us
+            rm : map r
+            rp : map rm[ 'Plant' ]
+            sn : string book_swap[ book_swap[
+                book_str[ rp, 'ScientificName' ], '<i>', '' ],
+                '</i>', '' ]
+            if [ sn.starts_with[ '{name} '.chars ] || sn == name ]
+                sym = book_str[ rp, 'Symbol' ]
+                pid = book_str[ rp, 'Id' ]
+                common = book_str[ rp, 'CommonName' ]
+                break
+        if [ sym.count == 0 ] continue
+        prof_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantProfile?symbol={sym}'
+        prof_file : path '{dir}/usda-p-{sym}.json'
+        pr : map book_json[ book_fetch[ prof_url, prof_file ] ]
+        if [ !pr || !pr.contains[ 'NativeStatuses' ] ] continue
+        native : bool [ false ]
+        ns : array pr[ 'NativeStatuses' ]
+        if [ ns ]
+            for [ s: Au ] in ns
+                sm : map s
+                if [ book_str[ sm, 'Region' ] == 'AK'
+                     && book_str[ sm, 'Status' ] == 'N' ]
+                    native = true
+        if [ !native ] continue
+        # a forb (not a shrub, tree or grass-like)
+        forb : bool [ false ]
+        woody : bool [ false ]
+        gh : array pr[ 'GrowthHabits' ]
+        if [ gh ]
+            for [ h: Au ] in gh
+                hs : string [ h ]
+                if [ hs == 'Forb/herb' ] forb = true
+                if [ hs == 'Shrub' || hs == 'Tree' || hs == 'Subshrub'
+                     || hs == 'Graminoid' ]
+                    woody = true
+        if [ !forb || woody ] continue
+        f : FlowerKind [ ident: book_swap[ name.lcase[], " ", '_' ],
+                         taxon: name, genus: book_str[ sp, 'genus' ],
+                         family: fam, common: common, records: recs ]
+        from_family[ f, fam ]
+        hcs : string book_str[ pr, 'HasCharacteristics' ]
+        if [ hcs == 'true' || hcs == "1" ]
+            trait_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantCharacteristics/{pid}'
+            trait_file : path '{dir}/usda-c-{pid}.json'
+            cs : array book_json[ book_fetch[ trait_url, trait_file ] ]
+            flower_usda[ f, cs ]
+        wt : string book_swap[ name, " ", '_' ]
+        wiki_url : string 'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles={wt}'
+        wiki_file : path '{dir}/wiki-{key}.json'
+        ex : string wiki_text[ wiki_url, wiki_file ]
+        # no article of its own: its genus's, as a botanist would
+        if [ !ex || ex.count < 200 ]
+            gurl : string 'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles={f.genus}'
+            gfile : path '{dir}/wiki-genus-{f.genus}.json'
+            ex = wiki_text[ gurl, gfile ]
+        flower_text[ f, ex ]
+        # a forest plant is no meadow flower; a height not measured
+        # is no band
+        if [ open_ground[ ex ] < 0 ]
+            log 'meadow: {name}: a forest plant, left out'
+            continue
+        if [ f.tall_hi <= 0.0 ]
+            log 'meadow: {name}: no height measured, left out'
+            continue
+        if [ f.tall_hi < f.tall_lo ] f.tall_hi = f.tall_lo
+        f.band = band_of[ f ]
+        if [ f.band == 'low' && have_low >= 3 ] continue
+        if [ f.band == 'mid' && have_mid >= 3 ] continue
+        if [ f.band == 'tall' && have_tall >= 2 ] continue
+        if [ f.band == 'low' ] have_low += 1
+        el [ f.band == 'mid' ] have_mid += 1
+        el have_tall += 1
+        book.kinds.push[ f ]
+        log 'meadow: {name} ({common}, {fam}): {f.band}, {f.tall_lo}-{f.tall_hi} m, {f.inflo} of {f.flowers}, {f.petals} petals {f.form} {f.across} mm; from {f.source}'
+    out.save[ Au.string_agi[ book ], null ]
+    log 'meadow: {book.kinds.count} flowers ({have_low} low, {have_mid} mid, {have_tall} tall) of {looked} looked at, in {(Au.epoch_micros[] - t0) / 1000000} s'
+
+# a Wikipedia article's text (its extract), fetched once
+func wiki_text [ url: string, file: path ] -> string
+    wj : map book_json[ book_fetch[ url, file ] ]
+    if [ !wj || !wj.contains[ 'query' ] ] return null
+    qm : map wj[ 'query' ]
+    pages : map qm[ 'pages' ]
+    if [ !pages ] return null
+    for [ pv: Au, pk: string ] in pages
+        pm : map pv
+        return book_str[ pm, 'extract' ]
+    return null
+
+# the book as its build wrote it: in this app's share, else in
+# meadow's
+func flower_book_read [] -> FlowerBook
+    bk : FlowerBook [ kinds: vec FlowerKind [] ]
+    f : path 'flowers.agi'
+    if [ !f.exists[] ] f = path '../silver-meadow/flowers.agi'
+    tx : string f.load[ typeid[ string ], null ]
+    if [ !tx ]
+        log 'meadow: no flowers.agi (the meadow build gathers it)'
+        return bk
+    Au.parse_agi[ null, tx.chars, bk ]
+    return bk

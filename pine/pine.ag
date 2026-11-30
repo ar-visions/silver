@@ -535,6 +535,10 @@ element pine : trinity
     public [ Launch ] spacing : f32 [ 0.45 ]
     # the trees drawn from voxels (a far tree's form), not splats
     public [ Launch, Live ] voxels : bool [ false ]
+    # the impostors' views baked a side (views x views)
+    public [ Launch ] views : i32 [ 12 ]
+    # a view's tile side (px) in the bake; 0: 256
+    public [ Launch ] bake_px : i32 [ 0 ]
     mutable tree : PineTree
 
     public func render [] -> Elements
@@ -547,5 +551,11 @@ element pine : trinity
         e['view'] = PlantView [ plant: tree,
                                 detail: (detail > 0) ? detail - 1 : -1,
                                 wind: wind, count: count,
-                                spacing: spacing, voxels: voxels ]
+                                spacing: spacing, voxels: voxels,
+                                views: views, bake_px: bake_px ]
         return e
+
+    # keys with no focus: the view's (impostors, the sun)
+    func on_key [ ev: Event ]
+        v : element (elements) ? elements[ 'view' ] : null
+        if [ v ] v.on_key*[ ev ]

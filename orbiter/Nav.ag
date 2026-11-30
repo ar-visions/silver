@@ -349,6 +349,24 @@ func orbiter.nav_type_key [ ev: Event ] -> bool
     nav.find_text = t.mid[ 0, t.count - 1 ]
     return true
 
+func orbiter.nav_list_key [ ev: Event ] -> bool
+    k : i32 [ i32 ev.key.unicode ]
+    typed : bool [ nav.find_text && nav.find_text.count > 0 ]
+    ck : bool [ (ev.key.ctrl || ev.key.meta)
+                && (k == 67 || k == 88 || k == 86) ]
+    if [ k != 264 && k != 265 && k != 257 && !ck
+         && !((k == 262 || k == 263) && !typed) ]
+        return false
+    sp : string search_pane[]
+    pv : element null
+    for [ i: i32 0, i < editor_slots.count, i += 1 ]
+        if [ sp == 'pane{i}' ] pv = pane_view[ i ]
+    if [ !pv ] pv = pane_view[ active_pane ]
+    ce : element (pv && pv.elements) ? pv.elements['commit'] : null
+    if [ !ce || !(ce inherits CommitView) ] return false
+    cv : CommitView cast CommitView [ ce ]
+    return cv.list_key[ ev ]
+
 func orbiter.nav_type_char [ ev: Event ] -> bool
     if [ !ev.key.text || ev.key.text.count == 0 ] return false
     t : string (nav.find_text) ? nav.find_text : ''

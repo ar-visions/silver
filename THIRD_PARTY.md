@@ -216,6 +216,15 @@ Keep it in step with the imports.
 | Island Tree 01 (island_tree_01), glTF 1k + leaves alpha | scenes/baked/earth-island_tree_01-{color,height,normal}.png; its leaves scattered into scenes/baked/earth-foliage.png | https://polyhaven.com/a/island_tree_01 | Poly Haven | CC0 1.0 |
 | Island Tree 02 (island_tree_02), glTF 1k + leaves alpha | scenes/baked/earth-island_tree_02-{color,height,normal}.png | https://polyhaven.com/a/island_tree_02 | Poly Haven | CC0 1.0 |
 
+## Plant descriptions (read at the grass module's export; downloads in the user's cache, never committed; only numbers read from them are kept)
+
+| data | used as | source | credit | license |
+|---|---|---|---|---|
+| The Grass Genera of the World (DELTA data files) | grass/Book.ag: each grass genus's form (habit, culm height, blades, inflorescence, spikelets, awns) | https://www.delta-intkey.com/grass/ | L. Watson, T.D. Macfarlane and M.J. Dallwitz, The grass genera of the world: descriptions, illustrations, identification, and information retrieval (DELTA) | free use with acknowledgement, not for direct commercial advantage |
+| USDA PLANTS Database (species profiles and characteristics) | grass/Book.ag: which grasses are native to Alaska; their height, growth form, colours, texture | https://plants.usda.gov | USDA, NRCS. The PLANTS Database | public domain (U.S. government work) |
+| GBIF occurrence records | grass/Book.ag: the grass species recorded in Alaska and how often | https://www.gbif.org | GBIF.org occurrence search (Poaceae, Alaska) | the records' own licenses (CC0, CC BY, CC BY-NC) |
+| Wikipedia species articles | grass/Book.ag: a species' own numbers (height, blades, heads, spikelets, florets, awns) | https://en.wikipedia.org | Wikipedia contributors | CC BY-SA 4.0 |
+
 ## Aircraft models (downloaded by hand, never committed)
 
 | model | used as | source | credit | license |
