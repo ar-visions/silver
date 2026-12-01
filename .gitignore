@@ -54,7 +54,13 @@ hires
 packages/*
 /models
 /shaders
-flightsim
+# flightsim's MiG-29 (CC BY-NC-SA) and the F-14 recording's sounds
+# (Heatblur's): this machine only, never in the repo
+flightsim/models/
+flightsim/sounds/
+# source data, not output (*.txt is ignored above)
+!flightsim/ground/forest-crowns.txt
+!flightsim/tools/hidden_meshes.txt
 mozart.mp3
 athlete
 n64/reference
