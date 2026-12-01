@@ -1,0 +1,552 @@
+extend flora
+
+# every stand's baked plants (trees, fireweed, grass) in one draw:
+# a quad each, all sorted together by distance and painted far to
+# near, so no stand is ever painted over a nearer one; each read
+# from its own species' baked views
+class ImpostorMix
+    public max_mem : i32 [ 400000 ]
+    # the stands with baked views, a species each (8 at most)
+    public species : vec PlantStand
+    public mmix    : Model
+    # this frame's plants
+    public mem_n   : i32
+    mutable mbuf  : Buffer
+    mutable sbuf  : Buffer
+    mutable ibuf  : Buffer
+    mutable ml    : MixLit
+    # which of 4 copies this frame writes (the GPU reads the others)
+    mutable copy  : i32
+    # where band k starts in this frame's rows
+    mutable mcut  : vec i32
+
+    func floats [ vk: vk_context, v: vec f32 ] -> Buffer
+        b : Buffer [ vk: vk, size: i64[ v.count + 8 ] * 4,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        d : @f32 [ b.data ]
+        for [ i: i32 0, i < i32[ v.count ], i += 1 ]
+            d[ i ] = v[ i ]
+        return b
+
+    public func setup [ vk: vk_context, w: Window, q: GltfModel,
+                        sts: vec PlantStand ]
+        species = vec PlantStand []
+        for [ st: PlantStand ] in sts
+            if [ st.ib && st.imp_mode > 0 && species.count < 8 ]
+                species.push[ st ]
+                st.mixed = true
+        if [ species.count == 0 ] return
+        inf : vec f32 []
+        sp  : vec f32 []
+        for [ st: PlantStand ] in species
+            b : i32 [ i32[ inf.count / 8 ] ]
+            for [ f: f32 ] in st.ib.info
+                inf.push[ f ]
+            sp.push[ f32[ st.ib.views ] ]
+            sp.push[ (st.field) ? 1.0 : 0.0 ]
+            sp.push[ f32[ st.ib.res ] ]
+            sp.push[ f32[ st.ib.cols ] ]
+            sp.push[ f32[ st.ib.W ] ]
+            sp.push[ f32[ st.ib.H ] ]
+            sp.push[ f32[ b ] ]
+            sp.push[ 0.0 ]
+        ibuf = floats[ vk, inf ]
+        sbuf = floats[ vk, sp ]
+        mbuf = Buffer [ vk: vk, size: i64[ max_mem ] * 64 * 4,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        sm : map Au[string] [ 'imem': mbuf, 'ispec': sbuf,
+            'iinfo': ibuf, 'rim': species[ 0 ].sky_tex,
+            'cshadow': species[ 0 ].shade_tex ]
+        for [ i: i32 0, i < 8, i += 1 ]
+            st : PlantStand species[ (i < i32[ species.count ]) ? i : 0 ]
+            sm[ 'lc{i}' ] = st.itc
+            sm[ 'ln{i}' ] = st.itn
+            sm[ 'le{i}' ] = st.ite
+        # blended in its rows' order (far to near), its depth
+        # written: clouds before the land stay behind the plants
+        ml = MixLit [ vk: vk, name: 'flora-mix' ]
+        mmix = Model [ vk: vk, w: w, s: ml, cull_none: true,
+                       straight_alpha: true, samplers: sm ]
+        mmix.id = q
+        log 'flora: one draw for the baked plants of {species.count} stands'
+
+    public func set_world [ sky: Texture, shade: Texture ]
+        if [ !mmix ] return
+        mmix.samplers[ 'rim' ]     = sky
+        mmix.samplers[ 'cshadow' ] = shade
+        mmix.rebind_model[]
+
+    # every stand's baked plants this frame, sorted together far to
+    # near by the decimetre, into this frame's rows
+    public func gather [ eye: vec3f ]
+        mem_n = 0
+        mcut = vec i32 []
+        for [ k: i32 0, k <= band_n[], k += 1 ]
+            mcut.push[ 0 ]
+        if [ !mmix ] return
+        copy = (copy + 1) % 4
+        ms : vec i32 []
+        mt : vec i32 []
+        mf : vec f32 []
+        dk : vec i32 []
+        cnt : vec i32 []
+        for [ c: i32 0, c < 80002, c += 1 ]
+            cnt.push[ 0 ]
+        for [ si: i32 0, si < i32[ species.count ], si += 1 ]
+            st : PlantStand species[ si ]
+            for [ j: i32 0, j < i32[ st.imp_t.count ], j += 1 ]
+                t  : i32 [ st.imp_t[ j ] ]
+                dx : f32 [ st.trees[ t * 8 ] - eye.x ]
+                dy : f32 [ st.trees[ t * 8 + 1 ] - eye.y ]
+                dz : f32 [ st.trees[ t * 8 + 2 ] - eye.z ]
+                dd : f32 [ sqrt[ dx * dx + dy * dy + dz * dz ] ]
+                d  : i32 [ 80000 - min[ i32[ dd * 10.0 ], 80000 ] ]
+                ms.push[ si ]
+                mt.push[ t ]
+                mf.push[ st.imp_f[ j ] ]
+                dk.push[ d ]
+                cnt[ d + 1 ] += 1
+        nm : i32 [ i32[ ms.count ] ]
+        for [ c: i32 1, c < 80002, c += 1 ]
+            cnt[ c ] += cnt[ c - 1 ]
+        md : @f32 [ mbuf.data ]
+        r0 : i32 [ copy * max_mem ]
+        n  : i32 [ min[ nm, max_mem ] ]
+        # past the room the nearest go
+        for [ k: i32 0, k < nm, k += 1 ]
+            at : i32 [ cnt[ dk[ k ] ] ]
+            cnt[ dk[ k ] ] += 1
+            if [ at >= n ] continue
+            # its band by the decimetre it was sorted by
+            mcut[ band_of[ f32[ 80000 - dk[ k ] ] * 0.1 ] + 1 ] += 1
+            st : PlantStand species[ ms[ k ] ]
+            st.mix_row[ @md[ (r0 + at) * 16 ], mt[ k ], mf[ k ],
+                        ms[ k ] ]
+        mem_n = n
+        for [ k: i32 1, k <= band_n[], k += 1 ]
+            mcut[ k ] += mcut[ k - 1 ]
+        if [ nm > max_mem ]
+            log 'flora: {nm - max_mem} baked plants past the room'
+
+    # band k's baked plants
+    public func draw [ r: Render, src: SplatLit, k: i32 ]
+        if [ !mmix || mem_n == 0 ] return
+        n : i32 [ mcut[ k + 1 ] - mcut[ k ] ]
+        if [ n == 0 ] return
+        one : vec Model []
+        one.push[ mmix ]
+        ml.model = src.model
+        ml.view  = src.view
+        ml.proj  = src.proj
+        ml.eye   = src.eye
+        ml.sun   = src.sun
+        ml.look_sun = src.look_sun
+        ml.look_sky = src.look_sky
+        ml.look_air = src.look_air
+        ml.look_fin = src.look_fin
+        ml.look_wld = src.look_wld
+        ml.stand = vec4f [ 0.0, f32[ copy * max_mem + mcut[ k ] ],
+                           0.0, 0.0 ]
+        for [ pp: Pipeline ] in mmix.pipelines
+            pp.instances = n
+        r.draw_with[ one ]
+
+# a baked plant of any stand: a quad facing the eye round its
+# reach, read from its species' views, lit as the Gaussians are
+PlantLook MixLit
+    mutable eye   : vec4f
+    # x y z: the sun's way; w: the view's height (px)
+    mutable sun   : vec4f
+    # y: this frame's first row
+    mutable stand : vec4f
+
+    # 4 a plant: place and size, turn and its packed numbers,
+    # corners' heights, its species
+    attrib imem : StorageBuffer [ type:typeid[ PlantMap ],
+        id:PlantMap.imem, count:1, format: typeid[ vec4f ] ]
+    # 2 a species: views a side, a field, a tile (px), variants a
+    # row; the pictures' size, its first variant
+    attrib ispec : StorageBuffer [ type:typeid[ PlantMap ],
+        id:PlantMap.ispec, count:1, format: typeid[ vec4f ] ]
+    attrib iinfo : StorageBuffer [ type:typeid[ PlantMap ],
+        id:PlantMap.iinfo, count:1, format: typeid[ vec4f ] ]
+    attrib lc0 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.lc0, count:1, format: typeid[ rgba8 ] ]
+    attrib lc1 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.lc1, count:1, format: typeid[ rgba8 ] ]
+    attrib lc2 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.lc2, count:1, format: typeid[ rgba8 ] ]
+    attrib lc3 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.lc3, count:1, format: typeid[ rgba8 ] ]
+    attrib lc4 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.lc4, count:1, format: typeid[ rgba8 ] ]
+    attrib lc5 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.lc5, count:1, format: typeid[ rgba8 ] ]
+    attrib lc6 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.lc6, count:1, format: typeid[ rgba8 ] ]
+    attrib lc7 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.lc7, count:1, format: typeid[ rgba8 ] ]
+    attrib ln0 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.ln0, count:1, format: typeid[ rgba8 ] ]
+    attrib ln1 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.ln1, count:1, format: typeid[ rgba8 ] ]
+    attrib ln2 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.ln2, count:1, format: typeid[ rgba8 ] ]
+    attrib ln3 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.ln3, count:1, format: typeid[ rgba8 ] ]
+    attrib ln4 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.ln4, count:1, format: typeid[ rgba8 ] ]
+    attrib ln5 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.ln5, count:1, format: typeid[ rgba8 ] ]
+    attrib ln6 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.ln6, count:1, format: typeid[ rgba8 ] ]
+    attrib ln7 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.ln7, count:1, format: typeid[ rgba8 ] ]
+    attrib le0 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.le0, count:1, format: typeid[ rgba8 ] ]
+    attrib le1 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.le1, count:1, format: typeid[ rgba8 ] ]
+    attrib le2 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.le2, count:1, format: typeid[ rgba8 ] ]
+    attrib le3 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.le3, count:1, format: typeid[ rgba8 ] ]
+    attrib le4 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.le4, count:1, format: typeid[ rgba8 ] ]
+    attrib le5 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.le5, count:1, format: typeid[ rgba8 ] ]
+    attrib le6 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.le6, count:1, format: typeid[ rgba8 ] ]
+    attrib le7 : LayoutBinding [ type:typeid[ PlantMap ],
+        id:PlantMap.le7, count:1, format: typeid[ rgba8 ] ]
+
+    attrib a_pos    : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+
+    attrib v_p   : VertexOutput [ type:typeid[ vec3f ] ]
+    # its row (a half over)
+    attrib v_row : VertexOutput [ type:typeid[ f32 ] ]
+
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init [ ]
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    # species sp's colour (k 0), surface (1) or the rest (2)
+    func mix_tex [ sp: @i32, k: @i32, au: @vec2f,
+                    lod: @f32 ] -> FragGLSL vec4f {
+        if (k == 0) {
+            if (sp == 0) return textureLod(lc0, au, lod);
+            if (sp == 1) return textureLod(lc1, au, lod);
+            if (sp == 2) return textureLod(lc2, au, lod);
+            if (sp == 3) return textureLod(lc3, au, lod);
+            if (sp == 4) return textureLod(lc4, au, lod);
+            if (sp == 5) return textureLod(lc5, au, lod);
+            if (sp == 6) return textureLod(lc6, au, lod);
+            if (sp == 7) return textureLod(lc7, au, lod);
+        }
+        if (k == 1) {
+            if (sp == 0) return textureLod(ln0, au, lod);
+            if (sp == 1) return textureLod(ln1, au, lod);
+            if (sp == 2) return textureLod(ln2, au, lod);
+            if (sp == 3) return textureLod(ln3, au, lod);
+            if (sp == 4) return textureLod(ln4, au, lod);
+            if (sp == 5) return textureLod(ln5, au, lod);
+            if (sp == 6) return textureLod(ln6, au, lod);
+            if (sp == 7) return textureLod(ln7, au, lod);
+        }
+        if (k == 2) {
+            if (sp == 0) return textureLod(le0, au, lod);
+            if (sp == 1) return textureLod(le1, au, lod);
+            if (sp == 2) return textureLod(le2, au, lod);
+            if (sp == 3) return textureLod(le3, au, lod);
+            if (sp == 4) return textureLod(le4, au, lod);
+            if (sp == 5) return textureLod(le5, au, lod);
+            if (sp == 6) return textureLod(le6, au, lod);
+            if (sp == 7) return textureLod(le7, au, lod);
+        }
+        return vec4(0.0);
+    }
+
+    # a field patch's picture half height from a way dy up (as
+    # field_tall bakes it)
+    func field_half [ dy: @f32, hh: @f32, R: @f32 ] -> GLSL f32 {
+        float rc = sqrt(max((R - 0.08) * (R - 0.08) - hh * hh, 0.0));
+        float cu = sqrt(max(1.0 - dy * dy, 0.0));
+        return min(R, rc * abs(dy) + hh * cu + 0.15);
+    }
+
+    # the baked view at tile (i, j), as ImpostorBake.dir_of
+    func mix_dir [ ij: @vec2f, nvw: @f32,
+                    fld: @f32 ] -> GLSL vec3f {
+        if (fld > 0.5) {
+            float az = (ij.x + 0.5) / nvw * 6.2831853;
+            float t  = ij.y / (nvw - 1.0);
+            float el = t * t * 1.5707963;
+            return vec3(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+        }
+        vec2  e = (ij + 0.5) / nvw * 2.0 - 1.0;
+        float px = (e.x + e.y) * 0.5;
+        float pz = (e.x - e.y) * 0.5;
+        return normalize(vec3(px, 1.0 - abs(px) - abs(pz), pz));
+    }
+
+    func mix_right [ d: @vec3f ] -> GLSL vec3f {
+        vec2  r = vec2(d.z, -d.x);
+        float l = length(r);
+        if (l < 1e-3) return vec3(1.0, 0.0, 0.0);
+        return vec3(r.x / l, 0.0, r.y / l);
+    }
+
+    # member mi where the ray meets it: its colour unlit and cover,
+    # its point and distance, its way and needle share, its shine
+    # and how alike its ways are (0s: missed)
+    func mix_eval [ mi: @i32, ro: @vec3f,
+                     rd: @vec3f ] -> FragGLSL mat4f {
+        mat4  none = mat4(0.0);
+        vec4  tp = imem[mi * 4];
+        vec4  tq = imem[mi * 4 + 1];
+        vec4  kc = imem[mi * 4 + 2];
+        int   sp = int(imem[mi * 4 + 3].x);
+        vec4  sa = ispec[sp * 2];
+        vec4  sb = ispec[sp * 2 + 1];
+        float nvw = sa.x;
+        float fld = sa.y;
+        float c  = tq.x;
+        float sn = tq.y;
+        float s  = tp.w;
+        float vv = floor(tq.z / 1000.0);
+        float fo = step(0.25, fract(tq.z));
+        float cl = (fld > 0.5) ? max(floor(mod(tq.z, 1000.0)), 1.0)
+                               : 0.0;
+        int   vi = int(sb.z + vv);
+        vec4  inf = iinfo[vi * 2];
+        vec4  in2 = iinfo[vi * 2 + 1];
+        // past its reach the ray reads nothing
+        mat3  R  = mat3(c, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, c) * s;
+        vec3  cw = R * inf.xyz + tp.xyz;
+        float rad = inf.w * s * 1.02
+                  + max(max(abs(kc.x), abs(kc.y)),
+                        max(abs(kc.z), abs(kc.w)));
+        vec3  oc = ro - cw;
+        float bq = dot(oc, rd);
+        if (bq * bq - dot(oc, oc) + rad * rad < 0.0) return none;
+        vec3  d0 = ro - tp.xyz;
+        // a field patch lies on its ground: lifted by the height
+        // under the ray where it passes the patch's middle (the
+        // corners' bilinear blend), the ray itself not bent
+        vec3  wd = rd;
+        if (cl > 0.0) {
+            float hw = 0.75 * cl;
+            float rl = max(dot(rd.xz, rd.xz), 1e-6);
+            vec2  p  = clamp(d0.xz - rd.xz * (dot(d0.xz, rd.xz) / rl),
+                             -hw, hw);
+            vec2  u  = p / (1.5 * cl) + 0.5;
+            d0.y -= mix(mix(kc.x, kc.y, u.x), mix(kc.z, kc.w, u.x), u.y);
+        }
+        // into the plant's frame
+        vec3  lo3 = vec3(c * d0.x - sn * d0.z, d0.y,
+                         sn * d0.x + c * d0.z) / s;
+        vec3  ld3 = vec3(c * wd.x - sn * wd.z, wd.y,
+                         sn * wd.x + c * wd.z) / s;
+        vec3  C  = inf.xyz;
+        float Rr = inf.w;
+        // the eye's way from the middle on the views' dome
+        vec3  vd = lo3 - C;
+        vd.y = max(vd.y, 0.0);
+        vd = normalize(vd + vec3(0.0, 1e-4, 0.0));
+        float ss = abs(vd.x) + abs(vd.y) + abs(vd.z);
+        vec2  pe = vec2(vd.x, vd.z) / ss;
+        vec2  g  = (vec2(pe.x + pe.y, pe.x - pe.y) * 0.5 + 0.5) * nvw
+                 - 0.5;
+        if (fld > 0.5)
+            // straight above, asin past 1 or atan of 0, 0 is no
+            // number: the patch under the eye read nothing
+            g = vec2(atan(vd.z, vd.x + 1e-6) / 6.2831853 * nvw - 0.5,
+                     sqrt(asin(min(vd.y, 1.0)) / 1.5707963)
+                     * (nvw - 1.0));
+        vec2  gi = floor(g);
+        vec2  gf = g - gi;
+        // the nearest view alone (a blend of four pictures of its
+        // stems or boughs blurred them)
+        gf = step(vec2(0.5), gf);
+        float res = sa.z;
+        vec2  sz = sb.xy;
+        vec2  base = vec2(mod(vv, sa.w), floor(vv / sa.w)) * nvw * res;
+        // a pixel's footprint on a tile: its mip
+        float pa = 2.0 / (abs(ubo.proj[1][1]) * ubo.sun.w);
+        float dist = length(lo3 - C) * s;
+        float lod = max(log2(dist * pa * res / (2.0 * Rr * s)), 0.0);
+        float hm = 0.5 * exp2(lod);
+        vec3  cs = vec3(0.0);
+        vec3  ns = vec3(0.0);
+        vec3  xs = vec3(0.0);
+        float ts = 0.0;
+        float cov = 0.0;
+        float wsum = 0.0;
+        float hs = 0.0;
+        float seen = 0.0;
+        float wseen = 0.0;
+        for (int k = 0; k < 4; k++) {
+            vec2  o  = vec2(float(k & 1), float(k >> 1));
+            vec2  ij = clamp(gi + o, vec2(0.0), vec2(nvw - 1.0));
+            if (fld > 0.5)
+                ij.x = mod(gi.x + o.x, nvw);
+            vec2  wt = mix(1.0 - gf, gf, o);
+            float w  = wt.x * wt.y;
+            if (w <= 0.0) continue;
+            vec3  dk = mix_dir(ij, nvw, fld);
+            vec3  rk = mix_right(dk);
+            vec3  uk = cross(dk, rk);
+            float den = dot(ld3, dk);
+            if (abs(den) < 1e-4) continue;
+            wsum += w;
+            // the nearest view flat, on its middle's plane: no depth
+            // bends it toward the eye's angle (warped up close)
+            float z  = 0.0;
+            float hv = (fld > 0.5) ? field_half(dk.y, in2.x - C.y, Rr) : Rr;
+            float t  = 0.0;
+            vec2  uv = vec2(0.0);
+            vec2  au = vec2(0.0);
+            for (int it = 0; it < 4; it++) {
+                t = dot(C + dk * z - lo3, dk) / den;
+                vec3 q = lo3 + ld3 * t - C;
+                uv = vec2(dot(q, rk) / Rr, -dot(q, uk) / hv) * 0.5 + 0.5;
+                vec2 px = clamp(uv * res, vec2(hm), vec2(res - hm));
+                au = (base + ij * res + px) / sz;
+            }
+            t = dot(C + dk * z - lo3, dk) / den;
+            // met behind the eye: up close a look up met the picture
+            // behind and painted it upside down in the sky
+            if (t <= 0.0) continue;
+            if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
+                continue;
+            vec4  cc = mix_tex(sp, 0, au, lod);
+            vec4  nr = mix_tex(sp, 1, au, lod);
+            vec4  ex = mix_tex(sp, 2, au, lod);
+            // the outline a mip softer than the colour and its light
+            cc.a = mix_tex(sp, 0, au, lod + 1.0).a;
+            float a  = cc.a * w;
+            if (cc.a > 0.03) {
+                seen  += w;
+                wseen += w;
+            }
+            cs += cc.rgb * cc.rgb * a;
+            ns += (nr.rgb * 2.0 - 1.0) * a;
+            xs += ex.rgb * a;
+            ts += t * a;
+            hs += (lo3.y + ld3.y * t) * a;
+            cov += a;
+        }
+        // drawn where most of the views see it (a piece in one or
+        // two of them only is cut); its own coverage there
+        float al = cov / max(wseen, 1e-4)
+                 * smoothstep(0.25, 0.75, seen / max(wsum, 1e-4));
+        // fading out as its size gives way
+        al *= 1.0 - tq.w;
+        if (al < 0.004 || cov < 1e-4) return none;
+        al = min(al, 1.0);
+        vec3  col = cs / cov;
+        vec3  nl  = normalize(ns);
+        float nd  = xs.x / cov;
+        float oc2 = xs.y / cov;
+        // how alike the ways in the pixel are: where they spread,
+        // the light is their mean, not one surface's
+        float kk  = xs.z / cov;
+        float t   = ts / cov;
+        float hy  = hs / cov;
+        // a forest's crown darker low on its sides
+        col *= 1.0 - fo * 0.85 * (1.0 - smoothstep(0.3, 0.95,
+                                                   hy / in2.x));
+        vec3  nw = vec3(c * nl.x + sn * nl.z, nl.y,
+                        -sn * nl.x + c * nl.z);
+        vec3  X  = ro + rd * t;
+        // a field patch fades out where its plants end: a square to
+        // its sides (it overlaps its neighbours), a round one round
+        if (cl > 0.0) {
+            float rg = (in2.y > 0.0) ? in2.y * s : 0.75 * cl;
+            vec2  dw = X.xz - tp.xz;
+            vec2  dq = abs(vec2(c * dw.x - sn * dw.y,
+                                sn * dw.x + c * dw.y)) / rg;
+            float rr = (in2.z > 1.2) ? max(dq.x, dq.y) : length(dq);
+            float r0 = (in2.z > 1.2) ? 0.6 : 0.3;
+            al *= 1.0 - smoothstep(r0, 0.97, rr);
+            if (al < 0.004) return none;
+        }
+        return mat4(vec4(col, al), vec4(X, t), vec4(nw, nd),
+                    vec4(oc2, kk, 0.0, 0.0));
+    }
+
+    func vertex [] -> GLSL none {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        int   mi = int(ubo.stand.y) + gl_InstanceIndex;
+        vec4  tp = imem[mi * 4];
+        vec4  tq = imem[mi * 4 + 1];
+        vec4  kc = imem[mi * 4 + 2];
+        vec4  sb = ispec[int(imem[mi * 4 + 3].x) * 2 + 1];
+        vec4  inf = iinfo[int(sb.z + floor(tq.z / 1000.0)) * 2];
+        mat3  R  = mat3(tq.x, 0.0, -tq.y, 0.0, 1.0, 0.0,
+                        tq.y, 0.0, tq.x) * tp.w;
+        vec3  cw = R * inf.xyz + tp.xyz;
+        float rad = inf.w * tp.w * 1.02
+                  + max(max(abs(kc.x), abs(kc.y)),
+                        max(abs(kc.z), abs(kc.w)));
+        vec3  vr = vec3(ubo.view[0][0], ubo.view[1][0], ubo.view[2][0]);
+        vec3  vu = vec3(ubo.view[0][1], ubo.view[1][1], ubo.view[2][1]);
+        vec3  vf = -vec3(ubo.view[0][2], ubo.view[1][2], ubo.view[2][2]);
+        // at the reach's front, where a quad its size holds all of
+        // it from any eye outside it; the eye in it: one just before
+        // the eye over the whole view (it never falls behind)
+        vec3  te = ubo.eye.xyz - cw;
+        float tl = length(te);
+        vec3  w;
+        if (tl > rad * 1.05)
+            w = cw + te / tl * rad + (vr * a_pos.x + vu * a_pos.y) * rad;
+        else
+            w = ubo.eye.xyz + vf * 0.3
+              + (vr * a_pos.x + vu * a_pos.y) * 3.0;
+        v_p   = w;
+        v_row = float(mi) + 0.5;
+        gl_Position = ubo.proj * ubo.view * vec4(w, 1.0);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3  ro = ubo.eye.xyz;
+        vec3  rd = normalize(v_p - ro);
+        mat4  h  = mix_eval(int(v_row), ro, rd);
+        if (h[0].w < 0.004) discard;
+        vec3  col = h[0].rgb;
+        vec3  X   = h[1].xyz;
+        vec3  nw  = h[2].xyz;
+        float nd  = h[2].w;
+        float oc  = h[3].x;
+        float kk  = h[3].y;
+        vec3  V   = -rd;
+        if (nd > 0.5 && dot(nw, V) < 0.0) nw = -nw;
+        vec3  L   = normalize(ubo.sun.xyz);
+        float wr  = 0.25 * nd + 0.05;
+        float lam = clamp((dot(nw, L) + wr) / (1.0 + wr), 0.0,
+                          1.0);
+        float tr  = max(dot(-nw, L), 0.0) * 0.45 * nd;
+        lam = mix((0.25 + wr) / (1.0 + wr) * 0.6, lam, kk * kk);
+        tr  = mix(0.08 * nd, tr, kk * kk);
+        vec2  sh  = look_shade(X);
+        vec3  li  = col * (ubo.look_sun.rgb * sh.x
+                           * (lam + tr * vec3(0.8, 1.0, 0.45))
+                         + look_skylight(nw, sh.y)
+                           * (0.3 + 0.3 * nd));
+        vec3  H   = normalize(L + V);
+        float spc = pow(max(dot(nw, H), 0.0), 90.0);
+        float fr  = 0.04 + 0.96
+                  * pow(1.0 - max(dot(nw, V), 0.0), 5.0);
+        li += ubo.look_sun.rgb * sh.x * spc * (0.25 + 0.75 * fr)
+            * 0.2 * oc * nd * pow(kk, 4.0);
+        // its depth at its blades: on the ground's plane it met the
+        // land at one depth, and they flickered (cut, near the horizon)
+        vec4  xc = ubo.proj * ubo.view * vec4(X, 1.0);
+        gl_FragDepth = look_depth(xc.w, xc.z / xc.w);
+        fragColor = vec4(look_end(li, X), h[0].w);
+    }

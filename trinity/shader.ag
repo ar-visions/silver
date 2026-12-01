@@ -37,6 +37,9 @@ class shader
     # a cache hit borrows these modules: it keeps their owner alive
     intern mod_src      : shader
     intern ctx          : vec Au_t
+    # its fragment writes a depth never under the drawn one: the
+    # early depth test still holds (conservative depth)
+    public depth_greater : bool
 
     func context_chain [] -> vec Au_t
         if [!ctx]
@@ -136,6 +139,8 @@ class shader
                 result = '{result}    {gtype} {mem.ident};\n'
 
         result = '{result}}} ubo;\n\n'
+        if [ depth_greater && stage == ShaderStage.fragment ]
+            result = '{result}layout(depth_greater) out float gl_FragDepth;\n\n'
 
         # attribs: samplers, vertex i/o, fragment i/o
         binding:      i32 [ 0 ]
@@ -167,7 +172,8 @@ class shader
                 el [ val inherits StorageImage ]
                     si: StorageImage[val]
                     img_fmt: (si.format == typeid[ f32 ]) ? "r32f" :
-                             (si.format == typeid[ rgbaf ]) ? "rgba32f" : "r32f"
+                             (si.format == typeid[ rgbaf ]) ? "rgba32f" :
+                             (si.format == typeid[ rgba8 ]) ? "rgba8" : "r32f"
                     result = '{result}layout({img_fmt}, set = 1, binding = {binding}) writeonly uniform image2D {mem.ident};\n'
                     binding += 1
 
@@ -177,7 +183,7 @@ class shader
                     sb_elem: (sb.format == typeid[ i32 ]) ? "int" :
                              (sb.format == typeid[ u32 ]) ? "uint" :
                              (sb.format == typeid[ f32 ]) ? "float" : "vec4"
-                    sb_qual: (sb.writable) ? "" : "readonly "
+                    sb_qual: (sb.writable) ? "coherent " : "readonly "
                     result = '{result}layout(std430, set = 1, binding = {binding}) {sb_qual}buffer {mem.ident}_t {{ {sb_elem} {mem.ident}[]; }};\n'
                     binding += 1
 

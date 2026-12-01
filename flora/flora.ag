@@ -29,6 +29,47 @@ enum PlantMap
     imp_nrm : 14
     imp_ext : 15
     icorn   : 16
+    imem    : 17
+    ispec   : 19
+    lc0     : 20
+    lc1     : 21
+    lc2     : 22
+    lc3     : 23
+    lc4     : 24
+    lc5     : 25
+    lc6     : 26
+    lc7     : 27
+    ln0     : 28
+    ln1     : 29
+    ln2     : 30
+    ln3     : 31
+    ln4     : 32
+    ln5     : 33
+    ln6     : 34
+    ln7     : 35
+    le0     : 36
+    le1     : 37
+    le2     : 38
+    le3     : 39
+    le4     : 40
+    le5     : 41
+    le6     : 42
+    le7     : 43
+
+# the distance bands every stand's plants are painted in, far
+# first: one past band_far (m), then shells 15% apart in to 0.2 m
+func band_n [] -> i32
+    return 33
+
+func band_far [] -> f32
+    return 20.0
+
+# a distance's band (0 the farthest)
+func band_of [ d: f32 ] -> i32
+    if [ d >= band_far[] ] return 0
+    k : i32 [ 1 + i32[ log[ band_far[] / max[ d, 0.01 ] ]
+                       / 0.13976194 ] ]
+    return min[ k, band_n[] - 1 ]
 
 # splat LOD is not pursued: far trees go to impostors
 # the height on screen (px) under which a plant takes level c + 1
@@ -585,9 +626,11 @@ shader SplatProject
         }}
         col = look_end(col, c);
         // first its tight box (3 sigma on x and y), the test a
-        // pixel makes before it reads the rest
-        seen[o] = vec4(c2, uintBitsToFloat(packHalf2x16(
-                           3.0 * sqrt(vec2(sxx, syy)))),
+        // pixel makes before it reads the rest; the ground's half
+        // height negative (it lies under all, blended last)
+        vec2  ex = 3.0 * sqrt(vec2(sxx, syy));
+        if (cl.w > 0.05 && cl.w < 0.15) ex.y = -ex.y;
+        seen[o] = vec4(c2, uintBitsToFloat(packHalf2x16(ex)),
                        look_depth(cc.w, cc.z / cc.w));
         seen[o + 1] = vec4(syy / d1, -sxy / d1, sxx / d1,
             uintBitsToFloat(packUnorm4x8(vec4(col, op))));
@@ -635,7 +678,7 @@ shader TuftBox
         float z   = 1.0;
         for (int j = 0; j < k; j++) {{
             vec4  r0 = seen[(f + j) * 2];
-            vec2  e  = unpackHalf2x16(floatBitsToUint(r0.z));
+            vec2  e  = abs(unpackHalf2x16(floatBitsToUint(r0.z)));
             if (e.x <= 0.0) continue;
             lo = min(lo, r0.xy - e);
             hi = max(hi, r0.xy + e);
@@ -657,7 +700,7 @@ shader TuftBox
         vec2  cs = max(hi - lo, vec2(1e-3)) * 0.25;
         for (int j = 0; j < k; j++) {{
             vec4  r0 = seen[(f + j) * 2];
-            vec2  e  = unpackHalf2x16(floatBitsToUint(r0.z));
+            vec2  e  = abs(unpackHalf2x16(floatBitsToUint(r0.z)));
             if (e.x <= 0.0) continue;
             vec4  r1 = seen[(f + j) * 2 + 1];
             ivec2 a0 = clamp(ivec2((r0.xy - e - lo) / cs), 0, 3);
@@ -698,7 +741,8 @@ ModelViewProject ClusterLit
     mutable sun  : vec4f
     # x: tufts a tree; w: the first tree
     mutable job  : vec4f
-    # y: where the level's boxes start; z: 1 when wood was drawn
+    # y: where the level's boxes start; z: 1 when wood was drawn;
+    # w: its far to near list's start
     mutable job2 : vec4f
 
     attrib seen : StorageBuffer [ type:typeid[ PlantMap ],
@@ -731,33 +775,38 @@ ModelViewProject ClusterLit
 
     func vertex [] -> GLSL none {
         gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-        int   ncl = int(ubo.job.x);
-        int   ti  = gl_InstanceIndex / ncl;
-        int   tb  = (int(ubo.job.w) + ti) * 2;
-        int   kk  = gl_InstanceIndex - ti * ncl
-                  + int(trees[tb + 1].w);
-        int   c   = int(order[kk >> 2][kk & 3]);
-        int   o   = (int(ubo.job2.y) + ti * ncl + c) * 38;
+        // the set's tufts far to near, every tree's together; a quad
+        // a cell of its 4 x 4 that any of its Gaussians reach (empty
+        // cells are never drawn: no fragment over nothing)
+        int   ce  = gl_InstanceIndex & 15;
+        int   kk  = int(ubo.job2.w) + (gl_InstanceIndex >> 4);
+        int   o   = (int(ubo.job2.y) + int(order[kk >> 2][kk & 3]))
+                  * 38;
         vec4  bx  = boxes[o];
         vec4  bi  = boxes[o + 1];
         if (bx.z < bx.x) return;
+        uvec4 ma  = floatBitsToUint(boxes[o + 2 + ce * 2]);
+        uvec4 mc  = floatBitsToUint(boxes[o + 3 + ce * 2]);
+        if (((ma.x | ma.y | ma.z | ma.w) | (mc.x | mc.y | mc.z | mc.w))
+            == 0u) return;
         float Hp = ubo.sun.w;
         float Wp = Hp * abs(ubo.proj[1][1] / ubo.proj[0][0]);
         vec2  hv = 0.5 * vec2(Wp, Hp);
-        if (bx.z < -hv.x || bx.x > hv.x || bx.w < -hv.y
-            || bx.y > hv.y) return;
-        vec2  px = mix(bx.xy, bx.zw, a_pos.xy * 0.5 + 0.5);
+        vec2  cs = (bx.zw - bx.xy) * 0.25;
+        vec2  c0 = bx.xy + cs * vec2(float(ce & 3), float(ce >> 2));
+        if (c0.x + cs.x < -hv.x || c0.x > hv.x || c0.y + cs.y < -hv.y
+            || c0.y > hv.y) return;
+        vec2  px = c0 + cs * (a_pos.xy * 0.5 + 0.5);
         v_px = px;
         v_rg = vec2(bi.y, float(o));
-        v_uv = a_pos.xy * 0.5 + 0.5;
+        v_uv = vec2(float(ce), 0.0);
         gl_Position = vec4(px / hv, bi.x, 1.0);
     }
 
     func fragment [] -> GLSL none {
         int   f  = int(v_rg.x + 0.5);
         int   bo = int(v_rg.y + 0.5);
-        ivec2 ce = clamp(ivec2(v_uv * 4.0), 0, 3);
-        int   c  = ce.y * 4 + ce.x;
+        int   c  = int(v_uv.x + 0.5);
         uvec4 ma = floatBitsToUint(boxes[bo + 2 + c * 2]);
         uvec4 mc = floatBitsToUint(boxes[bo + 3 + c * 2]);
         float wz = 1.0;
@@ -775,7 +824,7 @@ ModelViewProject ClusterLit
             vec4  r0 = seen[o];
             if (r0.w > wz) continue;
             vec2  d  = v_px - r0.xy;
-            vec2  e  = unpackHalf2x16(floatBitsToUint(r0.z));
+            vec2  e  = abs(unpackHalf2x16(floatBitsToUint(r0.z)));
             if (abs(d.x) > e.x || abs(d.y) > e.y) continue;
             vec4  r1 = seen[o + 1];
             float pw = -0.5 * (r1.x * d.x * d.x + 2.0 * r1.y * d.x * d.y
@@ -797,14 +846,10 @@ ModelViewProject ClusterLit
 ClusterLit ClusterCore
     func vertex [] -> GLSL none {
         gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-        int   ncl = int(ubo.job.x);
-        int   tc  = gl_InstanceIndex >> 4;
         int   ce  = gl_InstanceIndex & 15;
-        int   ti  = tc / ncl;
-        int   tb  = (int(ubo.job.w) + ti) * 2;
-        int   kk  = tc - ti * ncl + int(trees[tb + 1].w);
-        int   c   = int(order[kk >> 2][kk & 3]);
-        int   o   = (int(ubo.job2.y) + ti * ncl + c) * 38;
+        int   kk  = int(ubo.job2.w) + (gl_InstanceIndex >> 4);
+        int   o   = (int(ubo.job2.y) + int(order[kk >> 2][kk & 3]))
+                  * 38;
         float z   = boxes[o + 34 + (ce >> 2)][ce & 3];
         if (z < 0.0) return;
         vec4  bx  = boxes[o];
@@ -1003,6 +1048,49 @@ element PlantLayer
         cv.draw_image[ tex, rect [ x: 0.0, y: 0.0, w: bounds.w,
                                    h: bounds.h ] ]
 
+# a spread (symmetric 3 x 3: xx yy zz xy xz yz) as three axes,
+# each its way times the square root of its size (Jacobi): 9 numbers
+func eigen3 [ xx: f64, yy: f64, zz: f64, xy: f64, xz: f64,
+              yz: f64 ] -> vec f64
+    a : vec f64 [] [ xx, xy, xz, xy, yy, yz, xz, yz, zz ]
+    v : vec f64 [] [ 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 ]
+    for [ sweep: i32 0, sweep < 12, sweep += 1 ]
+        off : f64 [ a[ 1 ] * a[ 1 ] + a[ 2 ] * a[ 2 ] + a[ 5 ] * a[ 5 ] ]
+        if [ off < 1e-24 ] break
+        for [ k: i32 0, k < 3, k += 1 ]
+            p : i32 [ (k == 2) ? 1 : 0 ]
+            q : i32 [ (k == 0) ? 1 : 2 ]
+            apq : f64 [ a[ p * 3 + q ] ]
+            if [ abs[ apq ] < 1e-30 ] continue
+            th : f64 [ (a[ q * 3 + q ] - a[ p * 3 + p ]) / (2.0 * apq) ]
+            sg : f64 [ (th >= 0.0) ? 1.0 : -1.0 ]
+            t  : f64 [ sg / (abs[ th ] + sqrt[ th * th + 1.0 ]) ]
+            c  : f64 [ 1.0 / sqrt[ t * t + 1.0 ] ]
+            sn : f64 [ t * c ]
+            # a = J^T a J, v = v J (rows and columns p, q)
+            for [ r: i32 0, r < 3, r += 1 ]
+                arp : f64 [ a[ r * 3 + p ] ]
+                arq : f64 [ a[ r * 3 + q ] ]
+                a[ r * 3 + p ] = c * arp - sn * arq
+                a[ r * 3 + q ] = sn * arp + c * arq
+            for [ r: i32 0, r < 3, r += 1 ]
+                apr : f64 [ a[ p * 3 + r ] ]
+                aqr : f64 [ a[ q * 3 + r ] ]
+                a[ p * 3 + r ] = c * apr - sn * aqr
+                a[ q * 3 + r ] = sn * apr + c * aqr
+            for [ r: i32 0, r < 3, r += 1 ]
+                vrp : f64 [ v[ r * 3 + p ] ]
+                vrq : f64 [ v[ r * 3 + q ] ]
+                v[ r * 3 + p ] = c * vrp - sn * vrq
+                v[ r * 3 + q ] = sn * vrp + c * vrq
+    out : vec f64 []
+    for [ k: i32 0, k < 3, k += 1 ]
+        l : f64 [ sqrt[ max[ a[ k * 4 ], 0.0 ] ] ]
+        out.push[ v[ k ] * l ]
+        out.push[ v[ 3 + k ] * l ]
+        out.push[ v[ 6 + k ] * l ]
+    return out
+
 # a plant grown by rules from its settings; its levels of detail
 # one after another in src (24 floats a Gaussian), each level's
 # soft and solid lists. A subclass grows one level in build
@@ -1039,6 +1127,10 @@ class Plant
     # the level being built, its coarseness (2 ^ level)
     public level   : i32
     public coarse  : f32 [ 1.0 ]
+    # each level after the first made by merging the one before:
+    # a quarter as many Gaussians, each its group's place, spread,
+    # colour, coverage and wind (else every level built anew)
+    public merged  : bool
 
     # every level, one after the other
     public func make []
@@ -1062,7 +1154,10 @@ class Plant
             level_at.push[ n ]
             soft_at.push[ i32[ soft.count ] ]
             hard_at.push[ i32[ hard.count ] ]
-            build*[]
+            if [ merged && lv > first ]
+                merge_level[ level_at[ lv - first - 1 ], from ]
+            el
+                build*[]
             for [ i: i32 from, i < n, i += 1 ]
                 if [ src[ i * 24 + 19 ] > 0.5 ] hard.push[ i ]
                 el soft.push[ i ]
@@ -1076,6 +1171,135 @@ class Plant
     func build []
         return
 
+    # Gaussians g0..g1 (the level before) merged into a quarter as
+    # many: grouped by kind (wood, leaf, soft) and cell, the cell's
+    # side tuned until the count comes to a quarter
+    func merge_level [ g0: i32, g1: i32 ]
+        m : i32 [ g1 - g0 ]
+        if [ m <= 0 ] return
+        want : f32 [ max[ f32[ m ] / 4.0, 1.0 ] ]
+        # the start: the Gaussians' own mean reach, twice over
+        cs : f32 [ 0.0 ]
+        for [ i: i32 g0, i < g1, i += 1 ]
+            o : i32 [ i * 24 ]
+            cs += axis_len[ o + 4 ] + axis_len[ o + 8 ] + axis_len[ o + 12 ]
+        cs = max[ cs / f32[ m ] * 2.0, 1e-4 ]
+        slot : vec i32 []
+        cells : i32 [ 0 ]
+        for [ k: i32 0, k < 8, k += 1 ]
+            cells = group_cells[ g0, m, cs, slot ]
+            r : f32 [ f32[ cells ] / want ]
+            if [ r > 0.85 && r < 1.2 ] break
+            cs *= clamp[ pow[ r, 0.4 ], 0.5, 2.0 ]
+        # each cell's sums: weight, middle, second moment, colour,
+        # coverage (opacity x area), wind, kind
+        nf : i32 [ 22 ]
+        acc : vec f64 []
+        for [ i: i32 0, i < cells * nf, i += 1 ]
+            acc.push[ 0.0 ]
+        for [ i: i32 0, i < m, i += 1 ]
+            o  : i32 [ (g0 + i) * 24 ]
+            c  : i32 [ slot[ i ] * nf ]
+            op : f64 [ f64[ src[ o + 3 ] ] ]
+            l1 : f64 [ f64[ axis_len[ o + 4 ] ] ]
+            l2 : f64 [ f64[ axis_len[ o + 8 ] ] ]
+            l3 : f64 [ f64[ axis_len[ o + 12 ] ] ]
+            ar : f64 [ l1 * l2 + l1 * l3 + l2 * l3 ]
+            w  : f64 [ op * ar + 1e-12 ]
+            px : f64 [ f64[ src[ o ] ] ]
+            py : f64 [ f64[ src[ o + 1 ] ] ]
+            pz : f64 [ f64[ src[ o + 2 ] ] ]
+            acc[ c ]     = acc[ c ] + w
+            acc[ c + 1 ] = acc[ c + 1 ] + w * px
+            acc[ c + 2 ] = acc[ c + 2 ] + w * py
+            acc[ c + 3 ] = acc[ c + 3 ] + w * pz
+            # its own spread (the axes' outer products) and place
+            for [ q: i32 0, q < 6, q += 1 ]
+                ia : i32 [ (q < 3) ? q : ((q == 5) ? 1 : 0) ]
+                ib : i32 [ (q < 3) ? q : ((q == 3) ? 1 : 2) ]
+                sv : f64 [ 0.0 ]
+                for [ a: i32 0, a < 3, a += 1 ]
+                    sv += f64[ src[ o + 4 + a * 4 + ia ] ]
+                        * f64[ src[ o + 4 + a * 4 + ib ] ]
+                pa : f64 [ f64[ src[ o + ia ] ] ]
+                pb : f64 [ f64[ src[ o + ib ] ] ]
+                acc[ c + 4 + q ] = acc[ c + 4 + q ] + w * (sv + pa * pb)
+            for [ q: i32 0, q < 3, q += 1 ]
+                acc[ c + 10 + q ] = acc[ c + 10 + q ]
+                    + w * f64[ src[ o + 16 + q ] ]
+            acc[ c + 13 ] = acc[ c + 13 ] + op * ar
+            for [ q: i32 0, q < 4, q += 1 ]
+                acc[ c + 14 + q ] = acc[ c + 14 + q ]
+                    + w * f64[ src[ o + 20 + q ] ]
+            acc[ c + 18 ] = f64[ src[ o + 19 ] ]
+        for [ k: i32 0, k < cells, k += 1 ]
+            c  : i32 [ k * nf ]
+            w  : f64 [ acc[ c ] ]
+            mx : f64 [ acc[ c + 1 ] / w ]
+            my : f64 [ acc[ c + 2 ] / w ]
+            mz : f64 [ acc[ c + 3 ] / w ]
+            # the spread round the middle: xx yy zz xy xz yz
+            xx : f64 [ acc[ c + 4 ] / w - mx * mx ]
+            yy : f64 [ acc[ c + 5 ] / w - my * my ]
+            zz : f64 [ acc[ c + 6 ] / w - mz * mz ]
+            xy : f64 [ acc[ c + 7 ] / w - mx * my ]
+            xz : f64 [ acc[ c + 8 ] / w - mx * mz ]
+            yz : f64 [ acc[ c + 9 ] / w - my * mz ]
+            ax : vec f64 eigen3[ xx, yy, zz, xy, xz, yz ]
+            # its coverage kept: opacity x area as the group's
+            lens : vec f64 []
+            for [ a: i32 0, a < 3, a += 1 ]
+                lens.push[ sqrt[ ax[ a * 3 ] * ax[ a * 3 ]
+                    + ax[ a * 3 + 1 ] * ax[ a * 3 + 1 ]
+                    + ax[ a * 3 + 2 ] * ax[ a * 3 + 2 ] ] ]
+            ar : f64 [ lens[ 0 ] * lens[ 1 ] + lens[ 0 ] * lens[ 2 ]
+                       + lens[ 1 ] * lens[ 2 ] ]
+            op : f64 [ clamp[ acc[ c + 13 ] / max[ ar, 1e-12 ], 0.0, 0.99 ] ]
+            solid = f32[ acc[ c + 18 ] ]
+            wf_h = f32[ acc[ c + 14 ] / w ]
+            wf_s = f32[ acc[ c + 15 ] / w ]
+            wf_b = f32[ acc[ c + 16 ] / w ]
+            wf_t = f32[ acc[ c + 17 ] / w ]
+            vs : vec f32 [] [ f32[ mx ], f32[ my ], f32[ mz ], f32[ op ],
+                f32[ ax[ 0 ] ], f32[ ax[ 1 ] ], f32[ ax[ 2 ] ], 0.0,
+                f32[ ax[ 3 ] ], f32[ ax[ 4 ] ], f32[ ax[ 5 ] ], 0.0,
+                f32[ ax[ 6 ] ], f32[ ax[ 7 ] ], f32[ ax[ 8 ] ], 0.0,
+                f32[ acc[ c + 10 ] / w ], f32[ acc[ c + 11 ] / w ],
+                f32[ acc[ c + 12 ] / w ], solid,
+                wf_h, wf_s, wf_b, wf_t ]
+            for [ v: f32 ] in vs
+                src.push[ v ]
+            n += 1
+        solid = 0.0
+
+    # an axis's length (its 3 numbers at o)
+    func axis_len [ o: i32 ] -> f32
+        return sqrt[ src[ o ] * src[ o ] + src[ o + 1 ] * src[ o + 1 ]
+                     + src[ o + 2 ] * src[ o + 2 ] ]
+
+    # Gaussians g0.. (m of them) into cells of side cs, by kind:
+    # each one's cell number in slot; the cells made
+    func group_cells [ g0: i32, m: i32, cs: f32, slot: vec i32 ]
+        -> i32
+        slot.clear[]
+        found : map i32 [ i64 ] [ ]
+        cells : i32 [ 0 ]
+        for [ i: i32 0, i < m, i += 1 ]
+            o  : i32 [ (g0 + i) * 24 ]
+            kd : i64 [ (src[ o + 19 ] > 0.5) ? 2
+                       : ((src[ o + 19 ] > 0.2) ? 1 : 0) ]
+            ix : i64 [ i64[ floor[ src[ o ] / cs ] ] + 32768 ]
+            iy : i64 [ i64[ floor[ src[ o + 1 ] / cs ] ] + 32768 ]
+            iz : i64 [ i64[ floor[ src[ o + 2 ] / cs ] ] + 32768 ]
+            key : i64 [ ((kd * 65536 + ix) * 65536 + iy) * 65536 + iz ]
+            if [ found.contains[ key ] ]
+                slot.push[ found[ key ] ]
+            el
+                found[ key ] = cells
+                slot.push[ cells ]
+                cells += 1
+        return cells
+
     # the light a point gets (the plant's own; 1 none)
     func shade [ c: vec3f ] -> f32
         return 1.0
@@ -1083,6 +1307,9 @@ class Plant
     # the viewer's ground: a disc of soft grass Gaussians, radius
     # r (m); the draws are taken with or without it
     func ground_disc [ r0: f32 ]
+        # the ground's kind: blended under the plants
+        was : f32 [ solid ]
+        solid = 0.1
         for [ k: i32 0, k < 600, k += 1 ]
             an : f32 [ rnd[] * 6.2831853 ]
             r  : f32 [ sqrt[ rnd[] ] * r0 ]
@@ -1094,6 +1321,7 @@ class Plant
                  vec3f [ 0.0, 0.01, 0.0 ],
                  vec3f [ (0.05 + rnd[] * 0.03) * sh,
                          (0.07 + rnd[] * 0.04) * sh, 0.02 * sh ] ]
+        solid = was
 
     # a number 0..1 from the plant's own sequence
     func rnd [] -> f32
@@ -1219,8 +1447,8 @@ class PlantStand
     mutable tufts   : vec f32
     mutable mids    : vec f32
     mutable tuft_at : vec i32
-    # where each level's sorted lists start (tufts)
-    mutable ord_at  : vec i32
+    # a frame's far to near lists: the most tufts (one copy)
+    mutable obox    : i32
     # each tree's level shown (-1 none); the level asked
     mutable tlev     : vec i32
     mutable lev_want : vec i32
@@ -1230,8 +1458,8 @@ class PlantStand
     mutable inner    : vec bool
     mutable chead    : vec i32
     mutable cnext    : vec i32
-    # the way each (level, turn) was last sorted for
-    mutable sorted  : vec f32
+    # each tuft's depth along the view, its key
+    mutable depth   : vec f32
     mutable keys    : vec i32
     mutable order   : vec i32
     mutable spare   : vec i32
@@ -1247,7 +1475,7 @@ class PlantStand
     mutable cbuf    : Buffer
     mutable obuf    : Buffer
     mutable hbuf    : Buffer
-    mutable pbuf    : Buffer
+    public  pbuf    : Buffer
     mutable xbuf    : Buffer
     mutable pj      : SplatProject
     mutable tbx     : TuftBox
@@ -1277,6 +1505,9 @@ class PlantStand
     # pictures and draw
     public imp_mode : i32 [ 0 ]
     public imp_near : f32 [ 30.0 ]
+    # the real plants' levels by distance (m): level k past the k-th
+    # (none: by their size on screen)
+    public lev_far  : vec f32
     # baked at setup only when asked (the bake takes seconds)
     public imp_bake : bool [ false ]
     # the views baked a side (views x views over the dome)
@@ -1286,11 +1517,11 @@ class PlantStand
     # a bake saved at the build (ImpostorBake.save's base): read,
     # never baked here
     public imp_file : string
-    mutable ib      : ImpostorBake
+    public ib       : ImpostorBake
     mutable ibuf    : Buffer
-    mutable itc     : Texture
-    mutable itn     : Texture
-    mutable ite     : Texture
+    public itc      : Texture
+    public itn      : Texture
+    public ite      : Texture
     mutable il      : ImpostorLit
     mutable mimp    : Model
     # this frame: each level's trees (far first), where its
@@ -1299,6 +1530,8 @@ class PlantStand
     mutable seen_at : vec i32
     mutable box_at  : vec i32
     mutable tree_at : vec i32
+    # each set's list cut by band: where band k starts in it
+    mutable bcut    : vec i32
     mutable room    : i64
     # this frame's voxel trees: their first row, how many
     mutable vox_row : i32
@@ -1328,6 +1561,11 @@ class PlantStand
     # none; to the GPU a row each, as tbuf's rows
     public corners   : vec f32
     mutable kbuf     : Buffer
+    # drawn with every stand's baked plants in one draw (listed,
+    # not drawn here): this frame's, far first, and their fades
+    public mixed     : bool
+    public imp_t     : vec i32
+    public imp_f     : vec f32
 
     # a tree's tufts in a set (every variant padded to the most)
     func tuft_count [ lv: i32 ] -> i32
@@ -1424,7 +1662,6 @@ class PlantStand
             cz.push[ 0 ]
             binned.push[ 0 ]
             btmp.push[ 0 ]
-        sz : i32 [ 0 ]
         for [ gr: i32 0, gr < ngrp[], gr += 1 ]
             lv : i32 [ gr / 3 ]
             aim : f32 [ aims[ gr % 3 ] ]
@@ -1496,17 +1733,13 @@ class PlantStand
                 for [ i: i32 0, i < ng, i += 1 ]
                     j : i32 [ vg_at[ v ] + i ]
                     lst.push[ (j < vg_at[ v + 1 ]) ? vg[ j ] : blank ]
-            sz = max[ sz, ncl ]
             log 'flora: level {lv} set {gr % 3}: {ng} soft and {ncl} tufts a tree, {nv} variants'
         tuft_at.push[ i32[ mids.count / 3 ] ]
         lst_at.push[ i32[ lst.count ] ]
         keys  = vec i32 []
         order = vec i32 []
         spare = vec i32 []
-        for [ i: i32 0, i < sz, i += 1 ]
-            keys.push[ 0 ]
-            order.push[ 0 ]
-            spare.push[ 0 ]
+        depth = vec f32 []
 
     # a storage buffer the CPU writes, holding these numbers
     func host_floats [ vk: vk_context, v: vec f32 ] -> Buffer
@@ -1578,16 +1811,7 @@ class PlantStand
         chead = vec i32 []
         cnext = vec i32 []
         set_trees[ trees ]
-        ord_at = vec i32 []
-        sorted = vec f32 []
-        at : i32 [ 0 ]
-        for [ gr: i32 0, gr < ngrp[], gr += 1 ]
-            ord_at.push[ at ]
-            at += tuft_count[ gr ] * turns * nv
-            for [ b: i32 0, b < turns * nv, b += 1 ]
-                sorted.push[ 1e9 ]
-                sorted.push[ 0.0 ]
-                sorted.push[ 0.0 ]
+        obox = i32[ cap / 12 ] + 64
         # every variant's Gaussians, then the blank, to the GPU
         all : new f32 [ (total + 1) * 24 ]
         ap : @f32 [ all ]
@@ -1624,7 +1848,7 @@ class PlantStand
         kbuf = Buffer [ vk: vk, size: i64[ nt + 1 ] * 16 * 8,
             u_storage: true, m_host_visible: true,
             m_host_coherent: true ]
-        obuf = Buffer [ vk: vk, size: i64[ at + 4 ] * 4,
+        obuf = Buffer [ vk: vk, size: i64[ obox ] * 8 * 4,
             u_storage: true, m_host_visible: true,
             m_host_coherent: true ]
         pbuf = Buffer [ vk: vk, size: cap * 32, u_storage: true,
@@ -1685,25 +1909,44 @@ class PlantStand
             p.src = vec f32 []
         log 'flora: {nv} variants, {total} Gaussians, ready in {(epoch_micros[] - t0) / 1000} ms'
 
-    # far to near along fw (the tree's own frame) for one turn of a
-    # level: 16-bit depth keys, two radix passes
-    func sort_tufts [ lv: i32, v: i32, b: i32, fx: f32, fy: f32,
-                      fz: f32 ]
-        n  : i32 tuft_count[ lv ]
-        t0 : i32 [ tuft_at[ lv ] + v * n ]
+    # a set's tufts, every tree's, far to near from the eye in one
+    # list: the patches overlap, and a tree drawn whole after
+    # another painted its far leaves over the other's near ones
+    # (16-bit keys, two radix passes), then grouped by band
+    func sort_set [ gr: i32, ls: vec i32, eye: vec3f, at: i32 ]
+        nc : i32 tuft_count[ gr ]
+        n  : i32 [ i32[ ls.count ] * nc ]
+        while [ i32[ keys.count ] < n ]
+            keys.push[ 0 ]
+            order.push[ 0 ]
+            spare.push[ 0 ]
+            depth.push[ 0.0 ]
         lo : f32 [ 1e30 ]
         hi : f32 [ -1e30 ]
-        for [ i: i32 0, i < n, i += 1 ]
-            o : i32 [ (t0 + i) * 3 ]
-            dv : f32 [ mids[ o ] * fx + mids[ o + 1 ] * fy
-                       + mids[ o + 2 ] * fz ]
-            keys[ i ] = i32[ dv * 1000.0 ]
-            lo = min[ lo, dv ]
-            hi = max[ hi, dv ]
+        for [ ti: i32 0, ti < i32[ ls.count ], ti += 1 ]
+            t  : i32 [ ls[ ti ] ]
+            o  : i32 [ t * 8 ]
+            an : f32 [ trees[ o + 4 ] * 6.2831853 / f32[ turns ] ]
+            ca : f32 [ cos[ an ] * trees[ o + 3 ] ]
+            sn : f32 [ sin[ an ] * trees[ o + 3 ] ]
+            px : f32 [ trees[ o ] - eye.x ]
+            py : f32 [ trees[ o + 1 ] - eye.y ]
+            pz : f32 [ trees[ o + 2 ] - eye.z ]
+            m0 : i32 [ (tuft_at[ gr ] + vnum[ t ] * nc) * 3 ]
+            for [ c: i32 0, c < nc, c += 1 ]
+                mo : i32 [ m0 + c * 3 ]
+                mx : f32 [ mids[ mo ] ]
+                mz : f32 [ mids[ mo + 2 ] ]
+                qx : f32 [ px + ca * mx + sn * mz ]
+                qy : f32 [ py + trees[ o + 3 ] * mids[ mo + 1 ] ]
+                qz : f32 [ pz - sn * mx + ca * mz ]
+                dv : f32 [ sqrt[ qx * qx + qy * qy + qz * qz ] ]
+                depth[ ti * nc + c ] = dv
+                lo = min[ lo, dv ]
+                hi = max[ hi, dv ]
         sk : f32 [ 65535.0 / max[ hi - lo, 1e-4 ] ]
         for [ i: i32 0, i < n, i += 1 ]
-            dk : f32 [ f32[ keys[ i ] ] / 1000.0 ]
-            keys[ i ] = i32[ (hi - dk) * sk ]
+            keys[ i ] = i32[ (hi - depth[ i ]) * sk ]
             order[ i ] = i
         cnt : vec i32 []
         for [ c: i32 0, c < 257, c += 1 ]
@@ -1724,11 +1967,23 @@ class PlantStand
                 cnt[ kb ] += 1
             for [ i: i32 0, i < n, i += 1 ]
                 order[ i ] = spare[ i ]
+        # by band, far to near kept inside each
+        nb : i32 band_n[]
+        b0 : i32 [ gr * (nb + 1) ]
+        for [ k: i32 0, k <= nb, k += 1 ]
+            bcut[ b0 + k ] = 0
+        for [ i: i32 0, i < n, i += 1 ]
+            bcut[ b0 + band_of[ depth[ i ] ] + 1 ] += 1
+        for [ k: i32 1, k <= nb, k += 1 ]
+            bcut[ b0 + k ] += bcut[ b0 + k - 1 ]
+        for [ k: i32 0, k < nb, k += 1 ]
+            cnt[ k ] = bcut[ b0 + k ]
         od : @f32 [ obuf.data ]
-        base : i32 [ ord_at[ lv ] + (v * turns + b) * n ]
-        for [ k: i32 0, k < n, k += 1 ]
-            ov : i32 [ order[ k ] ]
-            od[ base + k ] = f32[ ov ]
+        for [ i: i32 0, i < n, i += 1 ]
+            j  : i32 [ order[ i ] ]
+            bk : i32 band_of[ depth[ j ] ]
+            od[ at + cnt[ bk ] ] = f32[ j ]
+            cnt[ bk ] += 1
 
     # each tree's level by its height on screen (kp px a metre at
     # one metre), unseen ones left out, the Gaussians kept within
@@ -1799,6 +2054,12 @@ class PlantStand
                                   plant.first ]
             # the baked impostor far, one level near: no switching
             if [ mimp && imp_mode == 3 ] lv = 0
+            # or the levels by distance: one more past each of lev_far
+            if [ lev_far && detail < 0 ]
+                lv = 0
+                for [ f: f32 ] in lev_far
+                    if [ near[ i * 2 ] >= f ] lv += 1
+                lv = min[ lv, top ]
             lev_want[ t ] = lv
             # its impostor: all trees, every other one, or the far
             if [ mimp && (imp_mode == 1
@@ -1808,11 +2069,17 @@ class PlantStand
                 tlev[ t ] = lv
                 tgrp[ t ] = -2
                 continue
-            # past room (it never should be): the rest as voxels
+            # past room (it never should be): the rest as their
+            # baked pictures, else voxels (never dropped: they went
+            # missing here and there as the view turned)
             if [ lv < vox_from && (full
                  || fill + i64[ gauss[ lv ] ] > room) ]
                 full = true
                 over += 1
+                if [ mimp ]
+                    tlev[ t ] = lv
+                    tgrp[ t ] = -2
+                    continue
                 if [ !mvox ] continue
                 lv = vox_from
             if [ lv >= vox_from ]
@@ -1821,14 +2088,8 @@ class PlantStand
                 continue
             fill += i64[ gauss[ lv ] ]
             tlev[ t ] = lv
-            # its tufts' set: the biggest whose tufts come to 24 px
-            # or less of the picture (its px a metre: 2 kp / d)
-            pm : f32 [ 2.0 * kp / near[ i * 2 ] ]
-            ks : i32 [ 0 ]
-            for [ k: i32 2, k > 0, k -= 1 ]
-                if [ bins[ tlev[ t ] * 3 + k ] * pm <= 24.0 ]
-                    ks = k
-                    break
+            # its tufts' set: the biggest, the most Gaussians a quad
+            ks : i32 [ 2 ]
             tgrp[ t ] = tlev[ t ] * 3 + ks
         if [ over > 0 && over != over_said ]
             log 'flora: {over} trees past the room of {room} Gaussians'
@@ -1838,6 +2099,9 @@ class PlantStand
         seen_at = vec i32 []
         box_at = vec i32 []
         tree_at = vec i32 []
+        bcut = vec i32 []
+        for [ k: i32 0, k < ngrp[] * (band_n[] + 1), k += 1 ]
+            bcut.push[ 0 ]
         td : @f32 [ tbuf.data ]
         tcopy = (tcopy + 1) % 8
         row : i32 [ tcopy * (max_trees + 1) ]
@@ -1855,25 +2119,9 @@ class PlantStand
             sa += i32[ ls.count ] * gauss[ gr / 3 ]
             ba += i32[ ls.count ] * tuft_count[ gr ]
             for [ t: i32 ] in ls
-                tb : i32 [ i32[ trees[ t * 8 + 4 ] ] ]
-                vi : i32 vnum[ t ]
-                an : f32 [ f32[ tb ] * 6.2831853 / f32[ turns ] ]
-                tree_row[ row, t, f32[ ord_at[ gr ] + (vi * turns + tb)
-                                       * tuft_count[ gr ] ] ]
+                tree_row[ row, t, 0.0 ]
                 row += 1
-                # its tufts sorted for this turn, the way seen in
-                # the tree's own frame
-                fx : f32 [ cos[ an ] * fw.x - sin[ an ] * fw.z ]
-                fz : f32 [ sin[ an ] * fw.x + cos[ an ] * fw.z ]
-                so : i32 [ ((gr * nv + vi) * turns + tb) * 3 ]
-                ex : f32 [ fx - sorted[ so ] ]
-                ey : f32 [ fw.y - sorted[ so + 1 ] ]
-                ez : f32 [ fz - sorted[ so + 2 ] ]
-                if [ ex * ex + ey * ey + ez * ez > 0.0004 ]
-                    sort_tufts[ gr, vi, tb, fx, fw.y, fz ]
-                    sorted[ so ]     = fx
-                    sorted[ so + 1 ] = fw.y
-                    sorted[ so + 2 ] = fz
+            sort_set[ gr, ls, eye, tcopy * obox + box_at[ gr ] ]
         tree_at.push[ row ]
         seen_at.push[ sa ]
         box_at.push[ ba ]
@@ -1881,9 +2129,16 @@ class PlantStand
         vox_row = row
         vox_n   = 0
         vox_d   = vec f32 []
+        imp_t   = vec i32 []
+        imp_f   = vec f32 []
         for [ i: i32 m - 1, i >= 0, i -= 1 ]
             t : i32 [ i32[ near[ i * 2 + 1 ] ] ]
             if [ tgrp[ t ] != -2 ] continue
+            if [ mixed ]
+                vf : f32 [ trees[ t * 8 + 6 ] ]
+                imp_t.push[ t ]
+                imp_f.push[ (vf - floor[ vf ]) / 0.98 ]
+                continue
             vox_d.push[ near[ i * 2 ] ]
             # a host's fade (the variant's fraction / 0.98): how
             # far the picture has faded out
@@ -1898,7 +2153,7 @@ class PlantStand
             vox_n += 1
 
     # tree t's row in the GPU's list: place, size, turn (cos, sin),
-    # wind phase, its tuft order's start
+    # wind phase, a picture's fade (ob)
     func tree_row [ row: i32, t: i32, ob: f32 ]
         td : @f32 [ tbuf.data ]
         o  : i32 [ t * 8 ]
@@ -1918,6 +2173,30 @@ class PlantStand
                             + 1000.0 * f32[ vnum[ t ] ]
         td[ row * 8 + 7 ] = ob
 
+    # tree t as a row of the mixed draw at d: place and size, turn
+    # and its packed numbers (as tree_row), corners, species sp
+    public func mix_row [ d: @f32, t: i32, fade: f32, sp: i32 ]
+        o  : i32 [ t * 8 ]
+        an : f32 [ trees[ o + 4 ] * 6.2831853 / f32[ turns ] ]
+        d[ 0 ] = trees[ o ]
+        d[ 1 ] = trees[ o + 1 ]
+        d[ 2 ] = trees[ o + 2 ]
+        d[ 3 ] = trees[ o + 3 ]
+        d[ 4 ] = cos[ an ]
+        d[ 5 ] = sin[ an ]
+        ph : f32 [ trees[ o + 5 ] - floor[ trees[ o + 5 ] / 1000.0 ]
+                   * 1000.0 ]
+        fo : f32 [ (inner[ t ]) ? 0.5 : 0.0 ]
+        d[ 6 ] = floor[ ph ] + fo + 1000.0 * f32[ vnum[ t ] ]
+        d[ 7 ] = fade
+        has : bool [ corners && i32[ corners.count ] >= t * 4 + 4 ]
+        for [ k: i32 0, k < 4, k += 1 ]
+            d[ 8 + k ] = (has) ? corners[ t * 4 + k ] : 0.0
+        d[ 12 ] = f32[ sp ]
+        d[ 13 ] = 0.0
+        d[ 14 ] = 0.0
+        d[ 15 ] = 0.0
+
     # this frame's trees by level and tuft set, and as voxels
     public func summary [] -> string
         words : string [ '' ]
@@ -1926,8 +2205,13 @@ class PlantStand
                 words = '{words} L{gr / 3}s{gr % 3} {count_at[ gr ]}'
         return 'trees by level and tuft set:{words}, {vox_n} as voxels; {seen_at[ ngrp[] ]} Gaussians on {box_at[ ngrp[] ]} quads'
 
+    # its projected Gaussians this frame (all its sets)
+    public func seen_n [] -> i32
+        if [ i32[ seen_at.count ] <= ngrp[] ] return 0
+        return seen_at[ ngrp[] ]
+
     # tree t's variant (its 7th number, kept to those there are)
-    func vnum [ t: i32 ] -> i32
+    public func vnum [ t: i32 ] -> i32
         return clamp[ i32[ trees[ t * 8 + 6 ] ], 0, nv - 1 ]
 
     func variant_of [ t: i32 ] -> Plant
@@ -2108,24 +2392,31 @@ class PlantStand
             cc.sun   = src.sun
             cc.job   = vec4f [ f32[ nc ], 0.0, 0.0,
                                f32[ tree_at[ gr ] ] ]
-            cc.job2  = vec4f [ 0.0, f32[ box_at[ gr ] ], 0.0, 0.0 ]
+            cc.job2  = vec4f [ 0.0, f32[ box_at[ gr ] ], 0.0,
+                               f32[ tcopy * obox + box_at[ gr ] ] ]
             for [ pp: Pipeline ] in mcore.pipelines
                 pp.instances = nt * nc * 16
             r.draw_with[ one ]
 
-    # one set's tufts, its trees far to near
-    func tufts_draw [ r: Render, src: SplatLit, gr: i32, wd: f32 ]
+    # one set's tufts in band k, far to near
+    func tufts_draw [ r: Render, src: SplatLit, gr: i32, wd: f32,
+                      k: i32 ]
         nt : i32 count_at[ gr ]
         nc : i32 tuft_count[ gr ]
         if [ nt == 0 || nc == 0 ] return
+        b0 : i32 [ gr * (band_n[] + 1) + k ]
+        n  : i32 [ bcut[ b0 + 1 ] - bcut[ b0 ] ]
+        if [ n == 0 ] return
         cl.model = src.model
         cl.view  = src.view
         cl.proj  = src.proj
         cl.sun   = src.sun
         cl.job   = vec4f [ f32[ nc ], 0.0, 0.0, f32[ tree_at[ gr ] ] ]
-        cl.job2  = vec4f [ 0.0, f32[ box_at[ gr ] ], wd, 0.0 ]
+        cl.job2  = vec4f [ 0.0, f32[ box_at[ gr ] ], wd,
+                           f32[ tcopy * obox + box_at[ gr ]
+                                + bcut[ b0 ] ] ]
         for [ pp: Pipeline ] in mclu.pipelines
-            pp.instances = nt * nc
+            pp.instances = n * 16
         one : vec Model []
         one.push[ mclu ]
         r.draw_with[ one ]
@@ -2391,6 +2682,394 @@ class PlantStand
             pp.instances = vox_n * 6
         r.draw_with[ one ]
 
+# the near Gaussians drawn by screen tiles (16 x 16 px), as the
+# Gaussian splatting renderer does: each projected one binned into
+# the tiles its box touches, each tile's list sorted near to far, its
+# pixels composited front to back until covered
+enum TileMap
+    seen   : 0
+    gauss  : 1
+    count  : 2
+    items  : 3
+    gcol   : 4
+    gdep   : 5
+    wdepth : 6
+
+# the counters zeroed: the Gaussians kept, then each tile's
+shader TileClear
+    mutable n : i32
+    attrib count : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.count, count:1, format: typeid[ u32 ],
+        writable: true ]
+
+    func compute [] -> GLSL none {
+        ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+        int   i   = gid.y * 1024 + gid.x;
+        if (gid.x >= 1024 || i > ubo.n) return;
+        count[i] = 0u;
+    }
+
+# a stand's projected Gaussians: each kept once (copied), its
+# number and depth into every tile its box touches
+shader TileBin
+    # its Gaussians; tiles across and down; the half view (px); the
+    # most kept, the most a tile
+    mutable n    : i32
+    mutable tx   : i32
+    mutable ty   : i32
+    mutable gmax : i32
+    mutable hvx  : f32
+    mutable hvy  : f32
+    attrib seen : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.seen, count:1, format: typeid[ vec4f ] ]
+    attrib gauss : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.gauss, count:1, format: typeid[ vec4f ],
+        writable: true ]
+    attrib count : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.count, count:1, format: typeid[ u32 ],
+        writable: true ]
+
+    func compute [] -> GLSL none {
+        ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+        int   i   = gid.y * 1024 + gid.x;
+        if (gid.x >= 1024 || i >= ubo.n) return;
+        vec4  r0 = seen[i * 2];
+        vec2  e  = abs(unpackHalf2x16(floatBitsToUint(r0.z)));
+        if (e.x <= 0.0) return;
+        vec2  p  = r0.xy + vec2(ubo.hvx, ubo.hvy);
+        ivec2 t0 = max(ivec2(floor((p - e) / 16.0)), ivec2(0));
+        ivec2 t1 = min(ivec2(floor((p + e) / 16.0)),
+                       ivec2(ubo.tx - 1, ubo.ty - 1));
+        if (t1.x < t0.x || t1.y < t0.y) return;
+        uint  j  = atomicAdd(count[0], 1u);
+        if (int(j) >= ubo.gmax) return;
+        gauss[j * 2u]      = r0;
+        gauss[j * 2u + 1u] = seen[i * 2 + 1];
+        for (int y = t0.y; y <= t1.y; y++)
+            for (int x = t0.x; x <= t1.x; x++)
+                atomicAdd(count[1 + y * ubo.tx + x], 1u);
+    }
+
+# each tile's place in the lists: the counts summed in order
+# (count: kept, then tiles' counts, starts, cursors, the total)
+shader TileScan
+    mutable nt : i32
+    attrib count : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.count, count:1, format: typeid[ u32 ],
+        writable: true ]
+    attrib part : SharedArray [ count: 256, format: typeid[ u32 ] ]
+
+    func compute [] -> GLSL none {
+        int  lid = int(gl_LocalInvocationIndex);
+        int  per = (ubo.nt + 255) / 256;
+        int  a   = lid * per;
+        int  b   = min(a + per, ubo.nt);
+        uint sum = 0u;
+        for (int t = a; t < b; t++) sum += count[1 + t];
+        part[lid] = sum;
+        barrier();
+        for (int st = 1; st < 256; st <<= 1) {{
+            uint v = (lid >= st) ? part[lid - st] : 0u;
+            barrier();
+            part[lid] += v;
+            barrier();
+        }}
+        uint at = part[lid] - sum;
+        for (int t = a; t < b; t++) {{
+            count[1 + ubo.nt + t] = at;
+            at += count[1 + t];
+        }}
+        if (lid == 255) count[1 + 3 * ubo.nt] = part[255];
+    }
+
+# the kept Gaussians' numbers and depths into their tiles' lists
+shader TileFill
+    mutable n    : i32
+    mutable nt   : i32
+    mutable tx   : i32
+    mutable ty   : i32
+    mutable imax : i32
+    mutable hvx  : f32
+    mutable hvy  : f32
+    attrib gauss : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.gauss, count:1, format: typeid[ vec4f ] ]
+    attrib count : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.count, count:1, format: typeid[ u32 ],
+        writable: true ]
+    attrib items : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.items, count:1, format: typeid[ u32 ],
+        writable: true ]
+
+    func compute [] -> GLSL none {
+        ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+        int   j   = gid.y * 1024 + gid.x;
+        if (gid.x >= 1024 || j >= min(int(count[0]), ubo.n)) return;
+        vec4  r0 = gauss[j * 2];
+        vec2  e  = unpackHalf2x16(floatBitsToUint(r0.z));
+        // the ground after every plant in the order
+        uint  gb = (e.y < 0.0) ? 0x80000000u : 0u;
+        e = abs(e);
+        vec2  p  = r0.xy + vec2(ubo.hvx, ubo.hvy);
+        ivec2 t0 = max(ivec2(floor((p - e) / 16.0)), ivec2(0));
+        ivec2 t1 = min(ivec2(floor((p + e) / 16.0)),
+                       ivec2(ubo.tx - 1, ubo.ty - 1));
+        uint  db = floatBitsToUint(r0.w) | gb;
+        for (int y = t0.y; y <= t1.y; y++)
+            for (int x = t0.x; x <= t1.x; x++) {{
+                int  t = y * ubo.tx + x;
+                uint k = count[1 + ubo.nt + t]
+                       + atomicAdd(count[1 + 2 * ubo.nt + t], 1u);
+                if (int(k) < ubo.imax) {{
+                    items[k * 2u]      = uint(j);
+                    items[k * 2u + 1u] = db;
+                }}
+            }}
+    }
+
+# a tile a workgroup: its list sorted near to far (bitonic, in
+# shared memory), then each pixel composited front to back in
+# batches of 256 until covered; its colour (premultiplied) and the
+# depth where it came to half covered (else its first)
+shader TileRender
+    mutable tx  : i32
+    mutable nt  : i32
+    mutable imax : i32
+    # 1 when the wood was drawn (its depth hides what lies behind)
+    mutable wood : i32
+    mutable W   : i32
+    mutable H   : i32
+    mutable hvx : f32
+    mutable hvy : f32
+    attrib gauss : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.gauss, count:1, format: typeid[ vec4f ] ]
+    attrib count : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.count, count:1, format: typeid[ u32 ] ]
+    attrib items : StorageBuffer [ type:typeid[ TileMap ],
+        id:TileMap.items, count:1, format: typeid[ u32 ],
+        writable: true ]
+    attrib gcol : StorageImage [ type:typeid[ TileMap ],
+        id:TileMap.gcol, count:1, format: typeid[ rgbaf ] ]
+    attrib gdep : StorageImage [ type:typeid[ TileMap ],
+        id:TileMap.gdep, count:1, format: typeid[ f32 ] ]
+    attrib wdepth : LayoutBinding [ type:typeid[ TileMap ],
+        id:TileMap.wdepth, count:1, format: typeid[ f32 ] ]
+    attrib skey : SharedArray [ count: 2048, format: typeid[ u32 ] ]
+    attrib sval : SharedArray [ count: 2048, format: typeid[ u32 ] ]
+    attrib bx   : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib by   : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib ca   : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib cb   : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib cc   : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib bcol : SharedArray [ count: 256, format: typeid[ u32 ] ]
+    attrib bdep : SharedArray [ count: 256, format: typeid[ f32 ] ]
+
+    func compute [] -> GLSL none {
+        ivec2 tile = ivec2(gl_WorkGroupID.xy);
+        int   lid  = int(gl_LocalInvocationIndex);
+        ivec2 pix  = ivec2(gl_GlobalInvocationID.xy);
+        int   t    = tile.y * ubo.tx + tile.x;
+        int   base = int(count[1 + ubo.nt + t]);
+        int   n    = clamp(ubo.imax - base, 0, int(count[1 + t]));
+        bool  sm   = n <= 2048;
+        int   N    = 1;
+        while (N < n) N <<= 1;
+        if (sm) {{
+            for (int k = lid; k < N; k += 256) {{
+                if (k < n) {{
+                    sval[k] = items[(base + k) * 2];
+                    skey[k] = items[(base + k) * 2 + 1];
+                }} else {{
+                    sval[k] = 0u;
+                    skey[k] = 0xFFFFFFFFu;
+                }}
+            }}
+            barrier();
+            for (int sz = 2; sz <= N; sz <<= 1)
+                for (int st = sz >> 1; st > 0; st >>= 1) {{
+                    for (int k = lid; k < N; k += 256) {{
+                        int l = k ^ st;
+                        if (l > k) {{
+                            bool up = (k & sz) == 0;
+                            uint a  = skey[k];
+                            uint b  = skey[l];
+                            if ((a > b) == up) {{
+                                skey[k] = b;
+                                skey[l] = a;
+                                uint v  = sval[k];
+                                sval[k] = sval[l];
+                                sval[l] = v;
+                            }}
+                        }}
+                    }}
+                    barrier();
+                }}
+        }} else {{
+            // too many for shared memory: each 2048 sorted there,
+            // then the runs merged pairwise through the scratch half
+            for (int c0 = 0; c0 < n; c0 += 2048) {{
+                int cn = min(2048, n - c0);
+                for (int k = lid; k < 2048; k += 256) {{
+                    if (k < cn) {{
+                        sval[k] = items[(base + c0 + k) * 2];
+                        skey[k] = items[(base + c0 + k) * 2 + 1];
+                    }} else {{
+                        sval[k] = 0u;
+                        skey[k] = 0xFFFFFFFFu;
+                    }}
+                }}
+                barrier();
+                for (int sz = 2; sz <= 2048; sz <<= 1)
+                    for (int st = sz >> 1; st > 0; st >>= 1) {{
+                        for (int k = lid; k < 2048; k += 256) {{
+                            int l = k ^ st;
+                            if (l > k) {{
+                                bool up = (k & sz) == 0;
+                                uint a  = skey[k];
+                                uint b  = skey[l];
+                                if ((a > b) == up) {{
+                                    skey[k] = b;
+                                    skey[l] = a;
+                                    uint v  = sval[k];
+                                    sval[k] = sval[l];
+                                    sval[l] = v;
+                                }}
+                            }}
+                        }}
+                        barrier();
+                    }}
+                for (int k = lid; k < cn; k += 256) {{
+                    items[(base + c0 + k) * 2]     = sval[k];
+                    items[(base + c0 + k) * 2 + 1] = skey[k];
+                }}
+                memoryBarrierBuffer();
+                barrier();
+            }}
+            int src = base;
+            int dst = base + ubo.imax;
+            for (int w = 2048; w < n; w <<= 1) {{
+                for (int k = lid; k < n; k += 256) {{
+                    int  ps = (k / (2 * w)) * (2 * w);
+                    int  ls = ps;
+                    int  le = min(ps + w, n);
+                    int  re = min(ps + 2 * w, n);
+                    uint v  = items[(src + k) * 2];
+                    uint a  = items[(src + k) * 2 + 1];
+                    int  at;
+                    if (k < le) {{
+                        // left: after the right's smaller keys
+                        int lo = le;
+                        int hi = re;
+                        while (lo < hi) {{
+                            int m = (lo + hi) >> 1;
+                            if (items[(src + m) * 2 + 1] < a) lo = m + 1;
+                            else hi = m;
+                        }}
+                        at = ps + (k - ls) + (lo - le);
+                    }} else {{
+                        // right: after the left's keys up to its own
+                        int lo = ls;
+                        int hi = le;
+                        while (lo < hi) {{
+                            int m = (lo + hi) >> 1;
+                            if (items[(src + m) * 2 + 1] <= a) lo = m + 1;
+                            else hi = m;
+                        }}
+                        at = ps + (k - le) + (lo - ls);
+                    }}
+                    items[(dst + at) * 2]     = v;
+                    items[(dst + at) * 2 + 1] = a;
+                }}
+                memoryBarrierBuffer();
+                barrier();
+                int sw = src;
+                src = dst;
+                dst = sw;
+            }}
+            base = src;
+        }}
+        vec2  pc   = vec2(pix) + 0.5 - vec2(ubo.hvx, ubo.hvy);
+        float wz   = (ubo.wood == 1 && pix.x < ubo.W && pix.y < ubo.H)
+                   ? texelFetch(wdepth, pix, 0).r : 1.0;
+        float T    = 1.0;
+        vec3  C    = vec3(0.0);
+        float dsf  = -1.0;
+        float d0   = -1.0;
+        bool  done = false;
+        for (int b0 = 0; b0 < n; b0 += 256) {{
+            barrier();
+            int k = b0 + lid;
+            if (k < n) {{
+                uint g  = sm ? sval[k] : items[(base + k) * 2];
+                vec4 r0 = gauss[g * 2u];
+                vec4 r1 = gauss[g * 2u + 1u];
+                bx[lid]   = r0.x;
+                by[lid]   = r0.y;
+                ca[lid]   = r1.x;
+                cb[lid]   = r1.y;
+                cc[lid]   = r1.z;
+                bcol[lid] = floatBitsToUint(r1.w);
+                bdep[lid] = r0.w;
+            }}
+            barrier();
+            int m = min(256, n - b0);
+            for (int q = 0; q < m && !done; q++) {{
+                if (bdep[q] > wz) continue;
+                vec2  d  = pc - vec2(bx[q], by[q]);
+                float pw = -0.5 * (ca[q] * d.x * d.x
+                                   + 2.0 * cb[q] * d.x * d.y
+                                   + cc[q] * d.y * d.y);
+                if (pw < -4.5) continue;
+                vec4  cl = unpackUnorm4x8(bcol[q]);
+                float al = min(cl.a * exp(pw), 0.99);
+                if (al < 0.004) continue;
+                if (d0 < 0.0) d0 = bdep[q];
+                C += T * al * cl.rgb;
+                if (T > 0.5 && T * (1.0 - al) <= 0.5) dsf = bdep[q];
+                T *= 1.0 - al;
+                if (T < 0.004) done = true;
+            }}
+        }}
+        if (pix.x < ubo.W && pix.y < ubo.H) {{
+            imageStore(gcol, pix, vec4(C, 1.0 - T));
+            imageStore(gdep, pix, vec4((dsf >= 0.0) ? dsf
+                                       : ((d0 >= 0.0) ? d0 : 1.0)));
+        }}
+    }
+
+enum TileShowMap
+    gcol : 0
+    gdep : 1
+
+# the tiles' layer over the picture: its depth tested, so ground
+# and wood in front hide it
+ModelViewProject TileShow
+    attrib gcol : LayoutBinding [ type:typeid[ TileShowMap ],
+        id:TileShowMap.gcol, count:1, format: typeid[ rgba8 ] ]
+    attrib gdep : LayoutBinding [ type:typeid[ TileShowMap ],
+        id:TileShowMap.gdep, count:1, format: typeid[ f32 ] ]
+    attrib pos       : VertexInput    [ type:typeid[ vec3f ] ]
+    attrib uv        : VertexInput    [ type:typeid[ vec2f ] ]
+    attrib v_uv      : VertexOutput   [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init []
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    func vertex [] -> GLSL none {
+        v_uv        = uv;
+        gl_Position = vec4(pos.x, pos.y, 0.0, 1.0);
+    }
+
+    func fragment [] -> GLSL none {
+        ivec2 p = ivec2(gl_FragCoord.xy);
+        vec4  c = texelFetch(gcol, p, 0);
+        if (c.a < 0.004) discard;
+        gl_FragDepth = texelFetch(gdep, p, 0).r;
+        fragColor = vec4(c.rgb / c.a, c.a);
+    }
+
 # stands of plants drawn into a host's picture: each tree's level
 # by its size there, the wood's own depth (the tufts test against
 # it), then wood, tufts far to near and the voxel trees. The host
@@ -2412,11 +3091,45 @@ class PlantDraw
     mutable white : Texture
     # this frame's wood draws (none: the tufts skip its depth)
     mutable wood_drawn : i32
+    # every stand's baked plants in one draw, far to near; made
+    # once the stands are added
+    public baked : ImpostorMix
+    mutable vkc : vk_context
+    mutable win : Window
+    # the near Gaussians by screen tiles (false: by tufts)
+    public tiled : bool [ true ]
+    mutable t_w : i32
+    mutable t_h : i32
+    mutable t_x : i32
+    mutable t_y : i32
+    # the tiles' lists together, most entries (a scratch as
+    # large after them)
+    mutable t_imax : i32 [ 10000000 ]
+    mutable t_gmax : i32 [ 3000000 ]
+    mutable t_gauss : Buffer
+    mutable t_count : Buffer
+    mutable t_items : Buffer
+    mutable t_col  : Texture
+    mutable t_dep  : Texture
+    mutable t_clr  : TileClear
+    mutable t_scan : TileScan
+    mutable t_fill : TileFill
+    mutable t_mscan : vec Model
+    mutable t_mfill : vec Model
+    mutable t_ren  : TileRender
+    mutable t_shw  : TileShow
+    mutable t_mclr : vec Model
+    mutable t_mbin : vec Model
+    mutable t_bins : vec TileBin
+    mutable t_mren : vec Model
+    mutable t_mshw : vec Model
 
     # its picture of the wood at the host's size (gw x gh px)
     public func setup [ vk: vk_context, w: Window, owner: element,
                         gw: i32, gh: i32, key: string ]
         q = quad[]
+        vkc = vk
+        win = w
         stands = vec PlantStand []
         wm : vec Model []
         wood_r = Render [ vk: vk, w: w, width: gw, height: gh,
@@ -2446,6 +3159,9 @@ class PlantDraw
     public func set_world [ sky: Texture, shade: Texture ]
         for [ st: PlantStand ] in stands
             st.set_world[ (sky) ? sky : white, (shade) ? shade : white ]
+        if [ baked ]
+            baked.set_world[ (sky) ? sky : white,
+                           (shade) ? shade : white ]
 
     # a stand made and kept (cap: its most Gaussians a frame)
     public func add [ vk: vk_context, w: Window, st: PlantStand,
@@ -2457,8 +3173,12 @@ class PlantDraw
         st.mwd.finish[ wood_r, 0 ]
         stands.push[ st ]
 
-    # every pass's model, for the host's picture
+    # every pass's model, for the host's picture (the mixed draw
+    # made here: every stand is added by now)
     public func models [] -> vec Model
+        if [ !baked ]
+            baked = ImpostorMix [ ]
+            baked.setup[ vkc, win, q, stands ]
         ms : vec Model []
         for [ st: PlantStand ] in stands
             ms.push[ st.mproj ]
@@ -2467,7 +3187,7 @@ class PlantDraw
             ms.push[ st.mcore ]
             ms.push[ st.mclu ]
             if [ st.mvox ] ms.push[ st.mvox ]
-            if [ st.mimp ] ms.push[ st.mimp ]
+        if [ baked.mmix ] ms.push[ baked.mmix ]
         return ms
 
     # into a picture made before the stands: finished for it
@@ -2486,12 +3206,16 @@ class PlantDraw
         lk : f32 [ (level_kp > 0.0) ? level_kp : kp ]
         for [ st: PlantStand ] in stands
             st.frame[ eye, fw, rt, up, th, asp, lk, detail ]
+        if [ baked ] baked.gather[ eye ]
         wood_drawn = 0
         for [ st: PlantStand ] in stands
             wood_drawn += st.wood[ wood_r, lit, st.sd, st.mwd ]
         wood_r.seal[]
         for [ st: PlantStand ] in stands
             st.project[ r, lit ]
+        if [ tiled ]
+            tiles_draw[ r ]
+            return
         for [ st: PlantStand ] in stands
             st.boxes[ r ]
 
@@ -2500,31 +3224,152 @@ class PlantDraw
         wd : f32 [ (wood_drawn > 0) ? 1.0 : 0.0 ]
         for [ st: PlantStand ] in stands
             st.wood[ r, lit, st.sl, st.msol ]
-        # the voxel trees; then every stand's impostors painted
-        # far to near together, a band of distance at a time (no
-        # depth between plants); then stand by stand its tufts
-        # coarse (far) to fine
+        # the voxel trees; then band by band, far first, every
+        # stand's baked plants in it, then every stand's tufts in it
+        # (the kinds overlap: none is painted whole over another)
         for [ st: PlantStand ] in stands
-            if [ !st.mimp || st.imp_mode == 0 ]
-                st.voxels_draw[ r, lit ]
-        at : vec i32 []
+            if [ !st.mixed ] st.voxels_draw[ r, lit ]
+        for [ k: i32 0, k < band_n[], k += 1 ]
+            if [ baked ] baked.draw[ r, lit, k ]
+            if [ tiled ] continue
+            for [ st: PlantStand ] in stands
+                for [ gr: i32 st.ngrp[] - 1, gr >= 0, gr -= 1 ]
+                    st.tufts_draw[ r, lit, gr, wd, k ]
+        # the tiles' layer, nearest of all, over the rest
+        if [ tiled && t_mshw ] r.draw_with[ t_mshw ]
+
+    # the tiles' buffers, pictures and passes at r's size, attached
+    # to r (again when its size changes)
+    func tiles_make [ r: Render ]
+        t_w = r.width
+        t_h = r.height
+        t_x = (t_w + 15) / 16
+        t_y = (t_h + 15) / 16
+        nt : i32 [ t_x * t_y ]
+        t_gauss = Buffer [ vk: vkc, size: i64[ t_gmax ] * 32,
+                           u_storage: true ]
+        t_count = Buffer [ vk: vkc, size: i64[ 3 * nt + 2 ] * 4,
+                           u_storage: true ]
+        t_items = Buffer [ vk: vkc, size: i64[ t_imax ] * 16,
+                           u_storage: true ]
+        t_col = Texture [ vk: vkc, w: win, width: t_w, height: t_h,
+            pixel_format: Pixel.rgbaf32, surface: Surface.color,
+            is_storage: true, linear: true, tag: 'flora-tiles' ]
+        t_dep = Texture [ vk: vkc, w: win, width: t_w, height: t_h,
+            pixel_format: Pixel.f32, surface: Surface.color,
+            is_storage: true, tag: 'flora-tiles-depth' ]
+        t_clr = TileClear [ vk: vkc ]
+        t_ren = TileRender [ vk: vkc ]
+        t_scan = TileScan [ vk: vkc ]
+        t_fill = TileFill [ vk: vkc ]
+        mn : Model [ vk: vkc, w: win, s: t_scan,
+            samplers: map Au[string] [ 'count': t_count ] ]
+        mf : Model [ vk: vkc, w: win, s: t_fill,
+            samplers: map Au[string] [ 'gauss': t_gauss,
+                'count': t_count, 'items': t_items ] ]
+        t_mscan = vec Model []
+        t_mscan.push[ mn ]
+        t_mfill = vec Model []
+        t_mfill.push[ mf ]
+        t_shw = TileShow [ vk: vkc, name: 'flora-tiles-show',
+                           transparent: true ]
+        mc : Model [ vk: vkc, w: win, s: t_clr,
+            samplers: map Au[string] [ 'count': t_count ] ]
+        mr : Model [ vk: vkc, w: win, s: t_ren,
+            samplers: map Au[string] [ 'gauss': t_gauss,
+                'count': t_count, 'items': t_items, 'gcol': t_col,
+                'gdep': t_dep, 'wdepth': wood_r.depth ] ]
+        ms : Model [ vk: vkc, w: win, s: t_shw,
+            samplers: map Au[string] [ 'gcol': t_col, 'gdep': t_dep ] ]
+        t_mclr = vec Model []
+        t_mclr.push[ mc ]
+        t_mren = vec Model []
+        t_mren.push[ mr ]
+        t_mshw = vec Model []
+        t_mshw.push[ ms ]
+        t_mbin = vec Model []
+        t_bins = vec TileBin []
+        all : vec Model []
+        all.push[ mc ]
+        all.push[ mn ]
+        all.push[ mf ]
+        all.push[ mr ]
+        all.push[ ms ]
         for [ st: PlantStand ] in stands
-            at.push[ 0 ]
-        lo : f32 [ 4000.0 ]
-        for [ k: i32 0, k <= 40, k += 1 ]
-            lo = (k == 40) ? -1.0 : lo * 0.82
-            for [ si: i32 0, si < i32[ stands.count ], si += 1 ]
-                st : PlantStand stands[ si ]
-                if [ !st.mimp || st.imp_mode == 0 ] continue
-                a : i32 [ at[ si ] ]
-                b : i32 [ a ]
-                while [ b < st.vox_n && st.vox_d[ b ] >= lo ]
-                    b += 1
-                st.impostors_draw[ r, lit, a, b - a ]
-                at[ si ] = b
-        for [ st: PlantStand ] in stands
-            for [ gr: i32 st.ngrp[] - 1, gr >= 0, gr -= 1 ]
-                st.tufts_draw[ r, lit, gr, wd ]
+            tb : TileBin [ vk: vkc ]
+            mb : Model [ vk: vkc, w: win, s: tb,
+                samplers: map Au[string] [ 'seen': st.pbuf,
+                    'gauss': t_gauss, 'count': t_count ] ]
+            t_bins.push[ tb ]
+            t_mbin.push[ mb ]
+            all.push[ mb ]
+        for [ m: Model ] in all
+            r.models.push[ m ]
+            m.finish[ r, 0 ]
+
+    # this frame's near Gaussians into the tiles' layer
+    func tiles_draw [ r: Render ]
+        if [ !t_mclr || r.width != t_w || r.height != t_h ]
+            tiles_make[ r ]
+        nt : i32 [ t_x * t_y ]
+        t_clr.n = 3 * nt + 1
+        for [ pp: Pipeline ] in t_mclr[ 0 ].pipelines
+            pp.dispatch_x = 64
+            pp.dispatch_y = ((3 * nt + 1025) / 1024 + 15) / 16
+            pp.dispatch_z = 1
+        r.draw_with[ t_mclr ]
+        all_n : i32 [ 0 ]
+        for [ i: i32 0, i < stands.count, i += 1 ]
+            st : PlantStand stands[ i ]
+            n : i32 st.seen_n[]
+            if [ n <= 0 ] continue
+            all_n += n
+            tb : TileBin t_bins[ i ]
+            tb.n    = n
+            tb.tx   = t_x
+            tb.ty   = t_y
+            tb.gmax = t_gmax
+            tb.hvx  = f32[ t_w ] * 0.5
+            tb.hvy  = f32[ t_h ] * 0.5
+            one : vec Model []
+            one.push[ t_mbin[ i ] ]
+            for [ pp: Pipeline ] in t_mbin[ i ].pipelines
+                pp.dispatch_x = 64
+                pp.dispatch_y = ((n + 1023) / 1024 + 15) / 16
+                pp.dispatch_z = 1
+            r.draw_with[ one ]
+        t_scan.nt = nt
+        for [ pp: Pipeline ] in t_mscan[ 0 ].pipelines
+            pp.dispatch_x = 1
+            pp.dispatch_y = 1
+            pp.dispatch_z = 1
+        r.draw_with[ t_mscan ]
+        kept : i32 [ min[ all_n, t_gmax ] ]
+        t_fill.n    = kept
+        t_fill.nt   = nt
+        t_fill.tx   = t_x
+        t_fill.ty   = t_y
+        t_fill.imax = t_imax
+        t_fill.hvx  = f32[ t_w ] * 0.5
+        t_fill.hvy  = f32[ t_h ] * 0.5
+        for [ pp: Pipeline ] in t_mfill[ 0 ].pipelines
+            pp.dispatch_x = 64
+            pp.dispatch_y = ((kept + 1023) / 1024 + 15) / 16
+            pp.dispatch_z = 1
+        if [ kept > 0 ] r.draw_with[ t_mfill ]
+        t_ren.tx  = t_x
+        t_ren.nt  = nt
+        t_ren.imax = t_imax
+        t_ren.wood = (wood_drawn > 0) ? 1 : 0
+        t_ren.W   = t_w
+        t_ren.H   = t_h
+        t_ren.hvx = f32[ t_w ] * 0.5
+        t_ren.hvy = f32[ t_h ] * 0.5
+        for [ pp: Pipeline ] in t_mren[ 0 ].pipelines
+            pp.dispatch_x = t_x
+            pp.dispatch_y = t_y
+            pp.dispatch_z = 1
+        r.draw_with[ t_mren ]
 
     # the quad each Gaussian is drawn on: corners -1..1
     func quad [] -> GltfModel
@@ -2604,6 +3449,11 @@ element PlantView
     public wind    : f32 [ 1.0 ]
     public count   : i32 [ 1 ]
     public spacing : f32 [ 0.45 ]
+    # the plants' levels by distance (m), as a host's stand takes
+    # them (none: by their size on screen)
+    public lev_far : vec f32
+    # the camera's distance at the start (m; 0: framed to the stand)
+    public look    : f32
     # the trees drawn from their voxels, not their Gaussians
     public voxels  : bool [ false ]
     # the views baked a side for the impostors
@@ -2690,7 +3540,7 @@ element PlantView
         pd = PlantDraw [ ]
         pd.setup[ cv.vk, w, a, gw, gh, 'flora_wood_{id}' ]
         H  : f32 [ plant.tall ]
-        n  : i32 [ clamp[ count, 1, 64 ] ]
+        n  : i32 [ clamp[ count, 1, 4096 ] ]
         sd : i32 [ i32[ ceil[ sqrt[ f32[ n ] ] ] ] ]
         gp : f32 [ spacing * H ]
         mid : f32 [ f32[ sd - 1 ] * 0.5 ]
@@ -2719,11 +3569,12 @@ element PlantView
             pd.add[ cv.vk, w, fs, 4096 ]
         ts : PlantStand [ plant: plant, trees: tr,
                           turns: (n > 1) ? 8 : 1, imp_views: views,
-                          imp_px: bake_px, imp_bake: true ]
+                          imp_px: bake_px, imp_bake: true,
+                          lev_far: lev_far ]
         pd.add[ cv.vk, w, ts, 12000000 ]
         log 'flora: {n} built in {(epoch_micros[] - t0) / 1000} ms'
         # framed to the stand
-        dist    = max[ H * 2.17, span * 2.6 ]
+        dist    = (look > 0.0) ? look : max[ H * 2.17, span * 2.6 ]
         dist_to = dist
         target = Render [ vk: cv.vk, w: w, width: gw, height: gh,
             use_depth: true, paint_n: 128,
@@ -2762,7 +3613,7 @@ element PlantView
                       rt.z * fw.x - rt.x * fw.z,
                       rt.x * fw.y - rt.y * fw.x ]
         asp : f32 [ bounds.w / bounds.h ]
-        kp  : f32 [ bounds.h / (2.0 * 0.4228) ]
+        kp  : f32 [ f32[ target.height ] / (2.0 * 0.4228) ]
         nr  : f32 [ clamp[ dist * 0.004, 0.002, 0.05 ] ]
         prj : mat4f [ mat4f.perspective[ 0.8f, asp, nr, 500.0f ] ]
         prj.m[5] = 0.0 - prj.m[5]
@@ -2775,7 +3626,7 @@ element PlantView
                    + ((sun_spin) ? f32[ epoch_micros[] - started ]
                        / 1000000.0 * 0.349 : 0.0) ]
         lit.sun   = vec4f [ 0.6103 * cos[ sa ], 0.75, 0.6103 * sin[ sa ],
-                            bounds.h * 2.0 ]
+                            f32[ target.height ] ]
         lit.wind  = vec4f [ f32[ epoch_micros[] - started ] / 1000000.0,
                             wind, 0.0, 0.0 ]
         pd.detail = detail
@@ -2799,3 +3650,4 @@ element PlantView
         return e
 
 import Impostor
+import Mix

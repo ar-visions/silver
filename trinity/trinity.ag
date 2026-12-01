@@ -2217,7 +2217,9 @@ abstract live_app media_app
                                 i32[ parts[4].real_value[] * sc ],
                                 i32[ parts[5].real_value[] * sc ] ]
                         # a region outside the window crops to nothing
-                        if [ im ] im.png[ path [ parts[1].chars ] ]
+                        if [ im ]
+                            shot_write[ wn, im,
+                                        path [ parts[1].chars ] ]
                         el ok = false
                     el ok = false
                 el
@@ -5439,6 +5441,13 @@ Display Window
         if [ ev.key.unicode == 75 && ev.key.shift
              && (ev.key.ctrl || ev.key.meta) ]
             if [ app_object ] app_object.on_key*[ ev ]
+            return
+        # ctrl / cmd + shift + 1: a screenshot stamped with its frame,
+        # in ~/Pictures/trinity (the .txt beside it: what each
+        # element says of that frame)
+        if [ ev.key.unicode == 49 && ev.key.shift
+             && (ev.key.ctrl || ev.key.meta) ]
+            if [ ev.key.state == 1 ] shot_key[ a ]
             return
         # ctrl / cmd + a digit: the app's first (orbiter's chords,
         # screenshots'), before any field; one it leaves goes on
@@ -9194,6 +9203,55 @@ func tree_who [ e: element ] -> string
             r : string tree_who[ ce ]
             if [ r ] return '{ck}:{r}'
     return null
+
+# the frame's number: one id an app stamps on what it does in a
+# frame, and every screenshot carries
+func frame_id [] -> i64
+    return frames_ever
+
+# each element's notes on this frame, by its place in the tree
+func shot_notes_of [ e: element, at: string, out: vec string ]
+    if [ !e ] return
+    nt : string e.shot_notes*[]
+    if [ nt ] out.push[ '{at}:\n{nt}' ]
+    if [ e.elements ]
+        for [ ce: element, ck: string ] in e.elements
+            shot_notes_of[ ce, '{at}/{ck}', out ]
+
+# a screenshot: the picture, and beside it (.txt) its frame and
+# what each element says of that frame
+func shot_write [ wn: Window, im: Image, p: path ]
+    im.png[ p ]
+    ns : vec string []
+    shot_notes_of[ wn.root, 'root', ns ]
+    tx : string '{p}'
+    if [ tx.ends_with[ '.png' ] ] tx = tx.mid[ 0, tx.count - 4 ]
+    fp : handle [ fopen[ '{tx}.txt'.chars, 'w' ] ]
+    if [ !fp ] return
+    fputs[ 'frame: {frames_ever}\n'.chars, fp ]
+    # the pointer: window points, and the picture's pixels
+    sc : f32 [ (wn.scale > 0.0) ? wn.scale : 1.0 ]
+    mp : vec2f wn.last_move
+    fputs[ 'mouse: {mp.x} {mp.y} (pixel {i32[ mp.x * sc ]} {i32[ mp.y * sc ]})\n'.chars, fp ]
+    for [ n: string ] in ns
+        fputs[ '{n}\n'.chars, fp ]
+    fclose[ fp ]
+    log 'screenshot: {p}, frame {frames_ever}'
+
+# the window's last picture to ~/Pictures/trinity, named by the
+# app and the frame
+func shot_key [ wn: Window ]
+    render : Render wn.last_render[]
+    if [ !render || !render.color || !render.has_drawn ] return
+    im : Image [ render.color ]
+    nm : string 'trinity'
+    if [ wn.app_object ]
+        ty : typeid[ wn.app_object ]
+        nm = string [ ty.ident ]
+    hd : string getenv[ 'HOME' ]
+    dir : path '{hd}/Pictures/trinity'
+    dir.make_dir[]
+    shot_write[ wn, im, path '{dir}/{nm}-frame-{frames_ever}.png' ]
 
 # the hosted apps' fronts as the drawn frame began
 fronts_at : vec i32

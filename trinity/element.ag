@@ -541,6 +541,9 @@ ielement element
     # controller); the system's keyboard makes it, under its bar
     public func keyboard [] -> Au_t
         return null
+    # what this frame holds, beside a screenshot of it (lines)
+    public func shot_notes [] -> string
+        return null
 
 
     func unload_tree [ ]

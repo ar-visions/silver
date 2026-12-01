@@ -1408,6 +1408,14 @@ ModelViewProject NubisSky
         // over land the march ends at the farthest land round it
         bool  over = ubo.ground.x > 0.5 && ubo.ground.z < 0.5
                      && ubo.env.x < 0.5;
+        // a dome holds the sky (ground.w): only land marches here
+        if (over && ubo.ground.w > 0.5
+            && (texture(gdepth, v_uv).r >= 0.99999
+                || texture(gcover, v_uv).a <= 0.98)) {{
+            fragColor = vec4(0.0);
+            gl_FragDepth = 1.0;
+            return;
+        }}
         // a pixel the ground covers only in part (a plant's soft
         // edge) marches the whole sky: its clouds show beside it
         if (over && texture(gdepth, v_uv).r < 0.99999
@@ -1856,6 +1864,104 @@ ModelViewProject NubisSky
 # full-res history reprojected by the camera rotation (Nubis 2015:
 # a fraction of the pixels per frame, the rest reprojected)
 # ---------------------------------------------------------------
+# the sky round the eye as a cube: six faces (fwd, up per face as
+# dome_fwd / dome_up), each a little wider than 90 degrees (pad)
+enum DomeSurface
+    f0 : 0
+    f1 : 1
+    f2 : 2
+    f3 : 3
+    f4 : 4
+    f5 : 5
+
+# a face's way and up, the shader's table alike
+func dome_fwd [ f: i32 ] -> vec3f
+    if [ f == 0 ] return vec3f [ 1.0, 0.0, 0.0 ]
+    if [ f == 1 ] return vec3f [ -1.0, 0.0, 0.0 ]
+    if [ f == 2 ] return vec3f [ 0.0, 1.0, 0.0 ]
+    if [ f == 3 ] return vec3f [ 0.0, -1.0, 0.0 ]
+    if [ f == 4 ] return vec3f [ 0.0, 0.0, 1.0 ]
+    return vec3f [ 0.0, 0.0, -1.0 ]
+
+func dome_up [ f: i32 ] -> vec3f
+    if [ f == 2 ] return vec3f [ 0.0, 0.0, 1.0 ]
+    if [ f == 3 ] return vec3f [ 0.0, 0.0, -1.0 ]
+    return vec3f [ 0.0, 1.0, 0.0 ]
+
+# a face's half width (tan): past 90 degrees so no seam shows
+func dome_pad [] -> f32
+    return 1.03
+
+# the view's sky read from the dome by each pixel's way
+ModelViewProject DomeSky
+    mutable cam_right : vec4f    # w: tan(half fov) * aspect
+    mutable cam_up    : vec4f    # w: tan(half fov)
+    mutable cam_fwd   : vec4f    # w: a face's half width (tan)
+
+    attrib f0 : LayoutBinding [ type:typeid[ DomeSurface ],
+        id: DomeSurface.f0, count:1, format: typeid[ rgba8 ] ]
+    attrib f1 : LayoutBinding [ type:typeid[ DomeSurface ],
+        id: DomeSurface.f1, count:1, format: typeid[ rgba8 ] ]
+    attrib f2 : LayoutBinding [ type:typeid[ DomeSurface ],
+        id: DomeSurface.f2, count:1, format: typeid[ rgba8 ] ]
+    attrib f3 : LayoutBinding [ type:typeid[ DomeSurface ],
+        id: DomeSurface.f3, count:1, format: typeid[ rgba8 ] ]
+    attrib f4 : LayoutBinding [ type:typeid[ DomeSurface ],
+        id: DomeSurface.f4, count:1, format: typeid[ rgba8 ] ]
+    attrib f5 : LayoutBinding [ type:typeid[ DomeSurface ],
+        id: DomeSurface.f5, count:1, format: typeid[ rgba8 ] ]
+
+    attrib pos       : VertexInput    [ type:typeid[ vec3f ] ]
+    attrib uv        : VertexInput    [ type:typeid[ vec2f ] ]
+    attrib v_uv      : VertexOutput   [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init []
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    func vertex [] -> GLSL none {
+        v_uv        = uv;
+        gl_Position = vec4(pos.x, pos.y, 0.0, 1.0);
+    }
+
+    func fragment [] -> GLSL none {
+        vec2  ndc = vec2(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0);
+        vec3  d   = normalize(ubo.cam_fwd.xyz
+                  + ubo.cam_right.xyz * (ndc.x * ubo.cam_right.w)
+                  + ubo.cam_up.xyz * (ndc.y * ubo.cam_up.w));
+        vec3  a   = abs(d);
+        int   f;
+        vec3  F;
+        vec3  U;
+        if (a.x >= a.y && a.x >= a.z) {{
+            f = (d.x > 0.0) ? 0 : 1;
+            F = vec3(sign(d.x), 0.0, 0.0);
+            U = vec3(0.0, 1.0, 0.0);
+        }} else if (a.y >= a.z) {{
+            f = (d.y > 0.0) ? 2 : 3;
+            F = vec3(0.0, sign(d.y), 0.0);
+            U = vec3(0.0, 0.0, sign(d.y));
+        }} else {{
+            f = (d.z > 0.0) ? 4 : 5;
+            F = vec3(0.0, 0.0, sign(d.z));
+            U = vec3(0.0, 1.0, 0.0);
+        }}
+        vec3  R  = cross(F, U);
+        float dz = dot(d, F) * ubo.cam_fwd.w;
+        vec2  n  = vec2(dot(d, R), dot(d, U)) / dz;
+        vec2  t  = vec2(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5);
+        vec4  c;
+        if (f == 0) c = texture(f0, t);
+        else if (f == 1) c = texture(f1, t);
+        else if (f == 2) c = texture(f2, t);
+        else if (f == 3) c = texture(f3, t);
+        else if (f == 4) c = texture(f4, t);
+        else c = texture(f5, t);
+        fragColor = vec4(c.rgb, 1.0);
+    }
+
 enum TemporalSurface
     fresh   : 0
     history : 1
@@ -2577,6 +2683,9 @@ element SkyView
     public sidereal : f32
     public latitude : f32
     public speed     : f32
+    # draw the clouds 1 frame in this many; the rest keep the last
+    public every     : i32 [ 1 ]
+    intern idle      : i32
     public bolts     : f32 [ 1.0 ]
     mutable last_dt  : f32 [ 0.016 ]
     public seconds   : f32
@@ -2598,6 +2707,27 @@ element SkyView
     public far_split    : f32 [ 0.0 ]
     public far_lap      : f32 [ 2000.0 ]
     mutable shown    : Render
+    # on the ground (every > 1): the sky from a dome of six faces
+    # round the eye, one redrawn a cloud frame, read each frame by
+    # the view's way; the view's own march only over land
+    public  dome_px  : i32 [ 640 ]
+    mutable dome     : bool
+    mutable dfresh   : Render
+    mutable dmodel   : Model
+    mutable dscr     : Render
+    mutable dtex     : vec Texture
+    mutable dcomp    : vec TemporalCompose
+    mutable dfm      : vec Model
+    mutable dvalid   : vec bool
+    mutable dface    : i32
+    mutable dfill    : i32
+    mutable dview    : Render
+    mutable dvm      : Model
+    mutable dsky     : DomeSky
+    # the view's way this frame (as the sky's cam_*)
+    mutable aim_r    : vec4f
+    mutable aim_u    : vec4f
+    mutable aim_f    : vec4f
     # over a host's ground: the sky and sea alone, behind it
     mutable back     : Render
     mutable bmodel   : Model
@@ -2799,6 +2929,160 @@ element SkyView
         if [ !vrender ] return null
         return vrender.depth
 
+    # the view's way: from yaw / pitch, or look_fwd and look_up
+    func aim []
+        cp : f32 [ cos[ pitch ] ]
+        fx : f32 [ cp * sin[ yaw ] ]
+        fy : f32 [ sin[ pitch ] ]
+        fz : f32 [ cp * cos[ yaw ] ]
+        rx : f32 [ 0.0 - fz ]
+        rz : f32 [ fx ]
+        rl : f32 [ sqrt[ rx * rx + rz * rz ] ]
+        if [ rl < 0.0001 ] rl = 0.0001
+        rx = rx / rl
+        rz = rz / rl
+        ux2 : f32 [ 0.0 - rz * fy ]
+        uy : f32 [ rz * fx - rx * fz ]
+        uz : f32 [ rx * fy ]
+        ry : f32 [ 0.0 ]
+        if [ look_fwd.x != 0.0 || look_fwd.y != 0.0
+             || look_fwd.z != 0.0 ]
+            # right = forward x up, up = right x forward
+            fl : f32 [ sqrt[ look_fwd.x * look_fwd.x + look_fwd.y
+                             * look_fwd.y + look_fwd.z * look_fwd.z ] ]
+            fx = look_fwd.x / fl
+            fy = look_fwd.y / fl
+            fz = look_fwd.z / fl
+            rx = fy * look_up.z - fz * look_up.y
+            ry = fz * look_up.x - fx * look_up.z
+            rz = fx * look_up.y - fy * look_up.x
+            rn : f32 [ sqrt[ rx * rx + ry * ry + rz * rz ] ]
+            if [ rn < 0.0001 ] rn = 0.0001
+            rx = rx / rn
+            ry = ry / rn
+            rz = rz / rn
+            ux2 = ry * fz - rz * fy
+            uy  = rz * fx - rx * fz
+            uz  = rx * fy - ry * fx
+        th : f32 [ fov_tan ]
+        aspect : f32 [ bounds.w / bounds.h ]
+        aim_r = vec4f [ rx, ry, rz, th * aspect ]
+        aim_u = vec4f [ ux2, uy, uz, th ]
+        aim_f = vec4f [ fx, fy, fz, exposure ]
+
+    # the dome's faces, their composes and the view that reads them
+    func dome_build [ cv: Canvas, w: Window ]
+        n : i32 [ dome_px ]
+        clear : vec4f [ 0.0, 0.0, 0.0, 0.0 ]
+        dmodel = Model [ vk: cv.vk, w: w, s: world.sky,
+                         samplers: world.vmodel.samplers ]
+        dmodel.hold[]
+        dfresh = Render [ vk: cv.vk, w: w, width: n, height: n,
+            wscale: 0.0, tag: 'clouds-dome', use_depth: true,
+            clear_color: clear, models: [ dmodel ] ]
+        dfresh.hold[]
+        dfresh.owner = a
+        dfresh.skip = true
+        w.element_targets[ 'skydf_{id}' ] = dfresh
+        dscr = Render [ vk: cv.vk, w: w, width: n, height: n,
+            wscale: 0.0, tag: 'clouds-dome-mix', clear_color: clear ]
+        dscr.hold[]
+        dscr.owner = a
+        dscr.skip = true
+        w.element_targets[ 'skyds_{id}' ] = dscr
+        dfresh.update[]
+        dscr.update[]
+        dtex   = vec Texture []
+        dcomp  = vec TemporalCompose []
+        dfm    = vec Model []
+        dvalid = vec bool []
+        sm : map Au[string] [ ]
+        for [ f: i32 0, f < 6, f += 1 ]
+            tx : Texture [ vk: cv.vk, w: w, width: n, height: n,
+                           vk_format: dscr.color.vk_format ]
+            dtex.push[ tx ]
+            tc : TemporalCompose [ vk: cv.vk, name: 'dome-{f}' ]
+            dcomp.push[ tc ]
+            fs : map Au[string] [ 'fresh': dfresh.color,
+                                  'history': tx,
+                                  'fdepth': dfresh.depth ]
+            fm : Model [ vk: cv.vk, w: w, s: tc, samplers: fs ]
+            fm.finish[ dscr, 0 ]
+            dfm.push[ fm ]
+            dvalid.push[ false ]
+            sm[ 'f{f}' ] = tx
+        dsky = DomeSky [ vk: cv.vk, name: 'dome-sky' ]
+        dvm  = Model [ vk: cv.vk, w: w, s: dsky, samplers: sm ]
+        dvm.hold[]
+        dview = Render [ vk: cv.vk, w: w, wscale: wscale,
+            tag: 'clouds-dome-view',
+            clear_color: vec4f [ 0.0, 0.0, 0.0, 1.0 ],
+            models: [ dvm ] ]
+        dview.hold[]
+        dview.owner = a
+        dview.skip = true
+        w.element_targets[ 'skydv_{id}' ] = dview
+        dface = 0
+        dfill = 0
+
+    # face f marched from the eye (sky, sea and clouds whole), its
+    # history taking a share as the view's does
+    func dome_face [ cv: Canvas, f: i32, code: f32 ]
+        sky : world.sky
+        n  : f32 [ f32[ dome_px ] ]
+        F  : vec3f dome_fwd[ f ]
+        U  : vec3f dome_up[ f ]
+        R  : vec3f [ F.y * U.z - F.z * U.y, F.z * U.x - F.x * U.z,
+                     F.x * U.y - F.y * U.x ]
+        p  : f32 dome_pad[]
+        sky.cam_right = vec4f [ R.x, R.y, R.z, p ]
+        sky.cam_up    = vec4f [ U.x, U.y, U.z, p ]
+        sky.cam_fwd   = vec4f [ F.x, F.y, F.z, exposure ]
+        sky.ground    = vec4f [ 0.0, code, 0.0, 0.0 ]
+        sky.env       = vec4f [ 0.0, 0.0, 0.0, 0.0 ]
+        sky.sea_b     = vec4f [ cur.wind, 1.0, 2.0 * p / n,
+                                seconds * 0.0008 ]
+        hx : vec f32 [] [ 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875,
+                          0.0625 ]
+        hy : vec f32 [] [ 0.333, 0.667, 0.111, 0.444, 0.778, 0.222,
+                          0.556, 0.889 ]
+        k  : i32 [ (dface / 6) % 8 ]
+        jx : f32 [ (hx[ k ] - 0.5) / n ]
+        jy : f32 [ (hy[ k ] - 0.5) / n ]
+        sky.jitter = vec4f [ jx, jy, 0.0, 0.0 ]
+        dfresh.draw[]
+        dfresh.seal[]
+        tc : TemporalCompose dcomp[ f ]
+        tc.cam_right  = sky.cam_right
+        tc.cam_up     = sky.cam_up
+        tc.cam_fwd    = sky.cam_fwd
+        tc.prev_right = sky.cam_right
+        tc.prev_up    = sky.cam_up
+        tc.prev_fwd   = sky.cam_fwd
+        tc.cam_pos    = sky.cam_pos
+        tc.prev_pos   = sky.cam_pos
+        tc.jitter     = vec4f [ jx, jy, 1.0 / n, 1.0 / n ]
+        tc.blend      = vec4f [ 0.15, (dvalid[ f ]) ? 1.0 : 0.0,
+                                0.0, 0.0 ]
+        one : vec Model []
+        one.push[ dfm[ f ] ]
+        dscr.draw_with[ one ]
+        dscr.seal[]
+        cv.vk.copy_image[ dscr.color, dtex[ f ] ]
+        dvalid[ f ] = true
+
+    # the view's sky read from the dome, for this frame's way
+    func dome_show [ cv: Canvas ]
+        dsky.cam_right = aim_r
+        dsky.cam_up    = aim_u
+        dsky.cam_fwd   = vec4f [ aim_f.x, aim_f.y, aim_f.z, dome_pad[] ]
+        dview.wscale = wscale
+        dview.update[]
+        dview.draw[]
+        dview.seal[]
+        cv.draw_image[ dview.color, rect [ x: 0.0, y: 0.0,
+            w: bounds.w, h: bounds.h ] ]
+
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen ] return
         ux.will_animate = true
@@ -2841,6 +3125,25 @@ element SkyView
             world.cam_x = cam_x + shift_x
             world.cam_z = cam_z + shift_z
             log 'clouds: densest ({bm.z}) moved overhead'
+        # a frame left out keeps last frame's pictures; frame
+        # counts drawn ones (the history alternates by it)
+        idle += 1
+        dome = every > 1 && ground_depth && !no_sky && !sea_only
+            && !no_clouds
+        if [ !dome ] dfill = 0
+        if [ every > 1 && hist_valid && shown && idle < every ]
+            if [ dome && dview && dfill >= 6 ]
+                aim[]
+                dome_show[ cv ]
+            el [ !ground_depth ]
+                cv.draw_image[ shown.color, rect [ x: 0.0, y: 0.0,
+                    w: bounds.w, h: bounds.h ] ]
+            el [ !no_sky && back ]
+                cv.draw_image[ back.color, rect [ x: 0.0, y: 0.0,
+                    w: bounds.w, h: bounds.h ] ]
+            cpu_ms = f32[ epoch_micros[] - t_in ] / 1000.0
+            return
+        idle = 0
         frame += 1
         sdt : f32 [ seconds - last_secs ]
         if [ sdt <= 0.0 ] sdt = 0.016
@@ -2848,47 +3151,14 @@ element SkyView
         last_dt = sdt
         last_secs = seconds
         world.follow[ cv.vk, w ]
-        # camera basis from yaw / pitch
-        cp : f32 [ cos[ pitch ] ]
-        fx : f32 [ cp * sin[ yaw ] ]
-        fy : f32 [ sin[ pitch ] ]
-        fz : f32 [ cp * cos[ yaw ] ]
-        rx : f32 [ 0.0 - fz ]
-        rz : f32 [ fx ]
-        rl : f32 [ sqrt[ rx * rx + rz * rz ] ]
-        if [ rl < 0.0001 ] rl = 0.0001
-        rx = rx / rl
-        rz = rz / rl
-        ux2 : f32 [ 0.0 - rz * fy ]
-        uy : f32 [ rz * fx - rx * fz ]
-        uz : f32 [ rx * fy ]
-        ry : f32 [ 0.0 ]
-        if [ look_fwd.x != 0.0 || look_fwd.y != 0.0
-             || look_fwd.z != 0.0 ]
-            # right = forward x up, up = right x forward
-            fl : f32 [ sqrt[ look_fwd.x * look_fwd.x + look_fwd.y
-                             * look_fwd.y + look_fwd.z * look_fwd.z ] ]
-            fx = look_fwd.x / fl
-            fy = look_fwd.y / fl
-            fz = look_fwd.z / fl
-            rx = fy * look_up.z - fz * look_up.y
-            ry = fz * look_up.x - fx * look_up.z
-            rz = fx * look_up.y - fy * look_up.x
-            rn : f32 [ sqrt[ rx * rx + ry * ry + rz * rz ] ]
-            if [ rn < 0.0001 ] rn = 0.0001
-            rx = rx / rn
-            ry = ry / rn
-            rz = rz / rn
-            ux2 = ry * fz - rz * fy
-            uy  = rz * fx - rx * fz
-            uz  = rx * fy - ry * fx
+        aim[]
         th : f32 [ fov_tan ]
         aspect : f32 [ bounds.w / bounds.h ]
         sky : world.sky
         sky.cam_pos   = vec4f [ 0.0, cam_h, 0.0, 0.0 ]
-        sky.cam_right = vec4f [ rx, ry, rz, th * aspect ]
-        sky.cam_up    = vec4f [ ux2, uy, uz, th ]
-        sky.cam_fwd   = vec4f [ fx, fy, fz, exposure ]
+        sky.cam_right = aim_r
+        sky.cam_up    = aim_u
+        sky.cam_fwd   = aim_f
         se : f32 [ cos[ cur.sun_el ] ]
         sky.sun_dir   = vec4f [ se * sin[ cur.sun_az ],
                                 sin[ cur.sun_el ],
@@ -2934,6 +3204,7 @@ element SkyView
             world.vmodel.samplers[ 'gcover' ] = gc
             world.vmodel.rebind_model[]
             if [ bmodel ] bmodel.rebind_model[]
+            if [ dmodel ] dmodel.rebind_model[]
         code : f32 [ log2[ ground_far + 1.0 ] ]
         # the reflection's sky (and a ground's sky light): once a
         # second, or sooner when the light has moved (a fast day)
@@ -2953,7 +3224,7 @@ element SkyView
             tr[ 'shadow' ]
         tr[ 'setup' ]
         r : rect [ x: 0.0, y: 0.0, w: bounds.w, h: bounds.h ]
-        if [ ground_depth && !no_sky ]
+        if [ ground_depth && !no_sky && !dome ]
             if [ !back ]
                 bmodel = Model [ vk: cv.vk, w: w, s: sky,
                                  samplers: world.vmodel.samplers ]
@@ -2991,7 +3262,8 @@ element SkyView
                 return
         sky.sea_b  = vec4f [ cur.wind, 1.0, 2.0 * th / lh,
                              seconds * 0.0008 ]
-        sky.ground = vec4f [ (ground_depth) ? 1.0 : 0.0, code, 0.0, 0.0 ]
+        sky.ground = vec4f [ (ground_depth) ? 1.0 : 0.0, code, 0.0,
+                             (dome) ? 1.0 : 0.0 ]
         if [ ground_depth && far_split > 0.0 ]
             far_draw[ cv, w, th ]
             sky.sea_b  = vec4f [ cur.wind, 1.0, 2.0 * th / lh,
@@ -3032,6 +3304,18 @@ element SkyView
         shown = out
         # over a ground the clouds go on after it (the host composes)
         if [ !ground_depth ] cv.draw_image[ out.color, r ]
+        el [ dome ]
+            # the dome: filled whole once, then a face a cloud frame
+            if [ !dview ] dome_build[ cv, w ]
+            if [ dfill < 6 ]
+                for [ f: i32 0, f < 6, f += 1 ]
+                    dvalid[ f ] = false
+                    dome_face[ cv, f, code ]
+                dfill = 6
+            el
+                dome_face[ cv, dface % 6, code ]
+                dface += 1
+            dome_show[ cv ]
         el [ !no_sky ] cv.draw_image[ back.color, r ]
         tr[ 'put' ]
         cpu_ms = f32[ epoch_micros[] - t_in ] / 1000.0

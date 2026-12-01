@@ -8,6 +8,13 @@ extend flora
 # its depth along the view (-R..R as 0..1); ext: the needle share,
 # the needles' own light (their shine), how much the ways in the
 # pixel agree (1 one way, 0 every way), 1
+# a field patch's picture half height (m) from a way dy up: its
+# reach across (from R) and its half height hh seen from there
+func field_tall [ dy: f32, hh: f32, R: f32 ] -> f32
+    rc : f32 [ sqrt[ max[ (R - 0.08) * (R - 0.08) - hh * hh, 0.0 ] ] ]
+    cu : f32 [ sqrt[ max[ 1.0 - dy * dy, 0.0 ] ] ]
+    return min[ R, rc * abs[ dy ] + hh * cu + 0.15 ]
+
 class ImpostorBake
     # a tile's side (px), the views a side, variants a row
     public res   : i32 [ 256 ]
@@ -148,6 +155,19 @@ class ImpostorBake
             if [ sr[ o + 1 ] < 0.0 ] continue
             rf = max[ rf, sqrt[ sr[ o ] * sr[ o ]
                                 + sr[ o + 2 ] * sr[ o + 2 ] ] ]
+        # a field patch framed tight: its farthest stem across the
+        # ground and half its height, from any way (its pixels went
+        # to empty corners)
+        rc : f32 [ 0.0 ]
+        hh : f32 [ 0.5 * ex3.y ]
+        if [ field ]
+            for [ i: i32 g0, i < g1, i += 1 ]
+                o : i32 [ i * 24 ]
+                if [ sr[ o + 1 ] < 0.0 ] continue
+                dx : f32 [ sr[ o ] - c.x ]
+                dz : f32 [ sr[ o + 2 ] - c.z ]
+                rc = max[ rc, sqrt[ dx * dx + dz * dz ] ]
+            R = sqrt[ rc * rc + 0.25 * ex3.y * ex3.y ] + 0.08
         vs : vec f32 [] [ c.x, c.y, c.z, R, hi.y, rg, rf / rg, 0.0 ]
         for [ f: f32 ] in vs
             info.push[ f ]
@@ -196,6 +216,10 @@ class ImpostorBake
             for [ ti: i32 0, ti < views, ti += 1 ]
                 d : vec3f dir_of[ ti, tj ]
                 r : vec3f right_of[ d ]
+                # a field's picture as tall as the patch from this
+                # way (a side view of a wide, low patch is low)
+                pv : f32 [ (field) ? field_tall[ d.y, hh, R ]
+                                     * 2.0 / f32[ res ] : ps ]
                 u : vec3f [ d.y * r.z - d.z * r.y, d.z * r.x - d.x * r.z,
                             d.x * r.y - d.y * r.x ]
                 for [ k: i32 0, k < np, k += 1 ]
@@ -232,7 +256,7 @@ class ImpostorBake
                     cnt[ bk ] += 1
                 for [ q: i32 0, q < ng, q += 1 ]
                     k : i32 [ ord[ q ] ]
-                    splat[ sr, (g0 + k) * 24, c, R, d, r, u, ps, tt, ar,
+                    splat[ sr, (g0 + k) * 24, c, R, d, r, u, ps, pv, tt, ar,
                            ag, ab, nx, ny, nz, nd, oc, zf, zw ]
                 # the tile written
                 for [ y: i32 0, y < res, y += 1 ]
@@ -280,7 +304,8 @@ class ImpostorBake
     # one Gaussian (src at o) over the view's sums: soft ones by
     # their footprint, wood where the view's ray meets its ellipsoid
     func splat [ sr: vec f32, o: i32, c: vec3f, R: f32, d: vec3f,
-                 r: vec3f, u: vec3f, ps: f32, tt: vec f32, ar: vec f32,
+                 r: vec3f, u: vec3f, ps: f32, pv: f32, tt: vec f32,
+                 ar: vec f32,
                  ag: vec f32, ab: vec f32, nx: vec f32, ny: vec f32,
                  nz: vec f32, nd: vec f32, oc: vec f32, zf: vec f32,
                  zw: vec f32 ]
@@ -291,21 +316,21 @@ class ImpostorBake
         cx : f32 [ (gx * r.x + gy * r.y + gz * r.z) / ps
                    + f32[ res ] * 0.5 ]
         cy : f32 [ f32[ res ] * 0.5
-                   - (gx * u.x + gy * u.y + gz * u.z) / ps ]
+                   - (gx * u.x + gy * u.y + gz * u.z) / pv ]
         z0 : f32 [ gx * d.x + gy * d.y + gz * d.z ]
         # the three axes on the picture (px)
         a1x : f32 [ (sr[ o + 4 ] * r.x + sr[ o + 5 ] * r.y
                      + sr[ o + 6 ] * r.z) / ps ]
         a1y : f32 [ 0.0 - (sr[ o + 4 ] * u.x + sr[ o + 5 ] * u.y
-                           + sr[ o + 6 ] * u.z) / ps ]
+                           + sr[ o + 6 ] * u.z) / pv ]
         a2x : f32 [ (sr[ o + 8 ] * r.x + sr[ o + 9 ] * r.y
                      + sr[ o + 10 ] * r.z) / ps ]
         a2y : f32 [ 0.0 - (sr[ o + 8 ] * u.x + sr[ o + 9 ] * u.y
-                           + sr[ o + 10 ] * u.z) / ps ]
+                           + sr[ o + 10 ] * u.z) / pv ]
         a3x : f32 [ (sr[ o + 12 ] * r.x + sr[ o + 13 ] * r.y
                      + sr[ o + 14 ] * r.z) / ps ]
         a3y : f32 [ 0.0 - (sr[ o + 12 ] * u.x + sr[ o + 13 ] * u.y
-                           + sr[ o + 14 ] * u.z) / ps ]
+                           + sr[ o + 14 ] * u.z) / pv ]
         sxx : f32 [ a1x * a1x + a2x * a2x + a3x * a3x ]
         sxy : f32 [ a1x * a1y + a2x * a2y + a3x * a3y ]
         syy : f32 [ a1y * a1y + a2y * a2y + a3y * a3y ]
@@ -363,7 +388,7 @@ class ImpostorBake
                 if [ wood ]
                     # the ray along -d through the pixel
                     px : f32 [ (f32[ x ] + 0.5 - f32[ res ] * 0.5) * ps ]
-                    py : f32 [ (f32[ res ] * 0.5 - f32[ y ] - 0.5) * ps ]
+                    py : f32 [ (f32[ res ] * 0.5 - f32[ y ] - 0.5) * pv ]
                     wx : f32 [ r.x * px + u.x * py - gx ]
                     wy : f32 [ r.y * px + u.y * py - gy ]
                     wz : f32 [ r.z * px + u.z * py - gz ]
@@ -541,6 +566,14 @@ PlantLook ImpostorLit
         return normalize(vec3(px, 1.0 - abs(px) - abs(pz), pz));
     }
 
+    # a field patch's picture half height from a way dy up (as
+    # field_tall bakes it)
+    func field_half [ dy: f32, hh: f32, R: f32 ] -> GLSL f32 {
+        float rc = sqrt(max((R - 0.08) * (R - 0.08) - hh * hh, 0.0));
+        float cu = sqrt(max(1.0 - dy * dy, 0.0));
+        return min(R, rc * abs(dy) + hh * cu + 0.15);
+    }
+
     func imp_right [ d: vec3f ] -> GLSL vec3f {
         vec2  r = vec2(d.z, -d.x);
         float l = length(r);
@@ -592,36 +625,18 @@ PlantLook ImpostorLit
         vec3  ro = ubo.eye.xyz;
         vec3  rd = normalize(v_p - ro);
         vec3  d0 = ro - v_tp.xyz;
-        // a field patch lies on its ground: the height under each
-        // point the corners' bilinear blend (neighbours share their
-        // corners). The ray meets it near p; there the ground's
-        // tangent plane is taken from the heights (t unchanged: the
-        // world point is still ro + rd t)
+        // a field patch lies on its ground: lifted by the height
+        // under the ray where it passes the patch's middle (the
+        // corners' bilinear blend), the ray itself not bent
         vec3  wd = rd;
         if (v_cl > 0.0) {
-            // the meeting kept on the patch's square (a grazing ray
-            // would send it far off and bend the picture wildly)
             float hw = 0.75 * v_cl;
-            vec2 p = clamp(d0.xz - rd.xz * (d0.y / min(rd.y, -1e-3)),
-                           -hw, hw);
-            float hh = 0.0;
-            vec2  gg = vec2(0.0);
-            for (int it = 0; it < 3; it++) {
-                // the corners 1.5 cells apart (the patch's square)
-                vec2 u = clamp(p / (1.5 * v_cl) + 0.5, 0.0, 1.0);
-                float a0 = mix(v_k.x, v_k.y, u.x);
-                float a1 = mix(v_k.z, v_k.w, u.x);
-                hh = mix(a0, a1, u.y);
-                gg = clamp(vec2(mix(v_k.y - v_k.x, v_k.w - v_k.z, u.y),
-                                a1 - a0) / (1.5 * v_cl), -1.0, 1.0);
-                // the ray's meeting with that tangent plane
-                float py = d0.y - hh - dot(gg, d0.xz - p);
-                float dy = rd.y - dot(gg, rd.xz);
-                p = clamp(d0.xz - rd.xz * (py / min(dy, -1e-3)),
-                          -hw, hw);
-            }
-            d0.y -= hh + dot(gg, d0.xz - p);
-            wd.y -= dot(gg, rd.xz);
+            float rl = max(dot(rd.xz, rd.xz), 1e-6);
+            vec2  p  = clamp(d0.xz - rd.xz * (dot(d0.xz, rd.xz) / rl),
+                             -hw, hw);
+            vec2  u  = p / (1.5 * v_cl) + 0.5;
+            d0.y -= mix(mix(v_k.x, v_k.y, u.x), mix(v_k.z, v_k.w, u.x),
+                        u.y);
         }
         // into the tree's frame; t stays in world metres
         vec3  lo3 = vec3(c * d0.x - sn * d0.z, d0.y,
@@ -648,7 +663,8 @@ PlantLook ImpostorLit
             g = vec2(atan(vd.z, vd.x) / 6.2831853 * nvw - 0.5,
                      sqrt(asin(vd.y) / 1.5707963) * (nvw - 1.0));
         vec2  gi = floor(g);
-        vec2  gf = g - gi;
+        // the nearest view alone: a blend of four blurred it
+        vec2  gf = step(vec2(0.5), g - gi);
         float res = ubo.idim.x;
         vec2  sz = ubo.idim.zw;
         vec2  base = vec2(mod(vv, ubo.idim.y), floor(vv / ubo.idim.y))
@@ -684,17 +700,19 @@ PlantLook ImpostorLit
             float den = dot(ld3, dk);
             if (abs(den) < 1e-4) continue;
             wsum += w;
-            float z  = 0.8 * Rr;
+            // the nearest view flat, on its middle's plane: no depth
+            // bends it toward the eye's angle (warped up close)
+            float z  = 0.0;
+            float hv = (v_cl > 0.0) ? field_half(dk.y, in2.x - C.y, Rr) : Rr;
             float t  = 0.0;
             vec2  uv = vec2(0.0);
             vec2  au = vec2(0.0);
             for (int it = 0; it < 4; it++) {
                 t = dot(C + dk * z - lo3, dk) / den;
                 vec3 q = lo3 + ld3 * t - C;
-                uv = vec2(dot(q, rk), -dot(q, uk)) / Rr * 0.5 + 0.5;
+                uv = vec2(dot(q, rk) / Rr, -dot(q, uk) / hv) * 0.5 + 0.5;
                 vec2 px = clamp(uv * res, vec2(hm), vec2(res - hm));
                 au = (base + ij * res + px) / sz;
-                z = (textureLod(imp_nrm, au, lod).a * 2.0 - 1.0) * Rr;
             }
             t = dot(C + dk * z - lo3, dk) / den;
             if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)

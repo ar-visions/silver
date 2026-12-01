@@ -24,6 +24,8 @@ Plant PineTree
     public hue     : f32 [ 0.0 ]
     public lean    : f32 [ 0.0 ]
     public shape   : f32 [ 0.85 ]
+    # the trunk's and collars' bark drawn (false: needles and wood)
+    public bark    : bool [ true ]
     # the primary being grown: its length (m); the whorls' heights
     mutable prim_L : f32 [ 1.0 ]
     mutable whorls : vec f32
@@ -145,6 +147,25 @@ Plant PineTree
                      sc[ nm, 0.004 ], col ]
         rs = keep
 
+    # no bark: the trunk as solid wood alone, a piece every 40 cm
+    # (the crown's middle is open: the sky showed up it)
+    func trunk_wood []
+        H : f32 [ tall ]
+        wf_b = 0.0
+        wf_s = 0.0
+        wf_t = 0.0
+        solid = 1.0
+        n : i32 [ max[ i32[ H * 0.92 / 0.4 ], 1 ] ]
+        for [ k: i32 0, k < n, k += 1 ]
+            y  : f32 [ (f32[ k ] + 0.5) * 0.4 ]
+            ax : vec3f axis[ y ]
+            r  : f32 girth[ y, 0.0 ]
+            wf_h = y / H
+            put[ vec3f [ ax.x, y, ax.z ], 1.0,
+                 vec3f [ 0.0, 0.32, 0.0 ], vec3f [ r, 0.0, 0.0 ],
+                 vec3f [ 0.0, 0.0, r ], vec3f [ 0.13, 0.1, 0.08 ] ]
+        solid = 0.0
+
     # an axis grown from its parent's middle p0: its own way d0,
     # length L, base radius r0, its order (1 primary, 2 secondary,
     # 3 shoot), its own noise sd; ps how far along its primary it
@@ -244,7 +265,7 @@ Plant PineTree
                 ta : vec3f axis[ p.y ]
                 tx : f32 [ p.x - ta.x ]
                 tz : f32 [ p.z - ta.z ]
-                if [ sqrt[ tx * tx + tz * tz ] > pr * 0.85 ]
+                if [ bark && sqrt[ tx * tx + tz * tz ] > pr * 0.85 ]
                     collar_bark[ p, d, sv, uv, rw ]
             if [ s >= leafy ]
                 needle_step[ p, d, sv, uv, r, h, sd, L - s, yr, fr ]
@@ -457,8 +478,9 @@ Plant PineTree
             yw += (H / 32.0)
                   * (1.0 + 0.3 * noise[ ywr * 6.0, 4.4, 7.7 ])
                   * (1.0 - 0.45 * ywr)
-        if [ level >= 4 ] trunk_far[]
-        el trunk[]
+        if [ bark && level >= 4 ] trunk_far[]
+        el [ bark ] trunk[]
+        el [ level < 4 ] trunk_wood[]
         if [ level == 6 ]
             discs[]
             return

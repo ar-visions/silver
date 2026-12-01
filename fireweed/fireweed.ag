@@ -52,6 +52,9 @@ Plant Fireweed
     func build []
         rs = i64[ seed ] * 7919 + 17
         tall = max[ height * (1.0 + vary), radius * 1.2 ]
+        # the near levels at most twice as coarse: coarser broke its
+        # spikes into shards (its leaves grow to fill instead)
+        if [ level < 3 ] coarse = min[ coarse, 2.0 ]
         wf_h = 0.0
         wf_s = 0.0
         wf_b = 0.0
@@ -122,24 +125,28 @@ Plant Fireweed
                  vec3f [ 0.06 + 0.03 * rd, 0.095 - 0.015 * rd,
                          0.035 ] ]
             u += du
+        # the near levels keep half their leaves and flowers a step
+        # (a quarter read as fewer, bigger blobs: the switch showed)
+        gc : f32 [ (level < 3) ? g : g * g ]
+        gl : f32 [ (level < 3) ? 1.0 : g ]
         # leaves on the spiral below the spike, shrinking upward
-        nl : i32 [ i32[ f32[ leaves ] / (g * g) ] ]
+        nl : i32 [ i32[ f32[ leaves ] / gc ] ]
         for [ j: i32 0, j < nl, j += 1 ]
             uj : f32 [ 0.08 + (f32[ j ] + 0.5) / f32[ nl ]
                        * (1.0 - sp - 0.08) ]
             # twice the size at the foot, as before at the top
             bf : f32 [ 2.0 - f32[ j ] / f32[ max[ nl - 1, 1 ] ] ]
-            lf_leaf[ uj, f32[ j ] * g * g * 2.3999632 + sd,
-                     (lv_len * (1.0 - 0.55 * uj) * g * 0.7
+            lf_leaf[ uj, f32[ j ] * gc * 2.3999632 + sd,
+                     (lv_len * (1.0 - 0.55 * uj) * gl * 0.7
                       + lv_len * 0.3) * bf, bf ]
         # the spike: pods below the bloom, flowers in it, buds above
-        nf : i32 [ i32[ sp * sh_H / (0.012 * g * g) ] ]
+        nf : i32 [ i32[ sp * sh_H / (0.012 * gc) ] ]
         # the spike's height a drawn flower stands for
         sl : f32 [ sp * sh_H * 0.97 / f32[ max[ nf, 1 ] ] ]
         for [ j: i32 0, j < nf, j += 1 ]
             t  : f32 [ (f32[ j ] + 0.5) / f32[ nf ] ]
             uj : f32 [ 1.0 - sp + t * sp * 0.97 ]
-            ph : f32 [ f32[ j ] * g * g * 2.3999632 + sd * 3.0 ]
+            ph : f32 [ f32[ j ] * gc * 2.3999632 + sd * 3.0 ]
             on_spike = t
             spike_lo = max[ bl - 0.4, 0.0 ]
             if [ t < bl - 0.4 ] pod[ uj, ph, t ]
@@ -165,8 +172,10 @@ Plant Fireweed
         pc : i32 [ (level == 0) ? 3 : ((level == 1) ? 2 : 1) ]
         # broad low on the stalk, narrow up by the spike
         lw : f32 [ 1.0 + 2.0 * (1.0 - clamp[ u / 0.6, 0.0, 1.0 ]) ]
-        w  : f32 [ leaf_w * lw * bf * (0.85 + 0.3 * rnd[])
-                   * min[ g, 2.0 ] ]
+        # the near levels wider each step, so the patch still fills
+        gw : f32 [ (level < 3) ? 1.0 + 0.4 * f32[ level ]
+                               : min[ g, 2.0 ] ]
+        w  : f32 [ leaf_w * lw * bf * (0.85 + 0.3 * rnd[]) * gw ]
         tw : vec3f [ 0.0 - out.z, 0.0, out.x ]
         wind_at[ u ]
         wf_t = sd + ph
@@ -356,18 +365,36 @@ element fireweed : trinity
     public [ Launch ] views  : i32 [ 12 ]
     # a view's tile side (px) in the bake; 0: 256
     public [ Launch ] bake_px : i32 [ 0 ]
+    # the game's meadow: its 2 m patches (flightsim weed_variants),
+    # field x field of them on its 2 m grid, its levels at 20 and
+    # 30 m; else one patch of the settings above
+    public [ Launch ] game  : bool [ true ]
+    public [ Launch ] field : i32 [ 25 ]
+    # the camera's distance at the start (m; 0: framed)
+    public [ Launch ] look  : f32 [ 0.0 ]
     mutable patch : Fireweed
 
     public func render [] -> Elements
-        if [ !patch ]
+        if [ !patch && game ]
+            patch = Fireweed [ seed: 500, count: 80, radius: 1.1,
+                ground: false, clumps: 0.3, bloom: bloom,
+                bvary: 0.15, levels: 3, merged: true ]
+        el [ !patch ]
             patch = Fireweed [ seed: seed, count: count, radius: radius,
                 height: tall, vary: vary, bloom: bloom, spike: spike,
                 leaves: leaves, petal: petal, hue: hue, bend: bend,
                 clumps: clumps, levels: 5 ]
         e : Elements [ ]
-        e['view'] = PlantView [ plant: patch, detail: detail,
-                                wind: wind, views: views,
-                                bake_px: bake_px ]
+        if [ game ]
+            e['view'] = PlantView [ plant: patch, wind: wind,
+                detail: detail, look: look, count: field * field,
+                spacing: 2.0 / (patch.height * (1.0 + patch.vary)),
+                lev_far: vec f32 [] [ 20.0, 30.0 ], views: views,
+                bake_px: bake_px ]
+        el
+            e['view'] = PlantView [ plant: patch, detail: detail,
+                                    wind: wind, views: views,
+                                    bake_px: bake_px ]
         return e
 
     # keys with no focus: the view's (impostors, the sun)

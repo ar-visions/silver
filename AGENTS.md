@@ -18218,3 +18218,103 @@ not the synthetic 3D face.
    service, its socket the opener, as Star Reader does (head_on,
    on_agent); seen live: answers reached his running flightsim.
    OPEN: a turned head shortens the gap (reads as farther).
+
+## flightsim ground speed — CRITICAL, live list (Nov 30 2026)
+
+the user: the ground alone must draw at 200 fps or more (5 ms at most
+a frame); he has flown this ground over 60 fps before. Measured at
+2560 x 1440, `--meadow`, hidden (GPU "land" pass, plants included):
+1. DONE skirts hung the tile's whole relief (from the coast work):
+   now a crack's depth (size / 16 + 2 m). 143 -> 103 ms.
+2. DONE gl_FragDepth turned off the early depth test: trinity
+   shader `depth_greater` (conservative depth), the vertex writes
+   a lower bound. 103 -> 54 ms.
+3. OPEN measured with the plants' draw skipped: land 21 ms. The
+   ground alone, then, is ~21 ms; the plants ~33 ms of the 54.
+   Suspects, in TerrainLit's fragment (not yet timed apart): the
+   brush table loop (tri: up to 3 planes of stamps a row), the
+   coast branch (3 more tri), the water branch (8 wave trains,
+   5 coast reads), cloud_map (5 to 21 reads, twice), sky_at calls,
+   90 tile draws. Next: time each part alone, then cut or bake it.
+3b. DONE (Nov 30, his: one pass for the ground; normals never
+   change; no data baked offline; worked out as the world loads)
+   the brush loop (every brush's rules and stamps a pixel) was 17 of
+   19 ms. Now a compute pass (TerrainMats) in the terrain's render,
+   as each tile's heights go up (startup: all in view; flying: 4
+   tiles a frame at most), works out each post from the heights: the
+   normal, the two brushes that show most and the second's share,
+   the patch tints, the forest's share, into `mats` (rgba8 storage,
+   2 pages of the atlas's cells, GroundMap 20: 9 is a cube). No
+   files: an offline M pack (20 GB) was made and thrown away (his).
+   The fragment reads the 4 posts round it, the strongest brush's
+   stamps, the next one's mean colour where they meet, coast gravel,
+   sun, sky, haze; water is depth, Fresnel and glint. Gone: puddles,
+   flower dots, cloud-shadow taps, wave trains and foam on the
+   ground. The grid's indices by quarter; a tile draws only quarters
+   no finer tile takes (trinity draw_range: an indexed run when
+   count > 0; shader.ag: rgba8 storage images). Hidden, 2560 x 1440,
+   ground only: 18.7 -> 1.1-2.4 ms (300+ fps); standing in a meadow
+   (ground fills the view) 5.7 ms (~145 fps): post reads 1.8 ms,
+   stamps ~3 ms, light and haze 1.5 ms, floor 0.9 ms. `--ground_only`
+   (default true for now): no sky, jet or HUD; plants and trees on.
+   The bump lighting (dFdx of the stamp height) only made 2 x 2 pixel
+   noise: removed. The sea (his Nov 29 rule: a mesh that ends at the
+   coast, never a plane; a screen-space plane was made and removed):
+   the tiles themselves, vertices under sea level drawn at it, v_h
+   the bottom's depth; all-sea tiles drawn from one reserved deep
+   cell (sea_slot); the waterline by the coast data's distance to
+   the water (smooth between posts). The water: the bottom through
+   it, gone by 15-20 m, its own colour, sky by Fresnel, sun glint;
+   no waves. With trees: ~95 fps on the coast tour, GPU 3.4 ms (the
+   trees' CPU lists). NOT seen on his screen.
+3c. BUILT, measured hidden (Nov 30, his: Gaussians only within
+   10 m, sprites past; a tile renderer) flora PlantDraw.tiled (on):
+   the near Gaussians by 16 x 16 px screen tiles (TileClear, TileBin,
+   TileRender, TileShow): each projected one copied once and binned
+   into the tiles its box touches (1,024 a tile at most), each tile's
+   list sorted near to far in shared memory, each pixel composited
+   front to back until covered, Gaussians behind the wood skipped;
+   the layer (rgba32f) laid over the picture at the depth where it
+   came to half covered. Real plants within 10 m (spruce imp_near
+   10, fireweed 10, full detail). Levels merged (flora Plant
+   `merged`: each a quarter of the one before) for the fireweed
+   patch. Measured in the meadow: near Gaussians ~8 ms -> ~2 ms;
+   still ~20 fps: sprites ~26 ms GPU (each pixel searches four baked
+   views), CPU lists ~24 ms. OPEN: the 1,024 cap overflows in the
+   fireweed viewer's dense field (thin bands); the 8 / 32 m meadow
+   stands still build Gaussians and tufts they never draw (load
+   40 s+); the rings and blotches on the plants (in the tuft path too).
+   Then (Dec 1, his shot: squares clustered at random; the render
+   size wrong; not hitting the right data) three faults, each seen:
+   - PlantView projected for a picture 2x its own (bounds.h * 2:
+     a 2x screen assumed); it takes the render's height now.
+   - a tile kept only its first 1,024 Gaussians (the rest dropped:
+     the squares). Lists now any length: count, a prefix sum
+     (TileScan), fill (TileFill) into one list (t_imax 10M entries,
+     a scratch as large); a tile over 2,048 sorts its 2,048 chunks
+     in shared memory and merges them by binary search. Measured
+     in the viewer: 1.9M Gaussians, 4.6M entries, the fullest tile
+     3,214. trinity: writable storage buffers are `coherent`.
+   - the viewer's ground Gaussians (large, flat) sorted by their
+     centres came in front of the flowers: ground is kind 0.1, its
+     projected half height negative, and blended after every plant
+     in its tile. The viewer's field now matches the tuft path;
+     flightsim's meadow land pass 41 ms (as with the 1,024 cap).
+   Then (Dec 1, his shot: the sprites show only a random bottom
+   section) two faults in the patch sprites (Mix.ag, Impostor.ag):
+   - the ray was bent by the ground's slope (wd.y -= slope . rd):
+     on a hill a near level look turned steep and read the
+     patch's base as smeared ground. The patch is now lifted by
+     the ground's height where the ray passes its middle, the ray
+     not bent.
+   - each view was a square as tall as the patch is wide (a 32 m
+     patch a 48 m square): from the side a 2 m plant was a few
+     pixels and its thin spikes faded under the cutoff. A field
+     view is now only as tall as the patch from that way
+     (field_tall, field_half: reach x sin + half height x cos).
+     The meadow bakes were remade (7 min). Seen hidden in the
+     meadows: whole plants past 10 m, no streaks.
+4. OPEN CPU each frame (Terrain.frame): tree_list 10 ms,
+   carpet_list 10 ms, plants.prepare 7 ms.
+5. OPEN not the ground: the 60 ms frame every 8th is the clouds
+   dome (dome_face's copy_image waits on vkQueueWaitIdle).
