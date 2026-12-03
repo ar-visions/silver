@@ -1,0 +1,209 @@
+extend woody
+
+# one woody plant as the grower makes it: its settings read from
+# USDA PLANTS' traits and its own words (Wikipedia)
+class WoodyKind
+    # a name safe as a key, the taxon, common name, USDA symbol, the
+    # article read; where its settings came from
+    public ident   : string
+    public taxon   : string
+    public common  : string
+    public sym     : string
+    public article : string
+    public source  : string
+    # its height (m); stems from its root (1 a tree's trunk); its
+    # crown: erect, vase or rounded
+    public tall    : f32 [ 5.0 ]
+    public stems   : i32 [ 1 ]
+    public shape   : string [ 'erect' ]
+    # how full its leaves are (USDA's porosity: dense 1.3, moderate
+    # 1, open 0.7)
+    public dense   : f32 [ 1.0 ]
+    # a leaf's length and width (cm), its outline (ovate, lanceolate,
+    # elliptic, round), toothed edge
+    public leaf_l  : f32 [ 6.0 ]
+    public leaf_w  : f32 [ 4.0 ]
+    public outline : string [ 'ovate' ]
+    public toothed : bool
+    public leaf_r  : f32 [ 0.07 ]
+    public leaf_g  : f32 [ 0.16 ]
+    public leaf_b  : f32 [ 0.04 ]
+    # its bark's colour; dark marks across it (a birch's lenticels,
+    # an aspen's scars) and how many
+    public bark_r  : f32 [ 0.12 ]
+    public bark_g  : f32 [ 0.11 ]
+    public bark_b  : f32 [ 0.10 ]
+    public marks   : f32
+    public catkins : bool
+
+class WoodyBook
+    public kinds : vec WoodyKind
+
+# the book as its build wrote it: in this app's share, else woody's
+func woody_book_read [] -> WoodyBook
+    bk : WoodyBook [ kinds: vec WoodyKind [] ]
+    f : path 'woody.agi'
+    if [ !f.exists[] ] f = path '../silver-woody/woody.agi'
+    tx : string f.load[ typeid[ string ], null ]
+    if [ !tx ]
+        log 'woody: no woody.agi (the woody build gathers it)'
+        return bk
+    Au.parse_agi[ null, tx.chars, bk ]
+    return bk
+
+# USDA's traits
+func woody_usda [ k: WoodyKind, cs: array ]
+    if [ !cs || cs.count == 0 ] return
+    k.source = '{k.source} usda'
+    for [ c: Au ] in cs
+        cm : map c
+        nm : string book_str[ cm, 'PlantCharacteristicName' ]
+        v  : string book_str[ cm, 'PlantCharacteristicValue' ]
+        if [ nm == 'Height, Mature (feet)' ]
+            h : f32 [ f32[ v.real_value[] ] * 0.3048 ]
+            if [ h > 0.0 ] k.tall = h
+        el [ nm == 'Growth Form' ]
+            if [ v == 'Multiple Stem' ] k.stems = 7
+            el k.stems = 1
+        el [ nm == 'Shape and Orientation' ]
+            if [ v == 'Vase' ] k.shape = 'vase'
+            el [ v == 'Rounded' || v == 'Round' ] k.shape = 'rounded'
+            el k.shape = 'erect'
+        el [ nm == 'Foliage Porosity Summer' ]
+            if [ v == 'Dense' ] k.dense = 1.3
+            el [ v == 'Porous' || v == 'Open' ] k.dense = 0.7
+            el k.dense = 1.0
+        el [ nm == 'Foliage Color' ]
+            lc : vec3f leaf_colour[ v ]
+            k.leaf_r = lc.x
+            k.leaf_g = lc.y
+            k.leaf_b = lc.z
+        el [ nm == 'Foliage Texture' ]
+            # a leaf's size until its words say (cm)
+            if [ v == 'Fine' ]
+                k.leaf_l = 3.0
+                k.leaf_w = 1.5
+            el [ v == 'Coarse' ]
+                k.leaf_l = 10.0
+                k.leaf_w = 5.0
+            el
+                k.leaf_l = 6.5
+                k.leaf_w = 4.5
+
+# its own words over USDA's, sentence by sentence
+func woody_text [ k: WoodyKind, t: string ]
+    if [ !t || t.count < 40 ] return
+    tx : string book_swap[ book_swap[ book_swap[ t.lcase[], "–", "-" ],
+                                       "—", "-" ], "\n", " " ]
+    used : bool [ false ]
+    tall_set : bool [ false ]
+    for [ p: Au ] in tx.split[ ". " ]
+        s : string [ p ]
+        s = ' {s} '
+        # its height: the first length said tall (a tree's, not a
+        # record's)
+        if [ !tall_set && !book_has[ s, 'record' ] ]
+            h : vec f32 len_by[ s, ' tall' ]
+            if [ h.count > 0 && h[ h.count - 1 ] >= 500.0
+                 && h[ h.count - 1 ] <= 60000.0 ]
+                # a range's middle (a shrub '3-12 m': most are low)
+                k.tall = (h[ 0 ] + h[ h.count - 1 ]) * 0.0005
+                tall_set = true
+                used = true
+        if [ book_has[ s, 'bark' ] ]
+            # birch's white bark; an aspen's whitish; grey; brown
+            if [ book_any[ s, ' white,| white | white.|brightly' ]
+                 && !book_has[ s, 'white lenticel' ] ]
+                k.bark_r = 0.62
+                k.bark_g = 0.60
+                k.bark_b = 0.56
+                k.marks = 0.6
+                used = true
+            el [ book_has[ s, 'whitish' ] || book_has[ s, 'pale' ] ]
+                k.bark_r = 0.45
+                k.bark_g = 0.47
+                k.bark_b = 0.40
+                used = true
+            el [ book_has[ s, 'grey' ] || book_has[ s, 'gray' ] ]
+                k.bark_r = 0.22
+                k.bark_g = 0.21
+                k.bark_b = 0.20
+                used = true
+            if [ book_any[ s, 'scar|black knot|lenticel' ] ]
+                k.marks = max[ k.marks, 0.8 ]
+        if [ book_has[ s, 'catkin' ] ] k.catkins = true
+        lf : bool [ book_has[ s, ' leaf' ] || book_has[ s, ' leaves' ] ]
+        # a young tree's or a sprout's leaves are not its own, nor
+        # a sentence about its catkins, flowers or cones
+        if [ lf && !book_any[ s, 'young trees|sprouts|seedling' ]
+             && !book_any[ s, 'catkin|flower|cone|fruit' ] ]
+            # its outline: round said of the leaf (not its base)
+            if [ book_any[ s, 'nearly round|orbicular|circular' ]
+                 || book_has[ s, 'leaves are round' ] ]
+                k.outline = 'round'
+            el [ book_has[ s, 'lanceolate' ] ] k.outline = 'lanceolate'
+            el [ book_any[ s, 'ovate|ovoid| oval' ] ]
+                k.outline = 'ovate'
+            el [ book_has[ s, 'elliptic' ] ] k.outline = 'elliptic'
+            if [ book_any[ s, 'serrate|toothed|teeth|dentate' ] ]
+                k.toothed = true
+            # a petiole's length is not the leaf's
+            l : vec f32 len_by[ s, ' long' ]
+            if [ l.count > 0 && !book_has[ s, 'petiole' ]
+                 && l[ l.count - 1 ] >= 10.0
+                 && l[ l.count - 1 ] <= 400.0 ]
+                k.leaf_l = (l[ 0 ] + l[ l.count - 1 ]) * 0.05
+                used = true
+            bw : vec f32 len_by[ s, ' broad' ]
+            if [ bw.count == 0 ] bw = len_by[ s, ' wide' ]
+            if [ bw.count == 0 ] bw = len_by[ s, ' in diameter' ]
+            if [ bw.count > 0 && bw[ bw.count - 1 ] <= 300.0 ]
+                k.leaf_w = (bw[ 0 ] + bw[ bw.count - 1 ]) * 0.05
+                if [ k.outline == 'round' ] k.leaf_l = k.leaf_w
+                used = true
+    if [ k.outline == 'lanceolate' ]
+        k.leaf_w = min[ k.leaf_w, k.leaf_l * 0.35 ]
+    if [ used ] k.source = '{k.source} text'
+
+# the woody plants of the land cover's shrub (52) and deciduous
+# forest (41) round his spot (his pick: Sitka alder, feltleaf
+# willow, paper birch, quaking aspen): USDA symbol, article
+func woody_list [] -> vec string
+    return vec string [] [
+        'Alnus viridis sinuata|ALVIS|Alnus_alnobetula',
+        'Salix alaxensis|SAAL|Salix_alaxensis',
+        'Betula papyrifera|BEPA|Betula_papyrifera',
+        'Populus tremuloides|POTR5|Populus_tremuloides' ]
+
+# each read (USDA's traits, its own words) into woody.agi in the
+# share; downloads in the user's cache (shared with grass)
+export func woody_book []
+    dir : path.path_storage[ 'grass' ]
+    out : path 'woody.agi'
+    book : WoodyBook [ kinds: vec WoodyKind [] ]
+    for [ ln: string ] in woody_list[]
+        ps : array ln.split[ "|" ]
+        name : string [ ps[ 0 ] ]
+        sym : string [ ps[ 1 ] ]
+        art : string [ ps[ 2 ] ]
+        k : WoodyKind [ ident: book_swap[ name.lcase[], " ", '_' ],
+                        taxon: name, sym: sym, article: art,
+                        source: 'defaults' ]
+        prof_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantProfile?symbol={sym}'
+        prof_file : path '{dir}/usda-p-{sym}.json'
+        pr : map book_json[ book_fetch[ prof_url, prof_file ] ]
+        if [ pr ]
+            k.common = book_str[ pr, 'CommonName' ]
+            pid : string book_str[ pr, 'Id' ]
+            trait_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantCharacteristics/{pid}'
+            trait_file : path '{dir}/usda-c-{pid}.json'
+            woody_usda[ k, book_json[ book_fetch[ trait_url,
+                                                   trait_file ] ] ]
+        wiki_url : string 'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&redirects=1&titles={art}'
+        wiki_file : path '{dir}/wiki-{art}.json'
+        woody_text[ k, wiki_text[ wiki_url, wiki_file ] ]
+        book.kinds.push[ k ]
+        edge : string [ 'smooth' ]
+        if [ k.toothed ] edge = 'toothed'
+        log 'woody: {name} ({k.common}): {k.tall} m, {k.stems} stems, {k.shape}, leaf {k.outline} {k.leaf_l} x {k.leaf_w} cm {edge}, bark {k.bark_r} {k.bark_g} {k.bark_b} marks {k.marks}, catkins {k.catkins}; from {k.source}'
+    out.save[ Au.string_agi[ book ], null ]

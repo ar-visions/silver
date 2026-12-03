@@ -1,0 +1,81 @@
+export 1.0.0
+
+import trinity
+import flora
+import grass
+import meadow
+import pine
+import woody
+import gltf
+import img
+import vec
+
+element FieldStatus
+    ghost : true
+    style : CSS {
+        area: l0 b30px r0 b0
+        layers.body:
+            fill_color: #202523
+        layers.face:
+            label_color: #f1f4ef
+            label_size: 15
+            label_align: 0.0 0.5
+            label_offset: 10.0 0.0
+    }
+
+element bluejoint : trinity
+    width  : i32 [ 768 ]
+    height : i32 [ 640 ]
+    public title : string [ 'Bluejoint' ]
+    public [ Launch ] seed : i32 [ 900 ]
+    public [ Launch ] bake_px : i32 [ 512 ]
+    public [ Launch ] field : bool [ true ]
+    mutable plant : Plant
+
+    # any plant: a grass, meadow or woody book ident, or pine
+    public [ Launch ] species : string [ 'calamagrostis_canadensis' ]
+
+    func grow [] -> Plant
+        lv : i32 [ (field) ? 3 : 1 ]
+        if [ species == 'triticum_aestivum' ]
+            return BreadWheat [ seed: seed, levels: lv, merged: field,
+                ground: false ]
+        if [ species == 'pine' ]
+            t : PineTree [ seed: seed, levels: lv, merged: field,
+                           ground: false ]
+            t.vary[ 0 ]
+            return t
+        for [ w: WoodyKind ] in woody_book_read[].kinds
+            if [ w.ident == species ]
+                return woody_plant[ species, seed, lv, field ]
+        gb : GrassBook grass_book_read[]
+        for [ k: GrassKind ] in gb.kinds
+            if [ k.ident == species ]
+                return GrassField [ book: gb, species: species,
+                    count: 1, radius: 0.0, seed: seed, levels: lv,
+                    merged: field, ground: false ]
+        return MeadowField [ book: flower_book_read[],
+            species: species, count: 1, radius: 0.0, seed: seed,
+            levels: lv, merged: field, ground: false ]
+
+    public func render [] -> Elements
+        if [ !plant ] plant = grow[]
+        e : Elements [ ]
+        if [ field ]
+            e['view'] = BluejointField [ plant: plant, bake_px: bake_px,
+                roots_across: (plant inherits BreadWheat) ? 432 : 0,
+                wind: 0.0, area: Region { l0 t0 r0 b30px } ]
+            v : cast BluejointField [ (elements) ? elements['view']
+                : null ]
+            e['status'] = FieldStatus [ label: (v) ? v.method_text[]
+                : '' ]
+        el
+            e['view'] = PlantView [ plant: plant, wind: 0.0, detail: 0,
+                look: 4.0, bake_px: bake_px ]
+        return e
+
+    func on_key [ ev: Event ]
+        v : element (elements) ? elements[ 'view' ] : null
+        if [ v ] v.on_key*[ ev ]
+
+import Field

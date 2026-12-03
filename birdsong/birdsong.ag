@@ -1,0 +1,530 @@
+export 0.1.0
+export software ['everyday']
+
+import vec
+import img
+import trinity
+import spectra
+import ai
+import <stdio.h>
+import <stdlib.h>
+import <string.h>
+import <math.h>
+import <birdsong.h>
+
+# Google's Perch v2 (Apache 2.0), its labels, as an onnx file
+import https://huggingface.co/justinchuby/Perch-onnx/resolve/main/perch_v2.onnx
+    > mkdir -p {install}/share/birdsong
+    > cp {import_file} {install}/share/birdsong/perch_v2.onnx
+
+import https://huggingface.co/cgeorgiaw/Perch/resolve/main/assets/labels.csv
+    > mkdir -p {install}/share/birdsong
+    > cp {import_file} {install}/share/birdsong/labels.csv
+
+import https://huggingface.co/cgeorgiaw/Perch/resolve/main/assets/perch_v2_ebird_classes.csv
+    > mkdir -p {install}/share/birdsong
+    > cp {import_file} {install}/share/birdsong/ebird.csv
+    > test -s {install}/share/birdsong/taxonomy.csv || curl -sfL -o {install}/share/birdsong/taxonomy.csv 'https://api.ebird.org/v2/ref/taxonomy/ebird?fmt=csv'
+
+import Perch
+
+# birds by their song: it listens until Identify, then names them
+element birdsong : trinity
+    width  : i32    [ 440 ]
+    height : i32    [ 800 ]
+    public title : string [ 'birdsong' ]
+    # a recording to identify, in place of the mic
+    public [ Launch ] file : string
+
+    func render [] -> Elements
+        t : Elements []
+        t['view'] = SongView [ file: file, area: Region { l0 t0 r0 b0 } ]
+        return t
+
+    public func on_frame [ w: Window ]
+        if [ !elements || !elements.contains[ 'view' ] ] return
+        v : SongView [ elements[ 'view' ] inherits SongView ]
+        if [ v ] v.poll[ w ]
+
+# a species named in a take, how sure
+class Heard
+    public common : string
+    public sci    : string
+    public score  : f32
+
+# a take kept: its sound, when, what was heard
+class Take
+    public stem  : string
+    public when  : i64
+    public heard : vec Heard
+
+# what the model names: common names from eBird where it has them
+class SongNames
+    public sci    : vec string
+    public common : vec string
+
+    func load [ dir: string ]
+        sci = vec string []
+        common = vec string []
+        lp : path '{dir}/labels.csv'
+        cp : path '{dir}/ebird.csv'
+        tp : path '{dir}/taxonomy.csv'
+        lt : string lp.load[ typeid[ string ], null ]
+        ct : string cp.load[ typeid[ string ], null ]
+        tt : string tp.load[ typeid[ string ], null ]
+        if [ !lt ] return
+        by_code : map string [ string ] []
+        by_sci : map string [ string ] []
+        if [ tt ]
+            for [ ln: string ] in tt.split[ "\n" ]
+                fs : vec string csv_fields[ ln ]
+                if [ fs.count < 3 ] continue
+                by_sci[ fs[ 0 ] ] = fs[ 1 ]
+                by_code[ fs[ 2 ] ] = fs[ 1 ]
+        codes : vec string []
+        if [ ct ] codes = ct.split[ "\n" ]
+        ls : vec string lt.split[ "\n" ]
+        for [ i: i64 1, i < ls.count, i += 1 ]
+            s : string ls[ i ].trim[]
+            if [ s.count == 0 ] continue
+            cd : string [ (i < codes.count) ? codes[ i ].trim[] : '' ]
+            nm : string s
+            if [ by_code.contains[ cd ] ] nm = by_code[ cd ]
+            el [ by_sci.contains[ s ] ] nm = by_sci[ s ]
+            sci.push[ s ]
+            common.push[ nm ]
+
+    # a csv line's fields; a quoted field may hold commas
+    func csv_fields [ ln: string ] -> vec string
+        out : vec string []
+        cur : string ''
+        q : bool [ false ]
+        t : string ln.trim[]
+        for [ i: i64 0, i < t.count, i += 1 ]
+            c : string t.mid[ i, 1 ]
+            if [ c == "\"" ]
+                q = !q
+            el [ c == "," && !q ]
+                out.push[ cur ]
+                cur = ''
+            el
+                cur = '{cur}{c}'
+        out.push[ cur ]
+        return out
+
+element SongView
+    public  file    : string
+    # the score a bar reads 50% at: Perch's are not probabilities
+    intern  perch_mid : f32 [ 9.5 ]
+    # 0 listening, 1 identifying, 2 done
+    mutable phase   : i32
+    mutable cap     : spectra
+    mutable pcm     : vec i16
+    # samples taken so far; pcm grows by doubling
+    mutable pcm_n   : i64
+    mutable level   : f32
+    mutable started : i64
+    mutable perch   : Perch
+    mutable names   : SongNames
+    mutable why     : string
+    # windows of the take at 32 kHz, the next one, the best logits
+    mutable wav32   : vec f32
+    mutable win_at  : i64
+    mutable best    : vec f32
+    mutable shown   : Take
+    mutable takes   : vec Take
+    mutable listed  : bool
+    mutable player     : AudioMixer
+    mutable clip    : AudioClip
+    mutable playing : string
+    # where things were drawn, for presses
+    mutable btn_x   : f32
+    mutable btn_y   : f32
+    mutable btn_r   : f32
+    mutable take_y  : f32
+    mutable take_h  : f32
+
+    func dir [] -> path
+        return path.path_storage[ 'birdsong' ]
+
+    func share [] -> string
+        return '{path.path_install[]}/share/birdsong'
+
+    # the mic on, a fresh take
+    func listen []
+        pcm = vec i16 [ 48000 * 30 ]
+        pcm_n = 0
+        level = 0.0
+        started = epoch_millis[]
+        why = null
+        if [ !cap ]
+            cap = spectra [ size: 1024, sample_rate: 48000,
+                            device: 'default' ]
+        if [ !cap.open[] ]
+            why = 'no microphone'
+            cap = null
+        phase = 0
+        if [ ux ] ux.restyle = true
+
+    # each frame: the mic's blocks taken; a window identified
+    func poll [ w: Window ]
+        if [ !listed ]
+            listed = true
+            read_takes[]
+            if [ file && file.count > 0 ] identify_file[]
+            el listen[]
+        if [ phase == 0 && cap ]
+            # at most a third of a second a frame: a device that never
+            # waits (a null one) cannot hold the frame
+            got : i32 [ 0 ]
+            while [ got < 16 && cap.capture[] ]
+                got += 1
+                bs : i64 [ i64[ cap.size ] ]
+                if [ pcm_n + bs > pcm.count ]
+                    grown : vec i16 [ pcm.count * 2 ]
+                    memcpy[ @grown[ 0 ], @pcm[ 0 ], pcm_n * 2 ]
+                    pcm = grown
+                memcpy[ @pcm[ pcm_n ], cap.buf, bs * 2 ]
+                pcm_n += bs
+                pk : f32 [ 0.0 ]
+                for [ i: i32 0, i < cap.size, i += 1 ]
+                    av : f32 [ abs[ f32[ cap.buf[ i ] ] ] / 32768.0 ]
+                    if [ av > pk ] pk = av
+                level = max[ pk, level * 0.85 ]
+        if [ phase == 1 ] identify_step[]
+        # every frame while it listens or identifies: the mic's blocks
+        # come each frame, the clock moves
+        animated = phase != 2
+
+    # Identify: the mic off, the take saved, the windows queued
+    func identify []
+        if [ cap ]
+            cap.close[]
+            cap = null
+        identify_pcm[ pcm, pcm_n, 48000 ]
+
+    # a recording's channels as one, identified as a take
+    func identify_file []
+        cl : AudioClip wav_load[ path file ]
+        if [ !cl || cl.frames == 0 || cl.channels < 1 ]
+            why = 'cannot read {file}'
+            phase = 2
+            return
+        mono : vec i16 [ cl.frames ]
+        for [ i: i64 0, i < cl.frames, i += 1 ]
+            sum : i32 [ 0 ]
+            for [ c: i32 0, c < cl.channels, c += 1 ]
+                sum += i32[ cl.pcm[ i * cl.channels + c ] ]
+            mono[ i ] = i16[ sum / cl.channels ]
+        identify_pcm[ mono, mono.count, cl.rate ]
+
+    # the take saved, the windows queued at 32 kHz
+    func identify_pcm [ snd: vec i16, n: i64, rate: i32 ]
+        if [ n < i64[ rate ] / 10 ]
+            why = 'too short to hear anything'
+            phase = 2
+            return
+        stem : string time_text[ epoch_millis[] / 1000, '%Y-%m-%d %H-%M-%S' ]
+        dir[].make_dir[]
+        wf : string '{dir[]}/{stem}.wav'
+        wav_write[ wf.chars, @snd[ 0 ], n, rate ]
+        mono : vec f32 [ n ]
+        for [ i: i64 0, i < n, i += 1 ]
+            mono[ i ] = f32[ snd[ i ] ] / 32768.0
+        wav32 = resample_sinc[ mono, rate, 32000 ]
+        win_at = 0
+        best = null
+        shown = Take [ stem: stem, when: epoch_millis[] / 1000,
+                       heard: vec Heard [] ]
+        phase = 1
+        if [ ux ] ux.restyle = true
+
+    # a frame a window: 5 s, half overlapped; the model first
+    func identify_step []
+        if [ !perch ]
+            perch = Perch [ vk: ux.vk,
+                            src: path '{share[]}/perch_v2.onnx' ]
+            if [ !perch.load[] ]
+                why = perch.why
+                perch = null
+                phase = 2
+                return
+            names = SongNames []
+            names.load[ share[] ]
+            return
+        n : i64 [ perch.frames ]
+        piece : vec f32 [ n ]
+        for [ j: i64 0, j < n, j += 1 ]
+            k : i64 [ win_at + j ]
+            piece[ j ] = (k < wav32.count) ? wav32[ k ] : 0.0
+        lg : vec f32 perch.run[ piece ]
+        if [ !best ] best = lg
+        el
+            for [ j: i64 0, j < lg.count, j += 1 ]
+                if [ lg[ j ] > best[ j ] ] best[ j ] = lg[ j ]
+        win_at += n / 2
+        if [ win_at + n / 2 < wav32.count ] return
+        conclude[]
+
+    # the best five, kept with the take: a song heard clearly scores
+    # 10 to 14, others 7 to 9; the bar is 50% at perch_mid
+    func conclude []
+        heard : vec Heard []
+        used : vec bool [ best.count ]
+        for [ j: i64 0, j < best.count, j += 1 ]
+            used[ j ] = false
+        for [ r: i32 0, r < 5, r += 1 ]
+            at : i64 [ -1 ]
+            for [ j: i64 0, j < best.count, j += 1 ]
+                if [ !used[ j ] && (at < 0 || best[ j ] > best[ at ]) ]
+                    at = j
+            if [ at < 0 ] break
+            used[ at ] = true
+            sc : f32 [ 1.0 / (1.0 + exp[ perch_mid - best[ at ] ]) ]
+            if [ sc < ((r == 0) ? 0.1 : 0.3) ] break
+            heard.push[ Heard [ sci: names.sci[ at ],
+                                common: names.common[ at ], score: sc ] ]
+        shown.heard = heard
+        out : string ''
+        for [ h: Heard ] in heard
+            out = '{out}{h.score}\t{h.common}\t{h.sci}\n'
+        tf : path '{dir[]}/{shown.stem}.txt'
+        tf.save[ out, null ]
+        takes.insert[ shown, 0 ]
+        phase = 2
+        if [ ux ] ux.restyle = true
+
+    # the takes kept, newest first
+    func read_takes []
+        takes = vec Take []
+        d : path dir[]
+        if [ !d.exists[] ] return
+        for [ f: path ] in d.ls[ null, false ]
+            if [ f.ext[] != 'txt' ] continue
+            tk : Take [ stem: f.stem[], when: 0, heard: vec Heard [] ]
+            tx : string f.load[ typeid[ string ], null ]
+            if [ tx ]
+                for [ ln: string ] in tx.split[ "\n" ]
+                    fs : vec string ln.split[ "\t" ]
+                    if [ fs.count < 3 ] continue
+                    tk.heard.push[ Heard [ score: f32[ fs[ 0 ].real_value[] ],
+                                           common: fs[ 1 ], sci: fs[ 2 ] ] ]
+            at : i64 [ takes.count ]
+            for [ j: i64 0, j < takes.count, j += 1 ]
+                if [ tk.stem > takes[ j ].stem ]
+                    at = j
+                    break
+            takes.insert[ tk, at ]
+
+    # a take heard again, shown with its birds
+    func play [ tk: Take ]
+        shown = tk
+        if [ !player ]
+            player = AudioMixer [ sample_rate: 48000 ]
+            player.start[]
+        if [ clip ] player.stop_clip[ clip ]
+        clip = wav_load[ path '{dir[]}/{tk.stem}.wav' ]
+        if [ clip ] player.play[ clip, false, 1.0 ]
+        playing = tk.stem
+        if [ ux ] ux.restyle = true
+
+    func font [ cv: Canvas, weight: string, px: f32 ]
+        chart_font[ cv, weight, px ]
+
+    func text [ cv: Canvas, s: string, x: f32, y: f32, w: f32, h: f32,
+                ax: f32, col: string ]
+        chart_text[ cv, s, x, y, w, h, ax, col ]
+
+    func secs_text [ ms: i64 ] -> string
+        s : i64 [ ms / 1000 ]
+        sec : i64 [ s % 60 ]
+        return (sec < 10) ? '{s / 60}:0{sec}' : '{s / 60}:{sec}'
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : Canvas w.screen
+        un : f32 ux_unit[ w ]
+        bw : f32 [ bounds.w ]
+        bh : f32 [ bounds.h ]
+        pad : f32 [ round[ 20.0 * un ] ]
+        mute : string '#8b93a7'
+        cv.save[]
+        cv.fill_color[ rgba [ '#0b0e1a' ] ]
+        cv.stroke_width[ 0.0 ]
+        cv.rounded_rect[ 0.0, 0.0, bw, bh, 0.0, 0.0, 0.0, 0.0 ]
+        cv.paint[]
+        y : f32 [ pad ]
+        font[ cv, 'SemiBold', round[ 26.0 * un ] ]
+        text[ cv, 'birdsong', pad, y, bw - pad * 2.0, 30.0 * un, 0.0,
+              '#ffffff' ]
+        y += 34.0 * un
+        st : string [ (why) ? why : status_text[] ]
+        font[ cv, 'Regular', round[ 16.0 * un ] ]
+        text[ cv, st, pad, y, bw - pad * 2.0, 22.0 * un, 0.0, mute ]
+        y += 34.0 * un
+        # the button: red while it listens, blue once it stops
+        btn_r = round[ min[ bw, bh ] * 0.17 ]
+        btn_x = bw * 0.5
+        btn_y = y + btn_r * 1.25
+        red : bool [ phase == 0 ]
+        col : rgba [ (red) ? rgba [ '#ef4444' ] : rgba [ '#3b82f6' ] ]
+        if [ red && cap ]
+            ring : f32 [ btn_r * (1.08 + 0.35 * min[ 1.0, level * 3.0 ]) ]
+            cv.fill_color[ rgba [ r: col.r, g: col.g, b: col.b, a: 0.22 ] ]
+            cv.rounded_rect[ btn_x - ring, btn_y - ring, ring * 2.0,
+                             ring * 2.0, ring, ring, ring, ring ]
+            cv.paint[]
+        cv.fill_color[ col ]
+        cv.rounded_rect[ btn_x - btn_r, btn_y - btn_r, btn_r * 2.0,
+                         btn_r * 2.0, btn_r, btn_r, btn_r, btn_r ]
+        cv.paint[]
+        lab : string [ (phase == 0) ? 'Identify'
+                       : ((phase == 1) ? '…' : 'Listen') ]
+        font[ cv, 'SemiBold', round[ 22.0 * un ] ]
+        text[ cv, lab, btn_x - btn_r, btn_y - btn_r, btn_r * 2.0,
+              btn_r * 2.0, 0.5, '#ffffff' ]
+        y = btn_y + btn_r * 1.25 + 8.0 * un
+        # the take shown: its birds, how sure
+        if [ shown && phase == 2 ]
+            if [ shown.heard.count == 0 ]
+                font[ cv, 'Regular', round[ 18.0 * un ] ]
+                text[ cv, 'No bird recognised', pad, y, bw - pad * 2.0,
+                      26.0 * un, 0.5, '#e5e7eb' ]
+                y += 34.0 * un
+            for [ h: Heard ] in shown.heard
+                y = heard_row[ cv, h, y, bw, pad, un, mute ]
+            y += 10.0 * un
+        # the takes kept
+        cv.fill_color[ rgba [ '#ffffff12' ] ]
+        cv.rounded_rect[ pad, y, bw - pad * 2.0, 1.0, 0.0, 0.0, 0.0, 0.0 ]
+        cv.paint[]
+        y += 10.0 * un
+        take_y = y
+        take_h = round[ 46.0 * un ]
+        for [ tk: Take ] in takes
+            if [ y + take_h > bh ] break
+            if [ shown && tk.stem == shown.stem ]
+                cv.fill_color[ rgba [ '#ffffff0d' ] ]
+                cv.rounded_rect[ pad * 0.5, y + 2.0, bw - pad, take_h - 4.0,
+                                 10.0, 10.0, 10.0, 10.0 ]
+                cv.paint[]
+            font[ cv, 'SemiBold', round[ 16.0 * un ] ]
+            first : string [ (tk.heard.count > 0) ? tk.heard[ 0 ].common
+                             : 'nothing recognised' ]
+            text[ cv, first, pad, y + 3.0 * un, bw * 0.6, 22.0 * un, 0.0,
+                  '#ffffff' ]
+            font[ cv, 'Regular', round[ 13.0 * un ] ]
+            text[ cv, when_text[ tk.stem ], pad, y + 23.0 * un, bw * 0.6,
+                  18.0 * un, 0.0, mute ]
+            more : string [ (tk.heard.count > 1)
+                            ? '+{tk.heard.count - 1} more' : '' ]
+            text[ cv, more, bw * 0.6, y, bw * 0.4 - pad, take_h, 1.0,
+                  mute ]
+            y += take_h
+        cv.restore[]
+        cv.set_font[ null ]
+
+    # a take's name as a date and a clock time
+    func when_text [ stem: string ] -> string
+        if [ stem.count != 19 ] return stem
+        return '{stem.mid[ 0, 10 ]}  {stem.mid[ 11, 2 ]}:{stem.mid[ 14, 2 ]}:{stem.mid[ 17, 2 ]}'
+
+    func status_text [] -> string
+        if [ phase == 0 ]
+            return 'Listening  {secs_text[ epoch_millis[] - started ]}'
+        if [ phase == 1 ]
+            if [ !perch ] return 'Loading the model…'
+            done : i64 [ (wav32.count > 0) ? win_at * 100 / wav32.count
+                         : 0 ]
+            return 'Identifying  {done}%'
+        if [ playing && shown && playing == shown.stem ]
+            return 'Playing {when_text[ shown.stem ]}'
+        return 'Tap to listen again'
+
+    # a bird: its name, its Latin name, a bar of how sure
+    func heard_row [ cv: Canvas, h: Heard, y: f32, bw: f32, pad: f32,
+                     un: f32, mute: string ] -> f32
+        font[ cv, 'SemiBold', round[ 20.0 * un ] ]
+        text[ cv, h.common, pad, y, bw * 0.7, 26.0 * un, 0.0, '#ffffff' ]
+        pc : i32 [ i32[ round[ h.score * 100.0 ] ] ]
+        text[ cv, '{pc}%', bw * 0.7, y, bw * 0.3 - pad, 26.0 * un, 1.0,
+              '#93c5fd' ]
+        font[ cv, 'Regular', round[ 14.0 * un ] ]
+        text[ cv, h.sci, pad, y + 24.0 * un, bw - pad * 2.0, 18.0 * un,
+              0.0, mute ]
+        by : f32 [ y + 45.0 * un ]
+        bwid : f32 [ bw - pad * 2.0 ]
+        cv.fill_color[ rgba [ '#ffffff14' ] ]
+        cv.rounded_rect[ pad, by, bwid, 4.0 * un, 2.0, 2.0, 2.0, 2.0 ]
+        cv.paint[]
+        cv.fill_color[ rgba [ '#3b82f6' ] ]
+        cv.rounded_rect[ pad, by, bwid * h.score, 4.0 * un, 2.0, 2.0, 2.0,
+                         2.0 ]
+        cv.paint[]
+        return y + 58.0 * un
+
+    func on_press [ ev: Event ]
+        p : vec2f ev.mouse.pos
+        ev.no_default = true
+        dx : f32 [ p.x - btn_x ]
+        dy : f32 [ p.y - btn_y ]
+        if [ dx * dx + dy * dy <= btn_r * btn_r ]
+            if [ phase == 0 ] identify[]
+            el [ phase == 2 ]
+                if [ clip && player ] player.stop_clip[ clip ]
+                playing = null
+                shown = null
+                listen[]
+            return
+        if [ phase != 2 || take_h <= 0.0 || p.y < take_y ] return
+        r : i64 [ i64[ (p.y - take_y) / take_h ] ]
+        if [ r >= 0 && r < takes.count ] play[ takes[ r ] ]
+
+func gold_f32 [ p: string ] -> vec f32
+    fp : @FILE [ fopen[ p.chars, 'rb' ] ]
+    if [ !fp ] return null
+    fseek[ fp, 0, SEEK_END ]
+    n : i64 [ i64[ ftell[ fp ] ] / 4 ]
+    rewind[ fp ]
+    v : vec f32 [ n ]
+    fread[ @v[ 0 ], 4, n, fp ]
+    fclose[ fp ]
+    return v
+
+# Perch on the gpu against onnxruntime (BIRDSONG_GOLD: b1.f32,
+# b1.label.f32 ...)
+expect func t_perch [] -> bool
+    gdir : cstr getenv[ 'BIRDSONG_GOLD' ]
+    if [ !gdir ]
+        log 'perch: BIRDSONG_GOLD not set, skipped'
+        return true
+    vk : vk_context []
+    Au.hold[ vk ]
+    disp : Display [ vk: vk, backbuffer: true, width: 64, height: 64 ]
+    Au.hold[ disp ]
+    pc : Perch [ vk: vk, src: path '{path.path_install[]}/share/birdsong/perch_v2.onnx' ]
+    t0 : i64 [ Au.epoch_millis[] ]
+    if [ !pc.load[] ] return false
+    log 'perch: loaded in {Au.epoch_millis[] - t0} ms'
+    nm : SongNames []
+    nm.load[ '{path.path_install[]}/share/birdsong' ]
+    ok : bool [ true ]
+    for [ i: i32 1, i <= 3, i += 1 ]
+        x : vec f32 gold_f32[ '{string [ gdir ]}/b{i}.f32' ]
+        want : vec f32 gold_f32[ '{string [ gdir ]}/b{i}.label.f32' ]
+        if [ !x || !want ] continue
+        t1 : i64 [ Au.epoch_millis[] ]
+        got : vec f32 pc.run[ x ]
+        ms : i64 [ Au.epoch_millis[] - t1 ]
+        if [ got.count != want.count ]
+            log 'perch b{i}: {got.count} logits, want {want.count}'
+            return false
+        worst : f64 [ 0.0 ]
+        top : i64 [ 0 ]
+        for [ j: i64 0, j < got.count, j += 1 ]
+            d : f64 [ fabs[ f64[ got[ j ] ] - f64[ want[ j ] ] ] ]
+            if [ d > worst ] worst = d
+            if [ got[ j ] > got[ top ] ] top = j
+        log 'perch b{i}: {ms} ms, worst {worst}, top {nm.common[ top ]} ({nm.sci[ top ]}) {got[ top ]}'
+        if [ worst > 1.0e-2 ] ok = false
+    return ok

@@ -29,11 +29,16 @@ func draw_card [ cv: Canvas, oa: Au, h: FindHit, cx_: f32, ry: f32,
     host : NavHost nav.host
     # an instance's picture (a program's window, else its frame)
     ft : Texture (h.inst > 0) ? host.instance_tex*[ h.inst ] : null
+    pt : vec2f [ (h.inst > 0) ? host.instance_part*[ h.inst ]
+                 : vec2f [ 1.0, 1.0 ] ]
     sc_ : bool [ h.card[] && h.inst == 0 ]
-    if [ sc_ ] ft = nav.scene_tex[ h ]
+    if [ sc_ ]
+        ft = nav.scene_tex[ h ]
+        pt = vec2f [ 1.0, 1.0 ]
     tw : f32 [ cdw - 24.0 * u ]
     if [ ft && ft.width > 0 && ft.height > 0 ]
-        tw = 96.0 * u * f32[ ft.width ] / f32[ ft.height ]
+        tw = 96.0 * u * f32[ ft.width ] * pt.x
+             / (f32[ ft.height ] * pt.y)
         if [ tw > cdw - 24.0 * u ] tw = cdw - 24.0 * u
     # the picture sits centered in the card box, which starts 4px
     # left of the content and is 8px narrower than the cell
@@ -43,9 +48,10 @@ func draw_card [ cv: Canvas, oa: Au, h: FindHit, cx_: f32, ry: f32,
     cv.rounded[ 6.0 * u, 6.0 * u, 6.0 * u, 6.0 * u ]
     cv.stroke_width[ 0.0 ]
     if [ ft && ft.width > 0 && ft.height > 0 ]
-        cv.draw_image[ ft,
+        cv.draw_image_crop[ ft,
                        rect [ x: tx_, y: round[ ry + 6.0 * u ],
-                              w: round[ tw ], h: 96.0 * u ] ]
+                              w: round[ tw ], h: 96.0 * u ],
+                       0.0, 0.0, pt.x, pt.y ]
     el
         cv.fill_color[ rgba['#000000'] ]
         cv.rect_to[ tx_, round[ ry + 6.0 * u ], tw, 96.0 * u ]

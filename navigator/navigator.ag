@@ -284,6 +284,9 @@ class NavHost
     func file_dirty [ p: path ] -> bool [ false ]
     # a running instance's picture, name and state (its card)
     func instance_tex [ iid: i32 ] -> Texture [ null ]
+    # the share of that texture its picture covers, across and down
+    func instance_part [ iid: i32 ] -> vec2f
+        return vec2f [ 1.0, 1.0 ]
     func instance_name [ iid: i32 ] -> string [ '' ]
     func instance_status [ iid: i32 ] -> string [ '' ]
     # the scenes: their names, each one's picture, the one shown

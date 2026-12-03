@@ -1,0 +1,72 @@
+extend flora
+
+class FieldLight
+    func bake [ plant: Plant, roots: vec f32, sun: vec3f,
+                half: f32, height: f32 ] -> Image
+        side : i32 [ round[half * (512.0 / 9.0)] ]
+        scale : side / (2.0 * half)
+        depth : vec f32 []
+        for [ i: i32 0, i < side*side*4, i += 1 ] depth.push[1.0]
+        tex : @f32 [ @depth[0] ]
+        sx : sun.x / sun.y
+        sz : sun.z / sun.y
+        src : plant.src
+        start : plant.level_at[plant.levels - 1]
+        for [ k: i32 0, k < roots.count, k += 8 ]
+            rx : roots[k]
+            rz : roots[k + 1]
+            width : roots[k + 2]
+            tall : roots[k + 3]
+            co : roots[k + 4]*width
+            sn : roots[k + 5]*width
+            lx : roots[k + 6]
+            lz : roots[k + 7]
+            for [ i: i32 start, i < plant.n, i += 1 ]
+                o : i * 24
+                y : tall * src[o + 1]
+                px : rx + co*src[o] - sn*src[o + 2] + (lx - sx)*y
+                pz : rz + sn*src[o] + co*src[o + 2] + (lz - sz)*y
+                cx : (half + px)*scale - 0.5
+                cz : (half + pz)*scale - 0.5
+                xx : f32 [ 0.0 ]
+                zz : f32 [ 0.0 ]
+                xz : f32 [ 0.0 ]
+                for [ a: i32 o + 4, a < o + 16, a += 4 ]
+                    dy : tall*src[a + 1]
+                    dx : co*src[a] - sn*src[a + 2] + (lx - sx)*dy
+                    dz : sn*src[a] + co*src[a + 2] + (lz - sz)*dy
+                    dx *= scale
+                    dz *= scale
+                    xx += dx*dx
+                    zz += dz*dz
+                    xz += dx*dz
+                area : sqrt[max[0.0, xx*zz - xz*xz]]
+                xx += 0.5
+                zz += 0.5
+                det : xx*zz - xz*xz
+                opacity : src[o + 3]*area / sqrt[det]
+                if [ opacity < 0.002 ] continue
+                ex : 3.0*sqrt[xx]
+                ez : 3.0*sqrt[zz]
+                band : i32 [ clamp[y/height*4.0, 0.0, 3.0] ]
+                bottom : i32 [ max[0, ceil[cz - ez]] ]
+                left : i32 [ max[0, ceil[cx - ex]] ]
+                for [ z: i32 bottom,
+                      z <= min[side - 1, floor[cz + ez]], z += 1 ]
+                    dz : z - cz
+                    for [ x: i32 left,
+                          x <= min[side - 1, floor[cx + ex]], x += 1 ]
+                        dx : x - cx
+                        q : (zz*dx*dx - 2.0*xz*dx*dz + xx*dz*dz) / det
+                        if [ q > 9.0 ] continue
+                        a : min[0.99, opacity*exp[0.0 - q*0.5]]
+                        tex[(z*side + x)*4 + band] *= 1.0 - a
+        im : Image [ width: side, height: side, format: Pixel.rgba8,
+            linear: true ]
+        dest : @u8 [ im.vdata[] ]
+        for [ i: i32 0, i < side*side*4, i += 4 ]
+            through : f32 [ 1.0 ]
+            for [ b: i32 3, b >= 0, b -= 1 ]
+                through *= tex[i + b]
+                dest[i + b] = 255.0*through + 0.5
+        return im

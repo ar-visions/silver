@@ -1,7 +1,24 @@
 # the ground: a quadtree of height tiles over a 204.8 km square of
 # Alaska (Anchorage to Seward), UTM zone 6N; each tile 129 x 129
 # heights built once from USGS 3DEP (5 m IfSAR there) by the export
-extend flightsim
+export 1.0.0
+
+import vec
+import img
+import gltf
+import trinity
+import flora
+import pine
+import grass
+import meadow
+import tls
+import <stdio.h>
+# the blend factors' names (the sward's blades over the land)
+import <vulkan/vulkan.h>
+import <stdlib.h>
+import <unistd.h>
+    +_DEFAULT_SOURCE +_XOPEN_SOURCE=500
+import <math.h>
 
 # the ground shader's bindings; each brush tile its own (no 9: a
 # cube map's)
@@ -10,22 +27,31 @@ enum GroundMap
     rim     : 1
     brushes : 2
     mats    : 20
-    rock    : 3
-    scree   : 4
-    moss    : 5
-    heath   : 6
-    snow    : 7
-    dirt    : 8
-    mud     : 10
-    forest  : 11
-    meadow  : 12
-    ice     : 13
-    gravel  : 14
-    grass   : 15
+    cliff   : 3
+    rocky   : 4
+    scree   : 5
+    dirt    : 6
+    grass   : 7
+    lichen  : 8
+    forest  : 10
+    snow    : 11
+    gravel  : 12
+    relief  : 13
+    cav     : 21
     crown   : 16
     cshadow : 17
-    pines   : 18
-    tlist   : 19
+    scol0   : 22
+    snrm0   : 23
+    sext0   : 24
+    sinf0   : 25
+    scol1   : 26
+    snrm1   : 27
+    sext1   : 28
+    sinf1   : 29
+    scol2   : 30
+    snrm2   : 31
+    sext2   : 32
+    sinf2   : 33
 
 # one tile's heights on the GPU: a grid mesh lifted in its shader
 ModelViewProject TerrainLit
@@ -53,6 +79,27 @@ ModelViewProject TerrainLit
     mutable outer   : vec4f
     # x: 1 to draw what drew each pixel, y: this draw's number
     mutable probe   : vec4f
+    # the cliffs' paint: a cell's side (m), the least and most of the
+    # picture a cell shows (zoom), its turn either way (degrees)
+    mutable paint   : vec4f
+    # x: how strongly the reliefs tilt the faces; y z w the
+    # table's meadow, grass and forest rows
+    mutable relief_k : vec4f
+    # the sward: x its reach (m), past it the land is meadow green;
+    # y 1 the shell; z the eye in it; w the finest tile's size (m)
+    mutable sward   : vec4f
+    # x the tallest patch (m), y the bakes' views a side, z the
+    # view's height (px)
+    mutable sprite  : vec4f
+    # a bake (2, 8, 32 m cells): x a tile's side (px), y variants a
+    # row, z variants a mix, w its cell (m); and its pictures' size
+    mutable satl0   : vec4f
+    mutable satl1   : vec4f
+    mutable satl2   : vec4f
+    mutable ssz     : vec4f
+    mutable ssz2    : vec4f
+    # the table's flats, moss and mud rows
+    mutable srows   : vec4f
 
     attrib height : LayoutBinding [ type:typeid[ GroundMap ],
         id:GroundMap.height, count:1, format: typeid[ f32 ] ]
@@ -63,12 +110,66 @@ ModelViewProject TerrainLit
         id:GroundMap.cshadow, count:1, format: typeid[ rgba8 ] ]
     # each post of the loaded tiles (TerrainMats): page 0 the two
     # brushes that show most, the second's share, the normal (x z);
-    # page 1 the patch tints and the forest's share
+    # page 1 the patch tints, the forest's share
     attrib mats : LayoutBinding [ type:typeid[ GroundMap ],
         id:GroundMap.mats, count:1, format: typeid[ rgba8 ] ]
+    # each post's curvature: its parent's (top page), its own
+    # level's (bottom page), as the mats' cells
+    attrib cav : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.cav, count:1, format: typeid[ f32 ] ]
     # the table's rows (ground_row_n vec4s each)
     attrib brushes : StorageBuffer [ type:typeid[ GroundMap ],
         id:GroundMap.brushes, count:1, format: typeid[ vec4f ] ]
+    # the cliffs' reliefs, 4 across and 3 down: each its normal
+    # (worked out from its height as it loads) and height in a
+    attrib relief : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.relief, count:1, format: typeid[ rgba8 ] ]
+    # the surface detail: normal maps (ground_normals' order)
+    attrib cliff : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.cliff, count:1, format: typeid[ rgba8 ] ]
+    attrib rocky : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.rocky, count:1, format: typeid[ rgba8 ] ]
+    attrib scree : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.scree, count:1, format: typeid[ rgba8 ] ]
+    attrib dirt : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.dirt, count:1, format: typeid[ rgba8 ] ]
+    attrib grass : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.grass, count:1, format: typeid[ rgba8 ] ]
+    attrib lichen : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.lichen, count:1, format: typeid[ rgba8 ] ]
+    attrib forest : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.forest, count:1, format: typeid[ rgba8 ] ]
+    attrib snow : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.snow, count:1, format: typeid[ rgba8 ] ]
+    attrib gravel : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.gravel, count:1, format: typeid[ rgba8 ] ]
+
+    # the sward's sprites: each bake's colour, surface and the rest
+    # (ImpostorBake), its variants' middles and reaches
+    attrib scol0 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.scol0, count:1, format: typeid[ rgba8 ] ]
+    attrib snrm0 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.snrm0, count:1, format: typeid[ rgba8 ] ]
+    attrib sext0 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.sext0, count:1, format: typeid[ rgba8 ] ]
+    attrib sinf0 : StorageBuffer [ type:typeid[ GroundMap ],
+        id:GroundMap.sinf0, count:1, format: typeid[ vec4f ] ]
+    attrib scol1 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.scol1, count:1, format: typeid[ rgba8 ] ]
+    attrib snrm1 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.snrm1, count:1, format: typeid[ rgba8 ] ]
+    attrib sext1 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.sext1, count:1, format: typeid[ rgba8 ] ]
+    attrib sinf1 : StorageBuffer [ type:typeid[ GroundMap ],
+        id:GroundMap.sinf1, count:1, format: typeid[ vec4f ] ]
+    attrib scol2 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.scol2, count:1, format: typeid[ rgba8 ] ]
+    attrib snrm2 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.snrm2, count:1, format: typeid[ rgba8 ] ]
+    attrib sext2 : LayoutBinding [ type:typeid[ GroundMap ],
+        id:GroundMap.sext2, count:1, format: typeid[ rgba8 ] ]
+    attrib sinf2 : StorageBuffer [ type:typeid[ GroundMap ],
+        id:GroundMap.sinf2, count:1, format: typeid[ vec4f ] ]
 
     attrib a_pos     : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_normal  : VertexInput [ type:typeid[ vec3f ] ]
@@ -81,6 +182,10 @@ ModelViewProject TerrainLit
     attrib v_k       : VertexOutput [ type:typeid[ f32 ] ]
     attrib v_sk      : VertexOutput [ type:typeid[ f32 ] ]
     attrib v_top     : VertexOutput [ type:typeid[ f32 ] ]
+    # the sward's height here (m), the land's up, the mats' place
+    attrib v_gh      : VertexOutput [ type:typeid[ f32 ] ]
+    attrib v_gn      : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_mt      : VertexOutput [ type:typeid[ vec2f ] ]
 
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
@@ -120,6 +225,27 @@ ModelViewProject TerrainLit
     func tex_at [ p: vec2f ] -> GLSL vec2f {
         return vec2(p.x * 128.0 + 0.5, (1.0 - p.y) * 128.0 + 0.5)
              / 129.0;
+    }
+
+    # the drawn land's height under a world point: the posts' two
+    # triangles a quad as the grid cuts them (a bilinear read sits
+    # under the mesh where a quad bends, and the land's depth then
+    # cuts what stands on it)
+    func land_y [ w: vec3f ] -> GLSL float {
+        vec2 p = vec2((ubo.tile.x - w.x) / ubo.tile.z,
+                      (w.z - ubo.tile.y) / ubo.tile.z);
+        vec2 g = clamp(vec2(p.x, 1.0 - p.y) * 128.0, 0.0, 127.999);
+        vec2 g0 = floor(g);
+        vec2 f = g - g0;
+        float a = hgt((g0 + 0.5) / 129.0);
+        float b = hgt((g0 + vec2(1.5, 0.5)) / 129.0);
+        float c = hgt((g0 + vec2(0.5, 1.5)) / 129.0);
+        float d = hgt((g0 + 1.5) / 129.0);
+        float h = (f.x + f.y <= 1.0)
+                ? a * (1.0 - f.x - f.y) + b * f.x + c * f.y
+                : d * (f.x + f.y - 1.0) + b * (1.0 - f.y)
+                  + c * (1.0 - f.x);
+        return h - ubo.morph.z;
     }
 
     func world_at [ p: vec2f, h: float ] -> GLSL vec3f {
@@ -228,6 +354,28 @@ ModelViewProject TerrainLit
         // under the sea the mesh is the water's surface; v_h keeps
         // the bottom's depth
         vec3  w  = world_at(p, max(h, 0.0));
+        v_gh = 0.0;
+        v_gn = vec3(0.0, 1.0, 0.0);
+        v_mt = vec2(0.0);
+        if (ubo.sward.x > 0.0 && h >= 0.4) {
+            // the sward's shell: lifted by its tallest patch where
+            // the ground holds grass
+            ivec2 ts = textureSize(mats, 0);
+            vec2  mo = vec2(tc.x + ubo.outer.x, tc.y - ubo.outer.y);
+            vec2  mp = clamp(mo * 129.0 - 0.5, vec2(0.0), vec2(128.0));
+            vec2  m0 = min(floor(mp), vec2(127.0));
+            vec2  mb = floor(ubo.cell.xy
+                             * vec2(float(ts.x), float(ts.y / 2))
+                             + 0.5) + m0;
+            vec2  mt = (mb + (mp - m0) + 0.5) / vec2(ts);
+            float g  = textureLod(mats, mt + vec2(0.0, 0.5), 0.0).w
+                     * smoothstep(18.0, 35.0, coast(tc).x);
+            v_gh = ubo.sprite.x;
+            vec2  gs = slope(tc, 1.0);
+            v_gn = normalize(vec3(gs.x, 1.0, -gs.y));
+            v_mt = mt;
+            if (ubo.sward.z < 0.5) w += v_gn * v_gh;
+        }
         v_world  = w;
         v_tc     = tc;
         v_h      = h;
@@ -250,6 +398,24 @@ ModelViewProject TerrainLit
              * (1.0 - smoothstep(b.y - b.z, b.y + b.z, x));
     }
 
+    # a normal map's normal (ground_normals' order), y up the
+    # picture (Vulkan's rows run down it)
+    func gnrm [ id: int, uv: vec2f, gx: vec2f, gy: vec2f ]
+        -> GLSL vec3f {
+        vec4 t;
+        if (id == 0)      t = textureGrad(cliff,  uv, gx, gy);
+        else if (id == 1) t = textureGrad(rocky,  uv, gx, gy);
+        else if (id == 2) t = textureGrad(scree,  uv, gx, gy);
+        else if (id == 3) t = textureGrad(dirt,   uv, gx, gy);
+        else if (id == 4) t = textureGrad(grass,  uv, gx, gy);
+        else if (id == 5) t = textureGrad(lichen, uv, gx, gy);
+        else if (id == 6) t = textureGrad(forest, uv, gx, gy);
+        else if (id == 7) t = textureGrad(snow,   uv, gx, gy);
+        else              t = textureGrad(gravel, uv, gx, gy);
+        vec3 v = t.rgb * 2.0 - 1.0;
+        return vec3(v.x, -v.y, v.z);
+    }
+
     # four numbers 0..1 for a stamp's cell and row
     func cell_hash [ c: vec2f, r: float ] -> GLSL vec4f {
         uvec3 v = uvec3(ivec3(ivec2(c), int(r)));
@@ -259,6 +425,43 @@ ModelViewProject TerrainLit
         v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
         uint w = v.x ^ v.y ^ v.z;
         return vec4(v.xyz, w * 2654435761u) / 4294967295.0;
+    }
+
+    # the cliffs' relief on a face plane (p in metres, dx dy its
+    # change a pixel): cells, each a piece of one of the 12 reliefs,
+    # its own place, turn and zoom, never over that relief's edge;
+    # the four round p blended. Its normal's tilt along the plane
+    func relief_at [ p: vec2f, dx: vec2f, dy: vec2f, salt: float ]
+        -> GLSL vec2f {
+        float cl = ubo.paint.x;
+        vec2  q  = p / cl - 0.5;
+        vec2  b  = floor(q);
+        vec2  f  = q - b;
+        vec2  sum = vec2(0.0);
+        for (int j = 0; j < 2; j++)
+        for (int i = 0; i < 2; i++) {
+            vec2  c  = b + vec2(float(i), float(j));
+            vec4  h  = cell_hash(c, salt);
+            vec4  h2 = cell_hash(c, salt + 101.0);
+            float a  = (h.x * 2.0 - 1.0) * radians(ubo.paint.w);
+            float zm = mix(ubo.paint.y, ubo.paint.z, h.y);
+            mat2  R  = mat2(cos(a), sin(a), -sin(a), cos(a));
+            float k  = zm / cl;
+            // the piece's middle, its reach kept inside the relief
+            float m  = min(zm * 1.42, 0.49);
+            vec2  ct = mix(vec2(m), vec2(1.0 - m), h.zw);
+            vec2  uv = R * (p - (c + 0.5) * cl) * k + ct;
+            int   id = min(int(h2.x * 12.0), 11);
+            vec2  tl = vec2(float(id % 4), float(id / 4));
+            vec2  sc = vec2(0.25, 1.0 / 3.0);
+            vec4  t  = textureGrad(relief, (tl + uv) * sc,
+                                   R * dx * k * sc, R * dy * k * sc);
+            vec2  g  = transpose(R) * (t.xy * 2.0 - 1.0);
+            float w  = ((i == 0) ? 1.0 - f.x : f.x)
+                     * ((j == 0) ? 1.0 - f.y : f.y);
+            sum += g * w;
+        }
+        return sum;
     }
 
     # the cloud shadow map at d metres from the eye: x the sun's
@@ -330,48 +533,61 @@ ModelViewProject TerrainLit
         vec2  fp = pp - p0;
         ivec2 cb = ivec2(ubo.cell.xy * vec2(ts.x, ts.y / 2) + 0.5)
                  + ivec2(p0);
-        // each post's two brushes and weights (bilinear x share)
+        // the posts round it, bilinear: their normals, curvature
         ivec2 c8[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1),
                                ivec2(1, 1));
-        int   ci[8];
-        float cw[8];
         vec2  nh = vec2(0.0);
+        float cc = 0.0;
+        float co = 0.0;
         for (int k = 0; k < 4; k++) {
             vec4  t  = texelFetch(mats, cb + c8[k], 0);
             float bw = ((c8[k].x == 0) ? 1.0 - fp.x : fp.x)
                      * ((c8[k].y == 0) ? 1.0 - fp.y : fp.y);
-            int   id = int(t.x * 255.0 + 0.5);
-            ci[k * 2]     = id & 15;
-            cw[k * 2]     = bw * (1.0 - t.y);
-            ci[k * 2 + 1] = id >> 4;
-            cw[k * 2 + 1] = bw * t.y;
             nh += bw * (t.zw * 2.0 - 1.0);
+            cc += bw * texelFetch(cav, cb + c8[k], 0).r;
+            co += bw * texelFetch(cav, cb + c8[k]
+                                  + ivec2(0, ts.y / 2), 0).r;
         }
         // the tints, filtered: one read
         vec2  tu = (vec2(cb) + fp + 0.5) / vec2(ts);
-        vec3  tn = textureLod(mats, tu + vec2(0.0, 0.5), 0.0).xyz;
+        vec4  t2 = textureLod(mats, tu + vec2(0.0, 0.5), 0.0);
+        vec3  tn = t2.xyz;
         vec3  n  = vec3(nh.x, sqrt(max(1.0 - dot(nh, nh), 0.0)), nh.y);
         float fw = tn.z;
-        // the two brushes with the most weight among the posts'
-        int   b1 = ci[0];
-        int   b2 = ci[0];
-        float w1 = -1.0;
-        float w2 = 0.0;
-        for (int k = 0; k < 8; k++) {
-            float v = 0.0;
-            for (int m = 0; m < 8; m++)
-                v += (ci[m] == ci[k]) ? cw[m] : 0.0;
-            if (ci[k] == b1) continue;
-            if (v > w1) { b2 = b1; w2 = max(w1, 0.0); b1 = ci[k]; w1 = v; }
-            else if (ci[k] != b2 && v > w2) { b2 = ci[k]; w2 = v; }
-        }
         vec3  dv  = v_world - ubo.eye.xyz;
         float dl  = length(dv);
-        // the brush that shows most, its colour; the next where they
-        // meet
-        vec3  alb = brushes[b1 * 5].rgb;
-        if (w2 > 0.004)
-            alb = mix(alb, brushes[b2 * 5].rgb, w2 / (w1 + w2));
+        // each brush's share here, as the bake works it per post
+        // but at this pixel (its height, slope, facing, perlin):
+        // the table's rows from the top down, each over those
+        // under it; the colour and roughness of all of them, the
+        // two most for the normal maps
+        vec2  ab  = vec2(v_world.x + ubo.jet.x, v_world.z + ubo.jet.z);
+        int   rn  = int(ubo.finish.y);
+        vec3  alb = vec3(0.0);
+        float rgw = 0.0;
+        int   b1  = 0;
+        int   b2  = 0;
+        float w1  = -1.0;
+        float w2  = 0.0;
+        float lft = 1.0;
+        for (int r = rn - 1; r >= 0; r--) {
+            vec4  u1 = brushes[r * 5 + 1];
+            vec4  u2 = brushes[r * 5 + 2];
+            vec4  u3 = brushes[r * 5 + 3];
+            float w  = band(v_h + u2.w * n.z, u1.xyz)
+                     * band(n.y, u2.xyz);
+            if (u3.x > 0.0 && w >= 0.004)
+                w *= smoothstep(u3.y - u3.z, u3.y + u3.z,
+                                fbm2(ab * u3.x));
+            float cv = (r == 0) ? 1.0
+                     : smoothstep(0.15, 0.85, w * 1.3 - 0.15);
+            float v  = cv * lft;
+            lft -= v;
+            alb += v * brushes[r * 5].rgb;
+            rgw += v * u1.w;
+            if (v > w1) { b2 = b1; w2 = max(w1, 0.0); b1 = r; w1 = v; }
+            else if (v > w2) { b2 = r; w2 = v; }
+        }
         // the floor deep in the forest: a quarter as bright
         alb *= mix(1.0, 0.25, smoothstep(0.3, 1.0, fw)
                    * smoothstep(0.4, 3.0, v_h));
@@ -386,7 +602,63 @@ ModelViewProject TerrainLit
                     * max(1.0 - smoothstep(18.0, 35.0, abs(cst.x)),
                           below);
         alb = mix(alb, vec3(0.112, 0.110, 0.106), gcov);
-        vec3  ns  = n;
+        // hollows and gullies darker, ridges and ribs lighter (the
+        // ground's own curvature: seen from far); its own level's,
+        // turning into its parent's as it morphs toward the coarser
+        // tile beside it (which shows that)
+        float cav = clamp(2.0 * mix(co, cc, v_k), -1.0, 1.0);
+        // under the blades plain dirt; past them meadow green
+        float gcv = t2.w * smoothstep(18.0, 35.0, cst.x);
+        float gfr = (ubo.sward.x > 0.0)
+                  ? smoothstep(0.75 * ubo.sward.x, ubo.sward.x, dl)
+                  : 1.0;
+        alb = mix(alb, mix(vec3(0.052, 0.036, 0.024),
+                           vec3(0.050, 0.078, 0.020), gfr), gcv);
+        rgw = mix(rgw, 0.95, gcv);
+        alb *= (1.0 - 0.7 * smoothstep(0.0, 0.6, cav))
+             * (1.0 + 0.8 * smoothstep(0.0, 0.6, -cav));
+        // the surface's detail: each brush's normal map on the top
+        // plane, the cliff's on the sides, by the slope (triplanar,
+        // whiteout); faded out far, where it would only shimmer
+        vec3  P   = vec3(v_world.x + ubo.jet.x, v_h,
+                         v_world.z + ubo.jet.z);
+        vec3  Pdx = dFdx(P);
+        vec3  Pdy = dFdy(P);
+        vec3  bw3 = pow(abs(n), vec3(4.0));
+        bw3 /= bw3.x + bw3.y + bw3.z;
+        vec4  r1  = brushes[b1 * 5 + 4];
+        vec4  r2  = brushes[b2 * 5 + 4];
+        vec3  ty  = gnrm(int(r1.x), P.xz / r1.y, Pdx.xz / r1.y,
+                         Pdy.xz / r1.y);
+        if (w2 > 0.004)
+            ty = mix(ty, gnrm(int(r2.x), P.xz / r2.y, Pdx.xz / r2.y,
+                              Pdy.xz / r2.y), w2 / (w1 + w2));
+        // under the grass: the dirt plain, no relief
+        ty = mix(ty, vec3(0.0, 0.0, 1.0), gcv);
+        float cs  = 22.6;
+        vec3  tx  = gnrm(0, P.zy / cs, Pdx.zy / cs, Pdy.zy / cs);
+        vec3  tz  = gnrm(0, P.xy / cs, Pdx.xy / cs, Pdy.xy / cs);
+        float fd  = 1.0 - smoothstep(200.0, 800.0, dl);
+        tx.xy *= fd;
+        ty.xy *= fd;
+        tz.xy *= fd;
+        tx = vec3(tx.xy + n.zy, abs(tx.z) * n.x);
+        ty = vec3(ty.xy + n.xz, abs(ty.z) * n.y);
+        tz = vec3(tz.xy + n.xy, abs(tz.z) * n.z);
+        vec3  ns  = normalize(tx.zyx * bw3.x + ty.xzy * bw3.y
+                              + tz.xyz * bw3.z);
+        // the cliffs' relief on the steep sides: its normal tilts
+        // the face's along the plane (across it, and down it)
+        float sw = bw3.x + bw3.z;
+        if (sw > 0.01) {
+            vec2  gx = relief_at(vec2(P.z, -P.y), vec2(Pdx.z, -Pdx.y),
+                                 vec2(Pdy.z, -Pdy.y), 31.0);
+            vec2  gz = relief_at(vec2(P.x, -P.y), vec2(Pdx.x, -Pdx.y),
+                                 vec2(Pdy.x, -Pdy.y), 57.0);
+            vec3  pr = vec3(0.0, -gx.y, gx.x) * bw3.x
+                     + vec3(gz.x, -gz.y, 0.0) * bw3.z;
+            ns = normalize(ns + pr * ubo.relief_k.x);
+        }
         vec3  L   = normalize(ubo.sun.xyz);
         float lam = max(dot(ns, L), 0.0);
         vec3  amb = sky_at(vec3(0.0, 1.0, 0.0), 5.0);
@@ -394,6 +666,23 @@ ModelViewProject TerrainLit
                          + amb * (0.6 + 0.3 * ns.y)
                          + ubo.amb_col.rgb * 0.15);
         vec3  dir = dv / max(dl, 0.001);
+        // the sun's shine (GGX): each brush's roughness, rock
+        // smoother still as it steepens toward a wall
+        float rg  = clamp(rgw - 0.15 * (1.0 - smoothstep(0.3, 0.8, n.y))
+                   * step(rgw, 0.5), 0.08, 1.0);
+        vec3  V   = -dir;
+        vec3  Hv  = normalize(V + L);
+        float nv  = max(dot(ns, V), 1e-3);
+        float nl  = max(dot(ns, L), 0.0);
+        float nhv = max(dot(ns, Hv), 0.0);
+        float a2  = rg * rg * rg * rg;
+        float dd  = nhv * nhv * (a2 - 1.0) + 1.0;
+        float kg  = (rg + 1.0) * (rg + 1.0) / 8.0;
+        float gs  = nv / (nv * (1.0 - kg) + kg)
+                  * nl / (nl * (1.0 - kg) + kg);
+        float fs  = 0.04 + 0.96 * pow(1.0 - max(dot(Hv, V), 0.0), 5.0);
+        col += ubo.sun_col.rgb * ubo.sun.w
+             * (a2 / (3.1415927 * dd * dd)) * gs * fs / (4.0 * nv);
         // under the sea: the bottom through the water, then the
         // surface's sky by Fresnel and the sun's glint
         float wa  = 1.0;
@@ -441,654 +730,426 @@ ModelViewProject TerrainLit
         fragColor = vec4(pow(col, vec3(1.0 / 2.2)) * wa, wa);
     }
 
-# what the splat shaders share: their uniforms and what the
-# vertex hands the fragment
-TerrainLit SplatBase
-    # the band's settings (each splat shader says its own)
-    mutable trees  : vec4f
-    mutable crowns : vec4f
+# the sward: the land lifted by its tallest patch; each pixel's ray
+# meets the ground in a cell (2 m at the finest tile, doubled a
+# level), whose baked patch is read as the field impostors are:
+# the view by the eye's regard over the cell, the picture by the
+# cell's own variant, turn and mirror; its alpha is the pixel's
+TerrainLit GrassShell
+    # a mix's weight by the ground's row: mid, tall, each with
+    # flowers (the table's meadow, grass, flats, moss, mud rows)
+    func mix_w [ b: float ] -> GLSL vec4f {
+        if (b == floor(ubo.relief_k.y))
+            return vec4(0.2, 0.35, 0.1, 0.35);
+        if (b == floor(ubo.relief_k.z))
+            return vec4(0.45, 0.35, 0.2, 0.0);
+        if (b == floor(ubo.srows.x)) return vec4(0.6, 0.4, 0.0, 0.0);
+        if (b == floor(ubo.srows.y)) return vec4(0.7, 0.0, 0.3, 0.0);
+        if (b == floor(ubo.srows.z)) return vec4(1.0, 0.0, 0.0, 0.0);
+        return vec4(0.5, 0.3, 0.2, 0.0);
+    }
 
-    attrib v_nrm : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib v_col : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib v_uv  : VertexOutput [ type:typeid[ vec2f ] ]
-    attrib v_up  : VertexOutput [ type:typeid[ f32 ] ]
-    attrib v_th  : VertexOutput [ type:typeid[ f32 ] ]
-    attrib v_ax  : VertexOutput [ type:typeid[ vec2f ] ]
-    attrib v_rad : VertexOutput [ type:typeid[ f32 ] ]
+    # bake bk's colour (k 0), surface (1) or the rest (2)
+    func stex [ bk: int, k: int, au: vec2f, lod: float ]
+        -> FragGLSL vec4f {
+        if (bk == 0) {
+            if (k == 0) return textureLod(scol0, au, lod);
+            if (k == 1) return textureLod(snrm0, au, lod);
+            return textureLod(sext0, au, lod);
+        }
+        if (bk == 1) {
+            if (k == 0) return textureLod(scol1, au, lod);
+            if (k == 1) return textureLod(snrm1, au, lod);
+            return textureLod(sext1, au, lod);
+        }
+        if (k == 0) return textureLod(scol2, au, lod);
+        if (k == 1) return textureLod(snrm2, au, lod);
+        return textureLod(sext2, au, lod);
+    }
 
-# grass as Gaussian splats round the eye: each blade 3 long thin
-# Gaussians along its bent stem, one a draw copy (instanced); each
-# projected to the screen as its own ellipse (the local affine of
-# the projection, as 3D Gaussian splatting), given a pixel's worth of
-# blur so a thin one fades rather than flickers (Mip-Splatting), drawn
-# see-through with no depth write.
-# trees: x y fade (m), z the meadow's row, w the grid's cells across;
-# crowns: x the grass's row, y the forest's, z the cell (m), w the
-# view's height (px); finish.w a far band's inner edge (m). Bands:
-# cells 0.35, 1.4, 5.6 m out to 28, 112, 448 m
-SplatBase GrassSplat
-    attrib v_g : VertexOutput [ type:typeid[ vec3f ] ]
+    func sinf [ bk: int, i: int ] -> GLSL vec4f {
+        if (bk == 0) return sinf0[i];
+        if (bk == 1) return sinf1[i];
+        return sinf2[i];
+    }
 
-    # a_pos: the quad's corner, -1..1 in x y
-    func vertex [] -> GLSL none {
-        float G   = ubo.trees.w;
-        float cs_ = ubo.crowns.z;
-        int   ii  = gl_InstanceIndex;
-        int   sg  = ii % 3;
-        int   bl  = (ii / 3) % 8;
-        float id  = float(ii / 24);
-        vec2  eab = ubo.eye.xz + ubo.jet.xz;
-        vec2  cel = floor(eab / cs_) - floor(G * 0.5)
-                  + vec2(mod(id, G), floor(id / G));
-        vec4  hs  = cell_hash(cel, 71.0 + float(bl));
-        vec2  ab  = (cel + hs.xy) * cs_;
-        vec2  wl  = ab - ubo.jet.xz;
-        vec2  p   = vec2((ubo.tile.x - wl.x) / ubo.tile.z,
-                         (wl.y - ubo.tile.y) / ubo.tile.z);
-        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-        if (p.x < 0.0 || p.y < 0.0 || p.x >= 1.0 || p.y >= 1.0
-            || distance(eab, ab) > ubo.trees.y) return;
-        vec2  tc = tex_at(p);
-        float h  = hgt(tc);
-        vec2  g  = slope(tc, 1.0);
-        vec3  n  = normalize(vec3(g.x, 1.0, -g.y));
-        vec3  w0 = world_at(p, h);
-        vec3  rw = vec3(0.0);
-        for (int q = 0; q < 3; q++) {
-            int   r  = int((q == 0) ? ubo.trees.z
-                         : ((q == 1) ? ubo.crowns.x : ubo.crowns.y));
-            vec4  t1 = brushes[r * 5 + 1];
-            vec4  t2 = brushes[r * 5 + 2];
-            vec4  t3 = brushes[r * 5 + 3];
-            float wq = band(h + t2.w * n.z, t1.xyz) * band(n.y, t2.xyz);
-            if (t3.x > 0.0)
-                wq *= smoothstep(t3.y - t3.z, t3.y + t3.z,
-                                 fbm2(ab * t3.x));
-            rw[q] = wq;
-        }
-        // grass and meadow, thinner in places, none in the forest
-        float gw   = max(rw.x, rw.y) * (1.0 - rw.z);
-        float den  = smoothstep(0.1, 0.5, gw)
-                   * mix(0.45, 1.0, noise2(ab * 0.3))
-                   * (1.0 - puddle(ab, n.y).y) * step(0.4, h);
-        float d    = distance(ubo.eye.xyz, w0);
-        // a band's inner edge (finish.w): it fades in there
-        float ri   = ubo.finish.w;
-        float H    = mix(0.25, 0.6, hs.w)
-                   * mix(0.7, 1.15, noise2(ab * 0.08))
-                   * step(hs.z, den)
-                   * (1.0 - smoothstep(ubo.trees.x, ubo.trees.y, d))
-                   * ((ri > 0.0) ? smoothstep(ri * 0.8, ri, d) : 1.0);
-        if (H <= 0.0) return;
-        // the blade leans out a way of its own, curving over; the
-        // wind's waves and gusts bend it more at the tip
-        float tt  = ubo.jet.w;
-        vec2  wd  = vec2(0.94, 0.34);
-        float big = noise2(ab * 0.012 - wd * tt * 0.1);
-        float gst = noise2(ab * 0.08 - wd * tt * 0.6);
-        float an  = hs.x * 6.2831853 + hs.y * 3.1;
-        vec2  ld  = vec2(cos(an), sin(an));
-        vec2  bend = ld * mix(0.15, 0.6, fract(hs.z * 13.7))
-                   + wd * (0.1 + 0.6 * big * big + 0.3 * gst * big
-                           + 0.05 * sin(tt * 2.7 + hs.y * 40.0));
-        // its 3 bones: the segment's ends up the bent stem
-        vec3  pa = vec3(0.0);
-        vec3  pb = vec3(0.0);
-        for (int b = 0; b <= 2; b++) {
-            float f  = pow(float(b + 1) / 3.0, 1.6);
-            vec3  dv = normalize(vec3(bend.x * f, 1.0, bend.y * f));
-            vec3  nx = pb + dv * (H / 3.0);
-            if (b == sg) { pa = pb; pb = nx; break; }
-            pb = nx;
-        }
-        vec3  ax  = pb - pa;
-        float ln  = length(ax);
-        vec3  au  = ax / max(ln, 1e-5);
-        vec3  si  = normalize(cross(au, vec3(ld.y, 0.0, -ld.x) + 1e-4));
-        vec3  fn  = normalize(cross(si, au));
-        float wb  = mix(0.006, 0.011, hs.w)
-                  * (1.0 - 0.6 * float(sg) / 2.0);
-        vec3  c   = w0 + (pa + pb) * 0.5 - vec3(0.0, 0.01, 0.0);
-        float ln3 = ln * 0.32;
-        float th3 = 0.002;
-        // a far band: 3 low soft mounds a cell standing for all its
-        // blades, the grass's mean colour, leaning with the wind
-        bool  far_ = cs_ > 0.4;
-        if (far_) {
-            if (sg != 0 || bl >= 3) return;
-            c   = w0 + vec3(bend.x * H * 0.25, H * 0.3,
-                            bend.y * H * 0.25);
-            au  = vec3(0.0, 1.0, 0.0);
-            si  = vec3(ld.x, 0.0, ld.y);
-            fn  = vec3(-ld.y, 0.0, ld.x);
-            ln3 = H * 0.3;
-            wb  = cs_ * 0.38;
-            th3 = cs_ * 0.38;
-        }
-        // the three axes as screen vectors (px): the projection made
-        // flat round the centre
-        mat4  pv  = ubo.proj * ubo.view;
-        vec4  cc  = pv * vec4(c, 1.0);
-        if (cc.w < 0.05) return;
-        float Hp  = ubo.crowns.w;
-        float Wp  = Hp * ubo.proj[1][1] / ubo.proj[0][0];
-        vec2  hv  = 0.5 * vec2(Wp, Hp);
-        vec2  c2  = cc.xy / cc.w * hv;
-        vec4  e1  = pv * vec4(c + au * ln3, 1.0);
-        vec4  e2  = pv * vec4(c + si * wb, 1.0);
-        vec4  e3  = pv * vec4(c + fn * th3, 1.0);
-        // an axis end behind the eye: the flat projection fails
-        if (min(e1.w, min(e2.w, e3.w)) < 0.05) return;
-        vec2  v1  = e1.xy / e1.w * hv - c2;
-        vec2  v2  = e2.xy / e2.w * hv - c2;
-        vec2  v3  = e3.xy / e3.w * hv - c2;
-        float sxx = v1.x * v1.x + v2.x * v2.x + v3.x * v3.x;
-        float sxy = v1.x * v1.y + v2.x * v2.y + v3.x * v3.y;
-        float syy = v1.y * v1.y + v2.y * v2.y + v3.y * v3.y;
-        // a pixel's blur: a thin one fades instead of breaking up
-        float d0  = max(sxx * syy - sxy * sxy, 1e-8);
-        sxx += 0.3;
-        syy += 0.3;
-        float d1  = sxx * syy - sxy * sxy;
-        float op  = 0.95 * sqrt(d0 / d1);
-        float mid = 0.5 * (sxx + syy);
-        float rad = sqrt(max(0.25 * (sxx - syy) * (sxx - syy)
-                             + sxy * sxy, 0.0));
-        float l1  = mid + rad;
-        float l2  = max(mid - rad, 0.01);
-        // never wider than the view
-        if (l1 > Hp * Hp) return;
-        vec2  q1  = (abs(sxy) > 1e-6)
-                  ? normalize(vec2(sxy, l1 - sxx))
-                  : ((sxx >= syy) ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
-        vec2  q2  = vec2(-q1.y, q1.x);
-        vec2  of  = (q1 * sqrt(l1) * a_pos.x + q2 * sqrt(l2) * a_pos.y)
-                  * 3.0;
-        // green, yellower toward the tips, a blade's own shade
-        float tip = (float(sg) + 0.5) / 3.0;
-        vec3  gr  = mix(vec3(0.05, 0.11, 0.025), vec3(0.09, 0.14, 0.03),
-                        hs.w);
-        v_col   = mix(gr * 0.6, mix(gr, vec3(0.2, 0.19, 0.06),
-                                    0.35 * fract(hs.y * 7.1)), tip);
-        v_nrm   = fn;
-        v_g     = vec3(a_pos.xy * 3.0, op);
-        v_up    = tip;
-        if (far_) {
-            v_col = mix(gr * 0.7, vec3(0.16, 0.16, 0.05), 0.15);
-            v_nrm = normalize(vec3(0.0, 1.0, 0.0)
-                              + (ubo.eye.xyz - c) * 0.02);
-            v_up  = 0.8;
-            v_g.z = op * 0.55;
-        }
-        v_th    = 1.0;
-        v_uv    = vec2(0.0);
-        v_ax    = ab;
-        v_rad   = H;
-        v_world = c;
-        v_tc    = tc;
-        v_h     = c.y + ubo.morph.z;
-        v_k     = 0.0;
-        v_w     = cc.w;
-        gl_Position = vec4(cc.xy + of / hv * cc.w, cc.z, cc.w);
+    # the baked view at tile (i, j), as ImpostorBake.dir_of (a
+    # field: the compass way across, the height's root up)
+    func sp_dir [ ij: vec2f, nvw: float ] -> GLSL vec3f {
+        float az = (ij.x + 0.5) / nvw * 6.2831853;
+        float t  = ij.y / (nvw - 1.0);
+        float el = t * t * 1.5707963;
+        return vec3(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+    }
+
+    func sp_right [ d: vec3f ] -> GLSL vec3f {
+        vec2  r = vec2(d.z, -d.x);
+        float l = length(r);
+        if (l < 1e-3) return vec3(1.0, 0.0, 0.0);
+        return vec3(r.x / l, 0.0, r.y / l);
+    }
+
+    # a patch's picture half height from a way dy up (field_tall)
+    func sp_half [ dy: float, hh: float, R: float ] -> GLSL float {
+        float rc = sqrt(max((R - 0.08) * (R - 0.08) - hh * hh, 0.0));
+        float cu = sqrt(max(1.0 - dy * dy, 0.0));
+        return min(R, rc * abs(dy) + hh * cu + 0.15);
     }
 
     func fragment [] -> GLSL none {
-        float al = exp(-0.5 * dot(v_g.xy, v_g.xy)) * v_g.z;
-        if (al < 0.004) discard;
-        gl_FragDepth = log2(max(1e-6, 1.0 + v_w))
-                     / log2(ubo.morph.w + 1.0);
-        vec3  ns  = normalize(v_nrm);
-        vec3  L   = normalize(ubo.sun.xyz);
-        vec3  dv  = v_world - ubo.eye.xyz;
-        float dl  = length(dv);
-        vec3  dir = dv / max(dl, 0.001);
-        if (dot(ns, dir) > 0.0) ns = -ns;
-        float cs  = cloud_shade();
-        float cv  = cloud_sky();
-        float lam = max(dot(ns, L), 0.0) * cs;
-        float tr  = max(dot(-ns, L), 0.0) * cs * 0.5;
-        float oc  = mix(0.35, 1.0, v_up);
-        vec3  col = v_col * (ubo.sun_col.rgb * ubo.sun.w
-                             * (lam * oc + tr * vec3(1.0, 1.0, 0.6))
-                           + sky_at(normalize(ns + vec3(0.0, 1.0, 0.0)),
-                                    5.0) * 0.5 * oc * mix(0.3, 1.0, cv)
-                           + ubo.amb_col.rgb * 0.1 * oc
-                             * mix(0.3, 1.0, cv));
-        float he  = ubo.morph.z + ubo.eye.y;
-        float hp  = max(v_h, 0.0);
-        float sc  = 1500.0;
-        float dh  = hp - he;
-        float dens = (abs(dh) < 1.0) ? exp(-hp / sc)
-                   : sc * (exp(-he / sc) - exp(-hp / sc)) / dh;
-        float fog = 1.0 - exp(-dl * dens / 25000.0);
-        vec3  air = sky_at(vec3(dir.x, max(dir.y, 0.02), dir.z), 3.0);
-        col = mix(col, air, clamp(fog, 0.0, 0.95));
-        col = ACESFilm(col);
-        fragColor = vec4(pow(col, vec3(1.0 / 2.2)), al);
-    }
-
-# the forest's pines and the meadows' fireweed as Gaussian splats,
-# each tree on its forest cell (a hash): each tree one of the
-# pine module's 32 baked spruces (forest.bin), scaled to its cell's
-# height and turned its own way, at its band's level of detail;
-# one instanced quad a Gaussian, projected as the grass's are,
-# soft and blended as the flora viewer draws them, their wood
-# solid in its own pass (PineWood). Each band
-# fades in over its inner edge as the last fades out.
-# trees: x the trees across a tile, y the forest's row, z the cells
-# across the window round the eye, w the reach (m); crowns: x the
-# level, y the most Gaussians a tree there, z the inner edge (m),
-# w the view's height (px)
-GrassSplat PineSplat
-    # x: 0 the spruces, 1 fireweed; y: a coarse band's widening;
-    # z: 1 the wood pass; w: 1 the trees from the CPU's list
-    mutable plant : vec4f
-    # the baked forest (forest.bin)
-    attrib pines : StorageBuffer [ type:typeid[ GroundMap ],
-        id:GroundMap.pines, count:1, format: typeid[ vec4f ] ]
-    # the CPU's list of trees near the eye (plant.w 1), two rows a
-    # tree: its place (render space) and scale; its turn, variant,
-    # fade and wind phase
-    attrib tlist : StorageBuffer [ type:typeid[ GroundMap ],
-        id:GroundMap.tlist, count:1, format: typeid[ vec4f ] ]
-
-    # smooth noise in time, -1..1, its own stream by seed
-    func wn [ x: float, s: float ] -> GLSL float {
-        float i = floor(x);
-        float f = x - i;
-        float a = fract(sin(i * 12.9898 + s * 78.233) * 43758.5453);
-        float b = fract(sin((i + 1.0) * 12.9898 + s * 78.233)
-                        * 43758.5453);
-        return mix(a, b, f * f * (3.0 - 2.0 * f)) * 2.0 - 1.0;
-    }
-
-    # the Gaussian's middle and three axes (world), and the pixel's
-    # own place on the quad: each pixel's depth is where along its
-    # ray the Gaussian is densest, so splats hide each other per
-    # pixel, not by their middles
-    attrib v_c  : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib v_a1 : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib v_a2 : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib v_a3 : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib v_p  : VertexOutput [ type:typeid[ vec3f ] ]
-
-    func vertex [] -> GLSL none {
-        float tn  = ubo.trees.x;
-        int   fr  = int(ubo.trees.y);
-        float Wn  = ubo.trees.z;
-        int   lv  = int(ubo.crowns.x);
-        int   per = int(ubo.crowns.y);
-        int   ii  = gl_InstanceIndex;
-        int   gi  = ii % per;
-        float ti  = float(ii / per);
-        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-        int   nv  = int(pines[0].x);
-        int   nl  = int(pines[0].z);
-        vec3  w0;
-        vec4  hs;
-        vec2  tc  = vec2(0.0);
-        vec2  ab;
-        float H;
-        float fo;
-        float sk;
-        float ya;
-        vec4  tb;
-        if (ubo.plant.w > 0.5) {
-            // a tree of the CPU's list at this level: its place
-            // (render space), scale, turn, variant, fade, phase
-            int   tr0 = (int(ubo.trees.x) + int(ti)) * 2;
-            vec4  r0  = tlist[tr0];
-            vec4  r1  = tlist[tr0 + 1];
-            w0  = r0.xyz;
-            sk  = r0.w;
-            ya  = r1.x;
-            fo  = r1.z;
-            hs  = vec4(0.0, 0.0, 0.0, r1.w);
-            ab  = w0.xz + ubo.jet.xz;
-            H   = sk;
-            tb  = pines[1 + int(r1.y) * nl + lv];
-            if (float(gi) >= tb.y) return;
-        } else {
-            vec2  ec  = floor(vec2(ubo.tile.x - ubo.eye.x,
-                                   ubo.eye.z - ubo.tile.y)
-                              / ubo.tile.z * tn);
-            vec2  ic  = ec - floor(Wn * 0.5)
-                      + vec2(mod(ti, Wn), floor(ti / Wn));
-            if (ic.x < 0.0 || ic.y < 0.0 || ic.x >= tn || ic.y >= tn)
-                return;
-            // the tree's own cell, place and keep
-            vec2  cp  = (ic + 0.5) / tn;
-            vec2  a0  = world_at(cp, 0.0).xz + ubo.jet.xz;
-            hs  = cell_hash(floor(a0 / (ubo.tile.z / tn) + 0.5), 7.0);
-            vec2  p   = cp + (hs.xy - 0.5) * (0.8 / tn);
-            tc  = tex_at(p);
-            float h   = hgt(tc);
-            vec2  g   = slope(tc, 1.0);
-            vec3  n   = normalize(vec3(g.x, 1.0, -g.y));
-            w0  = world_at(p, h);
-            ab  = w0.xz + ubo.jet.xz;
-            // its true distance from the eye: a band is the eye's
-            float hd  = distance(ubo.eye.xyz, w0);
-            float ri  = ubo.crowns.z;
-            if (hd > ubo.trees.w || hd < ri * 0.8) return;
-            vec4  t1  = brushes[fr * 5 + 1];
-            vec4  t2  = brushes[fr * 5 + 2];
-            vec4  t3  = brushes[fr * 5 + 3];
-            float fw  = band(h + t2.w * n.z, t1.xyz)
-                      * band(n.y, t2.xyz);
-            if (t3.x > 0.0)
-                fw *= smoothstep(t3.y - t3.z, t3.y + t3.z,
-                                 fbm2(ab * t3.x));
-            float keep = step(hs.z, fw * 0.95) * step(0.4, h);
-            H   = mix(9.0, 22.0, hs.w) * keep;
-            // fireweed (plant.x 1): low ground most, mid ground a fifth
-            // as much, none high; flat ground only, in open patches
-            // out of the forest; its size by the patch's noise
-            if (ubo.plant.x > 0.5) {
-                float el  = 1.0 - smoothstep(160.0, 220.0, h)
-                          + 0.2 * smoothstep(160.0, 220.0, h)
-                          * (1.0 - smoothstep(550.0, 650.0, h));
-                float fl  = smoothstep(0.86, 0.95, n.y);
-                float pt  = smoothstep(0.3, 0.45, fbm2(ab * 0.02));
-                float den = el * fl * pt * (1.0 - 0.85 * fw)
-                          * mix(0.75, 1.0, noise2(ab * 0.7));
-                keep = step(hs.z, den) * step(0.4, h);
-                H    = mix(0.7, 1.2, noise2(ab * 0.15)) * keep;
-                if (H <= 0.0) return;
+        // the shell alone, never its skirts
+        if (v_h < 0.4 || v_gh < 0.03 || v_sk > 0.5) discard;
+        float H  = v_gh;
+        vec3  n  = normalize(v_gn);
+        vec3  dv = v_world - ubo.eye.xyz;
+        float dl = length(dv);
+        vec3  rd = dv / max(dl, 0.001);
+        // the height above the land lost a metre along the ray
+        float r  = max(-dot(rd, n) / max(n.y, 0.2), 0.01);
+        vec3  P0 = v_world;
+        float h0 = H;
+        if (ubo.sward.z > 0.5) {
+            float tq = (r > 0.002) ? min(H / r, dl) : dl;
+            P0 = v_world - rd * tq;
+            h0 = r * tq;
+        }
+        // the ground under the ray: the height map read along it
+        // (the vertex's plane misses a hill, and the land's depth
+        // test then throws the sward away)
+        float tg = h0 / r;
+        float ta = 0.0;
+        float tb = tg * 2.0;
+        bool  met = false;
+        for (int i = 1; i <= 6; i++) {
+            float t = tb * float(i) / 6.0;
+            vec3  w = P0 + rd * t;
+            if (w.y < land_y(w)) {
+                tb  = t;
+                met = true;
+                break;
             }
-            if (H <= 0.0) return;
-            // in over the band's inner edge, out over its outer one
-            fo  = (1.0 - smoothstep(ubo.trees.w * 0.8, ubo.trees.w,
-                                          hd))
-                      * ((ri > 0.0) ? smoothstep(ri * 0.8, ri, hd)
-                                    : 1.0);
-            // its variant of the pine module's spruce (the bake's 32)
-            // at this band's level: the variant's own height scaled to
-            // the cell's, turned its own way
-            int   vi  = int(fract(hs.x * 7.31 + hs.y * 3.7)
-                            * float(nv));
-            // fireweed: its bloom stage (the bake's order) by a slow
-            // noise over the ground, a little each its own
-            if (ubo.plant.x > 0.5)
-                vi = int(clamp(noise2(ab * 0.04) * float(nv)
-                               + (hs.x - 0.5) * 3.0, 0.0,
-                               float(nv - 1)));
-            tb  = pines[1 + vi * nl + lv];
-            if (float(gi) >= tb.y) return;
-            sk  = (ubo.plant.x > 0.5) ? H : H / tb.z;
-            ya  = hs.y * 6.2831853;
+            ta = t;
         }
-        int   si  = int(pines[0].w) + (int(tb.x) + gi) * 6;
-        mat3  rot = mat3(cos(ya), 0.0, sin(ya), 0.0, 1.0, 0.0,
-                         -sin(ya), 0.0, cos(ya)) * sk;
-        vec4  s0  = pines[si];
-        vec3  c   = rot * s0.xyz;
-        // a coarse band's cell stands for its neighbours: wider
-        vec3  ws  = vec3(ubo.plant.y, 1.0, ubo.plant.y);
-        vec3  a1  = ws * (rot * pines[si + 1].xyz);
-        vec3  a2  = ws * (rot * pines[si + 2].xyz);
-        vec3  a3  = ws * (rot * pines[si + 3].xyz);
-        vec3  col = pines[si + 4].rgb;
-        vec4  wd  = pines[si + 5];
-        // its kind: 0 soft, 0.25-0.45 a needle or leaf, 1 wood; the
-        // wood pass (plant.z 1) takes the wood alone (thick wood:
-        // thin is soft, below)
-        float kd  = pines[si + 4].w;
-        if (ubo.plant.z > 0.5 && kd <= 0.5) return;
-        float op  = min(s0.w, 0.98);
-
-        // the wind as the pine module's: the trunk sways at its
-        // top, each branch on its own clock along it, the needles
-        // flutter; each tree its own phase
-        float tt  = ubo.jet.w + hs.w * 37.0;
-        vec2  wv  = vec2(0.94, 0.34);
-        float tr  = (0.7 * wn(tt * 0.35, 1.3) + 0.3 * wn(tt * 0.9, 5.1))
-                  * pow(wd.x, 3.17) * 0.12;
-        float fb  = pow(clamp(wd.y, 0.0, 1.0), 3.17);
-        float bb  = fb * 0.1;
-        vec3  bsw = vec3(0.35 * wn(tt * 0.6 + wd.z, 2.0),
-                         wn(tt * 0.8 + wd.z, 7.0),
-                         0.35 * wn(tt * 0.6 + wd.z, 4.0)) * bb;
-        vec3  tw  = vec3(0.0);
-        if (wd.w > 0.0)
-            tw = vec3(wn(tt * 2.7 + wd.w, 1.0),
-                      wn(tt * 3.1 + wd.w, 3.0),
-                      wn(tt * 2.9 + wd.w, 8.0)) * 0.006 * fb;
-        vec3  dsp = vec3(wv.x, 0.0, wv.y) * tr + bsw + tw;
-        vec3  cw   = w0 + c + dsp * sk;
-        // the wind that moves a needle turns it as much: its
-        // branch's sway over the branch (~1 m), its twig's flutter
-        // over the twig (~3 cm); the shine follows the movement
-        vec3  fn  = normalize(normalize(a3) + bsw + tw / 0.03);
-        // the three axes as screen vectors (px), as the grass's
-        mat4  pv  = ubo.proj * ubo.view;
-        vec4  cc  = pv * vec4(cw, 1.0);
-        if (cc.w < 0.05) return;
-        float Hp  = ubo.crowns.w;
-        float Wp  = Hp * ubo.proj[1][1] / ubo.proj[0][0];
-        vec2  hv  = 0.5 * vec2(Wp, Hp);
-        vec2  c2  = cc.xy / cc.w * hv;
-        vec4  e1  = pv * vec4(cw + a1, 1.0);
-        vec4  e2  = pv * vec4(cw + a2, 1.0);
-        vec4  e3  = pv * vec4(cw + a3, 1.0);
-        // an axis end behind the eye: the flat projection fails
-        if (min(e1.w, min(e2.w, e3.w)) < 0.05) return;
-        vec2  v1  = e1.xy / e1.w * hv - c2;
-        vec2  v2  = e2.xy / e2.w * hv - c2;
-        vec2  v3  = e3.xy / e3.w * hv - c2;
-        float sxx = v1.x * v1.x + v2.x * v2.x + v3.x * v3.x;
-        float sxy = v1.x * v1.y + v2.x * v2.y + v3.x * v3.y;
-        float syy = v1.y * v1.y + v2.y * v2.y + v3.y * v3.y;
-        float d0  = max(sxx * syy - sxy * sxy, 1e-8);
-        sxx += 0.3;
-        syy += 0.3;
-        float d1  = sxx * syy - sxy * sxy;
-        op *= sqrt(d0 / d1) * fo;
-        // wood under about 2 px across: a soft Gaussian, smoothed
-        // and blended as the needles are (opaque, its hard edge
-        // would alias into shards); thicker, the wood pass's
-        bool  thin = op < 0.5 * min(s0.w, 0.98) * fo;
-        if (kd > 0.5 && (thin || ubo.plant.z < 0.5)) return;
-        float mid = 0.5 * (sxx + syy);
-        float rad = sqrt(max(0.25 * (sxx - syy) * (sxx - syy)
-                             + sxy * sxy, 0.0));
-        float l1  = mid + rad;
-        float l2  = max(mid - rad, 0.01);
-        // never wider than the view
-        if (l1 > Hp * Hp) return;
-        vec2  q1  = (abs(sxy) > 1e-6)
-                  ? normalize(vec2(sxy, l1 - sxx))
-                  : ((sxx >= syy) ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
-        vec2  q2  = vec2(-q1.y, q1.x);
-        vec2  of  = (q1 * sqrt(l1) * a_pos.x + q2 * sqrt(l2) * a_pos.y)
-                  * 3.0;
-        v_col   = col;
-        v_nrm   = fn;
-        v_g     = vec3(a_pos.xy * 3.0, op);
-        // the bake carries its own shade, lit for the pine
-        // module's brighter sun: twice this light
-        v_up    = 2.0;
-        v_th    = 1.0;
-        v_uv    = vec2(0.0);
-        v_ax    = ab;
-        v_rad   = H;
-        v_world = cw;
-        v_tc    = tc;
-        v_h     = cw.y + ubo.morph.z;
-        v_k     = kd;
-        v_w     = cc.w;
-        // the corner's world place: the screen offset at the
-        // middle's depth, along the view's own right and up
-        vec2  dv  = of / hv * cc.w
-                  / vec2(ubo.proj[0][0], ubo.proj[1][1]);
-        vec3  vr  = vec3(ubo.view[0][0], ubo.view[1][0],
-                         ubo.view[2][0]);
-        vec3  vu  = vec3(ubo.view[0][1], ubo.view[1][1],
-                         ubo.view[2][1]);
-        v_p     = cw + vr * dv.x + vu * dv.y;
-        v_c     = cw;
-        v_a1    = a1;
-        v_a2    = a2;
-        v_a3    = a3;
-        gl_Position = vec4(cc.xy + of / hv * cc.w, cc.z, cc.w);
-    }
-
-    func fragment [] -> GLSL none {
-        // a soft Gaussian, blended over what is behind (as the
-        // flora viewer draws it)
-        float al = exp(-0.5 * dot(v_g.xy, v_g.xy)) * v_g.z;
+        if (met) {
+            for (int i = 0; i < 4; i++) {
+                float t = (ta + tb) * 0.5;
+                vec3  w = P0 + rd * t;
+                if (w.y < land_y(w)) tb = t; else ta = t;
+            }
+            tg = (ta + tb) * 0.5;
+        }
+        vec3  G  = P0 + rd * tg;
+        // the cell by the pixel's distance: 2 m to 30 m, doubled
+        // each octave past it; its bake (2, 8 or 32 m) drawn at the
+        // cell's scale; the fraction of the octave blends the two
+        // sizes, so the levels cross without a step
+        float lvf = clamp(log2(max(dl, 1.0) / 30.0) + 1.0, 0.0, 7.0);
+        float lv  = floor(lvf);
+        // the two sizes read together only across the middle of
+        // the octave (the rest one size: half the work)
+        float lvk = smoothstep(0.3, 0.7, lvf - lv);
+        // the ground's grass share here: the blades fade where it
+        // ends (the shell keeps its height, so no shard shows)
+        float gs = textureLod(mats, v_mt + vec2(0.0, 0.5), 0.0).w;
+        float gk = smoothstep(0.05, 0.4, gs);
+        if (gk < 0.01) discard;
+        // the sward at the tile's level, then at the level over it
+        // by the pixel's distance (lvf), the two mixed so a
+        // cell size never steps. A level: points along the ray
+        // through the slab, each in the cell under it (a grazing
+        // ray crosses many), projected along the baked view nearest
+        // the ray's way into that cell's picture (an orthographic
+        // picture of the patch and its copies round it, with its
+        // depth along the view); where the ray goes behind the
+        // picture's surface the crossing is bisected and read, laid
+        // under what was met before (a thin tip never ends the
+        // search). A cell's mix is the ground's top brush at its
+        // middle, bent by slow fields no finer than four cells
+        float kk = (lv < 7.0) ? lvk : 0.0;
+        int   nl = (kk > 0.02) ? 2 : 1;
+        mat4  rr[2];
+        vec2  ma = v_world.xz + ubo.jet.xz;
+        vec2  ts = vec2(textureSize(mats, 0));
+        vec2  mb = floor(ubo.cell.xy * vec2(ts.x, ts.y * 0.5) + 0.5);
+        vec2  mlo = (mb + 0.5) / ts;
+        vec2  mhi = (mb + 128.5) / ts;
+        float nvw = ubo.sprite.y;
+        float pa  = 2.0 / (abs(ubo.proj[1][1]) * ubo.sprite.z);
+        vec3  gn = n;
+        vec3  gx = normalize(vec3(1.0, 0.0, 0.0) - gn * gn.x);
+        vec3  gz = cross(gx, gn);
+        vec3  dbgv = vec3(0.0);
+        for (int li = 0; li < nl; li++) {
+            float lvl = lv + float(li);
+            float cs = 2.0 * exp2(lvl);
+            int   bk = (lvl < 1.5) ? 0 : ((lvl < 3.5) ? 1 : 2);
+            vec4  at = (bk == 0) ? ubo.satl0
+                     : ((bk == 1) ? ubo.satl1 : ubo.satl2);
+            vec2  sz = (bk == 0) ? ubo.ssz.xy
+                     : ((bk == 1) ? ubo.ssz.zw : ubo.ssz2.xy);
+            float fk = min(0.025, 0.25 / cs);
+            int   ns = int(at.z);
+            float sc = cs / at.w;
+            float res = at.x;
+            vec3  ld3 = vec3(dot(rd, gx), dot(rd, gn), dot(rd, gz))
+                      / sc;
+            // the baked view nearest the ray's way back to the eye
+            vec3  vd = -ld3 * sc;
+            vd.y = max(vd.y, 0.0);
+            vd = normalize(vd + vec3(0.0, 1e-4, 0.0));
+            vec2  g = vec2(atan(vd.z, vd.x + 1e-6) / 6.2831853 * nvw
+                           - 0.5,
+                           sqrt(asin(min(vd.y, 1.0)) / 1.5707963)
+                           * (nvw - 1.0));
+            vec2  ij = floor(g + 0.5);
+            ij.x = mod(ij.x, nvw);
+            ij.y = clamp(ij.y, 0.0, nvw - 1.0);
+            vec3  dk = sp_dir(ij, nvw);
+            vec3  rk = sp_right(dk);
+            vec3  uk = cross(dk, rk);
+            // the cell under the point, its frame made as it changes
+            vec2  cur = vec2(1e9);
+            vec3  C  = vec3(0.0);
+            vec3  Cw = vec3(0.0);
+            vec2  tile = vec2(0.0);
+            float Rr = 1.0;
+            float hv = 1.0;
+            float lod = 0.0;
+            float hm = 0.5;
+            vec3  acc = vec3(0.0);
+            vec3  nac = vec3(0.0);
+            vec3  xac = vec3(0.0);
+            float aac = 0.0;
+            float tac = 0.0;
+            float hits = 0.0;
+            float T = 1.0;
+            // every cell the ray crosses, in order, edge to edge
+            vec2  pw = (P0.xz + ubo.jet.xz) / cs;
+            vec2  dw = rd.xz / cs;
+            vec2  wc = floor(pw);
+            vec2  st = sign(dw);
+            vec2  tD = vec2((abs(dw.x) > 1e-6) ? 1.0 / abs(dw.x) : 1e30,
+                            (abs(dw.y) > 1e-6) ? 1.0 / abs(dw.y) : 1e30);
+            vec2  tM = vec2((abs(dw.x) > 1e-6)
+                            ? (wc.x + max(st.x, 0.0) - pw.x) / dw.x
+                            : 1e30,
+                            (abs(dw.y) > 1e-6)
+                            ? (wc.y + max(st.y, 0.0) - pw.y) / dw.y
+                            : 1e30);
+            float tin = 0.0;
+            for (int si = 0; si < 64; si++) {
+                if (tin > tg) break;
+                vec2  ce = wc;
+                vec3  P  = P0 + rd * tin;
+                if (tM.x < tM.y) {
+                    tin = tM.x;
+                    tM.x += tD.x;
+                    wc.x += st.x;
+                } else {
+                    tin = tM.y;
+                    tM.y += tD.y;
+                    wc.y += st.y;
+                }
+                if (ce == cur) continue;
+                // a look inside (20): the ground's cell alone, as
+                // flora's one card a cell
+                if (ubo.sprite.w > 19.5
+                    && ce != floor((G.xz + ubo.jet.xz) / cs)) continue;
+                {
+                    cur = ce;
+                    vec2  cm = (ce + 0.5) * cs;
+                    vec2  mt = clamp(v_mt - (cm - ma) * 128.0
+                                     / ubo.tile.z / ts, mlo, mhi);
+                    vec4  m0 = textureLod(mats, mt, 0.0);
+                    float bi = floor(m0.r * 255.0 + 0.5);
+                    vec4  wm = mix_w(mod(bi, 16.0));
+                    vec4  h  = cell_hash(ce, 101.0 + lvl);
+                    float best = -1.0;
+                    int   mx = 0;
+                    for (int j = 0; j < 4; j++) {
+                        vec2  o2 = vec2(17.3, 9.1) * float(j);
+                        float f  = fbm2(cm * fk + o2);
+                        float wj = wm[j] * (0.3 + 1.4 * f);
+                        if (wj > best) {
+                            best = wj;
+                            mx = j;
+                        }
+                    }
+                    int   vv = mx * ns + int(h.x * float(ns) * 0.999);
+                    // a look inside (sprite.w 5 on): every cell the
+                    // variant sprite.w - 5
+                    if (ubo.sprite.w > 4.5 && ubo.sprite.w < 13.5)
+                        vv = min(int(ubo.sprite.w) - 5, ns - 1);
+                    vec4  inf = sinf(bk, vv * 2);
+                    vec4  in2 = sinf(bk, vv * 2 + 1);
+                    C  = inf.xyz;
+                    Rr = inf.w;
+                    hv = sp_half(dk.y, in2.x - C.y, Rr);
+                    tile = vec2(mod(float(vv), at.y),
+                                floor(float(vv) / at.y)) * nvw * res
+                         + ij * res;
+                    Cw = vec3(cm.x - ubo.jet.x, G.y, cm.y - ubo.jet.z);
+                    float dist = length(P - ubo.eye.xyz);
+                    lod = max(log2(dist * pa * res / (2.0 * Rr * sc)),
+                              0.0);
+                    hm = 0.5 * exp2(lod);
+                }
+                // the cell's picture plane through its middle facing
+                // the view, met by the ray; the depth read there
+                // bends the plane toward the eye, four steps (as
+                // flora reads a baked patch); the hit laid under
+                // the cells met before
+                vec3  e0 = ubo.eye.xyz - Cw;
+                vec3  lo3 = vec3(dot(e0, gx), dot(e0, gn), dot(e0, gz))
+                          / sc;
+                float den = dot(ld3, dk);
+                if (abs(den) < 1e-4) continue;
+                // flat on its plane, as flora's card reads it
+                float th = dot(C - lo3, dk) / den;
+                vec3  q  = lo3 + ld3 * th - C;
+                vec2  uv = vec2(dot(q, rk) / Rr, -dot(q, uk) / hv)
+                         * 0.5 + 0.5;
+                bool  off = uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0
+                         || uv.y > 1.0;
+                vec2  px = clamp(uv * res, vec2(hm), vec2(res - hm));
+                vec2  au = (tile + px) / sz;
+                if (ubo.sprite.w > 16.5 && ubo.sprite.w < 17.5)
+                    dbgv = vec3(uv, 0.0);
+                if (ubo.sprite.w > 15.5 && ubo.sprite.w < 16.5)
+                    dbgv = vec3(ij.y / nvw, ij.x / nvw, 0.0);
+                if (ubo.sprite.w > 17.5 && ubo.sprite.w < 18.5)
+                    dbgv = vec3(lod / 6.0);
+                if (off || th <= 0.0) continue;
+                vec4  cl  = stex(bk, 0, au, lod);
+                float al  = cl.a;
+                if (al < 0.004) continue;
+                vec4  nr  = stex(bk, 1, au, lod);
+                vec4  ex  = stex(bk, 2, au, lod);
+                vec3  nl3 = normalize(nr.rgb * 2.0 - 1.0
+                                      + vec3(0.0, 1e-4, 0.0));
+                vec3  nw3 = gx * nl3.x + gn * nl3.y + gz * nl3.z;
+                float wl  = T * al;
+                acc += cl.rgb * cl.rgb * wl;
+                nac += nw3 * wl;
+                xac += ex.rgb * wl;
+                tac += th * wl;
+                aac += wl;
+                hits += 1.0;
+                T *= 1.0 - al;
+                if (T < 0.05) break;
+            }
+            rr[li] = (aac <= 0.0) ? mat4(0.0)
+                   : mat4(vec4(acc / aac, 1.0 - T),
+                          vec4(nac / aac, xac.x / aac),
+                          vec4(xac.yz / aac, tac / aac, hits),
+                          vec4(0.0));
+        }
+        mat4  r0 = rr[0];
+        if (nl > 1) {
+            mat4  r1 = rr[1];
+            float w0 = r0[0].w * (1.0 - kk);
+            float w1 = r1[0].w * kk;
+            float ws = max(w0 + w1, 1e-5);
+            r0 = (r0 * w0 + r1 * w1) / ws;
+            r0[0].w = mix(r0[0].w, r1[0].w, kk);
+        }
+        float amx  = r0[0].w;
+        float hits = r0[2].w;
+        // a look inside (sprite.w): 1 the cards hit (red none,
+        // yellow one, green more), 2 the grass share, 3 the alpha
+        if (ubo.sprite.w > 0.5 && ubo.sprite.w < 4.5) {
+            vec3 dbg = vec3(0.0);
+            if (ubo.sprite.w < 1.5)
+                dbg = (hits < 0.5) ? vec3(1.0, 0.0, 0.0)
+                    : ((hits < 1.5) ? vec3(1.0, 1.0, 0.0)
+                                    : vec3(0.0, 1.0, 0.0));
+            else if (ubo.sprite.w < 2.5) dbg = vec3(gk);
+            else if (ubo.sprite.w < 3.5) dbg = vec3(amx);
+            else dbg = vec3(lv / 7.0, kk, 0.0);
+            fragColor = vec4(dbg, 1.0);
+            gl_FragDepth = log2(max(1e-6, 1.0 + v_w))
+                         / log2(ubo.morph.w + 1.0);
+            return;
+        }
+        if (amx < 0.004) discard;
+        float al = amx * gk;
+        // gone at the reach, and near the eye, where the patches
+        // themselves stand (sward.y: the near reach)
+        al *= 1.0 - smoothstep(0.75 * ubo.sward.x, ubo.sward.x, dl);
+        // (by the ground's distance: the shell's grass stands on
+        // the ground some metres past where its top is met)
+        if (ubo.sward.y > 0.5)
+            al *= smoothstep(0.8 * ubo.sward.y, ubo.sward.y,
+                             length(G - ubo.eye.xyz));
         if (al < 0.004) discard;
-        // the densest point on this pixel's ray: in the Gaussian's
-        // own frame (axes made unit) the nearest to its middle
-        vec3  ro  = ubo.eye.xyz;
-        vec3  rd  = normalize(v_p - ro);
-        vec3  i1  = v_a1 / max(dot(v_a1, v_a1), 1e-10);
-        vec3  i2  = v_a2 / max(dot(v_a2, v_a2), 1e-10);
-        vec3  i3  = v_a3 / max(dot(v_a3, v_a3), 1e-10);
-        vec3  qo  = vec3(dot(ro - v_c, i1), dot(ro - v_c, i2),
-                         dot(ro - v_c, i3));
-        vec3  qd  = vec3(dot(rd, i1), dot(rd, i2), dot(rd, i3));
-        float tq  = max(-dot(qo, qd) / max(dot(qd, qd), 1e-12), 0.0);
-        vec4  xc  = ubo.proj * ubo.view * vec4(ro + rd * tq, 1.0);
-        // a hair nearer than the cores' depth: its own core passes
-        gl_FragDepth = log2(max(1e-6, 1.0 + xc.w * 0.998))
-                     / log2(ubo.morph.w + 1.0);
-        vec3  dv  = v_world - ubo.eye.xyz;
-        float dl  = length(dv);
-        vec3  dir = dv / max(dl, 0.001);
-        vec3  ns  = normalize(v_nrm);
-        // the flora viewer's light: sun with a needle's wrap and
-        // the sun through it from behind, the sky, a needle's
-        // waxy shine; then the air
-        vec3  V   = -dir;
-        float nd  = (v_k > 0.2 && v_k < 0.5) ? 1.0 : 0.0;
-        if (dot(ns, V) < 0.0) ns = -ns;
-        vec3  L   = normalize(ubo.sun.xyz);
-        float cs  = cloud_shade();
-        float cv  = cloud_sky();
-        float wr  = 0.25 * nd + 0.05;
-        float lam = clamp((dot(ns, L) + wr) / (1.0 + wr), 0.0, 1.0)
-                  * cs;
-        float tr  = max(dot(-ns, L), 0.0) * 0.45 * nd * cs;
-        vec3  col = v_col * v_up
-                  * (ubo.sun_col.rgb * ubo.sun.w
-                     * (lam + tr * vec3(0.8, 1.0, 0.45))
-                   + sky_at(normalize(ns + vec3(0.0, 1.0, 0.0)), 5.0)
-                     * (0.3 + 0.3 * nd) * mix(0.3, 1.0, cv)
-                   + ubo.amb_col.rgb * 0.08 * mix(0.3, 1.0, cv));
-        // a needle's shine; a clump's is in its colour
-        if (v_k >= 0.25 && v_k < 0.5) {
-            float oc = (v_k - 0.25) / 0.2;
-            vec3  H  = normalize(L + V);
-            float sp = pow(max(dot(ns, H), 0.0), 90.0);
-            float fr = 0.04 + 0.96 * pow(1.0 - max(dot(ns, V), 0.0),
-                                         5.0);
-            col += ubo.sun_col.rgb * ubo.sun.w * sp
-                 * (0.25 + 0.75 * fr) * 0.6 * oc * cs;
-        }
-        float he  = ubo.morph.z + ubo.eye.y;
-        float hp  = max(v_h, 0.0);
-        float sc  = 1500.0;
-        float dh  = hp - he;
-        float dens = (abs(dh) < 1.0) ? exp(-hp / sc)
-                   : sc * (exp(-he / sc) - exp(-hp / sc)) / dh;
-        float fog = 1.0 - exp(-dl * dens / 25000.0);
-        vec3  air = sky_at(vec3(dir.x, max(dir.y, 0.02), dir.z), 3.0);
-        col = mix(col, air, clamp(fog, 0.0, 0.95));
-        col = pow(ACESFilm(col), vec3(1.0 / 2.2));
-        fragColor = vec4(col * al, al);
-    }
-
-# the splats' dense middles, depth alone (nothing drawn): drawn
-# before the soft pass, they hide what is behind them, and the soft
-# edges blend over (no sort needed)
-PineSplat PineCore
-    func fragment [] -> GLSL none {
-        float al = exp(-0.5 * dot(v_g.xy, v_g.xy)) * v_g.z;
-        if (al < 0.5) discard;
-        // the densest point on this pixel's ray: in the Gaussian's
-        // own frame (axes made unit) the nearest to its middle
-        vec3  ro  = ubo.eye.xyz;
-        vec3  rd  = normalize(v_p - ro);
-        vec3  i1  = v_a1 / max(dot(v_a1, v_a1), 1e-10);
-        vec3  i2  = v_a2 / max(dot(v_a2, v_a2), 1e-10);
-        vec3  i3  = v_a3 / max(dot(v_a3, v_a3), 1e-10);
-        vec3  qo  = vec3(dot(ro - v_c, i1), dot(ro - v_c, i2),
-                         dot(ro - v_c, i3));
-        vec3  qd  = vec3(dot(rd, i1), dot(rd, i2), dot(rd, i3));
-        float tq  = max(-dot(qo, qd) / max(dot(qd, qd), 1e-12), 0.0);
-        vec4  xc  = ubo.proj * ubo.view * vec4(ro + rd * tq, 1.0);
-        gl_FragDepth = log2(max(1e-6, 1.0 + xc.w))
-                     / log2(ubo.morph.w + 1.0);
-        fragColor = vec4(0.0);
-    }
-
-# the spruces' wood: drawn first, opaque, each pixel's depth where
-# the eye's ray meets its ellipsoid (as the flora viewer's)
-PineSplat PineWood
-    func fragment [] -> GLSL none {
-        vec3  ro = ubo.eye.xyz;
-        vec3  rd = normalize(v_p - ro);
-        vec3  i1 = v_a1 / max(dot(v_a1, v_a1), 1e-12) / 1.6;
-        vec3  i2 = v_a2 / max(dot(v_a2, v_a2), 1e-12) / 1.6;
-        vec3  i3 = v_a3 / max(dot(v_a3, v_a3), 1e-12) / 1.6;
-        vec3  qo = vec3(dot(ro - v_c, i1), dot(ro - v_c, i2),
-                        dot(ro - v_c, i3));
-        vec3  qd = vec3(dot(rd, i1), dot(rd, i2), dot(rd, i3));
-        float qa = dot(qd, qd);
-        float qb = dot(qo, qd);
-        float qc = dot(qo, qo) - 1.0;
-        float ds = qb * qb - qa * qc;
-        if (ds < 0.0) discard;
-        float t  = (-qb - sqrt(ds)) / qa;
-        vec3  X  = ro + rd * t;
-        vec3  q  = qo + qd * t;
-        vec3  ns = normalize(i1 * q.x + i2 * q.y + i3 * q.z);
+        vec3  col = r0[0].rgb;
+        vec3  nw  = normalize(r0[1].xyz + vec3(0.0, 1e-4, 0.0));
+        float nd  = r0[1].w;
+        float oc  = r0[2].x;
+        float kc  = r0[2].y;
+        float tac = r0[2].z;
+        // the depth written is the slab's top: the land morphs
+        // toward its coarser grid with distance, so a depth down
+        // in the slab can fall behind the drawn land and be cut;
+        // across the near band the ground's own, so the patches
+        // standing there are never behind the fading shell
+        float td = (length(G - ubo.eye.xyz) < ubo.sward.y) ? tg * 0.999
+                 : 0.0;
+        vec3  X  = P0 + rd * td;
+        vec3  V  = -rd;
+        if (nd > 0.5 && dot(nw, V) < 0.0) nw = -nw;
         vec4  xc = ubo.proj * ubo.view * vec4(X, 1.0);
         gl_FragDepth = log2(max(1e-6, 1.0 + xc.w))
                      / log2(ubo.morph.w + 1.0);
-        vec3  dir = rd;
-        float dl  = t;
-        // the flora viewer's light: sun with a needle's wrap and
-        // the sun through it from behind, the sky, a needle's
-        // waxy shine; then the air
-        vec3  V   = -dir;
-        float nd  = (v_k > 0.2 && v_k < 0.5) ? 1.0 : 0.0;
-        if (dot(ns, V) < 0.0) ns = -ns;
-        vec3  L   = normalize(ubo.sun.xyz);
-        float cs  = cloud_shade();
-        float cv  = cloud_sky();
+        // lit as flora lights the same bake on its plants (the
+        // bake's colours are lit for twice the land's sun; the sky
+        // along the blade's way; the ways in a pixel that spread
+        // take their mean light)
+        vec3  L  = normalize(ubo.sun.xyz);
+        float sh = cloud_shade();
         float wr  = 0.25 * nd + 0.05;
-        float lam = clamp((dot(ns, L) + wr) / (1.0 + wr), 0.0, 1.0)
-                  * cs;
-        float tr  = max(dot(-ns, L), 0.0) * 0.45 * nd * cs;
-        vec3  col = v_col * v_up
-                  * (ubo.sun_col.rgb * ubo.sun.w
-                     * (lam + tr * vec3(0.8, 1.0, 0.45))
-                   + sky_at(normalize(ns + vec3(0.0, 1.0, 0.0)), 5.0)
-                     * (0.3 + 0.3 * nd) * mix(0.3, 1.0, cv)
-                   + ubo.amb_col.rgb * 0.08 * mix(0.3, 1.0, cv));
-        // a needle's shine; a clump's is in its colour
-        if (v_k >= 0.25 && v_k < 0.5) {
-            float oc = (v_k - 0.25) / 0.2;
-            vec3  H  = normalize(L + V);
-            float sp = pow(max(dot(ns, H), 0.0), 90.0);
-            float fr = 0.04 + 0.96 * pow(1.0 - max(dot(ns, V), 0.0),
-                                         5.0);
-            col += ubo.sun_col.rgb * ubo.sun.w * sp
-                 * (0.25 + 0.75 * fr) * 0.6 * oc * cs;
-        }
+        float lam = clamp((dot(nw, L) + wr) / (1.0 + wr), 0.0, 1.0);
+        float tr  = max(dot(-nw, L), 0.0) * 0.45 * nd;
+        lam = mix((0.25 + wr) / (1.0 + wr) * 0.6, lam, kc * kc);
+        tr  = mix(0.08 * nd, tr, kc * kc);
+        vec3  sun = ubo.sun_col.rgb * ubo.sun.w * 2.0 * sh;
+        // (the sky map plain, as flora's look_skylight: sky_at
+        // carries the land's own scale, finish.x)
+        vec3  sk  = sky_at(normalize(nw + vec3(0.0, 1.0, 0.0)), 5.0)
+                  / max(ubo.finish.x, 1e-3) * mix(0.3, 1.0, cloud_sky());
+        vec3  li  = col * (sun * (lam + tr * vec3(0.8, 1.0, 0.45))
+                         + sk * (0.3 + 0.3 * nd));
+        // the sun's shine on the waxy blades
+        vec3  Hv  = normalize(L + V);
+        float spc = pow(max(dot(nw, Hv), 0.0), 90.0);
+        float fr  = 0.04 + 0.96 * pow(1.0 - max(dot(nw, V), 0.0), 5.0);
+        li += sun * spc * (0.25 + 0.75 * fr) * 0.2 * oc * nd
+            * pow(kc, 4.0);
+        // the air between, as the land's
         float he  = ubo.morph.z + ubo.eye.y;
         float hp  = max(v_h, 0.0);
-        float sc  = 1500.0;
         float dh  = hp - he;
-        float dens = (abs(dh) < 1.0) ? exp(-hp / sc)
-                   : sc * (exp(-he / sc) - exp(-hp / sc)) / dh;
+        float dens = (abs(dh) < 1.0) ? exp(-hp / 1500.0)
+                   : 1500.0 * (exp(-he / 1500.0) - exp(-hp / 1500.0))
+                     / dh;
         float fog = 1.0 - exp(-dl * dens / 25000.0);
-        vec3  air = sky_at(vec3(dir.x, max(dir.y, 0.02), dir.z), 3.0);
-        col = mix(col, air, clamp(fog, 0.0, 0.95));
-        col = pow(ACESFilm(col), vec3(1.0 / 2.2));
-        fragColor = vec4(col, 1.0);
+        vec3  air = sky_at(vec3(rd.x, max(rd.y, 0.02), rd.z), 3.0);
+        li = mix(li, air, clamp(fog, 0.0, 0.95));
+        // a look inside (sprite.w 14: the pictures' colour as read,
+        // 15: lit, before the air and the film; 16 the view row
+        // and way, 17 the last hit's uv, 18 the mip over 6)
+        if (ubo.sprite.w > 18.5) dbgv = nw * 0.5 + 0.5;
+        if (ubo.sprite.w > 15.5 && ubo.sprite.w < 19.5) {
+            fragColor = vec4(dbgv, 1.0);
+            return;
+        }
+        if (ubo.sprite.w > 13.5 && ubo.sprite.w < 14.5)
+            li = col;
+        if (ubo.sprite.w > 14.5 && ubo.sprite.w < 15.5)
+            li = clamp(li, 0.0, 1.0);
+        else
+            li = ACESFilm(li);
+        fragColor = vec4(pow(li, vec3(1.0 / 2.2)) * al, al);
     }
 
 # a 64 m square of the ground's trees, found once: six numbers a
@@ -1096,16 +1157,17 @@ PineSplat PineWood
 class ForestChunk
     public trees : vec f32
 
-# one size of a meadow kind's patches: fireweed (kind 0) or grass
-# (1), cells of cell m, drawn from near to far (m, by the cell's
-# middle); its stand and its chunks (8 x 8 cells each)
-class Carpet
-    public kind   : i32
-    public cell   : f64
-    public near   : f64
-    public far    : f64
-    public stand  : PlantStand
-    public chunks : map ForestChunk [ i64 ]
+# a mix of the sward: its grasses (idents), their heights' share
+# and plants a square metre; its flowers and their share of the
+# count; variants grown a cell size (2, 8, 32 m)
+class SwardMix
+    public name    : string
+    public grasses : vec string
+    public grow    : f32 [ 1.0 ]
+    public density : f32 [ 44.0 ]
+    public flowers : vec string
+    public fshare  : f32 [ 0.0 ]
+    public seeds   : vec i32
 
 # a tile: level, column east, row north; its height range
 class TerrainTile
@@ -1123,6 +1185,7 @@ enum GroundBake
     height   : 0
     brushes  : 1
     mats_out : 2
+    apron    : 3
 
 # a loaded tile's posts, from its heights on the GPU as it loads:
 # the normal, the two brushes that show most (the table's rows over
@@ -1139,9 +1202,15 @@ shader TerrainMats
     mutable spacing : f32
     mutable wx      : f32
     mutable wz      : f32
+    # its cell in the apron (texels): its heights 3 posts past
+    # each edge, from the tiles beside it
+    mutable qx      : i32
+    mutable qy      : i32
 
     attrib height : LayoutBinding [ type:typeid[ GroundBake ],
         id:GroundBake.height, count:1, format: typeid[ f32 ] ]
+    attrib apron : LayoutBinding [ type:typeid[ GroundBake ],
+        id:GroundBake.apron, count:1, format: typeid[ f32 ] ]
     attrib brushes : StorageBuffer [ type:typeid[ GroundBake ],
         id:GroundBake.brushes, count:1, format: typeid[ vec4f ] ]
     attrib mats_out : StorageImage [ type:typeid[ GroundBake ],
@@ -1183,10 +1252,11 @@ shader TerrainMats
              * (1.0 - smoothstep(b.y - b.z, b.y + b.z, x));
     }
 
-    # a post's height, its column i and row j held to the tile
+    # a post's height, its column i and row j up to 3 past the
+    # tile (the tiles beside it): one value at a shared edge
     func hat [ i: int, j: int ] -> GLSL float {
-        return texelFetch(height, ivec2(ubo.px + clamp(i, 0, 128),
-                                        ubo.py + clamp(j, 0, 128)),
+        return texelFetch(apron, ivec2(ubo.qx + 3 + clamp(i, -3, 131),
+                                       ubo.qy + 3 + clamp(j, -3, 131)),
                           0).r;
     }
 
@@ -1196,10 +1266,10 @@ shader TerrainMats
         ivec2 o = ivec2(ubo.px, ubo.py);
         float h  = hat(g.x, g.y);
         // the slope east and north (row 0 is north)
-        int   il = max(g.x - 1, 0);
-        int   ir = min(g.x + 1, 128);
-        int   jn = max(g.y - 1, 0);
-        int   js = min(g.y + 1, 128);
+        int   il = g.x - 1;
+        int   ir = g.x + 1;
+        int   jn = g.y - 1;
+        int   js = g.y + 1;
         float ex = (hat(ir, g.y) - hat(il, g.y))
                  / (float(ir - il) * ubo.spacing);
         float nr = (hat(g.x, jn) - hat(g.x, js))
@@ -1227,9 +1297,11 @@ shader TerrainMats
         float w1 = -1.0;
         float w2 = 0.0;
         float left = 1.0;
+        float gs = 0.0;
         for (int r = ubo.rows - 1; r >= 0; r--) {
             float v = cov[r] * left;
             left -= v;
+            gs += v * brushes[r * 5 + 4].w;
             if (v > w1) { b2 = b1; w2 = max(w1, 0.0); b1 = r; w1 = v; }
             else if (v > w2) { b2 = r; w2 = v; }
         }
@@ -1239,8 +1311,10 @@ shader TerrainMats
         imageStore(mats_out, o + g,
                    vec4(float(b1 + b2 * 16) / 255.0, k,
                         n.x * 0.5 + 0.5, n.z * 0.5 + 0.5));
+        // grass share: none at sea or on steep ground
+        gs *= smoothstep(0.6, 0.78, n.y) * step(0.4, h);
         imageStore(mats_out, o + g + ivec2(0, ubo.page),
-                   vec4(dp, dk, fw, 0.0));
+                   vec4(dp, dk, fw, gs));
     }
 
 # one GPU slot: a tile's heights, and its place this frame
@@ -1249,6 +1323,11 @@ class TerrainSlot
     public cell   : vec4f
     public px     : i32
     public py     : i32
+    # its cell in the apron (TerrainMats.qx, qy); its posts' own
+    # curvature, kept for its children
+    public qx     : i32
+    public qy     : i32
+    public cav    : vec f32
     public key    : string
     public used   : i64
     public tile   : vec4f
@@ -1488,6 +1567,12 @@ func fbm2_c [ px: f64, py: f64 ] -> f32
         am *= 0.5
     return f32[ s ]
 
+func w4 [ v: vec4f, j: i32 ] -> f32
+    if [ j == 0 ] return v.x
+    if [ j == 1 ] return v.y
+    if [ j == 2 ] return v.z
+    return v.w
+
 func smooth_c [ a: f32, b: f32, x: f32 ] -> f32
     t : f32 [ clamp[ (x - a) / (b - a), 0.0, 1.0 ] ]
     return t * t * (3.0 - 2.0 * t)
@@ -1496,50 +1581,11 @@ func band_c [ x: f32, b: vec3f ] -> f32
     return smooth_c[ b.x - b.z, b.x + b.z, x ]
          * (1.0 - smooth_c[ b.y - b.z, b.y + b.z, x ])
 
-# baked plants: variants of a flora plant at its levels from
-# first on. The file is f32 rows of 4: a head (variants, first
-# level, levels, the first data row), a row a variant's level (its
-# first Gaussian, count, height (m)), then 6 rows a Gaussian as
-# flora puts them
-func bake_plants [ fp: path, plants: vec Plant, first: i32 ]
-    nv : i32 [ i32[ plants.count ] ]
-    nl : i32 [ plants[ 0 ].levels - first ]
-    head : vec f32 []
-    data : vec f32 []
-    head.push[ f32[ nv ] ]
-    head.push[ f32[ first ] ]
-    head.push[ f32[ nl ] ]
-    head.push[ f32[ 1 + nv * nl ] ]
-    base : i32 [ 0 ]
-    for [ t: Plant ] in plants
-        t.make[]
-        for [ l: i32 0, l < nl, l += 1 ]
-            g0 : i32 [ t.level_at[ l ] ]
-            g1 : i32 [ t.level_at[ l + 1 ] ]
-            head.push[ f32[ base ] ]
-            head.push[ f32[ g1 - g0 ] ]
-            head.push[ t.tall ]
-            head.push[ 0.0 ]
-            for [ k: i32 g0 * 24, k < g1 * 24, k += 1 ]
-                data.push[ t.src[ k ] ]
-            base += g1 - g0
-        t.src = vec f32 []
-    part : string '{fp}.part'
-    fh : handle [ fopen[ part.chars, 'wb' ] ]
-    fwrite[ @head[ 0 ], 4, head.count, fh ]
-    fwrite[ @data[ 0 ], 4, data.count, fh ]
-    fclose[ fh ]
-    rename[ part.chars, '{fp}'.chars ]
-    log 'bake: {nv} variants, {base} Gaussians in {fp}'
-
-func forest_file [] -> path
-    return path '{path.path_share_path[]}forest.bin'
-
-# the 16 spruces the sim grows, each its own settings (levels 2
+# the 8 spruces the sim grows, each its own settings (levels 2
 # to 6)
 func spruce_variants [] -> vec Plant
     sps : vec Plant []
-    for [ v: i32 0, v < 16, v += 1 ]
+    for [ v: i32 0, v < 8, v += 1 ]
         # no bark: the needles hide the trunk
         sp : PineTree [ ground: false, first: 1, levels: 7,
                         bark: false ]
@@ -1551,99 +1597,82 @@ func spruce_variants [] -> vec Plant
         sps.push[ sp ]
     return sps
 
-# the meadows' 8 fireweed patches of a cell (m), blooming from
-# early to late: 2 m grown whole, bigger ones at level 2 (its
-# leaves and flowers still flat: the bake's light needs them)
-func weed_variants [ cell: f32 ] -> vec Plant
-    wps : vec Plant []
-    big : bool [ cell > 2.5 ]
-    nv : i32 [ (big) ? 4 : 8 ]
-    for [ v: i32 0, v < nv, v += 1 ]
-        # a big cell: a square 1.5 cells wide (the 2 m circle's
-        # density; faded round its middle where drawn, overlapping its
-        # neighbours), every bloom in it, no clumps
-        wp : Fireweed [ ground: false, first: (big) ? 2 : 0,
-            levels: 3,
-            count: (big) ? i32[ 21.0 * 2.25 * cell * cell ] : 80,
-            radius: 0.55 * cell, square: (big) ? cell * 0.75 : 0.0,
-            clumps: (big) ? 0.0 : 0.3, seed: 500 + v * 17,
-            bloom: (big) ? 0.52 : 0.2 + 0.65 * f32[ v ] / 7.0,
-            bvary: (big) ? 0.33 : 0.15, merged: !big ]
-        wps.push[ wp ]
-    return wps
+# the sward's mixes: mid grasses (hairgrass, arctic bluegrass,
+# polargrass) and tall ones (bluejoint, dunegrass), each with and
+# without the meadow's flowers
+func sward_mixes [] -> vec SwardMix
+    # one species, one patch a cell size, while the shell is made
+    # to read as the plants themselves do
+    one : vec string [] [ 'calamagrostis_canadensis' ]
+    sd  : vec i32 [] [ 1, 1, 1 ]
+    ms : vec SwardMix []
+    ms.push[ SwardMix [ name: 'bluejoint', grasses: one, density: 36.0,
+                        seeds: sd ] ]
+    return ms
 
-# a patch of each species in the grass book, a cell (m) across,
-# grown over its own square cell (44 plants a square metre: no
-# neighbour overlaps it), bluejoint alone; bigger cells at a
-# coarser level (half the plants a level, wider)
-func sward_variants [ cell: f32 ] -> vec Plant
-    bk : GrassBook grass_book_read[]
+# every mix's patches of a cell (m) across, grown over their own
+# square cell; bigger cells at a coarser level (half the plants a
+# level, wider); mix_at gets each mix's first variant
+func sward_variants [ cell: f32, si: i32, mix_at: vec i32,
+                      lvn: i32 ] -> vec Plant
+    gb : GrassBook grass_book_read[]
+    fb : FlowerBook flower_book_read[]
     gps : vec Plant []
     k : f32 [ cell * cell / 4.0 ]
     lv : i32 [ i32[ log2[ k ] * 0.5 + 0.5 ] ]
-    # its own cell alone: neighbours never overlap
-    n : i32 [ i32[ 44.0 * cell * cell ] ]
-    for [ g: GrassKind ] in bk.kinds
-        # the meadow's one grass: bluejoint, tall with the fireweed
-        if [ g.ident != 'calamagrostis_canadensis' ] continue
-        gp : GrassField [ book: bk, species: g.ident, ground: false,
-            first: lv, levels: lv + 2, count: n, radius: 0.5 * cell,
-            square: cell * 0.5, seed: 900 + i32[ gps.count ] * 31 ]
-        gps.push[ gp ]
+    mi : i32 [ 0 ]
+    for [ m: SwardMix ] in sward_mixes[]
+        mix_at.push[ i32[ gps.count ] ]
+        for [ s: i32 0, s < m.seeds[ si ], s += 1 ]
+            gps.push[ MeadowPatch [ gbook: gb, fbook: fb,
+                grasses: m.grasses, flowers: m.flowers,
+                density: m.density, fshare: m.fshare, grow: m.grow,
+                ground: false, first: lv, levels: lv + lvn,
+                square: cell * 0.5, seed: 900 + mi * 31 + s * 7 ] ]
+        mi += 1
+    mix_at.push[ i32[ gps.count ] ]
     return gps
 
 # the carpets' cell sizes (m)
 func carpet_cells [] -> vec f32
     return vec f32 [] [ 2.0, 8.0, 32.0 ]
 
-# the bake of a kind (fireweed, grass) at a cell size
+# the bake of a kind (sward) at a cell size; the 2 m one, seen
+# nearest, at 256 px tiles, the rest 128 (named apart: a size
+# change bakes again)
 func carpet_base [ kind: string, cell: f32 ] -> string
-    return '{path.path_share_path[]}{kind}-{i32[ cell ]}m-impostors'
+    px : i32 carpet_px[ cell ]
+    if [ px == 128 ]
+        return '{terrain_share[]}{kind}-one-{i32[ cell ]}m-impostors'
+    return '{terrain_share[]}{kind}-one-{i32[ cell ]}m-{px}px-impostors'
 
-# a set of plants' impostors baked once into the share at base:
-# views a side, each tile px (0: the bake's own size)
+func carpet_px [ cell: f32 ] -> i32
+    return (cell < 4.0) ? 256 : 128
+
+# a set of patches' impostors baked once into the share at base:
+# views a side, each tile px (0: the bake's own size); square (m)
+# their cell, baked with their copies round them
 func meadow_imp_bake [ base: string, ps: vec Plant, views: i32,
-                       tile: i32 ]
+                       tile: i32, square: f32 ]
     if [ ps.count == 0 || (path '{base}.bin').exists[] ] return
     for [ p: Plant ] in ps
         p.make[]
     # a field: its views packed near the horizon
-    ib : ImpostorBake [ field: true ]
+    ib : ImpostorBake [ field: true, square: square ]
     ib.bake_all[ ps, ps[ 0 ].levels - ps[ 0 ].first, views, tile ]
     ib.save[ base ]
     log 'bake: {base} {ib.W} x {ib.H}'
 
-# where the spruces' impostors are kept in the share
-func spruce_imp_base [] -> string
-    return '{path.path_share_path[]}spruce-impostors'
-
-# the spruces' impostors, baked once (144 views of 192 px each)
-func spruce_imp_bake []
-    base : string spruce_imp_base[]
-    if [ (path '{base}.bin').exists[] ] return
-    sps : vec Plant spruce_variants[]
-    for [ p: Plant ] in sps
-        p.make[]
-    ib : ImpostorBake [ ]
-    ib.bake_all[ sps, sps[ 0 ].levels - sps[ 0 ].first, 12, 192 ]
-    ib.save[ base ]
-    log 'bake: spruce impostors {ib.W} x {ib.H} in {base}'
-
-# the forest's 8 spruces (the pine module's variants), every
-# level, the full tree (0) to crown discs (6)
-func forest_bake_all []
-    fp : path forest_file[]
-    if [ fp.exists[] ] return
-    ps : vec Plant []
-    for [ v: i32 0, v < 8, v += 1 ]
-        t : PineTree [ ground: false, first: 0, levels: 7 ]
-        t.vary[ v ]
-        ps.push[ t ]
-    bake_plants[ fp, ps, 0 ]
+# the terrain's share: its own module's, else beside the share of
+# the app that imports it (which runs in its own)
+func terrain_share [] -> string
+    own : string path.path_share_path[]
+    if [ (path '{own}terrain').exists[] ] return own
+    return '{own}../silver-terrain/'
 
 # where the build keeps the packs: the module's share
 func terrain_dir [] -> path
-    return path '{path.path_share_path[]}terrain'
+    return path '{terrain_share[]}terrain'
 
 func terrain_u16 [ b: @u8, o: i64 ] -> i64
     return i64[ b[ o ] ] | (i64[ b[ o + 1 ] ] << 8)
@@ -1746,6 +1775,9 @@ class GroundBrush
     public name   : string
     # its colour (linear)
     public tint   : vec3f
+    # its normal map (ground_normals) and the ground one spans (m)
+    public nmap   : string
+    public span   : f32
     public bump   : f32
     public height : vec3f
     # the slope's band, as the ground's up (1 flat, 0 a wall)
@@ -1754,59 +1786,81 @@ class GroundBrush
     public facing : f32
     # perlin: cycles a metre, the cut, its softness (0 cycles: all)
     public noise  : vec3f
+    # its roughness in the sun's light (0 a mirror, 1 matte)
+    public rough  : f32 [ 0.8 ]
+    # how much of it the grass blades cover 0..1
+    public grass  : f32
+
+# the normal maps, in the shader's order (GroundMap cliff on)
+func ground_normals [] -> vec string
+    return vec string [] [ 'cliff_side', 'rocky_terrain_02',
+                           'rocks_ground_02', 'dirt_floor',
+                           'sparse_grass', 'lichen_rock',
+                           'forest_ground_04', 'snow_02',
+                           'gravel_stones' ]
 
 # the ground's table, first row under: each paints over the last
 func ground_table [] -> vec GroundBrush
     all : f32 [ 100000.0 ]
     t : vec GroundBrush []
-    t.push[ GroundBrush [ name: 'rock',
+    t.push[ GroundBrush [ name: 'rock', rough: 0.4,
+        nmap: 'rocky_terrain_02', span: 11.3,
         tint: vec3f [ 0.127, 0.127, 0.127 ], bump: 1.2,
         height: vec3f [ 0.0 - all, all, 1.0 ],
         flat: vec3f [ -2.0, 2.0, 0.01 ],
         noise: vec3f [ 0.0, 0.0, 0.0 ] ] ]
-    t.push[ GroundBrush [ name: 'scree',
+    t.push[ GroundBrush [ name: 'scree', rough: 0.6,
+        nmap: 'rocks_ground_02', span: 3.0,
         tint: vec3f [ 0.053, 0.051, 0.049 ], bump: 1.0,
         height: vec3f [ 300.0, all, 150.0 ],
         flat: vec3f [ 0.55, 0.9, 0.08 ],
         noise: vec3f [ 0.006, 0.45, 0.2 ] ] ]
-    t.push[ GroundBrush [ name: 'dirt',
+    t.push[ GroundBrush [ name: 'dirt', grass: 1.0, rough: 0.8,
+        nmap: 'dirt_floor', span: 2.5,
         tint: vec3f [ 0.094, 0.062, 0.040 ], bump: 0.6,
         height: vec3f [ 0.0 - all, 1100.0, 200.0 ],
         flat: vec3f [ 0.72, 2.0, 0.08 ],
         noise: vec3f [ 0.0, 0.0, 0.0 ] ] ]
     # low inland ground: a base of mud flats the grasses lie in
-    t.push[ GroundBrush [ name: 'flats',
+    t.push[ GroundBrush [ name: 'flats', grass: 1.0, rough: 0.75,
+        nmap: 'dirt_floor', span: 2.5,
         tint: vec3f [ 0.065, 0.046, 0.034 ], bump: 0.5,
         height: vec3f [ 0.0 - all, 250.0, 80.0 ],
         flat: vec3f [ 0.9, 2.0, 0.04 ],
         noise: vec3f [ 0.0, 0.0, 0.0 ] ] ]
     # wet grass in the flats, in patches
-    t.push[ GroundBrush [ name: 'grass',
-        tint: vec3f [ 0.062, 0.051, 0.016 ], bump: 0.5,
+    t.push[ GroundBrush [ name: 'grass', grass: 1.0, rough: 0.75,
+        nmap: 'sparse_grass', span: 2.0,
+        tint: vec3f [ 0.060, 0.047, 0.035 ], bump: 0.5,
         height: vec3f [ 0.0 - all, 300.0, 80.0 ],
         flat: vec3f [ 0.88, 2.0, 0.05 ],
         noise: vec3f [ 0.01, 0.4, 0.2 ] ] ]
-    t.push[ GroundBrush [ name: 'meadow',
-        tint: vec3f [ 0.106, 0.109, 0.025 ], bump: 0.5,
+    t.push[ GroundBrush [ name: 'meadow', grass: 1.0, rough: 0.85,
+        nmap: 'sparse_grass', span: 2.0,
+        tint: vec3f [ 0.085, 0.065, 0.045 ], bump: 0.5,
         height: vec3f [ 0.0 - all, 950.0, 120.0 ],
         flat: vec3f [ 0.7, 2.0, 0.08 ],
         noise: vec3f [ 0.006, 0.45, 0.2 ] ] ]
-    t.push[ GroundBrush [ name: 'moss',
-        tint: vec3f [ 0.089, 0.080, 0.027 ], bump: 0.6,
+    t.push[ GroundBrush [ name: 'moss', grass: 0.95, rough: 0.8,
+        nmap: 'lichen_rock', span: 2.5,
+        tint: vec3f [ 0.075, 0.068, 0.055 ], bump: 0.6,
         height: vec3f [ 0.0 - all, 900.0, 150.0 ],
         flat: vec3f [ 0.8, 2.0, 0.06 ],
         noise: vec3f [ 0.008, 0.7, 0.15 ] ] ]
-    t.push[ GroundBrush [ name: 'forest',
-        tint: vec3f [ 0.026, 0.034, 0.014 ], bump: 0.8,
+    t.push[ GroundBrush [ name: 'forest', grass: 0.8, rough: 0.9,
+        nmap: 'forest_ground_04', span: 3.0,
+        tint: vec3f [ 0.045, 0.035, 0.025 ], bump: 0.8,
         height: vec3f [ 0.0 - all, 450.0, 100.0 ],
         flat: vec3f [ 0.84, 2.0, 0.06 ],
         noise: vec3f [ 0.004, 0.42, 0.12 ] ] ]
-    t.push[ GroundBrush [ name: 'mud',
+    t.push[ GroundBrush [ name: 'mud', grass: 0.7, rough: 0.55,
+        nmap: 'dirt_floor', span: 2.5,
         tint: vec3f [ 0.065, 0.046, 0.034 ], bump: 0.6,
         height: vec3f [ 0.0 - all, 150.0, 40.0 ],
         flat: vec3f [ 0.97, 2.0, 0.015 ],
         noise: vec3f [ 0.003, 0.5, 0.1 ] ] ]
-    t.push[ GroundBrush [ name: 'snow',
+    t.push[ GroundBrush [ name: 'snow', rough: 0.35,
+        nmap: 'snow_02', span: 4.0,
         tint: vec3f [ 0.715, 0.756, 0.842 ], bump: 0.4,
         height: vec3f [ 950.0, all, 90.0 ],
         flat: vec3f [ 0.55, 2.0, 0.08 ], facing: 260.0,
@@ -1839,34 +1893,32 @@ class Terrain
     # trees: out to this (m), this many across a finest tile
     public tree_far : f32 [ 3200.0 ]
     public tree_n   : i32 [ 80 ]
-    # the grass's Gaussians: out to this (m), a grid this many
-    # across, its cell (m); 24 Gaussians a cell (8 blades of 3)
-    public grass_far : f32 [ 28.0 ]
-    # the terrain's own blades: off, the carpets' grass is the field
-    public grass_blades : bool [ false ]
-    public grass_n   : i32 [ 160 ]
-    public grass_gap : f32 [ 0.35 ]
-    # the pines as Gaussians: the baked spruces (forest.bin), a
-    # model a level: drawn from the CPU's list of the trees near
-    # the eye, each at the level its height on screen calls for;
-    # the most
-    # Gaussians a tree at each level; the outermost reach
-    # the list (two rows a tree), each level's count and first
-    # tree there; the ground's trees by 64 m chunk; heights by tile
-    mutable tlist_buf  : Buffer
-    mutable tl_count   : vec i32
-    mutable tl_first   : vec i32
+    # the grass layer: its finest splat cell m, its reach m
+    # the sward's reach (m); its shell, model and bakes' settings
+    public grass_reach : f64 [ 3000.0 ]
+    # within it the sward's cells stand as their own patches (m)
+    public sward_near  : f32 [ 12.0 ]
+    # the shell drawn (off: the near patches alone, a look inside)
+    public shell_on    : bool [ true ]
+    public  sward_st   : PlantStand
+    # a test: one bluejoint as splats beside one from its bake, at
+    # one_x, one_z (the sward and the distant grass off)
+    public  one_plant  : bool
+    public  one_x      : f64
+    public  one_z      : f64
+    mutable one_st     : PlantStand
+    # the sward's look inside (0 none; GrassShell sprite.w)
+    public debug       : i32
+    mutable grass_sh   : GrassShell
+    mutable grass_mdl  : Model
+    mutable sp_tall    : f32
+    mutable sp_atl     : vec vec4f
+    mutable sp_sz      : vec f32
+    # the ground's trees by 64 m chunk; heights by tile
     mutable chunks     : map ForestChunk [ i64 ]
     mutable hcache     : map Au [ i32 ]
-    # the most trees at each level (the nearest first); chunks
-    # still to find this frame (a few a frame: no stall)
-    mutable tl_cap     : vec i32
+    # chunks still to find this frame (a few a frame: no stall)
     mutable chunk_room : i32
-    # the most Gaussians the trees draw a frame (a pass)
-    public splat_budget : i32 [ 8000000 ]
-    mutable pine_per   : vec i32
-    mutable forest_buf : Buffer
-    public pine_far  : f32 [ 900.0 ]
     mutable dir    : path
     mutable tiles  : map TerrainTile [ string ]
     mutable packs  : vec TerrainPack
@@ -1878,7 +1930,7 @@ class Terrain
     # one shader and model for every tile: a draw each
     mutable shader : TerrainLit
     mutable model  : Model
-    mutable render : Render
+    public render : Render
     # the clouds' shadow round the eye (the host sets both each frame)
     public shadow_tex   : Texture
     public shadow_side  : f32
@@ -1886,35 +1938,33 @@ class Terrain
     mutable forest_row  : i32
     mutable meadow_row  : i32
     mutable grass_row   : i32
-    mutable grass_shader : GrassSplat
-    mutable grass_model  : Model
-    mutable pine_shader  : PineSplat
-    # every splat's dense middle, depth only, a band each
-    mutable core_shader  : PineCore
+    mutable flats_row   : i32
+    mutable moss_row    : i32
+    mutable mud_row     : i32
     # the spruces, drawn by flora as the pine viewer draws them:
     # sorted tufts near, voxels far; the tiles only seed them
     mutable plants : PlantDraw
     mutable spruce : PlantStand
     # a pixel of the ground's picture to tell about (x under 0: none)
     public  probe_x    : f32 [ -1.0 ]
+    # the cliffs' paint: a cell (m), the least and most of the
+    # picture one shows, its turn either way (degrees)
+    public  paint_cell : f32 [ 30.0 ]
+    public  paint_zmin : f32 [ 0.12 ]
+    public  paint_zmax : f32 [ 0.3 ]
+    # how strongly the reliefs tilt the cliffs' faces
+    public  relief_tilt : f32 [ 1.0 ]
+    public  paint_turn : f32 [ 25.0 ]
     public  probe_y    : f32 [ -1.0 ]
     # 1: this frame draws the probe, 2: the next one reads it
     mutable probe_step : i32
     mutable probe_keys : vec string
-    # the meadows' fireweed and grass: each kind a pyramid of baked
-    # patches (2, 8, 32 m cells), the real plants nearest
-    mutable carpets : vec Carpet
     # this frame has trees (prepared before the ground)
     mutable trees_on : bool
     # the host is still loading: no limit on loads a frame; what
     # this frame still lacked (tiles, tree chunks)
     public  loading : bool [ true ]
     mutable short   : i32
-    # each meadow patch's last frame listed (trinity's frame_id), and
-    # the patches new on screen (a line each, with their frame)
-    mutable patch_seen : map i64 [ i64 ]
-    mutable appeared   : vec string
-    mutable appeared_at : vec i64
     mutable frame_n : i64
     public clock  : f32
     mutable started : i64
@@ -1934,6 +1984,17 @@ class Terrain
     # this frame's loads, sent up together: x y w h each, their heights
     mutable up_rects : vec i32
     mutable up_data  : vec f32
+    # the bake's heights, a slot's 3 posts past its edges
+    mutable apron    : Texture
+    mutable apron_rects : vec i32
+    mutable apron_data : vec f32
+    mutable side_hs  : vec f32
+    # each post's curvature, a page its parent's level's and a
+    # page its own; its loads this frame
+    mutable cavs     : Texture
+    mutable cav_rects : vec i32
+    mutable cav_data : vec f32
+    mutable atlas_h  : i32
     # each loaded tile's posts (normals, brushes, tints), worked out
     # on the GPU as it loads: two pages of the atlas's cells; the
     # pass and this frame's tiles for it (slot, level, col, row)
@@ -2066,24 +2127,6 @@ class Terrain
             uv.push[ uz ]
         return mesh_model[ pos, nrm, uv, idx, 'ground' ]
 
-    # a splat's quad: its corners -1..1
-    func make_splat [] -> GltfModel
-        pos : vec f32 []
-        nrm : vec f32 []
-        uv  : vec f32 []
-        idx : vec u32 []
-        for [ k: i32 0, k < 4, k += 1 ]
-            cx : f32 [ ((k == 1) || (k == 2)) ? 1.0 : -1.0 ]
-            cy : f32 [ (k >= 2) ? 1.0 : -1.0 ]
-            plant_vert[ pos, nrm, uv, vec3f [ cx, cy, 0.0 ],
-                        vec3f [ 0.0, 0.0, 1.0 ], 0.0, 0.0 ]
-        # two triangles: 0 1 2, 0 2 3
-        for [ k: i32 0, k < 6, k += 1 ]
-            iv : u32 [ (k < 3) ? u32[ k ]
-                     : ((k == 3) ? 0 : u32[ k - 2 ]) ]
-            idx.push[ iv ]
-        return mesh_model[ pos, nrm, uv, idx, 'splat' ]
-
     # one vertex of a plant: place, normal, uv
     func plant_vert [ pos: vec f32, nrm: vec f32, uv: vec f32,
                       p: vec3f, n: vec3f, u: f32, v: f32 ]
@@ -2181,7 +2224,7 @@ class Terrain
         heights = vec f32 [ 129 * 129 ]
 
     # the slots, their models and the render (on the first frame)
-    func build [ own: element, width: i32, height: i32 ]
+    public func build [ own: element, width: i32, height: i32 ]
         grid = make_grid[]
         cols : i32 [ 16 ]
         # one more cell: the open sea's, deep, never given up
@@ -2204,11 +2247,40 @@ class Terrain
                 zero[ o + 1 ] = -1000.0
         atlas = Texture [ vk: vk, w: w, sampler: im, mip_levels: 1,
                           linear: true ]
+        # the apron: the sea's cell deep, as its atlas cell
+        rw : i32 [ cols * 135 ]
+        rh : i32 [ rows * 135 ]
+        ri : Image [ width: rw, height: rh, format: Pixel.f32,
+                     channels: 1, linear: true ]
+        rz : @f32 [ ri.vdata[] ]
+        for [ z: i32 0, z < rw * rh, z += 1 ]
+            rz[ z ] = 0.0
+        qs : i32 [ (slots_n % cols) * 135 ]
+        qt : i32 [ (slots_n / cols) * 135 ]
+        for [ j: i32 0, j < 135, j += 1 ]
+            for [ i: i32 0, i < 135, i += 1 ]
+                rz[ (qt + j) * rw + qs + i ] = -200.0
+        apron = Texture [ vk: vk, w: w, sampler: ri, mip_levels: 1,
+                          linear: true ]
+        apron_rects = vec i32 []
+        apron_data  = vec f32 []
+        side_hs     = vec f32 [ 129 * 129 ]
+        ci : Image [ width: aw, height: ah * 2, format: Pixel.f32,
+                     channels: 1, linear: true ]
+        cz : @f32 [ ci.vdata[] ]
+        for [ z: i32 0, z < aw * ah * 2, z += 1 ]
+            cz[ z ] = 0.0
+        cavs = Texture [ vk: vk, w: w, sampler: ci, mip_levels: 1,
+                         linear: true ]
+        cav_rects = vec i32 []
+        cav_data  = vec f32 []
+        atlas_h   = ah
         tile_runs = vec i32 []
         for [ i: i32 0, i <= slots_n, i += 1 ]
             cx : i32 [ (i % cols) * 129 ]
             cy : i32 [ (i / cols) * 129 ]
             slots.push[ TerrainSlot [ key: '', used: -1, px: cx, py: cy,
+                qx: (i % cols) * 135, qy: (i / cols) * 135,
                 cell: vec4f [ f32[ cx ] / f32[ aw ],
                               f32[ cy ] / f32[ ah ],
                               129.0 / f32[ aw ], 129.0 / f32[ ah ] ] ] ]
@@ -2224,6 +2296,7 @@ class Terrain
             pixel_format: Pixel.rgba8, surface: Surface.color,
             is_storage: true, linear: true, tag: 'terrain-mats' ]
         sm[ 'mats' ] = mats
+        sm[ 'cav' ] = cavs
         mat_jobs = vec i32 []
         # the sea's cell worked out once, on the first frame
         mat_jobs.push[ -1 ]
@@ -2231,95 +2304,122 @@ class Terrain
         mat_jobs.push[ 0 ]
         mat_jobs.push[ 0 ]
         sm[ 'brushes' ] = brush_table[]
-        # the splats' own
-        tsm : map Au [ string ] [ ]
-        for [ v: Au, k: string ] in sm
-            tsm[ k ] = v
+        keys : vec string [] [ 'cliff', 'rocky', 'scree', 'dirt',
+            'grass', 'lichen', 'forest', 'snow', 'gravel' ]
+        nms : vec string ground_normals[]
+        for [ i: i32 0, i < nms.count, i += 1 ]
+            sm[ keys[ i ] ] = normal_tex[ nms[ i ] ]
+        sm[ 'relief' ] = relief_atlas[]
         model = Model [ vk: vk, w: w, s: shader, id: grid,
                         samplers: sm, cull_none: true ]
-        # their soft outlines over what is behind (premultiplied)
-        soft : BlendState [
-            dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            dst_a: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA ]
-        grass_shader = GrassSplat [ vk: vk, name: 'grass',
-                                    transparent: true ]
-        grass_model = Model [ vk: vk, w: w, s: grass_shader,
-            id: make_splat[], samplers: tsm, cull_none: true ]
-        pine_shader = PineSplat [ vk: vk, name: 'pines',
-                                  transparent: true ]
-        core_shader = PineCore [ vk: vk, name: 'pine-core' ]
-        tsm[ 'pines' ] = forest_load[]
-        tlist_buf = Buffer [ vk: vk, size: i64[ 120000 ] * 32,
-            u_storage: true, m_host_visible: true,
-            m_host_coherent: true ]
-        tsm[ 'tlist' ] = tlist_buf
+        # the sward's sprites: every mix's patches at 2, 8 and 32 m
+        # cells baked once into the share (views by compass and
+        # height), read as the shell's textures
+        cells : vec f32 carpet_cells[]
+        sp_tall = 0.5
+        sp_atl = vec vec4f []
+        sp_sz = vec f32 []
+        for [ l: i32 0, l < 3, l += 1 ]
+            cl : f32 [ cells[ l ] ]
+            base : string carpet_base[ 'sward', cl ]
+            mat : vec i32 []
+            if [ !(path '{base}.bin').exists[] ]
+                meadow_imp_bake[ base, sward_variants[ cl, l, mat, 2 ],
+                                 12, carpet_px[ cl ], cl ]
+            ib : ImpostorBake [ ]
+            if [ !ib.load[ base ] ]
+                log 'terrain: no sward bake at {base}'
+                continue
+            sm[ 'scol{l}' ] = Texture [ vk: vk, w: w, sampler: ib.col,
+                                         mip_levels: 5, linear: true ]
+            sm[ 'snrm{l}' ] = Texture [ vk: vk, w: w, sampler: ib.nrm,
+                                         mip_levels: 5, linear: true ]
+            sm[ 'sext{l}' ] = Texture [ vk: vk, w: w, sampler: ib.ext,
+                                         mip_levels: 5, linear: true ]
+            sm[ 'sinf{l}' ] = host_floats_vk[ vk, ib.info ]
+            nv : i32 [ i32[ ib.info.count ] / 8 ]
+            for [ v: i32 0, v < nv, v += 1 ]
+                sp_tall = max[ sp_tall, ib.info[ v * 8 + 4 ] ]
+            sp_atl.push[ vec4f [ f32[ ib.res ], f32[ ib.cols ],
+                                 f32[ nv / 4 ], cl ] ]
+            sp_sz.push[ f32[ ib.W ] ]
+            sp_sz.push[ f32[ ib.H ] ]
+            log 'terrain: sward {i32[ cl ]} m: {nv} patches, {ib.W} x {ib.H}, tallest {sp_tall} m'
+        grass_sh  = GrassShell [ vk: vk, name: 'grass-shell' ]
+        # its blades over the land: premultiplied, depth kept
+        over : BlendState [ src: VK_BLEND_FACTOR_ONE,
+                            dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                            src_a: VK_BLEND_FACTOR_ONE,
+                            dst_a: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA ]
+        # the land's own map: what joins it later (the brushes, the
+        # shadow, the sky) reaches both models
+        grass_mdl = Model [ vk: vk, w: w, s: grass_sh, id: grid,
+                            samplers: sm, cull_none: true, blend: over ]
+        forest_init[]
         ms : array Model [ ]
         ms.push[ model ]
-        ms.push[ grass_model ]
+        ms.push[ grass_mdl ]
         # a ring slot per tile drawn: no wait inside a frame
         render = Render [ vk: vk, w: w, width: width, height: height,
             use_depth: true, clear_color: vec4f [ 0.0, 0.0, 0.0, 0.0 ],
-            paint_n: (slots_n + 8) * 4 + 448, models: ms,
+            paint_n: (slots_n + 8) * 8 + 448, models: ms,
             tag: 'terrain' ]
-        # the plants: one mesh, a copy a cell of their grid
-        for [ pp: Pipeline ] in grass_model.pipelines
-            pp.instances = grass_n * grass_n * 24
         # drawn here, with this frame's camera; never the backdrop
         render.owner = own
         render.timing = true
         render.skip = true
         render.wscale = 0.0
         w.element_targets[ 'fs_ground' ] = render
-        # the spruces: 16 grown trees, each its own settings (levels
+        # the spruces: 8 grown trees, each its own settings (levels
         # 1 to 6: memory); each placed tree one of them, its own
         # size and turn (8 sorted turns); voxels past the last level
         # (index 5), made from level 3 (index 1)
-        plants = PlantDraw [ ]
+        # the near sward adds millions of Gaussians a frame and its
+        # blades span many screen tiles at a grazing view
+        plants = PlantDraw [ t_imax: 30000000, t_gmax: 12000000 ]
         plants.setup[ vk, w, own, width, height, 'fs_plants_wood' ]
         sps : vec Plant spruce_variants[]
-        # past 10 m each spruce is its impostor, baked at the build
         spruce = PlantStand [ plant: sps[ 0 ], variants: sps, turns: 8,
-                              vox_level: 1, imp_file: spruce_imp_base[],
-                              imp_mode: 3, imp_near: 10.0,
-                              max_trees: 60000, trees: vec f32 [] ]
+                              vox_level: 1, max_trees: 60000,
+                              trees: vec f32 [] ]
         plants.add[ vk, w, spruce, 12000000 ]
-        # the meadows: each kind's real plants nearest, then its
-        # baked patches of 2, 8 and 32 m cells, each cell summed
-        # into one picture (mipmapped), larger the farther
-        carpets = vec Carpet []
-        cells : vec f32 carpet_cells[]
-        # where each size gives way to the next (merged: an 8 m patch
-        # is sixteen 2 m ones): fireweed, grass
-        wfar : vec f64 [] [ 80.0, 320.0, 1200.0 ]
-        gfar : vec f64 [] [ 60.0, 240.0, 1000.0 ]
-        for [ kd: i32 0, kd < 2, kd += 1 ]
-            kn : string (kd == 0) ? 'fireweed' : 'grass'
-            for [ l: i32 0, l < 3, l += 1 ]
-                cl : f32 [ cells[ l ] ]
-                vs : vec Plant (kd == 0) ? weed_variants[ cl ]
-                                         : sward_variants[ cl ]
-                if [ vs.count == 0 ] continue
-                fr : vec f64 (kd == 0) ? wfar : gfar
-                # the 2 m patches real near (fireweed to 10 m, its
-                # full detail all the way; grass to 3 m), baked past
-                sd : PlantStand [ plant: vs[ 0 ], variants: vs,
-                    turns: 8, crowd: false, max_trees: 160000,
-                    field: true,
-                    imp_file: carpet_base[ kn, cl ],
-                    imp_mode: (l == 0) ? 3 : 1,
-                    imp_near: (kd == 0) ? 10.0 : 3.0,
-                    trees: vec f32 [] ]
-                if [ kd == 0 && l == 0 ]
-                    sd.lev_far = vec f32 [] [ 1000.0 ]
-                room : i64 [ (l > 0) ? 100000
-                             : ((kd == 0) ? 8000000 : 3000000) ]
-                plants.add[ vk, w, sd, room ]
-                carpets.push[ Carpet [ kind: kd, cell: f64[ cl ],
-                    near: (l == 0) ? 0.0 : fr[ l - 1 ], far: fr[ l ],
-                    stand: sd, chunks: map ForestChunk [ i64 ] [ ] ] ]
+        # the sward near the eye: its 2 m patches themselves (the
+        # shell's own bake was made from them)
+        swm : vec i32 []
+        # four levels: the coarser two carry the ring out to where
+        # a baked texel is under a screen pixel
+        sws : vec Plant sward_variants[ 2.0, 0, swm, 4 ]
+        for [ p: Plant ] in sws
+            p.make[]
+        # its levels by distance (the screen-height rule drops a
+        # patch under 150 px: cells past 5 m drew nothing)
+        # it carries the 2 m bake too (field layout): imp_mode 1
+        # draws the ring from the bake through flora's own impostor
+        # shader, beside the shell's read of the same pictures
+        sward_st = PlantStand [ plant: sws[ 0 ], variants: sws,
+            turns: 1, crowd: false, max_trees: 800, field: true,
+            imp_file: carpet_base[ 'sward', 2.0 ], imp_mode: 1,
+            lev_far: vec f32 [] [ 2.5, 5.0, 8.0 ], trees: vec f32 [] ]
+        plants.add[ vk, w, sward_st, 16000000 ]
+        log 'terrain: sward near: {sws.count} patches, {sward_st.gauss[ 0 ]} {sward_st.gauss[ 1 ]} {sward_st.gauss[ 2 ]} {sward_st.gauss[ 3 ]} Gaussians a patch by level'
+        if [ one_plant ]
+            gf : GrassField [ book: grass_book_read[],
+                species: 'calamagrostis_canadensis', count: 1,
+                radius: 0.3, levels: 1 ]
+            gf.make[]
+            # every other tree from the bake: the second one
+            one_st = PlantStand [ plant: gf, trees: vec f32 [],
+                                  turns: 1, imp_bake: true,
+                                  imp_mode: 2, max_trees: 2 ]
+            plants.add[ vk, w, one_st, 4000000 ]
+            shell_on = false
+            sward_near = 0.0
         plants.attach[ render ]
+        # in the baked draw (taken at attach with imp_mode on), then
+        # the splats unless asked
+        sward_st.imp_mode = 0
         mats_sh = TerrainMats [ vk: vk ]
-        msm : map Au [ string ] [ 'height': atlas,
+        msm : map Au [ string ] [ 'height': atlas, 'apron': apron,
             'brushes': brush_buf, 'mats_out': mats ]
         mm : Model [ vk: vk, w: w, s: mats_sh, samplers: msm ]
         mm.finish[ render, 0 ]
@@ -2502,8 +2602,139 @@ class Terrain
             # in a forest (1) or alone (-1), as the chunk found it
             tv.push[ (near[ o + 5 ] - f32[ vi ] > 0.25) ? 1.0 : -1.0 ]
         spruce.set_trees[ tv ]
+        sward_place[ jx, jy, jz, ex, ez ]
         if [ frame_n % 120 == 0 ]
             log 'forest: {n} trees near; {spruce.summary[]}'
+            if [ sward_st ]
+                log 'sward: {sward_st.trees.count / 8} cells near; {sward_st.summary[]}'
+            if [ one_st ]
+                log 'one plant: {one_st.trees.count / 8} at {one_x} {one_z}; {one_st.summary[]}'
+
+    # the sward's cells within reach of the eye as their own
+    # patches, picked as the shell picks them: the same hash, the
+    # same fields, the mix of the ground's top brush at the middle
+    func sward_place [ jx: f64, jy: f64, jz: f64, ex: f64, ez: f64 ]
+        if [ one_st ]
+            ov : vec f32 []
+            for [ k: i32 0, k < 2, k += 1 ]
+                ox : f64 [ one_x + ((k == 0) ? -0.6 : 0.6) ]
+                oh : f32 mesh_h[ ox, one_z ]
+                ov.push[ f32[ ox - jx ] ]
+                ov.push[ f32[ f64[ oh ] - jy ] ]
+                ov.push[ f32[ one_z - jz ] ]
+                ov.push[ 1.0 ]
+                ov.push[ 0.0 ]
+                ov.push[ 0.0 ]
+                ov.push[ 0.0 ]
+                ov.push[ 0.0 ]
+            one_st.set_trees[ ov ]
+        if [ !sward_st ] return
+        tv : vec f32 []
+        near : f64 [ f64[ sward_near ] ]
+        if [ grass_reach > 0.0 && near > 0.0 ]
+            cs : f64 [ 2.0 ]
+            ns : i32 [ i32[ sward_st.variants.count ] / 4 ]
+            t  : vec GroundBrush ground_table[]
+            c0x : i32 [ i32[ floor[ (ex - near) / cs - 0.5 ] ] ]
+            c1x : i32 [ i32[ floor[ (ex + near) / cs - 0.5 ] ] ]
+            c0z : i32 [ i32[ floor[ (ez - near) / cs - 0.5 ] ] ]
+            c1z : i32 [ i32[ floor[ (ez + near) / cs - 0.5 ] ] ]
+            for [ cz: i32 c0z, cz <= c1z, cz += 1 ]
+                for [ cx: i32 c0x, cx <= c1x, cx += 1 ]
+                    mx : f64 [ (f64[ cx ] + 0.5) * cs ]
+                    mz : f64 [ (f64[ cz ] + 0.5) * cs ]
+                    dx : f64 [ mx - ex ]
+                    dz : f64 [ mz - ez ]
+                    if [ dx * dx + dz * dz > near * near ] continue
+                    h : f32 mesh_h[ mx, mz ]
+                    if [ h < 0.4 ] continue
+                    se : f32 [ (ground_h[ mx - 1.0, mz ]
+                                - ground_h[ mx + 1.0, mz ]) * 0.5 ]
+                    sn : f32 [ (ground_h[ mx, mz + 1.0 ]
+                                - ground_h[ mx, mz - 1.0 ]) * 0.5 ]
+                    ln : f32 [ sqrt[ se * se + 1.0 + sn * sn ] ]
+                    ny : f32 [ 1.0 / ln ]
+                    nz : f32 [ 0.0 - sn / ln ]
+                    bt : vec2f brush_top[ t, mx, mz, h, ny, nz ]
+                    gs : f32 [ bt.y * smooth_c[ 0.6, 0.78, ny ] ]
+                    if [ smooth_c[ 0.05, 0.4, gs ] < 0.5 ] continue
+                    wm : vec4f mix_w_c[ i32[ bt.x ] ]
+                    best : f32 [ -1.0 ]
+                    mi : i32 [ 0 ]
+                    for [ j: i32 0, j < 4, j += 1 ]
+                        fj : f64 [ f64[ j ] ]
+                        f  : f32 fbm2_c[ mx * 0.025 + 17.3 * fj,
+                                         mz * 0.025 + 9.1 * fj ]
+                        wj : f32 [ w4[ wm, j ] * (0.3 + 1.4 * f) ]
+                        if [ wj > best ]
+                            best = wj
+                            mi = j
+                    hs : vec4f cell_hash_c[ cx, cz, 101 ]
+                    vv : i32 [ mi * ns + i32[ hs.x * f32[ ns ] * 0.999 ] ]
+                    tv.push[ f32[ mx - jx ] ]
+                    tv.push[ f32[ f64[ h ] - jy ] ]
+                    tv.push[ f32[ mz - jz ] ]
+                    tv.push[ 1.0 ]
+                    tv.push[ 0.0 ]
+                    # a field's phase word: its cell's side whole; the
+                    # fraction is flora's in-a-forest flag (darkens
+                    # the lower sides): none
+                    tv.push[ 2.0 ]
+                    tv.push[ f32[ vv ] ]
+                    tv.push[ -1.0 ]
+        sward_st.set_trees[ tv ]
+
+    # the ground's top brush at a place, and its grass share, as
+    # TerrainMats paints them (each row over the last)
+    func brush_top [ t: vec GroundBrush, x: f64, z: f64, h: f32,
+                     ny: f32, nz: f32 ] -> vec2f
+        n : i32 [ i32[ t.count ] ]
+        cov : vec f32 []
+        for [ r: i32 0, r < n, r += 1 ]
+            w : f32 brush_w[ t[ r ], x, z, h, ny, nz ]
+            cov.push[ (r == 0) ? 1.0
+                      : smooth_c[ 0.15, 0.85, w * 1.3 - 0.15 ] ]
+        b1 : i32 [ 0 ]
+        w1 : f32 [ -1.0 ]
+        left : f32 [ 1.0 ]
+        gs : f32 [ 0.0 ]
+        for [ r: i32 n - 1, r >= 0, r -= 1 ]
+            v : f32 [ cov[ r ] * left ]
+            left -= v
+            gs += v * t[ r ].grass
+            if [ v > w1 ]
+                b1 = r
+                w1 = v
+        return vec2f [ f32[ b1 ], gs ]
+
+    # a mix's weight by the ground's row (GrassShell.mix_w)
+    func mix_w_c [ b: i32 ] -> vec4f
+        if [ b == meadow_row ] return vec4f [ 0.2, 0.35, 0.1, 0.35 ]
+        if [ b == grass_row ]  return vec4f [ 0.45, 0.35, 0.2, 0.0 ]
+        if [ b == flats_row ]  return vec4f [ 0.6, 0.4, 0.0, 0.0 ]
+        if [ b == moss_row ]   return vec4f [ 0.7, 0.0, 0.3, 0.0 ]
+        if [ b == mud_row ]    return vec4f [ 1.0, 0.0, 0.0, 0.0 ]
+        return vec4f [ 0.5, 0.3, 0.2, 0.0 ]
+
+    # tile_runs: the runs of a tile's indices no finer tile draws
+    # (its quarters); false when none
+    func quarter_runs [ sl: TerrainSlot ] -> bool
+        tile_runs.clear[]
+        qs : vec f32 [] [ sl.quads.x, sl.quads.y, sl.quads.z,
+                          sl.quads.w ]
+        for [ q: i32 0, q < 4, q += 1 ]
+            if [ qs[ q ] > 0.5 ] continue
+            qf : i32 [ quad_at[ q * 2 ] ]
+            qn : i32 [ quad_at[ q * 2 + 1 ] ]
+            tn : i32 [ i32[ tile_runs.count ] ]
+            if [ tn > 0
+                 && tile_runs[ tn - 2 ] + tile_runs[ tn - 1 ] == qf ]
+                tile_runs[ tn - 1 ] = tile_runs[ tn - 1 ] + qn
+                continue
+            tile_runs.push[ 0 ]
+            tile_runs.push[ qf ]
+            tile_runs.push[ qn ]
+        return tile_runs.count > 0
 
     # a chunk (side cs) of anything in the view m, by a sphere
     # round its first one's height
@@ -2527,278 +2758,13 @@ class Terrain
         return vw >= 0.0 - rr && vx <= vw + rr && vx >= 0.0 - vw - rr
             && vy <= vw + rr && vy >= 0.0 - vw - rr
 
-    # each carpet's patches near the eye to its stand. A cell is
-    # drawn when its own middle is past the size before's reach and
-    # its parent's (4 times as wide) is within its own: the sizes
-    # tile the ground, the farther the larger
-    func carpet_list [ cp: Carpet, jx: f64, jy: f64, jz: f64,
-                       eye: vec3f ]
-        ex : f64 [ jx + f64[ eye.x ] ]
-        ez : f64 [ jz + f64[ eye.z ] ]
-        cl : f64 [ cp.cell ]
-        cs : f64 [ cl * 8.0 ]
-        m  : mat4f [ vp ]
-        rk : f32 [ abs[ m.m[0] ] + abs[ m.m[5] ] + 1.0 ]
-        tall : f32 [ cp.stand.variants[ 0 ].tall ]
-        tv : vec f32 []
-        kv : vec f32 []
-        # its own chunks a frame: the trees' far ones never starve
-        # it (after a jump the meadow had none for seconds)
-        chunk_room = (loading) ? 100000 : 40
-        cells : vec i32 cells_near[ ex, ez, cs,
-                                    cp.far * 1.15 + cl * 4.0 ]
-        nc : i32 [ i32[ cells.count ] / 2 ]
-        for [ ci: i32 0, ci < nc, ci += 1 ]
-            cx : i32 [ cells[ ci * 2 ] ]
-            cz : i32 [ cells[ ci * 2 + 1 ] ]
-            ch : ForestChunk carpet_chunk[ cp, cx, cz ]
-            if [ !ch ]
-                short += 1
-                continue
-            if [ !chunk_seen[ ch, m, rk, jx, jy, jz, cs ] ] continue
-            nt : i32 [ i32[ ch.trees.count ] / 12 ]
-            for [ t: i32 0, t < nt, t += 1 ]
-                o  : i32 [ t * 12 ]
-                x  : f64 [ f64[ ch.trees[ o ] ] ]
-                z  : f64 [ f64[ ch.trees[ o + 2 ] ] ]
-                fade : f32 [ carpet_shown[ cp, x, z, ex, ez ]
-                             * ch.trees[ o + 7 ] ]
-                if [ fade < 0.01 ] continue
-                rx : f32 [ f32[ x - jx ] ]
-                ry : f32 [ f32[ f64[ ch.trees[ o + 1 ] ] - jy ] ]
-                rz : f32 [ f32[ z - jz ] ]
-                if [ !in_view[ m, rx, ry, rz,
-                               (f32[ cl ] * 0.8 + 2.0) * rk ] ]
-                    continue
-                patch_note[ cp, x, z, ex, ez, fade ]
-                tn : f32 [ ch.trees[ o + 4 ] / 6.2831853 * 8.0
-                           + 0.01 ]
-                tv.push[ rx ]
-                tv.push[ ry ]
-                tv.push[ rz ]
-                tv.push[ ch.trees[ o + 3 ] / tall ]
-                tv.push[ f32[ i32[ tn ] % 8 ] ]
-                # its cell's side (a picture has no wind phase)
-                tv.push[ ch.trees[ o + 6 ] ]
-                # the variant, and how far faded out as its fraction
-                tv.push[ ch.trees[ o + 5 ] + 0.98 * (1.0 - fade) ]
-                tv.push[ 0.0 ]
-                for [ k: i32 8, k < 12, k += 1 ]
-                    kv.push[ ch.trees[ o + k ] ]
-        cp.stand.set_corners[ kv ]
-        cp.stand.set_trees[ tv ]
-        if [ frame_n % 120 == 0 ]
-            log 'carpet {cp.kind} {i32[ cl ]} m: {tv.count / 8} patches; {cp.stand.summary[]}'
-
-    # a patch listed this frame: new on screen (not listed the frame
-    # before) is noted with the frame, as a picture or real plants
-    func patch_note [ cp: Carpet, x: f64, z: f64, ex: f64, ez: f64,
-                      fade: f32 ]
-        if [ !patch_seen ] patch_seen = map i64 [ i64 ] [ ]
-        if [ !appeared ]
-            appeared = vec string []
-            appeared_at = vec i64 []
-        fr : i64 frame_id[]
-        kx : i64 [ i64[ floor[ x * 4.0 ] ] ]
-        kz : i64 [ i64[ floor[ z * 4.0 ] ] ]
-        key : i64 [ ((kx * 1000003 + kz) * 64 + i64[ cp.cell ]) * 2
-                    + i64[ cp.kind ] ]
-        last : i64 [ (patch_seen.contains[ key ]) ? patch_seen[ key ]
-                                                  : -1 ]
-        patch_seen[ key ] = fr
-        if [ last >= fr - 1 ] return
-        dx : f64 [ x - ex ]
-        dz : f64 [ z - ez ]
-        d : f64 [ sqrt[ dx * dx + dz * dz ] ]
-        kn : string (cp.kind == 0) ? 'fireweed' : 'grass'
-        real : f64 [ (cp.kind == 0) ? 10.0 : 3.0 ]
-        how : string (cp.cell < 2.5 && d < real) ? 'real plants'
-                                                  : 'picture'
-        gone : string (last < 0) ? 'first time'
-                                 : 'gone since frame {last}'
-        appeared.push[ 'frame {fr}: {kn} {i32[ cp.cell ]} m patch at x {i32[ x ]} z {i32[ z ]}, {i32[ d ]} m away, {how}, fade {fade}, {gone}' ]
-        appeared_at.push[ fr ]
-        if [ appeared.count > 4000 ]
-            appeared.remove[ 0 ]
-            appeared_at.remove[ 0 ]
-
-    # how much a patch at (x, z) shows at its carpet's size (0..1):
-    # in as its cell's middle passes the size before's reach, out
-    # as its parent's (4 times as wide; the largest, its own) passes
-    # this size's, each across 15% of that reach, so the sizes
-    # cross-fade by the same cell's distance
-    func carpet_shown [ cp: Carpet, x: f64, z: f64, ex: f64,
-                        ez: f64 ] -> f32
-        cl : f64 [ cp.cell ]
-        fin : f32 [ 1.0 ]
-        if [ cp.near > 0.0 ]
-            fin = cross[ mid_dist[ x, z, cl, ex, ez ], cp.near ]
-        pc : f64 [ (cl > 16.0) ? cl : cl * 4.0 ]
-        return fin * (1.0 - cross[ mid_dist[ x, z, pc, ex, ez ],
-                                   cp.far ])
-
-    # 0 well inside reach r, 1 well past it, smooth across 15% of r
-    func cross [ d: f64, r: f64 ] -> f32
-        b : f64 [ r * 0.15 ]
-        return f32[ clamp[ (d - (r - b)) / (2.0 * b), 0.0, 1.0 ] ]
-
-    # the distance from the eye to the middle of the cell (side cl)
-    # holding (x, z)
-    func mid_dist [ x: f64, z: f64, cl: f64, ex: f64, ez: f64 ] -> f64
-        mx : f64 [ (floor[ x / cl ] + 0.5) * cl - ex ]
-        mz : f64 [ (floor[ z / cl ] + 0.5) * cl - ez ]
-        return sqrt[ mx * mx + mz * mz ]
-
-    # how much of a kind a place holds (0..1): fireweed in the
-    # meadow, out of the forest, on flat ground; grass in the
-    # meadow's and grass's ground alike; none in the sea
-    func carpet_den [ kind: i32, x: f64, z: f64 ] -> f32
-        h : f32 ground_h[ x, z ]
-        if [ h < 0.4 ] return 0.0
-        t  : vec GroundBrush ground_table[]
-        fb : GroundBrush t[ forest_row ]
-        mb : GroundBrush t[ meadow_row ]
-        se : f32 [ (ground_h[ x - 1.0, z ] - ground_h[ x + 1.0, z ])
-                   * 0.5 ]
-        sn : f32 [ (ground_h[ x, z + 1.0 ] - ground_h[ x, z - 1.0 ])
-                   * 0.5 ]
-        ln : f32 [ sqrt[ se * se + 1.0 + sn * sn ] ]
-        ny : f32 [ 1.0 / ln ]
-        nz : f32 [ 0.0 - sn / ln ]
-        if [ kind == 0 ]
-            return brush_w[ mb, x, z, h, ny, nz ]
-                * (1.0 - brush_w[ fb, x, z, h, ny, nz ])
-                * smooth_c[ 0.86, 0.95, ny ]
-                * (0.6 + 0.4 * fbm2_c[ x * 0.012, z * 0.012 ])
-        gb : GroundBrush t[ grass_row ]
-        return max[ brush_w[ mb, x, z, h, ny, nz ],
-                    brush_w[ gb, x, z, h, ny, nz ] ]
-            * (1.0 - 0.8 * brush_w[ fb, x, z, h, ny, nz ])
-            * smooth_c[ 0.8, 0.92, ny ] * 1.6
-
-    # a carpet's chunk (cx, cz) of 8 x 8 cells, found once and kept:
-    # a patch a cell, there by the share of its ground the kind
-    # holds (a big cell: the mean of 4 places in it); neighbours
-    # bloom (fireweed) or grow (grass's species) alike
-    func carpet_chunk [ cp: Carpet, cx: i32, cz: i32 ] -> ForestChunk
-        key : i64 [ i64[ cx ] * 4294967296 + i64[ cz ] ]
-        got : ForestChunk cp.chunks[ key ]
-        if [ got ] return got
-        if [ chunk_room <= 0 ] return null
-        chunk_room -= 1
-        ch : ForestChunk [ trees: vec f32 [] ]
-        cl : f64 [ cp.cell ]
-        big : bool [ cl > 2.5 ]
-        # squares that tile: every big cell, and grass at 2 m too
-        tiled : bool [ big || cp.kind == 1 ]
-        nv : i32 [ i32[ cp.stand.variants.count ] ]
-        salt : i32 [ ((cp.kind == 0) ? 11 : 23) + i32[ cl ] * 100 ]
-        for [ gz: i32 cz * 8, gz < cz * 8 + 8, gz += 1 ]
-            for [ gx: i32 cx * 8, gx < cx * 8 + 8, gx += 1 ]
-                hs : vec4f cell_hash_c[ gx, gz, salt ]
-                # off its cell's middle by chance; a square stays on
-                # its cell (moved, it would overlap a neighbour)
-                jit : f64 [ (tiled) ? 0.0 : 0.8 ]
-                x  : f64 [ (f64[ gx ] + 0.5 + (f64[ hs.x ] - 0.5) * jit)
-                           * cl ]
-                z  : f64 [ (f64[ gz ] + 0.5 + (f64[ hs.y ] - 0.5) * jit)
-                           * cl ]
-                den : f32 [ 0.0 ]
-                if [ big ]
-                    q : f64 [ cl * 0.25 ]
-                    den = (carpet_den[ cp.kind, x - q, z - q ]
-                           + carpet_den[ cp.kind, x + q, z - q ]
-                           + carpet_den[ cp.kind, x - q, z + q ]
-                           + carpet_den[ cp.kind, x + q, z + q ]) * 0.25
-                el
-                    den = carpet_den[ cp.kind, x, z ]
-                # a cell is the fireweed's or the grass's, never
-                # both: its middle decides (fireweed holding half)
-                if [ !big ]
-                    mx : f64 [ (f64[ gx ] + 0.5) * cl ]
-                    mz : f64 [ (f64[ gz ] + 0.5) * cl ]
-                    own : bool [ carpet_den[ 0, mx, mz ] >= 0.5 ]
-                    if [ own != (cp.kind == 0) ] continue
-                # where its ground holds the kind (grass from a
-                # quarter, fireweed half), faded in over the edge band;
-                # a 2 m fireweed patch by chance
-                cut : f32 [ (cp.kind == 1) ? 0.25 : 0.5 ]
-                if [ (tiled) ? den < cut * 0.4 : hs.z >= den ] continue
-                fa : f32 [ 1.0 ]
-                if [ tiled ] fa = smooth_c[ cut * 0.4, cut + 0.2, den ]
-                h : f32 ground_h[ x, z ]
-                # its size: a 2 m fireweed patch by its height (m),
-                # a square its cell
-                sz : f32 [ 1.0 ]
-                if [ !tiled ]
-                    sz = (1.3 + 0.6 * hs.w)
-                       / cp.stand.variants[ 0 ].tall
-                # which species: each its own perlin field (about
-                # 100 m), the two strongest here drawn, the second by
-                # its share; a 2 m fireweed patch's bloom its own
-                first : i32 [ 0 ]
-                second : i32 [ -1 ]
-                wa : f32 [ -9.0 ]
-                wb : f32 [ -9.0 ]
-                if [ tiled ]
-                    for [ v: i32 0, v < nv, v += 1 ]
-                        sx : f64 [ x * 0.004 + f64[ v ] * 17.3 ]
-                        sz : f64 [ z * 0.004 + f64[ v ] * 9.1 ]
-                        wv : f32 fbm2_c[ sx, sz ]
-                        if [ wv > wa ]
-                            wb = wa
-                            second = first
-                            wa = wv
-                            first = v
-                        el [ wv > wb ]
-                            wb = wv
-                            second = v
-                el
-                    vf : f32 [ fbm2_c[ x * 0.04, z * 0.04 ] * f32[ nv ]
-                               + (hs.x - 0.5) * 2.0 ]
-                    first = i32[ clamp[ floor[ vf ], 0.0,
-                                        f32[ nv - 1 ] ] ]
-                # the second over the first: its share as it nears
-                # the first's strength
-                part : f32 [ (second >= 0)
-                             ? smooth_c[ -0.25, 0.0, wb - wa ] : 0.0 ]
-                for [ pick: i32 0, pick < 2, pick += 1 ]
-                    vi : i32 [ (pick == 0) ? first : second ]
-                    pa : f32 [ (pick == 0) ? fa : fa * part ]
-                    if [ vi < 0 || pa < 0.02 ] continue
-                    # the second a little off the first, turned its
-                    # own way
-                    ox : f64 [ 0.0 ]
-                    oz : f64 [ 0.0 ]
-                    if [ pick == 1 ]
-                        ox = (f64[ hs.w ] - 0.5) * cl * 0.5
-                        oz = (f64[ hs.z ] - 0.5) * cl * 0.5
-                    px : f64 [ x + ox ]
-                    pz : f64 [ z + oz ]
-                    ph : f32 [ (pick == 0) ? h : ground_h[ px, pz ] ]
-                    ch.trees.push[ f32[ px ] ]
-                    ch.trees.push[ ph ]
-                    ch.trees.push[ f32[ pz ] ]
-                    ch.trees.push[ sz * cp.stand.variants[ 0 ].tall ]
-                    ch.trees.push[ (hs.y + f32[ pick ] * 0.37)
-                                   * 6.2831853 ]
-                    ch.trees.push[ f32[ vi ] ]
-                    ch.trees.push[ f32[ cl ] ]
-                    ch.trees.push[ pa ]
-                    # its corners' ground over its middle (its square
-                    # 1.5 cells wide), so the patches lie on the hill
-                    q2 : f64 [ cl * 0.75 ]
-                    ch.trees.push[ ground_h[ px - q2, pz - q2 ] - ph ]
-                    ch.trees.push[ ground_h[ px + q2, pz - q2 ] - ph ]
-                    ch.trees.push[ ground_h[ px - q2, pz + q2 ] - ph ]
-                    ch.trees.push[ ground_h[ px + q2, pz + q2 ] - ph ]
-        cp.chunks[ key ] = ch
-        return ch
+    # meadows for the tour: a place a tile where the meadow holds
+    # most, out of the forest and flat, 2 km apart; 4 numbers a stop
 
     # meadows for the tour: a place a tile where the meadow holds
     # most, out of the forest and flat, 2 km apart; 4 numbers a stop
     # (x, z, a way to look)
-    func meadow_stops [] -> vec f32
+    public func meadow_stops [] -> vec f32
         pk : TerrainPack packs[ deepest ]
         s  : f64 [ size_of[ deepest ] ]
         t  : vec GroundBrush ground_table[]
@@ -2856,6 +2822,138 @@ class Terrain
         log 'terrain: {out.count / 4} meadows for the tour'
         return out
 
+    # the cliffs for the tour: on land tiles looked at in a spread
+    # order, the steepest place each (50 degrees and more), 1 km
+    # apart at least: x z, and the way down the face (dx dz)
+    public func cliff_stops [] -> vec f32
+        pk : TerrainPack packs[ deepest ]
+        s  : f64 [ size_of[ deepest ] ]
+        out : vec f32 []
+        n : i32 [ pk.n * pk.n ]
+        for [ k: i32 0, k < n && k < 4000 && out.count < 4 * 60,
+              k += 1 ]
+            i : i32 [ i32[ (i64[ k ] * 40503) % i64[ n ] ] ]
+            if [ pk.offs[ i ] < 0 ] continue
+            if [ pk.lohi[ i * 2 + 1 ] - pk.lohi[ i * 2 ] < 60.0 ]
+                continue
+            c : i32 [ i % pk.n ]
+            r : i32 [ i / pk.n ]
+            best : f32 [ 1.19 ]
+            found : bool [ false ]
+            bx : f64 [ 0.0 ]
+            bz : f64 [ 0.0 ]
+            bdx : f32 [ 0.0 ]
+            bdz : f32 [ 0.0 ]
+            for [ q: i32 0, q < 64, q += 1 ]
+                ea : f64 [ east0 + (f64[ c ] + (f64[ q % 8 ] + 0.5) / 8.0)
+                           * s ]
+                no : f64 [ north0 + (f64[ r ] + (f64[ q / 8 ] + 0.5) / 8.0)
+                           * s ]
+                x : f64 [ east_at - ea ]
+                z : f64 [ no - north_at ]
+                if [ ground_h[ x, z ] < 2.0 ] continue
+                # the height's change a metre along x and z
+                gx : f32 [ (ground_h[ x + 3.0, z ] - ground_h[ x - 3.0, z ])
+                           / 6.0 ]
+                gz : f32 [ (ground_h[ x, z + 3.0 ] - ground_h[ x, z - 3.0 ])
+                           / 6.0 ]
+                sl : f32 [ sqrt[ gx * gx + gz * gz ] ]
+                if [ sl > best ]
+                    best = sl
+                    found = true
+                    bx = x
+                    bz = z
+                    bdx = 0.0 - gx / sl
+                    bdz = 0.0 - gz / sl
+            if [ !found ] continue
+            far : bool [ true ]
+            for [ j: i32 0, j < out.count, j += 4 ]
+                ox : f64 [ f64[ out[ j ] ] - bx ]
+                oz : f64 [ f64[ out[ j + 1 ] ] - bz ]
+                if [ ox * ox + oz * oz < 1000000.0 ] far = false
+            if [ !far ] continue
+            out.push[ f32[ bx ] ]
+            out.push[ f32[ bz ] ]
+            out.push[ bdx ]
+            out.push[ bdz ]
+        log 'terrain: {out.count / 4} cliffs for the tour'
+        return out
+
+    # the ground test's places: for each brush (the table's rows)
+    # and each shape (0 flat, 1 slope, 2 steep, 3 crest, 4 hollow)
+    # the first place found where that brush holds most: x z, the
+    # way to look from (its face's way out: dx dz), brush, shape
+    public func ground_cases [] -> vec f32
+        pk : TerrainPack packs[ deepest ]
+        s  : f64 [ size_of[ deepest ] ]
+        t  : vec GroundBrush ground_table[]
+        nb : i32 [ i32[ t.count ] ]
+        got : vec i32 []
+        for [ j: i32 0, j < nb * 5, j += 1 ]
+            got.push[ 0 ]
+        out : vec f32 []
+        n : i32 [ pk.n * pk.n ]
+        for [ k: i32 0, k < n && k < 6000 && out.count < nb * 5 * 6,
+              k += 1 ]
+            i : i32 [ i32[ (i64[ k ] * 40503) % i64[ n ] ] ]
+            if [ pk.offs[ i ] < 0 ] continue
+            c : i32 [ i % pk.n ]
+            r : i32 [ i / pk.n ]
+            for [ q: i32 0, q < 16, q += 1 ]
+                ea : f64 [ east0 + (f64[ c ] + (f64[ q % 4 ] + 0.5) / 4.0)
+                           * s ]
+                no : f64 [ north0 + (f64[ r ] + (f64[ q / 4 ] + 0.5) / 4.0)
+                           * s ]
+                x : f64 [ east_at - ea ]
+                z : f64 [ no - north_at ]
+                h : f32 ground_h[ x, z ]
+                if [ h < 2.0 ] continue
+                se : f32 [ (ground_h[ x - 2.0, z ]
+                            - ground_h[ x + 2.0, z ]) * 0.25 ]
+                sn : f32 [ (ground_h[ x, z + 2.0 ]
+                            - ground_h[ x, z - 2.0 ]) * 0.25 ]
+                ln : f32 [ sqrt[ se * se + 1.0 + sn * sn ] ]
+                ny : f32 [ 1.0 / ln ]
+                nz : f32 [ 0.0 - sn / ln ]
+                # the curvature over 20 m: above its ring is a crest
+                lap : f32 [ (ground_h[ x - 20.0, z ] + ground_h[ x + 20.0, z ]
+                             + ground_h[ x, z - 20.0 ]
+                             + ground_h[ x, z + 20.0 ]) * 0.25 - h ]
+                sh : i32 [ -1 ]
+                if [ lap < -2.0 && ny > 0.85 ] sh = 3
+                el [ lap > 2.0 && ny > 0.85 ] sh = 4
+                el [ ny > 0.985 ] sh = 0
+                el [ ny > 0.85 && ny < 0.97 ] sh = 1
+                el [ ny < 0.7 ] sh = 2
+                if [ sh < 0 ] continue
+                # the brushes as the ground layers them, top row first
+                lft : f32 [ 1.0 ]
+                bi : i32 [ -1 ]
+                bv : f32 [ 0.0 ]
+                for [ b: i32 nb - 1, b >= 0, b -= 1 ]
+                    w : f32 brush_w[ t[ b ], x, z, h, ny, nz ]
+                    cv : f32 [ (b == 0) ? 1.0
+                               : smooth_c[ 0.15, 0.85, w * 1.3 - 0.15 ] ]
+                    v : f32 [ cv * lft ]
+                    lft -= v
+                    if [ v > bv ]
+                        bv = v
+                        bi = b
+                if [ bi < 0 || bv < 0.6 ] continue
+                if [ got[ bi * 5 + sh ] != 0 ] continue
+                got[ bi * 5 + sh ] = 1
+                hx : f32 [ se ]
+                hz : f32 [ 0.0 - sn ]
+                hl : f32 [ sqrt[ hx * hx + hz * hz ] ]
+                out.push[ f32[ x ] ]
+                out.push[ f32[ z ] ]
+                out.push[ (hl > 1e-3) ? hx / hl : 1.0 ]
+                out.push[ (hl > 1e-3) ? hz / hl : 0.0 ]
+                out.push[ f32[ bi ] ]
+                out.push[ f32[ sh ] ]
+        log 'terrain: {out.count / 6} ground test places'
+        return out
+
     # how much brush b holds at a place: its height and slope
     # bands, its noise's cut, as the ground draws it
     func brush_w [ b: GroundBrush, x: f64, z: f64, h: f32, ny: f32,
@@ -2872,12 +2970,6 @@ class Terrain
     # nothing this frame still lacked (its tiles, its trees)
     public func ready [] -> bool
         return short == 0
-
-    # a variant's own height (m), from the bake's table
-    func forest_tall [ v: i32 ] -> f32
-        b : @f32 [ forest_buf.data ]
-        nl : i32 [ i32[ b[ 2 ] ] ]
-        return b[ (1 + v * nl) * 4 + 2 ]
 
     # the trees of 64 m chunk (cx, cz), found once and kept: a
     # tree a cell (the deepest tile's tree_n across) where the
@@ -2917,6 +3009,11 @@ class Terrain
                 nz : f32 [ 0.0 - sn / ln ]
                 fw : f32 brush_w[ fb, x, z, h, ny, nz ]
                 if [ hs.z >= fw * 0.95 ] continue
+                # none in a deep channel: by the ground's curvature
+                # (as the land shows it), fewer as it deepens
+                if [ cell_hash_c[ gx, gz, 13 ].x
+                     < smooth_c[ 0.15, 0.45, cav_at[ x, z ] ] ]
+                    continue
                 # within 25 m of the sea: nine in ten not grown
                 if [ shore_near[ x, z, 25.0 ]
                      && cell_hash_c[ gx, gz, 11 ].x > 0.1 ] continue
@@ -2931,6 +3028,25 @@ class Terrain
                 ch.trees.push[ f32[ vi ] + ((fw > 0.7) ? 0.5 : 0.0) ]
         chunks[ key ] = ch
         return ch
+
+    # the ground's curvature at a place, as the land's finest tiles
+    # bake it (2 x the ring's rise, 1 and 3 posts out; over 0 a
+    # hollow), or their parents' where that is deeper
+    func cav_at [ x: f64, z: f64 ] -> f32
+        sp : f64 [ size_of[ deepest ] / 128.0 ]
+        h  : f32 ground_h[ x, z ]
+        best : f32 [ -1.0 ]
+        for [ k: i32 1, k <= 2, k += 1 ]
+            own : f32 [ 0.0 ]
+            for [ rr: i32 1, rr <= 3, rr += 2 ]
+                d : f64 [ sp * f64[ rr * k ] ]
+                ring : f32 [ (ground_h[ x - d, z ]
+                              + ground_h[ x + d, z ]
+                              + ground_h[ x, z - d ]
+                              + ground_h[ x, z + d ]) * 0.25 ]
+                own += (ring - h) / f32[ d ]
+            best = max[ best, own * 2.0 ]
+        return clamp[ best, -1.0, 1.0 ]
 
     # sea within r m of a place: 8 ways, at half and all of it
     func shore_near [ x: f64, z: f64, r: f64 ] -> bool
@@ -2977,60 +3093,48 @@ class Terrain
         return (a + (b - a) * fx) * (1.0 - fy)
              + (c + (d - c) * fx) * fy
 
-    # one band's splats on one tile by shader q: its tile, band
-    # (tr, cr) and plant (pl) set, then drawn
-    func splat_band [ q: PineSplat, m: Model, sl: TerrainSlot,
-                      tr: vec4f, cr: vec4f, pl: vec4f ]
-        q.tile   = sl.tile
-        q.morph  = sl.morph
-        q.quads  = sl.quads
-        q.cell   = sl.cell
-        q.outer  = sl.outer
-        q.trees  = tr
-        q.crowns = cr
-        q.plant  = pl
-        one : vec Model []
-        one.push[ m ]
-        render.draw_with[ one ]
+    # the drawn land's height at a place: the posts' two triangles
+    # a quad as make_grid cuts them (the diagonal from a quad's
+    # south-west post to its north-east), never the bilinear
+    # ground_h, which sits under the mesh where a quad bends (a
+    # plant's feet there would be cut by the land)
+    func mesh_h [ x: f64, z: f64 ] -> f32
+        pk : TerrainPack packs[ deepest ]
+        s  : f64 [ size_of[ deepest ] ]
+        e  : f64 [ (east_at - x - east0) / s ]
+        nn : f64 [ (north_at + z - north0) / s ]
+        cx : i32 [ i32[ floor[ e ] ] ]
+        cy : i32 [ i32[ floor[ nn ] ] ]
+        if [ cx < 0 || cy < 0 || cx >= pk.n || cy >= pk.n ] return 0.0
+        i : i32 [ pk.at[ cx, cy ] ]
+        if [ !pk.made[ i ] || pk.sea[ i ] ] return 0.0
+        h0 : f32 ground_h[ x, z ]
+        hv : vec f32 hcache[ i ]
+        if [ !hv ] return h0
+        gx : f64 [ (e - f64[ cx ]) * 128.0 ]
+        gy : f64 [ (1.0 - (nn - f64[ cy ])) * 128.0 ]
+        ix : i32 [ min[ i32[ floor[ gx ] ], 127 ] ]
+        iy : i32 [ min[ i32[ floor[ gy ] ], 127 ] ]
+        fx : f32 [ gx - f64[ ix ] ]
+        fy : f32 [ gy - f64[ iy ] ]
+        a  : f32 [ hv[ iy * 129 + ix ] ]
+        b  : f32 [ hv[ iy * 129 + ix + 1 ] ]
+        c  : f32 [ hv[ (iy + 1) * 129 + ix ] ]
+        d  : f32 [ hv[ (iy + 1) * 129 + ix + 1 ] ]
+        # row 0 is north: the diagonal runs (0, 1) to (1, 0) here
+        if [ fx + fy <= 1.0 ]
+            return a * (1.0 - fx - fy) + b * fx + c * fy
+        return d * (fx + fy - 1.0) + b * (1.0 - fy) + c * (1.0 - fx)
 
-    # a bake on the GPU as its rows; the most Gaussians a plant at
-    # each of its levels into per
-    func bake_load [ fp: path, per: vec i32 ] -> Buffer
-        fh : handle [ fopen[ '{fp}'.chars, 'rb' ] ]
-        fseek[ fh, 0, 2 ]
-        size : i64 [ ftell[ fh ] ]
-        fseek[ fh, 0, 0 ]
-        bf : Buffer [ vk: vk, size: size,
-            u_storage: true, m_host_visible: true,
-            m_host_coherent: true ]
-        d  : @f32 [ bf.data ]
-        fread[ d, 1, size, fh ]
-        fclose[ fh ]
-        nv : i32 [ i32[ d[ 0 ] ] ]
-        nl : i32 [ i32[ d[ 2 ] ] ]
-        for [ l: i32 0, l < nl, l += 1 ]
-            most : i32 [ 0 ]
-            for [ v: i32 0, v < nv, v += 1 ]
-                most = max[ most, i32[ d[ (1 + v * nl + l) * 4 + 1 ] ] ]
-            per.push[ most ]
-        log 'terrain: {fp}: {nv} variants, {size / 1048576} MB'
-        return bf
-
-    # the forest's bake on the GPU; each level's most trees
-    func forest_load [] -> Buffer
-        tl_cap     = vec i32 [] [ 12, 40, 150, 600, 4000, 20000,
-                                  90000 ]
-        chunks     = map ForestChunk [ i64 ] [ ]
-        hcache     = map Au [ i32 ] [ ]
-        pine_per   = vec i32 []
-        fp : path forest_file[]
-        if [ !fp.exists[] ] forest_bake_all[]
-        forest_buf = bake_load[ fp, pine_per ]
-        return forest_buf
+    # the ground's trees: none found yet
+    func forest_init []
+        chunks = map ForestChunk [ i64 ] [ ]
+        hcache = map Au [ i32 ] [ ]
 
     # the table's rows as the shader reads them
     func brush_table [] -> Buffer
         t : vec GroundBrush ground_table[]
+        nms : vec string ground_normals[]
         rn : i32 [ ground_row_n[] ]
         brush_n = i32[ t.count ]
         cs : vec f32 forest_crowns[]
@@ -3052,6 +3156,9 @@ class Terrain
             if [ g.name == 'forest' ] forest_row = r
             if [ g.name == 'meadow' ] meadow_row = r
             if [ g.name == 'grass' ] grass_row = r
+            if [ g.name == 'flats' ] flats_row = r
+            if [ g.name == 'moss' ] moss_row = r
+            if [ g.name == 'mud' ] mud_row = r
             o : i32 [ r * rn * 4 ]
             d[ o ]      = g.tint.x
             d[ o + 1 ]  = g.tint.y
@@ -3060,7 +3167,7 @@ class Terrain
             d[ o + 4 ]  = g.height.x
             d[ o + 5 ]  = g.height.y
             d[ o + 6 ]  = g.height.z
-            d[ o + 7 ]  = 0.0
+            d[ o + 7 ]  = g.rough
             d[ o + 8 ]  = g.flat.x
             d[ o + 9 ]  = g.flat.y
             d[ o + 10 ] = g.flat.z
@@ -3069,17 +3176,17 @@ class Terrain
             d[ o + 13 ] = g.noise.y
             d[ o + 14 ] = g.noise.z
             d[ o + 15 ] = 0.0
-            d[ o + 16 ] = 0.0
-            d[ o + 17 ] = 0.0
+            d[ o + 16 ] = f32[ nms.index_of[ g.nmap ] ]
+            d[ o + 17 ] = g.span
             # the forest's row (the floor under its trees)
             d[ o + 18 ] = (g.name == 'forest') ? 1.0 : 0.0
-            d[ o + 19 ] = 0.0
+            d[ o + 19 ] = g.grass
         return brush_buf
 
     # forest-crowns.txt as x y radius a crown, in the picture's uv
     func forest_crowns [] -> vec f32
         cs : vec f32 []
-        cp : path '{path.path_share_path[]}ground/forest-crowns.txt'
+        cp : path '{terrain_share[]}ground/forest-crowns.txt'
         side : f32 [ 1254.0 ]
         txt : string [ cp.load[ typeid[ string ], null ] ]
         expect txt, 'no crowns: {cp}'
@@ -3090,6 +3197,61 @@ class Terrain
             for [ j: i32 0, j < 3, j += 1 ]
                 cs.push[ f32[ ws[ j ].integer_value[] ] / side ]
         return cs
+
+    # a normal map from ground/normals (Poly Haven's, OpenGL), its
+    # numbers as they are (no sRGB)
+    func normal_tex [ nm: string ] -> Texture
+        bp : path '{terrain_share[]}ground/normals/{nm}_normal.png'
+        im : Image [ uri: bp, wrap_u: true, wrap_v: true ]
+        expect im && im.width > 0, 'no normal map: {bp}'
+        return Texture [ vk: vk, w: w, sampler: im, mip_levels: 12,
+                         wrap_u: true, wrap_v: true, linear: true ]
+
+    # the cliffs' 12 reliefs (ground/rocks/<name>_height.png, 16
+    # bits) into one picture, 4 across and 3 down: each one's
+    # normal from its height's slope (x, y; z up), height in a
+    func relief_atlas [] -> Texture
+        names : vec string [] [ 'aerial', 'alpine_snowcut', 'cliff2',
+            'eklutna', 'golden_kenai', 'kenai_stacks', 'kodiak',
+            'lavender_granite', 'misty_fjords', 'sea_pinnacle',
+            'waterfall_polished', 'wet_fjord' ]
+        n : i32 [ 1254 ]
+        aw : i32 [ n * 4 ]
+        ah : i32 [ n * 3 ]
+        at : Image [ width: aw, height: ah, format: Pixel.rgba8,
+                     linear: true ]
+        ad : @u8 [ at.vdata[] ]
+        # the rock's whole height range as a fifth of the picture's
+        # width: the slope across two pixels, so steepened
+        dep : f32 [ f32[ n ] * 0.2 * 0.5 ]
+        for [ r: i32 0, r < 12, r += 1 ]
+            bp : path '{terrain_share[]}ground/rocks/{names[ r ]}_height.png'
+            im : Image [ uri: bp ]
+            expect im && im.width == n && im.height == n
+                && im.format == Pixel.f32,
+                'relief {bp}: not a 16 bit {n} square height'
+            hs : @f32 [ im.vdata[] ]
+            ox : i32 [ (r % 4) * n ]
+            oy : i32 [ (r / 4) * n ]
+            for [ y: i32 0, y < n, y += 1 ]
+                for [ x: i32 0, x < n, x += 1 ]
+                    xl : i32 [ max[ x - 1, 0 ] ]
+                    xr : i32 [ min[ x + 1, n - 1 ] ]
+                    yu : i32 [ max[ y - 1, 0 ] ]
+                    yd : i32 [ min[ y + 1, n - 1 ] ]
+                    # the rock rising: x right, y down the picture
+                    gx : f32 [ (hs[ y * n + xr ] - hs[ y * n + xl ]) * dep ]
+                    gy : f32 [ (hs[ yd * n + x ] - hs[ yu * n + x ]) * dep ]
+                    ln : f32 [ sqrt[ gx * gx + gy * gy + 1.0 ] ]
+                    o : i64 [ (i64[ oy + y ] * i64[ aw ]
+                               + i64[ ox + x ]) * 4 ]
+                    ad[ o ]     = u8[ (0.5 - 0.5 * gx / ln) * 255.0 ]
+                    ad[ o + 1 ] = u8[ (0.5 - 0.5 * gy / ln) * 255.0 ]
+                    ad[ o + 2 ] = u8[ (0.5 + 0.5 / ln) * 255.0 ]
+                    ad[ o + 3 ] = u8[ hs[ y * n + x ] * 255.0 ]
+        log 'terrain: 12 cliff reliefs, {aw} x {ah}'
+        return Texture [ vk: vk, w: w, sampler: at, mip_levels: 12,
+                         linear: true ]
 
     # its slot's shader, set for this frame
     # an all-sea tile: the sea's cell, its own place
@@ -3139,7 +3301,7 @@ class Terrain
     # places along the coasts for a tour, 3 km apart at least, in a
     # mixed order: each its shore's middle (world x z, m) and the
     # way out to sea (x z), from the finest tiles holding both
-    func shore_stops [] -> vec f32
+    public func shore_stops [] -> vec f32
         pk : TerrainPack packs[ deepest ]
         s  : f64 [ size_of[ deepest ] ]
         fp : handle [ fopen[ '{pk.dat[]}'.chars, 'rb' ] ]
@@ -3263,7 +3425,7 @@ class Terrain
         o : i32 [ cy * 129 + cx ]
         log 'probe: heights m: north-west {hv[ o ]} north-east {hv[ o + 1 ]} south-west {hv[ o + 129 ]} south-east {hv[ o + 130 ]}'
 
-    func height_at [ x: f64, z: f64 ] -> f32
+    public func height_at [ x: f64, z: f64 ] -> f32
         pk : TerrainPack packs[ deepest ]
         s  : f64 [ size_of[ deepest ] ]
         e  : f64 [ (east_at - x - east0) / s ]
@@ -3297,6 +3459,122 @@ class Terrain
         return (a + (b - a) * fx) * (1.0 - fy)
              + (c + (d - c) * fx) * fy
 
+    # the bake's heights of a tile just read (heights): its own,
+    # and 3 posts past each edge from the tile there at its level
+    # (a shared edge post is one post); none made there, mirrored
+    # through the edge, so both sides still agree on it
+    func apron_put [ pk: TerrainPack, t: TerrainTile, fp: handle,
+                     sl: TerrainSlot ]
+        start : i32 [ i32[ apron_data.count ] ]
+        for [ k: i32 0, k < 135 * 135, k += 1 ]
+            apron_data.push[ 0.0 ]
+        for [ j: i32 0, j < 129, j += 1 ]
+            for [ i: i32 0, i < 129, i += 1 ]
+                apron_data[ start + (j + 3) * 135 + i + 3 ] =
+                    heights[ j * 129 + i ]
+        # east, west, north, south: the side's step in col and row
+        for [ side: i32 0, side < 4, side += 1 ]
+            dc : i32 [ (side == 0) ? 1 : ((side == 1) ? -1 : 0) ]
+            dr : i32 [ (side == 2) ? 1 : ((side == 3) ? -1 : 0) ]
+            c : i32 [ t.col + dc ]
+            r : i32 [ t.row + dr ]
+            lim : i32 [ 1 << t.level ]
+            got : bool [ false ]
+            if [ c >= 0 && c < lim && r >= 0 && r < lim ]
+                at : i32 [ pk.at[ src_of[ t.level, c ],
+                                  src_of[ t.level, r ] ] ]
+                got = pk.made[ at ] && pk.get[ at, @side_hs[ 0 ], fp ]
+            for [ d: i32 1, d <= 3, d += 1 ]
+                for [ e: i32 0, e < 129, e += 1 ]
+                    # the post out (i, j) in this tile's numbering,
+                    # the same post in the tile beside, its mirror
+                    i : i32 [ (side == 0) ? 128 + d
+                              : ((side == 1) ? 0 - d : e) ]
+                    j : i32 [ (side == 2) ? 0 - d
+                              : ((side == 3) ? 128 + d : e) ]
+                    si : i32 [ (side == 0) ? d
+                               : ((side == 1) ? 128 - d : e) ]
+                    sj : i32 [ (side == 2) ? 128 - d
+                               : ((side == 3) ? d : e) ]
+                    mi : i32 [ (side == 0) ? 128 - d
+                               : ((side == 1) ? d : e) ]
+                    mj : i32 [ (side == 2) ? d
+                               : ((side == 3) ? 128 - d : e) ]
+                    ei : i32 [ (side == 0) ? 128
+                               : ((side == 1) ? 0 : e) ]
+                    ej : i32 [ (side == 2) ? 0
+                               : ((side == 3) ? 128 : e) ]
+                    v : f32 [ (got) ? side_hs[ sj * 129 + si ]
+                        : 2.0 * heights[ ej * 129 + ei ]
+                          - heights[ mj * 129 + mi ] ]
+                    apron_data[ start + (j + 3) * 135 + i + 3 ] = v
+        apron_rects.push[ sl.qx ]
+        apron_rects.push[ sl.qy ]
+        apron_rects.push[ 135 ]
+        apron_rects.push[ 135 ]
+        cav_put[ t, sl, start ]
+
+    # a tile's curvature, its own level's and its parent's: the
+    # ground round each post above it (a hollow) or below it (a
+    # ridge), 1 and 3 posts out; the tile beside it agrees at
+    # every edge
+    func cav_put [ t: TerrainTile, sl: TerrainSlot, start: i32 ]
+        sp : f32 [ f32[ size_of[ t.level ] / 128.0 ] ]
+        up : vec f32 [ (t.level > 0) ? parent_cav[ t ] : null ]
+        if [ !sl.cav ] sl.cav = vec f32 [ 129 * 129 ]
+        while [ sl.cav.count < 129 * 129 ] sl.cav.push[ 0.0 ]
+        ox : i32 [ 0 ]
+        oy : i32 [ 0 ]
+        if [ up ]
+            ox = (t.col - floor_half[ t.col ] * 2) * 64
+            oy = (1 - (t.row - floor_half[ t.row ] * 2)) * 64
+        c0 : i32 [ i32[ cav_data.count ] ]
+        for [ k: i32 0, k < 129 * 129 * 2, k += 1 ]
+            cav_data.push[ 0.0 ]
+        for [ j: i32 0, j < 129, j += 1 ]
+            for [ i: i32 0, i < 129, i += 1 ]
+                h : f32 [ apron_data[ start + (j + 3) * 135 + i + 3 ] ]
+                own : f32 [ 0.0 ]
+                for [ rr: i32 1, rr <= 3, rr += 2 ]
+                    a : i32 [ start + (j + 3) * 135 + i + 3 ]
+                    ring : f32 [ (apron_data[ a - rr ]
+                        + apron_data[ a + rr ]
+                        + apron_data[ a - rr * 135 ]
+                        + apron_data[ a + rr * 135 ]) * 0.25 ]
+                    own += (ring - h) / (f32[ rr ] * sp)
+                low : f32 [ own ]
+                if [ up ]
+                    # the parent's posts round this one (half steps)
+                    px : i32 [ ox + i / 2 ]
+                    py : i32 [ oy + j / 2 ]
+                    qx : i32 [ min[ px + (i % 2), 128 ] ]
+                    qy : i32 [ min[ py + (j % 2), 128 ] ]
+                    low = (up[ py * 129 + px ] + up[ py * 129 + qx ]
+                         + up[ qy * 129 + px ] + up[ qy * 129 + qx ])
+                        * 0.25
+                sl.cav[ j * 129 + i ] = own
+                cav_data[ c0 + j * 129 + i ] = low
+                cav_data[ c0 + 129 * 129 + j * 129 + i ] = own
+        cav_rects.push[ sl.px ]
+        cav_rects.push[ sl.py ]
+        cav_rects.push[ 129 ]
+        cav_rects.push[ 129 ]
+        cav_rects.push[ sl.px ]
+        cav_rects.push[ sl.py + atlas_h ]
+        cav_rects.push[ 129 ]
+        cav_rects.push[ 129 ]
+
+    # n halved toward minus (-1 is in -1, not 0)
+    func floor_half [ n: i32 ] -> i32
+        return (n - ((n < 0) ? 1 : 0)) / 2
+
+    # the parent's own curvature, when it is here (it loads first)
+    func parent_cav [ t: TerrainTile ] -> vec f32
+        pt : TerrainTile tile_of[ t.level - 1, floor_half[ t.col ],
+                                  floor_half[ t.row ] ]
+        if [ !resident[ pt ] ] return null
+        return slots[ pt.slot ].cav
+
     func load [ t: TerrainTile ] -> bool
         best : i32 [ -1 ]
         oldest : i64 [ frame_n ]
@@ -3311,10 +3589,12 @@ class Terrain
         at : i32 [ pk.at[ src_of[ t.level, t.col ],
                           src_of[ t.level, t.row ] ] ]
         ok : bool [ pk.get[ at, @heights[ 0 ], fp ] ]
-        if [ fp ] fclose[ fp ]
         if [ !ok ]
+            if [ fp ] fclose[ fp ]
             t.state = 0
             return false
+        apron_put[ pk, t, fp, slots[ best ] ]
+        if [ fp ] fclose[ fp ]
         cp : CoastPack coasts[ t.level ]
         cf : handle [ fopen[ '{cp.dat[]}'.chars, 'rb' ] ]
         sea : bool [ pk.offs[ at ] == -2
@@ -3348,7 +3628,57 @@ class Terrain
 
     # this frame: pick the tiles about the eye, load what is missing
     # from the packs, draw them with the jet's camera (jx jy jz the jet)
-    func frame [ jx: f64, jy: f64, jz: f64, eye: vec3f, view: mat4f,
+    # the sward over the tiles within its reach, after the land
+    func grass_draw [ jx: f64, jy: f64, jz: f64, eye: vec3f,
+                      sh: TerrainLit ]
+        if [ sp_atl.count < 3 ] return
+        gs : GrassShell grass_sh
+        gs.model    = sh.model
+        gs.view     = sh.view
+        gs.proj     = sh.proj
+        gs.eye      = sh.eye
+        gs.jet      = sh.jet
+        gs.sun      = sh.sun
+        gs.sun_col  = sh.sun_col
+        gs.amb_col  = sh.amb_col
+        gs.paint    = sh.paint
+        gs.relief_k = sh.relief_k
+        gs.finish   = sh.finish
+        gs.probe    = vec4f [ 0.0, 0.0, 0.0, 0.0 ]
+        ex : f64 [ jx + f64[ eye.x ] ]
+        ez : f64 [ jz + f64[ eye.z ] ]
+        ag : f64 [ jy + f64[ eye.y ] - f64[ height_at[ ex, ez ] ] ]
+        # the eye down in the sward: the shell drawn on the land
+        inside : f32 [ (ag < f64[ sp_tall ]) ? 1.0 : 0.0 ]
+        gs.sward  = vec4f [ (shell_on) ? f32[ grass_reach ] : 0.0,
+                            sward_near, inside,
+                            f32[ size_of[ deepest ] ] ]
+        gs.sprite = vec4f [ sp_tall, 12.0, f32[ render.height ],
+                            f32[ debug ] ]
+        gs.satl0  = sp_atl[ 0 ]
+        gs.satl1  = sp_atl[ 1 ]
+        gs.satl2  = sp_atl[ 2 ]
+        gs.ssz    = vec4f [ sp_sz[ 0 ], sp_sz[ 1 ], sp_sz[ 2 ],
+                            sp_sz[ 3 ] ]
+        gs.ssz2   = vec4f [ sp_sz[ 4 ], sp_sz[ 5 ], 0.0, 0.0 ]
+        gs.srows  = vec4f [ f32[ flats_row ], f32[ moss_row ],
+                            f32[ mud_row ], 0.0 ]
+        one : vec Model []
+        one.push[ grass_mdl ]
+        for [ sl: TerrainSlot ] in drawn
+            if [ f64[ sl.reach ] >= grass_reach ] continue
+            if [ !quarter_runs[ sl ] ] continue
+            gs.tile  = sl.tile
+            gs.morph = sl.morph
+            gs.quads = sl.quads
+            gs.cell  = sl.cell
+            gs.outer = sl.outer
+            grass_mdl.runs  = @tile_runs[ 0 ]
+            grass_mdl.run_n = i32[ tile_runs.count ] / 3
+            render.draw_with[ one ]
+        grass_mdl.run_n = 0
+
+    public func frame [ jx: f64, jy: f64, jz: f64, eye: vec3f, view: mat4f,
                  fov: f32, asp: f32, sun: vec4f,
                  sun_col: vec4f, amb_col: vec4f, sky: Texture ]
         frame_n += 1
@@ -3385,20 +3715,30 @@ class Terrain
                                   i32[ up_data.count ] * 4 ]
             up_rects.clear[]
             up_data.clear[]
+        if [ apron_rects.count > 0 ]
+            apron.upload_regions[ apron_rects, @apron_data[ 0 ],
+                                  i32[ apron_data.count ] * 4 ]
+            apron_rects.clear[]
+            apron_data.clear[]
+        if [ cav_rects.count > 0 ]
+            cavs.upload_regions[ cav_rects, @cav_data[ 0 ],
+                                 i32[ cav_data.count ] * 4 ]
+            cav_rects.clear[]
+            cav_data.clear[]
         # the clouds' shadow map, bound when it first comes
         if [ shadow_tex && shadow_bound != shadow_tex ]
             shadow_bound = shadow_tex
             model.samplers[ 'cshadow' ] = shadow_tex
             model.rebind_model[]
-            grass_model.samplers[ 'cshadow' ] = shadow_tex
-            grass_model.rebind_model[]
+            grass_mdl.samplers[ 'cshadow' ] = shadow_tex
+            grass_mdl.rebind_model[]
         # the sky map once: it is the same texture every frame
         if [ sky && rim_tex != sky ]
             rim_tex = sky
             model.samplers[ 'rim' ] = sky
             model.rebind_model[]
-            grass_model.samplers[ 'rim' ] = sky
-            grass_model.rebind_model[]
+            grass_mdl.samplers[ 'rim' ] = sky
+            grass_mdl.rebind_model[]
         sh : TerrainLit shader
         sh.view    = view
         sh.proj    = prj
@@ -3408,8 +3748,14 @@ class Terrain
         sh.sun     = sun
         sh.sun_col = sun_col
         sh.amb_col = amb_col
+        sh.paint   = vec4f [ paint_cell, paint_zmin, paint_zmax,
+                             paint_turn ]
+        sh.relief_k = vec4f [ relief_tilt, f32[ meadow_row ],
+                              f32[ grass_row ], f32[ forest_row ] ]
         sh.finish  = vec4f [ 1.0, f32[ brush_n ],
                              (shadow_tex) ? shadow_side : 0.0, 0.0 ]
+        sh.sward   = vec4f [ f32[ grass_reach ], 0.0, 0.0, 0.0 ]
+        sh.sprite  = vec4f [ sp_tall, 12.0, f32[ render.height ], 0.0 ]
         one : vec Model []
         one.push[ model ]
         render.update[]
@@ -3422,6 +3768,8 @@ class Terrain
             s  : f64 [ size_of[ lv ] ]
             mats_sh.px = sl.px
             mats_sh.py = sl.py
+            mats_sh.qx = sl.qx
+            mats_sh.qy = sl.qy
             mats_sh.page = mats.height / 2
             mats_sh.rows = brush_n
             mats_sh.spacing = f32[ s / 128.0 ]
@@ -3436,8 +3784,6 @@ class Terrain
         trees_on = drawn.count > 0 && probe_step != 1
         if [ trees_on ]
             tree_list[ jx, jy, jz, eye, fov ]
-            for [ cp: Carpet ] in carpets
-                carpet_list[ cp, jx, jy, jz, eye ]
             th : f32 [ tan[ fov * 0.5 ] ]
             kp : f32 [ f32[ render.height ] * 0.5 / th ]
             # levels by distance alone: the 60 degree view's scale,
@@ -3476,26 +3822,13 @@ class Terrain
             sh.outer = sl.outer
             sh.probe = vec4f [ (probe_step == 1) ? 1.0 : 0.0,
                                f32[ dn ], 0.0, 0.0 ]
-            # only the quarters no finer tile draws: runs of indices
-            tile_runs.clear[]
-            qs : vec f32 [] [ sl.quads.x, sl.quads.y, sl.quads.z,
-                              sl.quads.w ]
-            for [ q: i32 0, q < 4, q += 1 ]
-                if [ qs[ q ] > 0.5 ] continue
-                qf : i32 [ quad_at[ q * 2 ] ]
-                qn : i32 [ quad_at[ q * 2 + 1 ] ]
-                tn : i32 [ i32[ tile_runs.count ] ]
-                if [ tn > 0 && tile_runs[ tn - 2 ] + tile_runs[ tn - 1 ] == qf ]
-                    tile_runs[ tn - 1 ] = tile_runs[ tn - 1 ] + qn
-                    continue
-                tile_runs.push[ 0 ]
-                tile_runs.push[ qf ]
-                tile_runs.push[ qn ]
-            if [ tile_runs.count == 0 ] continue
+            if [ !quarter_runs[ sl ] ] continue
             model.runs  = @tile_runs[ 0 ]
             model.run_n = i32[ tile_runs.count ] / 3
             render.draw_with[ one ]
         model.run_n = 0
+        # the sward, after every tile of the land
+        if [ probe_step != 1 ] grass_draw[ jx, jy, jz, eye, sh ]
         # the probe's frame: the ground alone, read the next frame
         if [ probe_step == 1 ]
             probe_keys = vec string []
@@ -3504,67 +3837,6 @@ class Terrain
             probe_step = 2
             render.seal[]
             return
-        # the splats' wind clock (s): jet.w
-        jt : vec4f sh.jet
-        jt.w = f32[ (epoch_micros[] / 1000) % 3600000 ] / 1000.0
-        gs : GrassSplat grass_shader
-        gs.view    = view
-        gs.proj    = prj
-        gs.eye     = sh.eye
-        gs.jet     = jt
-        gs.sun     = sun
-        gs.sun_col = sun_col
-        gs.amb_col = amb_col
-        gs.finish  = vec4f [ sh.finish.x, sh.finish.y, sh.finish.z, 0.0 ]
-        gs.trees   = vec4f [ grass_far * 0.7, grass_far,
-                             f32[ meadow_row ], f32[ grass_n ] ]
-        gs.crowns  = vec4f [ f32[ grass_row ], f32[ forest_row ],
-                             grass_gap, f32[ render.height ] ]
-        grass : vec Model []
-        grass.push[ grass_model ]
-        # the splat shaders, set for this frame
-        sps : vec PineSplat []
-        sps.push[ pine_shader ]
-        sps.push[ core_shader ]
-        for [ q: PineSplat ] in sps
-            q.view    = view
-            q.proj    = prj
-            q.eye     = sh.eye
-            q.jet     = jt
-            q.sun     = sun
-            q.sun_col = sun_col
-            q.amb_col = amb_col
-            q.finish  = vec4f [ sh.finish.x, sh.finish.y,
-                                sh.finish.z, 0.0 ]
-        # far tiles first: a near tree's soft edge over those behind
-        order : vec TerrainSlot []
-        for [ sl: TerrainSlot ] in drawn
-            if [ !sl.trees ] continue
-            at : i32 [ 0 ]
-            while [ at < order.count && order[ at ].reach > sl.reach ]
-                at += 1
-            order.insert[ sl, at ]
-        for [ sl: TerrainSlot ] in order
-            if [ !grass_blades ] break
-            gs.tile  = sl.tile
-            gs.morph = sl.morph
-            gs.quads = sl.quads
-            gs.cell  = sl.cell
-            gs.outer = sl.outer
-            # the blades near; past them the grass's baked patches
-            for [ b: i32 0, b < 1, b += 1 ]
-                # grass: cells and reach 4 times each band
-                gk : f32 [ (b == 0) ? 1.0 : ((b == 1) ? 4.0 : 16.0) ]
-                gr : f32 [ grass_far * gk ]
-                if [ sl.reach < gr ]
-                    gs.finish = vec4f [ sh.finish.x, sh.finish.y,
-                        sh.finish.z, (b == 0) ? 0.0 : gr / 4.0 ]
-                    gs.trees  = vec4f [ gr * 0.8, gr, f32[ meadow_row ],
-                                        f32[ grass_n ] ]
-                    gs.crowns = vec4f [ f32[ grass_row ],
-                        f32[ forest_row ], grass_gap * gk,
-                        f32[ render.height ] ]
-                    render.draw_with[ grass ]
         # the spruces over everything (prepared before the ground)
         if [ trees_on ] plants.draw[ render ]
         render.seal[]
@@ -4258,233 +4530,184 @@ func terrain_get_run [ arg: object :: b: TerrainBake ]
     got : i64 [ Http.download[ g.url, g.tif ] ]
     g.ok = got > 0
 
-# the ground and the clouds before it: where ground was drawn, the
-# clouds' layer (premultiplied) over it; elsewhere clear (the sky)
-enum GroundSurface
-    ground   : 0
-    clouds   : 1
-    gdepth   : 2
-    cdepth   : 3
-    clouds_b : 4
-    cfar     : 5
-    fdepth   : 6
+# the ground, built once: 3DEP's heights into the share's packs
+export func terrain_bake []
+    b : TerrainBake []
+    b.run[]
 
-ModelViewProject GroundCompose
-    attrib ground : LayoutBinding [ type:typeid[ GroundSurface ],
-        id:GroundSurface.ground, count:1, format: typeid[ rgba8 ] ]
-    attrib clouds : LayoutBinding [ type:typeid[ GroundSurface ],
-        id:GroundSurface.clouds, count:1, format: typeid[ rgba8 ] ]
-    attrib gdepth : LayoutBinding [ type:typeid[ GroundSurface ],
-        id:GroundSurface.gdepth, count:1, format: typeid[ f32 ] ]
-    attrib cdepth : LayoutBinding [ type:typeid[ GroundSurface ],
-        id:GroundSurface.cdepth, count:1, format: typeid[ f32 ] ]
-    attrib clouds_b : LayoutBinding [ type:typeid[ GroundSurface ],
-        id:GroundSurface.clouds_b, count:1, format: typeid[ rgba8 ] ]
-    attrib cfar : LayoutBinding [ type:typeid[ GroundSurface ],
-        id:GroundSurface.cfar, count:1, format: typeid[ rgba8 ] ]
-    attrib fdepth : LayoutBinding [ type:typeid[ GroundSurface ],
-        id:GroundSurface.fdepth, count:1, format: typeid[ f32 ] ]
-    # x: log2(1 + far), the ground depth's code; y: the clouds';
-    # z: which of the clouds' two pictures is this frame's (1: b);
-    # w: 1 with a far cloud pass
-    mutable code : vec4f
+# the sward's sprites, baked once: every mix's patches at 2, 8 and
+# 32 m cells, views by compass and height, into the share
+export func sward_bake []
+    cells : vec f32 carpet_cells[]
+    for [ l: i32 0, l < 3, l += 1 ]
+        cl : f32 [ cells[ l ] ]
+        base : string carpet_base[ 'sward', cl ]
+        if [ (path '{base}.bin').exists[] ] continue
+        mat : vec i32 []
+        meadow_imp_bake[ base, sward_variants[ cl, l, mat, 2 ], 12,
+                         carpet_px[ cl ], cl ]
 
-    attrib pos       : VertexInput    [ type:typeid[ vec3f ] ]
-    attrib uv        : VertexInput    [ type:typeid[ vec2f ] ]
-    attrib v_uv      : VertexOutput   [ type:typeid[ vec2f ] ]
-    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
-
-    func init []
-        model = mat4f.identity[]
-        view  = mat4f.identity[]
-        proj  = mat4f.identity[]
-
-    func vertex [] -> GLSL none {
-        v_uv        = uv;
-        gl_Position = vec4(pos.x, pos.y, 0.0, 1.0);
-    }
-
-    func fragment [] -> GLSL none {
-        // the ground, premultiplied (clear where none: the sky and
-        // sea are behind this layer); the clouds go over both
-        vec4 g = texture(ground, v_uv);
-        // the cloud texels round this pixel under a tent two texels
-        // wide (it evens out the march's still noise), each kept only
-        // where it lies before this pixel's own ground
-        float gw = exp2(texture(gdepth, v_uv).r * ubo.code.x) - 1.0;
-        float bd = 0.03 * gw + 40.0;
-        vec2  cs = vec2(textureSize(clouds, 0));
-        vec2  f  = v_uv * cs - 0.5;
-        vec2  b  = floor(f);
-        vec2  fr = f - b;
-        vec4  c  = vec4(0.0);
-        float ws = 0.0;
-        for (int j = -1; j <= 2; j++)
-            for (int i = -1; i <= 2; i++) {
-                vec2  o   = vec2(float(i), float(j));
-                vec2  tuv = (b + o + 0.5) / cs;
-                vec2  tw  = max(vec2(1.5) - abs(o - fr), vec2(0.0));
-                float wt  = tw.x * tw.y;
-                float cd  = texture(cdepth, tuv).r;
-                float cw  = exp2(cd * ubo.code.y) - 1.0;
-                // no cloud met this frame: the history's stands
-                // behind the ground, still seen through the share of
-                // the pixel it leaves open (a plant's soft edge)
-                float vis = (cd >= 0.99999) ? 1.0
-                          : max(smoothstep(-bd, bd, gw - cw),
-                                1.0 - g.a);
-                vec4  ct  = (ubo.code.z > 0.5) ? texture(clouds_b, tuv)
-                                               : texture(clouds, tuv);
-                c  += ct * wt * vis;
-                ws += wt;
-            }
-        c /= ws;
-        // the far clouds the same way, behind the near ones
-        vec2  fsz = vec2(textureSize(cfar, 0));
-        vec2  ff  = v_uv * fsz - 0.5;
-        vec2  fb  = floor(ff);
-        vec2  fr2 = ff - fb;
-        vec4  cf  = vec4(0.0);
-        float wf  = 0.0;
-        for (int j = -1; j <= 2; j++)
-            for (int i = -1; i <= 2; i++) {
-                vec2  o   = vec2(float(i), float(j));
-                vec2  tuv = (fb + o + 0.5) / fsz;
-                vec2  tw  = max(vec2(1.5) - abs(o - fr2), vec2(0.0));
-                float wt  = tw.x * tw.y;
-                float cd  = texture(fdepth, tuv).r;
-                float cw  = exp2(cd * ubo.code.y) - 1.0;
-                float vis = (cd >= 0.99999) ? 1.0
-                          : max(smoothstep(-bd, bd, gw - cw),
-                                1.0 - g.a);
-                cf += texture(cfar, tuv) * wt * vis;
-                wf += wt;
-            }
-        cf /= wf;
-        c = c + (1.0 - c.a) * cf * ubo.code.w;
-        // premultiplied cloud over premultiplied ground
-        fragColor = vec4(c.rgb + (1.0 - c.a) * g.rgb,
-                         c.a + (1.0 - c.a) * g.a);
-    }
-
-# the ground's picture over the sky, under the aircraft's; the
-# clouds before it over it (GroundCompose, at the ground's size)
-element TerrainLayer
+# the preview: a meadow's sward seen from an eye orbiting a point
+# over its middle, drawn as the sim draws it (the land, the sward
+# and the trees through Terrain). A drag turns, the wheel nears;
+# [ and ] the next meadow; 1 2 3 4 the eye 2, 12, 70, 250 m off;
+# s turns the sun; p prints the eye's place and distance
+element CellView
     style : CSS {
         area: l0 t0 r0 b0
     }
-    public tex  : Texture
-    # the clouds nearer than the ground (the sky's, premultiplied)
-    public over : Texture
-    # the sky drawn this frame before this layer: its clouds
-    public sky  : SkyView
-    # their front depth and the ground's, log coded to far
-    public over_depth : Texture
-    public depth      : Texture
-    public far        : f32
-    public over_code  : f32
-    mutable joined : Render
-    mutable joiner : Model
-    mutable mixer  : GroundCompose
+    public terrain : Terrain
+    public stop    : i32
+    public dist    : f32 [ 12.0 ]
+    public plants  : f32 [ 12.0 ]
+    public one_plant : bool
+    public yaw     : f32 [ 0.4 ]
+    public pitch   : f32 [ 0.3 ]
+    mutable dist_to  : f32
+    mutable yaw_to   : f32
+    mutable pitch_to : f32
+    mutable stops    : vec f32
+    mutable mx       : f64
+    mutable mz       : f64
+    mutable mh       : f64
+    mutable dragging : bool
+    mutable lastx    : f32
+    mutable lasty    : f32
+    mutable sun_az   : f32 [ 2.2 ]
+    mutable sun_el   : f32 [ 0.7 ]
+    mutable said     : f32
 
-    # this draw's ms on the CPU, waits included
-    public cpu_ms : f32
+    func init []
+        animated = true
+        dist_to  = dist
+        yaw_to   = yaw
+        pitch_to = pitch
+
+    # the meadow looked at: its middle and the ground's height there
+    func place []
+        if [ !stops || stops.count < 4 ] return
+        n : i32 [ i32[ stops.count ] / 4 ]
+        stop = ((stop % n) + n) % n
+        o : i32 [ stop * 4 ]
+        mx = f64[ stops[ o ] ]
+        mz = f64[ stops[ o + 1 ] ]
+        mh = f64[ terrain.height_at[ mx, mz ] ]
+        terrain.one_x = mx
+        terrain.one_z = mz
+        terrain.loading = true
+        log 'terrain: meadow {stop + 1} of {n} at {i32[ mx ]} {i32[ mz ]}, {i32[ mh ]} m'
 
     public func draw [ w: Window ]
-        if [ w.draw_stage != CanvasType.screen || !tex ] return
-        t_in : i64 [ epoch_micros[] ]
-        put[ w ]
-        cpu_ms = f32[ epoch_micros[] - t_in ] / 1000.0
-
-    func put [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen ] return
+        ux.will_animate = true
         cv : Canvas [ w.screen ]
+        if [ !terrain ]
+            terrain = Terrain [ vk: cv.vk, w: w ]
+            terrain.sward_near = plants
+            terrain.one_plant = one_plant
+            terrain.build[ a, i32[ bounds.w ], i32[ bounds.h ] ]
+        if [ !stops ]
+            stops = terrain.meadow_stops[]
+            place[]
+        yaw   += (yaw_to - yaw) * 0.2
+        pitch += (pitch_to - pitch) * 0.2
+        dist  += (dist_to - dist) * 0.2
+        # the ground under the middle as the land now has it (read
+        # at the place before its finer tiles were in)
+        mh = f64[ terrain.height_at[ mx, mz ] ]
+        # the eye round a point 0.6 m over the meadow's middle
+        eye : vec3f [ cos[ pitch ] * sin[ yaw ] * dist,
+                      0.6 + sin[ pitch ] * dist,
+                      cos[ pitch ] * cos[ yaw ] * dist ]
+        view : mat4f [ mat4f.look_at[ eye, vec3f [ 0.0, 0.6, 0.0 ],
+                                      vec3f [ 0.0, 1.0, 0.0 ] ] ]
+        asp : f32 [ bounds.w / bounds.h ]
+        sun : vec4f [ cos[ sun_el ] * sin[ sun_az ], sin[ sun_el ],
+                      cos[ sun_el ] * cos[ sun_az ], 2.4 ]
+        sun_col : vec4f [ 1.0, 0.95, 0.9, 1.0 ]
+        amb_col : vec4f [ 0.25, 0.28, 0.36, 1.0 ]
+        terrain.frame[ mx, mh, mz, eye, view, 1.0472, asp, sun,
+                       sun_col, amb_col, null ]
+        if [ terrain.loading && terrain.ready[] ] terrain.loading = false
         r : rect [ x: 0.0, y: 0.0, w: bounds.w, h: bounds.h ]
-        if [ sky ]
-            over       = sky.over_ground[]
-            over_depth = sky.over_depth[]
-        if [ !over || !over_depth || !depth ]
-            cv.draw_image[ tex, r ]
-            return
-        # the clouds alternate two pictures: both bound, one picked
-        ca : Texture [ (sky) ? sky.over_tex[ 0 ] : over ]
-        cb : Texture [ (sky) ? sky.over_tex[ 1 ] : over ]
-        if [ !ca ] ca = over
-        if [ !cb ] cb = over
-        pick : f32 [ (sky && sky.over_index[] == 1) ? 1.0 : 0.0 ]
-        # the far clouds; none: the near ones' depth, nothing drawn
-        fc : Texture [ (sky) ? sky.over_far[] : null ]
-        fd : Texture [ (sky) ? sky.over_far_depth[] : null ]
-        if [ !fc ] fc = over
-        if [ !fd ] fd = over_depth
-        if [ !joined ]
-            sm : map Au [ string ] [ 'ground': tex, 'clouds': ca,
-                'clouds_b': cb, 'gdepth': depth, 'cdepth': over_depth,
-                'cfar': fc, 'fdepth': fd ]
-            mixer  = GroundCompose [ vk: cv.vk, name: 'ground-compose' ]
-            joiner = Model [ vk: cv.vk, w: w, s: mixer, samplers: sm ]
-            joined = Render [ vk: cv.vk, w: w, width: tex.width,
-                height: tex.height, wscale: 0.0,
-                clear_color: vec4f [ 0.0, 0.0, 0.0, 0.0 ],
-                models: [ joiner ] ]
-            joined.owner = a
-            joined.skip = true
-            w.element_targets[ 'fs_ground_mix' ] = joined
-        # a texture replaced (a resize): bound again, once
-        if [ joiner.samplers[ 'ground' ] != tex
-             || joiner.samplers[ 'clouds' ] != ca
-             || joiner.samplers[ 'clouds_b' ] != cb
-             || joiner.samplers[ 'gdepth' ] != depth
-             || joiner.samplers[ 'cdepth' ] != over_depth
-             || joiner.samplers[ 'cfar' ] != fc
-             || joiner.samplers[ 'fdepth' ] != fd ]
-            joiner.samplers[ 'ground' ]   = tex
-            joiner.samplers[ 'clouds' ]   = ca
-            joiner.samplers[ 'clouds_b' ] = cb
-            joiner.samplers[ 'gdepth' ]   = depth
-            joiner.samplers[ 'cdepth' ]   = over_depth
-            joiner.samplers[ 'cfar' ]     = fc
-            joiner.samplers[ 'fdepth' ]   = fd
-            joiner.rebind_model[]
-        has_far : f32 [ (sky && sky.over_far[]) ? 1.0 : 0.0 ]
-        mixer.code = vec4f [ log2[ far + 1.0 ], over_code, pick,
-                             has_far ]
-        joined.width  = tex.width
-        joined.height = tex.height
-        joined.update[]
-        joined.draw[]
-        joined.seal[]
-        cv.draw_image[ joined.color, r ]
+        cv.draw_image[ terrain.render.color, r ]
+        if [ abs[ dist - said ] > 0.5 ]
+            said = dist
+            log 'terrain: eye {dist} m off, {eye.y} m up'
 
-# the nearest land, checked by hand on a 7 x 5 grid: two land posts
-expect func t_seabed_nearest [] -> bool
-    b : TerrainBake []
-    b.land = zeros_u8[ 35 ]
-    b.near = zeros_i32[ 35 ]
-    b.nx = zeros_i32[ 35 ]
-    b.cv = zeros_i32[ 8 ]
-    b.cz = vec f64 []
-    b.cf = vec f64 []
-    for [ i: i32 0, i < 8, i += 1 ]
-        b.cz.push[ 0.0 ]
-        b.cf.push[ 0.0 ]
-    b.land[ 1 * 7 + 1 ] = 1
-    b.land[ 3 * 7 + 5 ] = 1
-    b.edt[ 7, 5 ]
-    ok : bool [ true ]
-    for [ y: i32 0, y < 5, y += 1 ]
-        for [ x: i32 0, x < 7, x += 1 ]
-            a : i32 [ (x - 1) * (x - 1) + (y - 1) * (y - 1) ]
-            c : i32 [ (x - 5) * (x - 5) + (y - 3) * (y - 3) ]
-            got : i32 [ b.near[ y * 7 + x ] ]
-            gx : i32 [ got % 7 ]
-            gy : i32 [ got / 7 ]
-            gd : i32 [ (x - gx) * (x - gx) + (y - gy) * (y - gy) ]
-            if [ gd != min[ a, c ] ]
-                log 'seabed nearest: {x} {y} got {gx} {gy}'
-                ok = false
-    # a cliff falls faster than a beach, both 0 at the shore
-    cliff : f32 seabed_depth[ 25.0, 1.0, 200.0 ]
-    beach : f32 seabed_depth[ 25.0, 0.03, 200.0 ]
-    log 'seabed 25 m out: cliff {cliff} m, beach {beach} m'
-    return ok && cliff > beach * 10.0
-        && seabed_depth[ 0.0, 1.0, 200.0 ] == 0.0
+    public func on_press [ ev: Event ]
+        dragging = true
+        lastx = ev.mouse.pos.x
+        lasty = ev.mouse.pos.y
+
+    public func on_release [ ev: Event ]
+        dragging = false
+
+    public func on_move [ ev: Event ]
+        if [ !dragging ] return
+        if [ ev.mouse.state == 0 ]
+            dragging = false
+            return
+        dx : f32 [ ev.mouse.pos.x - lastx ]
+        dy : f32 [ ev.mouse.pos.y - lasty ]
+        lastx = ev.mouse.pos.x
+        lasty = ev.mouse.pos.y
+        yaw_to  += dx * 0.008
+        pitch_to = clamp[ pitch_to + dy * 0.008, 0.02, 1.5 ]
+
+    public func on_wheel [ ev: Event ]
+        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.06 ]
+        dist_to = clamp[ dist_to * zf, 1.0, 1500.0 ]
+
+    public func on_key [ ev: Event ]
+        if [ !ev.key.state ] return
+        k : i32 [ i32 ev.key.unicode ]
+        if [ k == 91 || k == 93 ]
+            stop += (k == 93) ? 1 : -1
+            place[]
+        el [ k == 49 ] dist_to = 2.0
+        el [ k == 50 ] dist_to = 12.0
+        el [ k == 51 ] dist_to = 70.0
+        el [ k == 52 ] dist_to = 250.0
+        el [ k == 83 ] sun_az += 0.3
+        el [ k == 68 ] terrain.debug = (terrain.debug + 1) % 21
+        el [ k == 78 ]
+            terrain.sward_near = (terrain.sward_near > 0.0) ? 0.0 : 12.0
+        el [ k == 72 ] terrain.shell_on = !terrain.shell_on
+        el [ k == 66 ]
+            # b: the ring as the splats, or as flora draws the bake
+            st : PlantStand terrain.sward_st
+            if [ st ] st.imp_mode = (st.imp_mode == 1) ? 0 : 1
+        el [ k == 71 ]
+            # g: the sward on and off (the land alone under it)
+            terrain.grass_reach = (terrain.grass_reach > 0.0) ? 0.0
+                                                               : 3000.0
+        el [ k == 80 ]
+            log 'terrain: meadow {stop + 1}, eye {dist} m, yaw {yaw}, pitch {pitch}'
+        el return
+        ev.no_default = true
+
+element terrain : trinity
+    width  : i32    [ 1280 ]
+    height : i32    [ 800 ]
+    public title : string [ 'terrain' ]
+    # the meadow looked at and the eye's distance (m) to start
+    public [ Launch ] stop : i32 [ 0 ]
+    public [ Launch ] dist : f32 [ 12.0 ]
+    # the real plants drawn within this of the eye (m; 0 none)
+    public [ Launch ] plants : f32 [ 12.0 ]
+    # one bluejoint as splats beside one from its bake, nothing else
+    public [ Launch ] one_plant : bool
+    # the frame's times, a line a second (trinity's stats)
+    public [ Launch ] profile : bool
+
+    public func render [] -> Elements
+        if [ ux ] ux.stats = profile
+        e : Elements [ ]
+        e[ 'view' ] = CellView [ stop: stop, dist: dist, plants: plants,
+                                 one_plant: one_plant ]
+        return e
+
+    func on_key [ ev: Event ]
+        v : element (elements) ? elements[ 'view' ] : null
+        if [ v ] v.on_key*[ ev ]

@@ -1,0 +1,739 @@
+# the ground of south-central Alaska on the WGS84 Earth: 3DEP's
+# heights (UTM zone 6, 204.8 km square, 6.25 m at the finest), its
+# coasts and seabed, its sky openness, drawn round the eye on the
+# Earth's own curve (physics: the rocket test's Earth). The ground
+# alone: no plants. `silver earth_terrain`: a click takes the mouse
+# to look (Esc lets go), W A S D move, Space and C up and down,
+# shift ten times faster, the wheel the pace
+export 1.0.0
+export software ['simulation']
+
+import vec
+import img
+import gltf
+import trinity
+import physics
+import tls
+import flora
+import woody
+import <stdio.h>
+import <stdlib.h>
+import <unistd.h>
+    +_DEFAULT_SOURCE +_XOPEN_SOURCE=500
+import <math.h>
+import <vulkan/vulkan.h>
+
+# UTM zone 6: its scale on the central meridian and that meridian
+LAND_K0   : f64 [ 0.9996 ]
+LAND_LON0 : f64 [ -2.5656340004316642 ]
+
+enum LandMap
+    height  : 0
+    brushes : 1
+    relief  : 2
+    cliff   : 3
+    rocky   : 4
+    scree   : 5
+    dirt    : 6
+    grass   : 7
+    lichen  : 8
+    forest  : 10
+    snow    : 11
+    gravel  : 12
+
+# UTM zone 6 (east, north m) to latitude and longitude (radians):
+# the transverse Mercator inverse (Snyder 1987, 8-18 to 8-25)
+func land_utm_geo [ e: f64, n: f64 ] -> Dvec
+    a  : f64 [ EARTH_A ]
+    e2 : f64 [ EARTH_F * (2.0 - EARTH_F) ]
+    ep : f64 [ e2 / (1.0 - e2) ]
+    e4 : f64 [ e2 * e2 ]
+    e6 : f64 [ e4 * e2 ]
+    x  : f64 [ e - 500000.0 ]
+    m  : f64 [ n / LAND_K0 ]
+    mu : f64 [ m / (a * (1.0 - e2 / 4.0 - 3.0 * e4 / 64.0
+                         - 5.0 * e6 / 256.0)) ]
+    se : f64 [ sqrt[ 1.0 - e2 ] ]
+    e1 : f64 [ (1.0 - se) / (1.0 + se) ]
+    f1 : f64 [ mu + (1.5 * e1 - 27.0 * e1 * e1 * e1 / 32.0)
+                    * sin[ 2.0 * mu ]
+               + (21.0 * e1 * e1 / 16.0
+                  - 55.0 * e1 * e1 * e1 * e1 / 32.0) * sin[ 4.0 * mu ]
+               + (151.0 * e1 * e1 * e1 / 96.0) * sin[ 6.0 * mu ]
+               + (1097.0 * e1 * e1 * e1 * e1 / 512.0)
+                 * sin[ 8.0 * mu ] ]
+    s1 : f64 [ sin[ f1 ] ]
+    c1 : f64 [ cos[ f1 ] ]
+    t1 : f64 [ s1 * s1 / (c1 * c1) ]
+    cc : f64 [ ep * c1 * c1 ]
+    w  : f64 [ 1.0 - e2 * s1 * s1 ]
+    n1 : f64 [ a / sqrt[ w ] ]
+    r1 : f64 [ a * (1.0 - e2) / (w * sqrt[ w ]) ]
+    d  : f64 [ x / (n1 * LAND_K0) ]
+    d2 : f64 [ d * d ]
+    lat : f64 [ f1 - (n1 * s1 / c1 / r1)
+        * (d2 / 2.0
+           - (5.0 + 3.0 * t1 + 10.0 * cc - 4.0 * cc * cc - 9.0 * ep)
+             * d2 * d2 / 24.0
+           + (61.0 + 90.0 * t1 + 298.0 * cc + 45.0 * t1 * t1
+              - 252.0 * ep - 3.0 * cc * cc) * d2 * d2 * d2 / 720.0) ]
+    lon : f64 [ LAND_LON0 + (d - (1.0 + 2.0 * t1 + cc) * d2 * d / 6.0
+        + (5.0 - 2.0 * cc + 28.0 * t1 - 3.0 * cc * cc + 8.0 * ep
+           + 24.0 * t1 * t1) * d2 * d2 * d / 120.0) / c1 ]
+    return Dvec [ lat, lon, 0.0 ]
+
+# latitude and longitude (radians) to UTM zone 6 (east, north m):
+# the transverse Mercator (Snyder 1987, 8-9 to 8-10)
+func land_geo_utm [ lat: f64, lon: f64 ] -> Dvec
+    a  : f64 [ EARTH_A ]
+    e2 : f64 [ EARTH_F * (2.0 - EARTH_F) ]
+    ep : f64 [ e2 / (1.0 - e2) ]
+    e4 : f64 [ e2 * e2 ]
+    e6 : f64 [ e4 * e2 ]
+    s  : f64 [ sin[ lat ] ]
+    c  : f64 [ cos[ lat ] ]
+    nn : f64 [ a / sqrt[ 1.0 - e2 * s * s ] ]
+    t  : f64 [ s * s / (c * c) ]
+    cc : f64 [ ep * c * c ]
+    aa : f64 [ c * (lon - LAND_LON0) ]
+    m  : f64 [ a * ((1.0 - e2 / 4.0 - 3.0 * e4 / 64.0
+                     - 5.0 * e6 / 256.0) * lat
+              - (3.0 * e2 / 8.0 + 3.0 * e4 / 32.0
+                 + 45.0 * e6 / 1024.0) * sin[ 2.0 * lat ]
+              + (15.0 * e4 / 256.0 + 45.0 * e6 / 1024.0)
+                * sin[ 4.0 * lat ]
+              - (35.0 * e6 / 3072.0) * sin[ 6.0 * lat ]) ]
+    a2 : f64 [ aa * aa ]
+    x  : f64 [ LAND_K0 * nn * (aa + (1.0 - t + cc) * a2 * aa / 6.0
+        + (5.0 - 18.0 * t + t * t + 72.0 * cc - 58.0 * ep)
+          * a2 * a2 * aa / 120.0) ]
+    y  : f64 [ LAND_K0 * (m + nn * s / c * (a2 / 2.0
+        + (5.0 - t + 9.0 * cc + 4.0 * cc * cc) * a2 * a2 / 24.0
+        + (61.0 - 58.0 * t + t * t + 600.0 * cc - 330.0 * ep)
+          * a2 * a2 * a2 / 720.0)) ]
+    return Dvec [ x + 500000.0, y, 0.0 ]
+
+# one tile of the ground drawn this frame: 129 x 129 posts lifted
+# from the height atlas onto the Earth round the eye. The tile's
+# ground at sea level and its up, at 3 x 3 places (south to north,
+# west to east), in the eye's frame (x east, y up, z south): each
+# post's place between them by the quadratic through each three
+ModelViewProject LandLit
+    # x y: the atlas cell's corner, z w its size (uv)
+    mutable cell   : vec4f
+    # x y: the morph's start and end (m from the eye); z: the
+    # skirt's depth (m); w: the far plane (m)
+    mutable morph  : vec4f
+    # x: the tile's side (m); y: the eye's height (m); z: the sun's
+    # strength; w: the sky's
+    mutable tile   : vec4f
+    # the sun's way (eye frame) and colour
+    mutable sun    : vec4f
+    mutable sun_col : vec4f
+    mutable p0 : vec4f
+    mutable p1 : vec4f
+    mutable p2 : vec4f
+    mutable p3 : vec4f
+    mutable p4 : vec4f
+    mutable p5 : vec4f
+    mutable p6 : vec4f
+    mutable p7 : vec4f
+    mutable p8 : vec4f
+    mutable u0 : vec4f
+    mutable u1 : vec4f
+    mutable u2 : vec4f
+    mutable u3 : vec4f
+    mutable u4 : vec4f
+    mutable u5 : vec4f
+    mutable u6 : vec4f
+    mutable u7 : vec4f
+    mutable u8 : vec4f
+    # x y: the tile's south-west corner (m east, north of the
+    # square's); z: the table's rows; w: the reliefs' tilt
+    mutable orig   : vec4f
+    # the cliffs' paint: a cell's side (m), the least and most of
+    # the picture a cell shows (zoom), its turn either way (degrees)
+    mutable paint  : vec4f
+
+    # each post: r its height (m), g its distance from the water (m,
+    # land up), b its shelter, a its sky openness
+    attrib height : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.height, count:1, format: typeid[ f32 ] ]
+    # the ground's table (land_brush_buf: 5 vec4s a row)
+    attrib brushes : StorageBuffer [ type:typeid[ LandMap ],
+        id:LandMap.brushes, count:1, format: typeid[ vec4f ] ]
+    # the cliffs' reliefs, 4 across and 3 down: each its normal
+    # and height in a
+    attrib relief : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.relief, count:1, format: typeid[ rgba8 ] ]
+    # the surface detail: normal maps (land_normals' order)
+    attrib cliff : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.cliff, count:1, format: typeid[ rgba8 ] ]
+    attrib rocky : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.rocky, count:1, format: typeid[ rgba8 ] ]
+    attrib scree : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.scree, count:1, format: typeid[ rgba8 ] ]
+    attrib dirt : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.dirt, count:1, format: typeid[ rgba8 ] ]
+    attrib grass : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.grass, count:1, format: typeid[ rgba8 ] ]
+    attrib lichen : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.lichen, count:1, format: typeid[ rgba8 ] ]
+    attrib forest : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.forest, count:1, format: typeid[ rgba8 ] ]
+    attrib snow : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.snow, count:1, format: typeid[ rgba8 ] ]
+    attrib gravel : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.gravel, count:1, format: typeid[ rgba8 ] ]
+
+    attrib a_pos     : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal  : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv      : VertexInput [ type:typeid[ vec2f ] ]
+
+    attrib v_world   : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_tc      : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib v_p       : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib v_h       : VertexOutput [ type:typeid[ f32 ] ]
+    attrib v_w       : VertexOutput [ type:typeid[ f32 ] ]
+    attrib v_sk      : VertexOutput [ type:typeid[ f32 ] ]
+    attrib v_top     : VertexOutput [ type:typeid[ f32 ] ]
+
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init [ ]
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    # the three quadratic weights at t (0, 0.5, 1), and their slopes
+    func qw [ t: float ] -> GLSL vec3f {
+        return vec3(2.0 * t * t - 3.0 * t + 1.0, 4.0 * t * (1.0 - t),
+                    2.0 * t * t - t);
+    }
+
+    func qd [ t: float ] -> GLSL vec3f {
+        return vec3(4.0 * t - 3.0, 4.0 - 8.0 * t, 4.0 * t - 1.0);
+    }
+
+    # the 3 x 3 places weighted (a by x, b by y)
+    func q9 [ a: vec3f, b: vec3f, k: int ] -> GLSL vec3f {
+        vec3 r0 = (k == 0)
+                ? ubo.p0.xyz * a.x + ubo.p1.xyz * a.y + ubo.p2.xyz * a.z
+                : ubo.u0.xyz * a.x + ubo.u1.xyz * a.y + ubo.u2.xyz * a.z;
+        vec3 r1 = (k == 0)
+                ? ubo.p3.xyz * a.x + ubo.p4.xyz * a.y + ubo.p5.xyz * a.z
+                : ubo.u3.xyz * a.x + ubo.u4.xyz * a.y + ubo.u5.xyz * a.z;
+        vec3 r2 = (k == 0)
+                ? ubo.p6.xyz * a.x + ubo.p7.xyz * a.y + ubo.p8.xyz * a.z
+                : ubo.u6.xyz * a.x + ubo.u7.xyz * a.y + ubo.u8.xyz * a.z;
+        return r0 * b.x + r1 * b.y + r2 * b.z;
+    }
+
+    # the ground at sea level at a grid place (0..1 east, north)
+    func base_at [ p: vec2f ] -> GLSL vec3f {
+        return q9(qw(p.x), qw(p.y), 0);
+    }
+
+    func up_at [ p: vec2f ] -> GLSL vec3f {
+        return normalize(q9(qw(p.x), qw(p.y), 1));
+    }
+
+    # a grid place to the atlas cell's texture place: posts on texel
+    # middles, row 0 the north edge
+    func tex_at [ p: vec2f ] -> GLSL vec2f {
+        return vec2(p.x * 128.0 + 0.5, (1.0 - p.y) * 128.0 + 0.5)
+             / 129.0;
+    }
+
+    # the posts round a place, blended (the atlas is read texel by
+    # texel: a nearest read makes the coast and heights step); 3
+    # posts past the tile's edges are its neighbours' (the cell's
+    # apron)
+    func post [ c: vec2f ] -> GLSL vec4f {
+        vec2  ts = vec2(textureSize(height, 0));
+        vec2  g  = clamp(c * 129.0 - 0.5, vec2(-3.0), vec2(131.0));
+        vec2  g0 = clamp(floor(g), vec2(-3.0), vec2(130.0));
+        vec2  f  = g - g0;
+        ivec2 b  = ivec2(ubo.cell.xy * ts + 0.5) + ivec2(g0) + 3;
+        vec4  t00 = texelFetch(height, b, 0);
+        vec4  t10 = texelFetch(height, b + ivec2(1, 0), 0);
+        vec4  t01 = texelFetch(height, b + ivec2(0, 1), 0);
+        vec4  t11 = texelFetch(height, b + ivec2(1, 1), 0);
+        return mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y);
+    }
+
+    # the posts round a place on the coarser level's grid (every
+    # other post), blended into this one's by the morph k
+    func postm [ c: vec2f, k: float ] -> GLSL vec4f {
+        vec2  ts = vec2(textureSize(height, 0));
+        vec2  g  = clamp((c * 129.0 - 0.5) * 0.5, vec2(-1.0),
+                         vec2(65.0));
+        vec2  g0 = clamp(floor(g), vec2(-1.0), vec2(64.0));
+        vec2  f  = g - g0;
+        ivec2 b  = ivec2(ubo.cell.xy * ts + 0.5) + ivec2(g0) * 2 + 3;
+        vec4  t00 = texelFetch(height, b, 0);
+        vec4  t10 = texelFetch(height, b + ivec2(2, 0), 0);
+        vec4  t01 = texelFetch(height, b + ivec2(0, 2), 0);
+        vec4  t11 = texelFetch(height, b + ivec2(2, 2), 0);
+        vec4  cr = mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y);
+        return mix(post(c), cr, k);
+    }
+
+    func vertex [] -> GLSL none {
+        vec2  p  = a_pos.xz;
+        float h0 = post(tex_at(p)).r;
+        float d  = length(base_at(p) + up_at(p) * max(h0, 0.0));
+        // past the morph's start each odd post slides onto the
+        // coarser grid, so the edge meets the next level's tiles
+        float k  = clamp((d - ubo.morph.x)
+                         / (ubo.morph.y - ubo.morph.x), 0.0, 1.0);
+        vec2  fr = fract(p * 64.0) * (2.0 / 128.0);
+        p -= fr * k;
+        vec2  tc = tex_at(p);
+        float h  = post(tc).r;
+        vec3  up = up_at(p);
+        // the sea's surface over its bottom; a skirt hung a post
+        // below the edge (v_h its foot, v_top the edge's ground)
+        vec3  w  = base_at(p) + up * max(h, 0.0);
+        w -= up * (a_pos.y * ubo.morph.z);
+        v_world = w;
+        v_tc    = tc;
+        v_p     = p;
+        v_h     = h - a_pos.y * ubo.morph.z;
+        v_sk    = a_pos.y;
+        v_top   = h;
+        vec4 c  = ubo.proj * ubo.view * vec4(w, 1.0);
+        v_w     = c.w;
+        gl_Position = c;
+    }
+
+    func hash2 [ p: vec2f ] -> GLSL float {
+        uvec2 q = uvec2(ivec2(floor(p)));
+        q = q * 1664525u + 1013904223u;
+        q.x += q.y * 1664525u;
+        q.y += q.x * 1664525u;
+        q ^= q >> 16u;
+        q.x += q.y * 1664525u;
+        return float(q.x ^ (q.x >> 16u)) / 4294967295.0;
+    }
+
+    func noise2 [ p: vec2f ] -> GLSL float {
+        vec2  i = floor(p);
+        vec2  f = p - i;
+        vec2  u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
+                   mix(hash2(i + vec2(0.0, 1.0)), hash2(i + 1.0), u.x),
+                   u.y);
+    }
+
+    func fbm2 [ p: vec2f ] -> GLSL float {
+        float s = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+            s += noise2(p) * a;
+            p = p * 2.03 + vec2(17.0, 9.0);
+            a *= 0.5;
+        }
+        return s;
+    }
+
+    # the sky the way d (eye frame, y up): blue overhead, pale at the
+    # horizon, the sun's glow
+    func sky_at [ d: vec3f ] -> GLSL vec3f {
+        vec3  L   = normalize(ubo.sun.xyz);
+        float y   = max(d.y, 0.0);
+        vec3  zen = vec3(0.10, 0.22, 0.55);
+        vec3  hor = vec3(0.55, 0.66, 0.80);
+        vec3  c   = mix(hor, zen, pow(y, 0.45));
+        if (d.y < 0.0) c = hor * 0.85;
+        float s   = max(dot(d, L), 0.0);
+        c += ubo.sun_col.rgb * (pow(s, 6.0) * 0.25);
+        return c * ubo.tile.w;
+    }
+
+    # 1 inside lo..hi, soft over s either side
+    func band [ x: float, b: vec3f ] -> GLSL float {
+        return smoothstep(b.x - b.z, b.x + b.z, x)
+             * (1.0 - smoothstep(b.y - b.z, b.y + b.z, x));
+    }
+
+    # a normal map's normal (land_normals' order), y up the picture
+    # (Vulkan's rows run down it)
+    func gnrm [ id: int, uv: vec2f, gx: vec2f, gy: vec2f ]
+        -> GLSL vec3f {
+        vec4 t;
+        if (id == 0)      t = textureGrad(cliff,  uv, gx, gy);
+        else if (id == 1) t = textureGrad(rocky,  uv, gx, gy);
+        else if (id == 2) t = textureGrad(scree,  uv, gx, gy);
+        else if (id == 3) t = textureGrad(dirt,   uv, gx, gy);
+        else if (id == 4) t = textureGrad(grass,  uv, gx, gy);
+        else if (id == 5) t = textureGrad(lichen, uv, gx, gy);
+        else if (id == 6) t = textureGrad(forest, uv, gx, gy);
+        else if (id == 7) t = textureGrad(snow,   uv, gx, gy);
+        else              t = textureGrad(gravel, uv, gx, gy);
+        vec3 v = t.rgb * 2.0 - 1.0;
+        return vec3(v.x, -v.y, v.z);
+    }
+
+    # four numbers 0..1 for a stamp's cell and row
+    func cell_hash [ c: vec2f, r: float ] -> GLSL vec4f {
+        uvec3 v = uvec3(ivec3(ivec2(c), int(r)));
+        v = v * 1664525u + 1013904223u;
+        v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+        v ^= v >> 16u;
+        v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+        uint w = v.x ^ v.y ^ v.z;
+        return vec4(v.xyz, w * 2654435761u) / 4294967295.0;
+    }
+
+    # a normal map spanning sp metres at p (dx dy its change a
+    # pixel), never repeating: in cells a span wide, each read at
+    # its own place and turn, the four round p blended
+    func gnrm_cells [ id: int, p: vec2f, dx: vec2f, dy: vec2f,
+                      sp: float, salt: float ] -> GLSL vec3f {
+        vec2  q   = p / sp - 0.5;
+        vec2  b   = floor(q);
+        vec2  f   = q - b;
+        vec2  fs  = f * f * (3.0 - 2.0 * f);
+        vec3  sum = vec3(0.0);
+        for (int j = 0; j < 2; j++)
+        for (int i = 0; i < 2; i++) {
+            vec2  c  = b + vec2(float(i), float(j));
+            vec4  h  = cell_hash(c, salt + float(id) * 13.0);
+            float a  = h.x * 6.2831853;
+            mat2  R  = mat2(cos(a), sin(a), -sin(a), cos(a));
+            vec2  uv = R * (p / sp) + h.zw;
+            vec3  t  = gnrm(id, uv, R * dx / sp, R * dy / sp);
+            t.xy = transpose(R) * t.xy;
+            float w  = ((i == 0) ? 1.0 - fs.x : fs.x)
+                     * ((j == 0) ? 1.0 - fs.y : fs.y);
+            sum += t * w;
+        }
+        return sum;
+    }
+
+    # the same at two sizes (its span and 3.7 times it), so no one
+    # feature of the picture shows again the same
+    func gnrm_st [ id: int, p: vec2f, dx: vec2f, dy: vec2f, sp: float,
+                   salt: float ] -> GLSL vec3f {
+        vec3 a = gnrm_cells(id, p, dx, dy, sp, salt);
+        vec3 b = gnrm_cells(id, p, dx, dy, sp * 3.7, salt + 61.0);
+        vec3 t = vec3(a.xy * 0.6 + b.xy * 0.5, a.z * 0.5 + b.z * 0.5);
+        return vec3(t.xy, max(t.z, 0.2));
+    }
+
+    # the cliffs' relief on a face plane (p in metres, dx dy its
+    # change a pixel): cells, each a piece of one of the 12
+    # reliefs, its own place, turn and zoom, never over that
+    # relief's edge; the four round p blended. Its normal's tilt
+    func relief_at [ p: vec2f, dx: vec2f, dy: vec2f, salt: float ]
+        -> GLSL vec2f {
+        float cl = ubo.paint.x;
+        vec2  q  = p / cl - 0.5;
+        vec2  b  = floor(q);
+        vec2  f  = q - b;
+        vec2  sum = vec2(0.0);
+        for (int j = 0; j < 2; j++)
+        for (int i = 0; i < 2; i++) {
+            vec2  c  = b + vec2(float(i), float(j));
+            vec4  h  = cell_hash(c, salt);
+            vec4  h2 = cell_hash(c, salt + 101.0);
+            float a  = (h.x * 2.0 - 1.0) * radians(ubo.paint.w);
+            float zm = mix(ubo.paint.y, ubo.paint.z, h.y);
+            mat2  R  = mat2(cos(a), sin(a), -sin(a), cos(a));
+            float k  = zm / cl;
+            // the piece's middle, its reach kept inside the relief
+            float m  = min(zm * 1.42, 0.49);
+            vec2  ct = mix(vec2(m), vec2(1.0 - m), h.zw);
+            vec2  uv = R * (p - (c + 0.5) * cl) * k + ct;
+            int   id = min(int(h2.x * 12.0), 11);
+            vec2  tl = vec2(float(id % 4), float(id / 4));
+            vec2  sc = vec2(0.25, 1.0 / 3.0);
+            vec4  t  = textureGrad(relief, (tl + uv) * sc,
+                                   R * dx * k * sc, R * dy * k * sc);
+            vec2  g  = transpose(R) * (t.xy * 2.0 - 1.0);
+            float w  = ((i == 0) ? 1.0 - f.x : f.x)
+                     * ((j == 0) ? 1.0 - f.y : f.y);
+            sum += g * w;
+        }
+        return sum;
+    }
+
+    # the ground's curvature at a place: the 4 posts r and 3 r
+    # away against it, over their distance (s: 1 its own level's
+    # posts, 2 its parent's); over 0 a hollow
+    func curve_at [ c: vec2f, sp: float, s: float ] -> GLSL float {
+        float h  = post(c).r;
+        float cv = 0.0;
+        for (int i = 0; i < 2; i++) {
+            float rr = s * ((i == 0) ? 1.0 : 3.0);
+            float t  = rr / 129.0;
+            float rg = (post(c + vec2(t, 0.0)).r
+                      + post(c - vec2(t, 0.0)).r
+                      + post(c + vec2(0.0, t)).r
+                      + post(c - vec2(0.0, t)).r) * 0.25;
+            cv += (rg - h) / (rr * sp);
+        }
+        return cv;
+    }
+
+    func ACESFilm [ x: vec3f ] -> GLSL vec3f {
+        float a = 2.51; float b = 0.03; float c = 2.43;
+        float d = 0.59; float e = 0.14;
+        return clamp((x * (a * x + b)) / (x * (c * x + d) + e),
+                     0.0, 1.0);
+    }
+
+    func fragment [] -> GLSL none {
+        // a land edge's skirt cut under the sea
+        bool  cut = v_sk > 0.5 && v_h < 0.4 && v_top >= 0.4;
+        if (cut) discard;
+        gl_FragDepth = log2(max(1e-6, 1.0 + v_w))
+                     / log2(ubo.morph.w + 1.0);
+        // far into the morph the shading reads the coarser grid,
+        // as the next level's tiles beside this one do
+        float km  = clamp((length(v_world) - ubo.morph.x)
+                          / (ubo.morph.y - ubo.morph.x), 0.0, 1.0);
+        vec4  ps  = postm(v_tc, km);
+        // the ground's frame here: the grid's east and north along
+        // the tile, its up
+        vec3  qx  = qw(v_p.x);
+        vec3  qy  = qw(v_p.y);
+        vec3  E   = normalize(q9(qd(v_p.x), qy, 0));
+        vec3  N   = normalize(q9(qx, qd(v_p.y), 0));
+        vec3  U   = normalize(q9(qx, qy, 1));
+        // a skirt shades as the edge's ground it hangs from
+        float h   = v_top;
+        // the slope east and north over a post's spacing
+        float sp  = ubo.tile.x / 128.0;
+        float tq  = 1.0 / 129.0;
+        float hE  = postm(v_tc + vec2(tq, 0.0), km).r;
+        float hW  = postm(v_tc - vec2(tq, 0.0), km).r;
+        float hN  = postm(v_tc - vec2(0.0, tq), km).r;
+        float hS  = postm(v_tc + vec2(0.0, tq), km).r;
+        float ge  = (max(hE, 0.0) - max(hW, 0.0)) / (2.0 * sp);
+        float gn  = (max(hN, 0.0) - max(hS, 0.0)) / (2.0 * sp);
+        vec3  n   = normalize(U - E * ge - N * gn);
+        vec3  dv  = v_world;
+        float dl  = length(dv);
+        vec3  dir = dv / max(dl, 0.001);
+        // the ground's own frame (terrain's: x west, y up, z north)
+        vec3  nl  = vec3(-dot(n, E), dot(n, U), dot(n, N));
+        vec2  gp  = ubo.orig.xy + v_p * ubo.tile.x;
+        vec3  P   = vec3(-gp.x, h, gp.y);
+        vec2  ab  = P.xz;
+        // each brush's share here (its height, slope, facing,
+        // perlin): the table's rows from the top down, each over
+        // those under it; the colour and roughness of all of them,
+        // the two most for the normal maps
+        int   rn  = int(ubo.orig.z);
+        vec3  alb = vec3(0.0);
+        float rgw = 0.0;
+        int   b1  = 0;
+        int   b2  = 0;
+        float w1  = -1.0;
+        float w2  = 0.0;
+        float lft = 1.0;
+        for (int r = rn - 1; r >= 0; r--) {
+            vec4  u1 = brushes[r * 5 + 1];
+            vec4  u2 = brushes[r * 5 + 2];
+            vec4  u3 = brushes[r * 5 + 3];
+            float w  = band(h + u2.w * nl.z, u1.xyz)
+                     * band(nl.y, u2.xyz);
+            if (u3.x > 0.0 && w >= 0.004)
+                w *= smoothstep(u3.y - u3.z, u3.y + u3.z,
+                                fbm2(ab * u3.x));
+            float cv = (r == 0) ? 1.0
+                     : smoothstep(0.15, 0.85, w * 1.3 - 0.15);
+            float v  = cv * lft;
+            lft -= v;
+            alb += v * brushes[r * 5].rgb;
+            rgw += v * u1.w;
+            if (v > w1) { b2 = b1; w2 = max(w1, 0.0); b1 = r; w1 = v; }
+            else if (v > w2) { b2 = r; w2 = v; }
+        }
+        // large patches less coloured, larger ones darker
+        float tdp = smoothstep(0.35, 0.75, fbm2(ab / 400.0));
+        float tdk = smoothstep(0.35, 0.75, fbm2(ab / 1500.0 + 31.7));
+        float gy  = dot(alb, vec3(0.299, 0.587, 0.114));
+        alb = mix(alb, vec3(gy), tdp * 0.5);
+        alb *= 1.0 - tdk * 0.35;
+        // the coast: gravel along the water and under it
+        float cd    = ps.g;
+        float below = 1.0 - smoothstep(-2.0, 2.0, cd);
+        float gcov  = smoothstep(0.55, 0.8, nl.y)
+                    * max(1.0 - smoothstep(18.0, 35.0, abs(cd)),
+                          below);
+        alb = mix(alb, vec3(0.112, 0.110, 0.106), gcov);
+        // hollows and gullies darker, ridges and ribs lighter (the
+        // ground's own curvature: seen from far); its own level's,
+        // turning into its parent's as it morphs toward the coarser
+        // tile beside it
+        float cav = clamp(2.0 * mix(curve_at(v_tc, sp, 1.0),
+                                    curve_at(v_tc, sp, 2.0), km),
+                          -1.0, 1.0);
+        alb *= (1.0 - 0.7 * smoothstep(0.0, 0.6, cav))
+             * (1.0 + 0.8 * smoothstep(0.0, 0.6, -cav));
+        // the surface's detail: each brush's normal map on the top
+        // plane, the cliff's on the sides, by the slope (triplanar,
+        // whiteout); faded out far, where it would only shimmer
+        vec3  Pdx = dFdx(P);
+        vec3  Pdy = dFdy(P);
+        vec3  bw3 = pow(abs(nl), vec3(4.0));
+        bw3 /= bw3.x + bw3.y + bw3.z;
+        vec4  r1  = brushes[b1 * 5 + 4];
+        vec4  r2  = brushes[b2 * 5 + 4];
+        vec3  ty  = gnrm_st(int(r1.x), P.xz, Pdx.xz, Pdy.xz, r1.y,
+                            3.0);
+        if (w2 > 0.004)
+            ty = mix(ty, gnrm_st(int(r2.x), P.xz, Pdx.xz, Pdy.xz, r2.y,
+                                 3.0), w2 / (w1 + w2));
+        float cs  = 22.6;
+        vec3  tx  = gnrm_st(0, P.zy, Pdx.zy, Pdy.zy, cs, 5.0);
+        vec3  tz  = gnrm_st(0, P.xy, Pdx.xy, Pdy.xy, cs, 7.0);
+        float fd  = 1.0 - smoothstep(200.0, 800.0, dl);
+        tx.xy *= fd;
+        ty.xy *= fd;
+        tz.xy *= fd;
+        tx = vec3(tx.xy + nl.zy, abs(tx.z) * nl.x);
+        ty = vec3(ty.xy + nl.xz, abs(ty.z) * nl.y);
+        tz = vec3(tz.xy + nl.xy, abs(tz.z) * nl.z);
+        vec3  ns  = normalize(tx.zyx * bw3.x + ty.xzy * bw3.y
+                              + tz.xyz * bw3.z);
+        // the cliffs' relief on the steep sides: its normal tilts
+        // the face's along the plane (across it, and down it)
+        float sw = bw3.x + bw3.z;
+        if (sw > 0.01) {
+            vec2  gx = relief_at(vec2(P.z, -P.y), vec2(Pdx.z, -Pdx.y),
+                                 vec2(Pdy.z, -Pdy.y), 31.0);
+            vec2  gz = relief_at(vec2(P.x, -P.y), vec2(Pdx.x, -Pdx.y),
+                                 vec2(Pdy.x, -Pdy.y), 57.0);
+            vec3  pr = vec3(0.0, -gx.y, gx.x) * bw3.x
+                     + vec3(gz.x, -gz.y, 0.0) * bw3.z;
+            ns = normalize(ns + pr * ubo.orig.w);
+        }
+        // back to the eye's frame
+        vec3  nw  = normalize(-E * ns.x + U * ns.y + N * ns.z);
+        float ao  = ps.a;
+        vec3  L   = normalize(ubo.sun.xyz);
+        float lam = max(dot(nw, L), 0.0);
+        vec3  amb = sky_at(U) * ao;
+        vec3  col = alb * (ubo.sun_col.rgb * ubo.tile.z * lam
+                           + amb * (0.6 + 0.3 * ns.y));
+        // the sun's shine (GGX): each brush's roughness, rock
+        // smoother still as it steepens toward a wall
+        float rg  = clamp(rgw - 0.15
+                          * (1.0 - smoothstep(0.3, 0.8, nl.y))
+                          * step(rgw, 0.5), 0.08, 1.0);
+        vec3  V   = -dir;
+        vec3  Hv  = normalize(V + L);
+        float nv  = max(dot(nw, V), 1e-3);
+        float nlt = max(dot(nw, L), 0.0);
+        float nhv = max(dot(nw, Hv), 0.0);
+        float a2  = rg * rg * rg * rg;
+        float dd  = nhv * nhv * (a2 - 1.0) + 1.0;
+        float kg  = (rg + 1.0) * (rg + 1.0) / 8.0;
+        float gs  = nv / (nv * (1.0 - kg) + kg)
+                  * nlt / (nlt * (1.0 - kg) + kg);
+        float fs  = 0.04 + 0.96 * pow(1.0 - max(dot(Hv, V), 0.0), 5.0);
+        col += ubo.sun_col.rgb * ubo.tile.z
+             * (a2 / (3.1415927 * dd * dd)) * gs * fs / (4.0 * nv);
+        // under the sea: the bottom through the water, then the
+        // surface's sky by Fresnel and the sun's glint; the
+        // waterline by the coast's own distance, soft over metres
+        float wet = 1.0 - smoothstep(-1.5, 1.5, cd);
+        if (wet > 0.0) {
+            vec3  dry = col;
+            float dp  = max(0.4 - h, 0.3);
+            float upd = max(0.0 - dot(dir, U), 0.03);
+            vec3  tr  = exp(0.0 - (dp / upd + dp)
+                            * vec3(0.4, 0.2, 0.13));
+            vec3  deep = vec3(0.012, 0.045, 0.07)
+                       * (ubo.tile.z * 0.6 + 0.1);
+            col = col * tr + deep * (1.0 - tr);
+            float fr  = 0.02 + 0.98 * pow(1.0 - upd, 5.0);
+            vec3  rd  = reflect(dir, U);
+            col = mix(col, sky_at(rd), fr) + ubo.sun_col.rgb
+                * ubo.tile.z * 3.0 * pow(max(dot(rd, L), 0.0), 3000.0);
+            col = mix(dry, col, wet);
+        }
+        // the air between: thinner with height (1.5 km scale)
+        float he  = ubo.tile.y;
+        float hp  = max(h, 0.0);
+        float dh  = hp - he;
+        float den = (abs(dh) < 1.0) ? exp(-hp / 1500.0)
+                  : 1500.0 * (exp(-he / 1500.0) - exp(-hp / 1500.0))
+                    / dh;
+        float fog = 1.0 - exp(-dl * den / 25000.0);
+        vec3  air = sky_at(vec3(dir.x, max(dir.y, 0.02), dir.z));
+        col = mix(col, air, clamp(fog, 0.0, 0.95));
+        // a look inside: each level its own tint (sun_col.w: the
+        // level + 1)
+        if (ubo.sun_col.w > 0.5) {
+            float lv = ubo.sun_col.w - 1.0;
+            vec3  lc = 0.5 + 0.5 * cos(6.2831853
+                       * (lv / 9.0 + vec3(0.0, 0.33, 0.67)));
+            col = mix(col, lc * 0.3, 0.6);
+        }
+        col = ACESFilm(col);
+        fragColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+    }
+
+# the sky behind the ground: the grid drawn over the whole view at
+# the far plane, each pixel the sky its way
+LandLit LandSky
+    # the eye's right, up and forward (eye frame), the half view's
+    # tangent (w of up), the aspect (w of right)
+    mutable c_rt : vec4f
+    mutable c_up : vec4f
+    mutable c_fw : vec4f
+
+    func vertex [] -> GLSL none {
+        vec2 q  = a_pos.xz * 2.0 - 1.0;
+        v_tc    = q;
+        v_world = vec3(0.0);
+        v_p     = vec2(0.0);
+        v_h     = 0.0;
+        v_w     = 1.0;
+        v_sk    = 0.0;
+        v_top   = 0.0;
+        gl_Position = vec4(q, 1.0, 1.0);
+    }
+
+    func fragment [] -> GLSL none {
+        vec2  q  = v_tc;
+        vec3  d  = normalize(ubo.c_fw.xyz
+                             + ubo.c_rt.xyz * (q.x * ubo.c_rt.w
+                                               * ubo.c_up.w)
+                             - ubo.c_up.xyz * (q.y * ubo.c_up.w));
+        vec3  L  = normalize(ubo.sun.xyz);
+        vec3  col = sky_at(d)
+                  + ubo.sun_col.rgb * 40.0
+                    * smoothstep(0.99996, 0.99999, dot(d, L));
+        col = ACESFilm(col);
+        gl_FragDepth = 1.0;
+        fragColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+    }
+
+# a tile kept on the GPU: its atlas cell, what it is, when last used;
+# its 3 x 3 places on the Earth (ECEF at sea level, their up), made
+# once
+class LandSlot
+    public cell  : vec4f
+    public px    : i32
+    public py    : i32
+    public key   : i64 [ -1 ]
+    public used  : i64
+    public lv    : i32
+    public c     : i32
+    public r     : i32
+    public geo   : vec f64
+    # its lowest and highest ground (m)
+    public lo    : f32
+    public hi    : f32
+
+import Bake
+import Cover
+import Ground
+import Plants
+import Earth

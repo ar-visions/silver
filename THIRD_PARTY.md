@@ -158,6 +158,9 @@ Keep it in step with the imports.
 | Sober 1.8.0 (Flatpak from Flathub, with its GNOME 51 runtime; run as a program, not linked) | featured/sober (install/lib/flatpak, install/bin/sober) | https://sober.vinegarhq.org | proprietary (https://sober.vinegarhq.org/notice.txt); runs Roblox's Android client under Roblox's terms | the Vinegar team; Roblox Corporation |
 | HuBERT base content encoder (hubert_base/pytorch_model.bin + config.json) | composer | https://huggingface.co/lj1995/VoiceConversionWebUI | MIT | Meta AI (fairseq), as shipped by RVC-Project |
 | Kokoro English TTS model (kokoro-en-v0_19) | speech | https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2 | Apache-2.0 | hexgrad (Kokoro-82M), packaged by k2-fsa |
+| Perch v2 bird vocalization classifier (perch_v2.onnx, its ONNX conversion of Google's Kaggle model) | birdsong (install/share/birdsong; run on our gpu engine) | https://huggingface.co/justinchuby/Perch-onnx (from https://www.kaggle.com/models/google/bird-vocalization-classifier) | Apache-2.0 | Google Research (Perch); converted by Justin Chu |
+| Perch v2 class labels and their eBird codes (labels.csv, perch_v2_ebird_classes.csv) | birdsong | https://huggingface.co/cgeorgiaw/Perch | Apache-2.0 | Google Research |
+| eBird taxonomy (common names; taxonomy.csv) | birdsong | https://api.ebird.org/v2/ref/taxonomy/ebird?fmt=csv | eBird API terms of use (https://www.birds.cornell.edu/home/ebird-api-terms-of-use/) | Cornell Lab of Ornithology |
 | silver LICENSE | features (an import test) | https://raw.githubusercontent.com/ar-visions/silver/master/LICENSE | this repository's own | ar-visions |
 | WPE WebKit 2.54.0 | aura | https://wpewebkit.org/releases/wpewebkit-2.54.0.tar.xz | LGPL-2.1-or-later and BSD-2-Clause (per file) | Apple, Igalia and the WebKit contributors |
 | Ruby 3.3.6 (build tool) | aura | https://cache.ruby-lang.org/pub/ruby/3.3/ruby-3.3.6.tar.gz | Ruby License or BSD-2-Clause | Yukihiro Matsumoto and the Ruby contributors |
@@ -233,6 +236,20 @@ Keep it in step with the imports.
 | Gerald R Ford aircraft Carrier (glb, 158 meshes, 30 textures) | flightsim/models/ford/ford.glb: the carrier the F-14 starts on | https://sketchfab.com/3d-models/gerald-r-ford-aircraft-carrier-562bf516e1494df38d8f222504dc798b | "Gerald R Ford aircraft Carrier" by waelXcm | CC BY 4.0 |
 | AIM-54 Phoenix Missile (glb, 6 meshes, colours only) | flightsim/models/aim54/aim54.glb: the four Phoenixes under the F-14 | https://sketchfab.com/3d-models/aim-54-phoenix-missile-5d9008de99e7422c97a39e3cff8f2d6c | "AIM-54 Phoenix Missile" by cs11115 | CC BY 4.0 |
 | MiG-29 - Fighter Jet - Free (glb, 34k triangles) | flightsim/models/mig29/mig29.glb: the bandit the F-14 locks onto | https://sketchfab.com/3d-models/mig-29-fighter-jet-free-0a21787096244220b246ec8747e7b09c | "MiG-29 - Fighter Jet - Free" by bohmerang | CC BY-NC-SA 4.0 (non-commercial; never ship it) |
+
+## Ground surface detail (downloaded by hand, in flightsim/ground/normals)
+
+| texture | used as | source | credit | license |
+|---|---|---|---|---|
+| cliff_side (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/cliff_side_normal.png, _height.png: the ground's cliffs and steep rock | https://polyhaven.com/a/cliff_side | Poly Haven | CC0 |
+| rocky_terrain_02 (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/rocky_terrain_02_normal.png, _height.png: the ground's rock ground | https://polyhaven.com/a/rocky_terrain_02 | Poly Haven | CC0 |
+| rocks_ground_02 (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/rocks_ground_02_normal.png, _height.png: the ground's scree | https://polyhaven.com/a/rocks_ground_02 | Poly Haven | CC0 |
+| dirt_floor (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/dirt_floor_normal.png, _height.png: the ground's dirt, flats and mud | https://polyhaven.com/a/dirt_floor | Poly Haven | CC0 |
+| sparse_grass (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/sparse_grass_normal.png, _height.png: the ground's grass and meadow | https://polyhaven.com/a/sparse_grass | Poly Haven | CC0 |
+| lichen_rock (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/lichen_rock_normal.png, _height.png: the ground's moss and heath | https://polyhaven.com/a/lichen_rock | Poly Haven | CC0 |
+| forest_ground_04 (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/forest_ground_04_normal.png, _height.png: the ground's the forest floor | https://polyhaven.com/a/forest_ground_04 | Poly Haven | CC0 |
+| snow_02 (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/snow_02_normal.png, _height.png: the ground's snow | https://polyhaven.com/a/snow_02 | Poly Haven | CC0 |
+| gravel_stones (normal, OpenGL, and height; 2048 px) | flightsim/ground/normals/gravel_stones_normal.png, _height.png: the ground's the coast's gravel | https://polyhaven.com/a/gravel_stones | Poly Haven | CC0 |
 
 ## Notes on the copyleft entries
 

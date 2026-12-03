@@ -1,0 +1,1277 @@
+extend earth_terrain
+
+# one level's tiles on disk, made by the build (land_bake): a
+# table (each tile's lo, hi and where its heights are: -1 not made,
+# -2 all sea) and the heights, 129 x 129 u16 from lo to hi a tile
+class LandPack
+    public dir   : path
+    public level : i32
+    # all-sea tiles kept with their seabed (the build's, after 3DEP)
+    public keep_sea : bool
+    mutable n    : i32
+    mutable lohi : vec f32
+    mutable offs : vec i64
+    mutable qs   : vec u16
+
+    func init []
+        n = 1 << level
+        lohi = vec f32 []
+        offs = vec i64 []
+        for [ i: i32 0, i < n * n, i += 1 ]
+            lohi.push[ 0.0 ]
+            lohi.push[ 0.0 ]
+            offs.push[ -1 ]
+        qs = vec u16 []
+        for [ i: i32 0, i < 129 * 129, i += 1 ]
+            qs.push[ 0 ]
+        fp : handle [ fopen[ '{idx[]}'.chars, 'rb' ] ]
+        if [ !fp ] return
+        got : i64 [ i64[ fread[ @lohi[ 0 ], 4, n * n * 2, fp ] ] ]
+        got += i64[ fread[ @offs[ 0 ], 8, n * n, fp ] ]
+        fclose[ fp ]
+        if [ got != i64[ n ] * i64[ n ] * 3 ]
+            for [ i: i32 0, i < n * n, i += 1 ]
+                offs[ i ] = -1
+
+    func idx [] -> path
+        return path '{dir}/L{level}.idx'
+
+    func dat [] -> path
+        return path '{dir}/L{level}.dat'
+
+    func at [ col: i32, row: i32 ] -> i32
+        return row * n + col
+
+    func made [ i: i32 ] -> bool
+        return offs[ i ] != -1
+
+    func sea [ i: i32 ] -> bool
+        return offs[ i ] == -2
+            || (offs[ i ] >= 0 && lohi[ i * 2 + 1 ] < -40.0)
+
+    func complete [] -> bool
+        for [ i: i32 0, i < n * n, i += 1 ]
+            if [ offs[ i ] == -1 ] return false
+        return true
+
+    func save []
+        part : string '{idx[]}.part'
+        fp : handle [ fopen[ part.chars, 'wb' ] ]
+        if [ !fp ] return
+        fwrite[ @lohi[ 0 ], 4, n * n * 2, fp ]
+        fwrite[ @offs[ 0 ], 8, n * n, fp ]
+        fclose[ fp ]
+        rename[ part.chars, '{idx[]}'.chars ]
+
+    # one tile's heights (row 0 north) appended to the open file
+    func put [ i: i32, hs: @f32, fp: handle ]
+        lo : f32 [ 1e9 ]
+        hi : f32 [ -1e9 ]
+        for [ k: i32 0, k < 129 * 129, k += 1 ]
+            v : f32 [ hs[ k ] ]
+            if [ v < lo ] lo = v
+            if [ v > hi ] hi = v
+        lohi[ i * 2 ] = lo
+        lohi[ i * 2 + 1 ] = hi
+        if [ hi < 0.4 && !keep_sea ]
+            offs[ i ] = -2
+            return
+        span : f32 [ max[ hi - lo, 0.01 ] ]
+        for [ k: i32 0, k < 129 * 129, k += 1 ]
+            qs[ k ] = u16[ (hs[ k ] - lo) / span * 65535.0 + 0.5 ]
+        fseek[ fp, 0, 2 ]
+        o : i64 [ i64[ ftell[ fp ] ] ]
+        fwrite[ @qs[ 0 ], 2, 129 * 129, fp ]
+        offs[ i ] = o
+
+    # one tile's heights back (the sea and a missing tile read 0)
+    func get [ i: i32, hs: @f32, fp: handle ] -> bool
+        o : i64 [ offs[ i ] ]
+        if [ o < 0 || !fp ]
+            for [ k: i32 0, k < 129 * 129, k += 1 ]
+                hs[ k ] = 0.0
+            return o == -2
+        fseek[ fp, o, 0 ]
+        got : i64 [ i64[ fread[ @qs[ 0 ], 2, 129 * 129, fp ] ] ]
+        if [ got != 129 * 129 ] return false
+        lo : f32 [ lohi[ i * 2 ] ]
+        step : f32 [ max[ lohi[ i * 2 + 1 ] - lo, 0.01 ] / 65535.0 ]
+        for [ k: i32 0, k < 129 * 129, k += 1 ]
+            hs[ k ] = lo + f32[ qs[ k ] ] * step
+        return true
+
+# one level's sky openness, beside its heights (A<level>.idx, .dat):
+# a byte a post, 129 x 129 a tile, the share of the sky its post
+# sees past the ground round it out to 20 km (255 all of it)
+class AoPack
+    public dir   : path
+    public level : i32
+    mutable n    : i32
+    mutable offs : vec i64
+
+    func init []
+        n = 1 << level
+        offs = vec i64 []
+        for [ i: i32 0, i < n * n, i += 1 ]
+            offs.push[ -1 ]
+        fp : handle [ fopen[ '{idx[]}'.chars, 'rb' ] ]
+        if [ !fp ] return
+        got : i64 [ i64[ fread[ @offs[ 0 ], 8, n * n, fp ] ] ]
+        fclose[ fp ]
+        if [ got != i64[ n ] * i64[ n ] ]
+            for [ i: i32 0, i < n * n, i += 1 ]
+                offs[ i ] = -1
+
+    func idx [] -> path
+        return path '{dir}/A{level}.idx'
+
+    func dat [] -> path
+        return path '{dir}/A{level}.dat'
+
+    func at [ col: i32, row: i32 ] -> i32
+        return row * n + col
+
+    func put [ i: i32, ao: @u8, fp: handle ]
+        fseek[ fp, 0, 2 ]
+        offs[ i ] = i64[ ftell[ fp ] ]
+        fwrite[ ao, 1, 129 * 129, fp ]
+
+    # a tile's openness; none kept reads open sky
+    func get [ i: i32, ao: @u8, fp: handle ]
+        o : i64 [ offs[ i ] ]
+        if [ o >= 0 && fp ]
+            fseek[ fp, o, 0 ]
+            got : i64 [ i64[ fread[ ao, 1, 129 * 129, fp ] ] ]
+            if [ got == 129 * 129 ] return
+        for [ k: i32 0, k < 129 * 129, k += 1 ]
+            ao[ k ] = 255
+
+    func save []
+        part : string '{idx[]}.part'
+        fp : handle [ fopen[ part.chars, 'wb' ] ]
+        if [ !fp ] return
+        fwrite[ @offs[ 0 ], 8, n * n, fp ]
+        fclose[ fp ]
+        rename[ part.chars, '{idx[]}'.chars ]
+
+# one worker's share of a row of tiles: every stride-th tile from
+# phase; the rows south, own and north decoded (n tiles of 129 x
+# 129, row 0 of each its north edge); the level 6 mosaic for the far
+# ground; out a byte a post, keep 1 a tile to work
+class AoJob
+    public lvl    : i32
+    public r      : i32
+    public n      : i32
+    public phase  : i32
+    public stride : i32
+    public sl     : f64
+    public side   : f64
+    public g6     : i32
+    public s6     : f64
+    public dn     : @f32
+    public mid    : @f32
+    public up     : @f32
+    public mo     : @f32
+    public out    : @u8
+    public keep   : @u8
+
+# one level's coast, beside its heights (C<level>.idx, .dat): four
+# bytes a post, the tiles near the sea alone: r and a the distance
+# from the water (16 bits, 32 a metre from -1024 m, land up), g how
+# much land surrounds it (a cove's sand), b a river mouth's
+# strength near it (its silt and plume)
+class ShorePack
+    public dir   : path
+    public level : i32
+    mutable n    : i32
+    mutable offs : vec i64
+
+    func init []
+        n = 1 << level
+        offs = vec i64 []
+        for [ i: i32 0, i < n * n, i += 1 ]
+            offs.push[ -1 ]
+        fp : handle [ fopen[ '{idx[]}'.chars, 'rb' ] ]
+        if [ !fp ] return
+        got : i64 [ i64[ fread[ @offs[ 0 ], 8, n * n, fp ] ] ]
+        fclose[ fp ]
+        if [ got != i64[ n ] * i64[ n ] ]
+            for [ i: i32 0, i < n * n, i += 1 ]
+                offs[ i ] = -1
+
+    func idx [] -> path
+        return path '{dir}/C{level}.idx'
+
+    func dat [] -> path
+        return path '{dir}/C{level}.dat'
+
+    func at [ col: i32, row: i32 ] -> i32
+        return row * n + col
+
+    func put [ i: i32, cs: @u8, fp: handle ]
+        fseek[ fp, 0, 2 ]
+        offs[ i ] = i64[ ftell[ fp ] ]
+        fwrite[ cs, 1, 129 * 129 * 4, fp ]
+
+    # a tile's coast; none kept: open sea (sea) or inland
+    func get [ i: i32, cs: @u8, sea: bool, fp: handle ]
+        o : i64 [ offs[ i ] ]
+        if [ o >= 0 && fp ]
+            fseek[ fp, o, 0 ]
+            got : i64 [ i64[ fread[ cs, 1, 129 * 129 * 4, fp ] ] ]
+            if [ got == 129 * 129 * 4 ] return
+        for [ k: i32 0, k < 129 * 129, k += 1 ]
+            cs[ k * 4 ] = (sea) ? 0 : 255
+            cs[ k * 4 + 1 ] = (sea) ? 0 : 255
+            cs[ k * 4 + 2 ] = 0
+            cs[ k * 4 + 3 ] = 0
+
+    func save []
+        part : string '{idx[]}.part'
+        fp : handle [ fopen[ part.chars, 'wb' ] ]
+        if [ !fp ] return
+        fwrite[ @offs[ 0 ], 8, n * n, fp ]
+        fclose[ fp ]
+        rename[ part.chars, '{idx[]}'.chars ]
+
+# the hashes and noise on the CPU (the seabed's sand bars)
+func land_u32m [ v: i64 ] -> i64
+    return v & 4294967295
+
+# a times b, both 32-bit, kept to 32 bits (no 64-bit overflow)
+func land_mul32 [ a: i64, b: i64 ] -> i64
+    lo : i64 [ (a & 65535) * b ]
+    hi : i64 [ ((a >> 16) * b) & 65535 ]
+    return land_u32m[ lo + (hi << 16) ]
+
+func land_cell_hash_c [ cx: i32, cy: i32, r: i32 ] -> vec4f
+    x : i64 [ land_u32m[ i64[ cx ] * 1664525 + 1013904223 ] ]
+    y : i64 [ land_u32m[ i64[ cy ] * 1664525 + 1013904223 ] ]
+    z : i64 [ land_u32m[ i64[ r ] * 1664525 + 1013904223 ] ]
+    for [ k: i32 0, k < 2, k += 1 ]
+        x = land_u32m[ x + land_mul32[ y, z ] ]
+        y = land_u32m[ y + land_mul32[ z, x ] ]
+        z = land_u32m[ z + land_mul32[ x, y ] ]
+        if [ k == 0 ]
+            x = x ^ (x >> 16)
+            y = y ^ (y >> 16)
+            z = z ^ (z >> 16)
+    w : i64 land_mul32[ x ^ y ^ z, 2654435761 ]
+    return vec4f [ f32[ f64[ x ] / 4294967295.0 ],
+                   f32[ f64[ y ] / 4294967295.0 ],
+                   f32[ f64[ z ] / 4294967295.0 ],
+                   f32[ f64[ w ] / 4294967295.0 ] ]
+
+func land_hash2_c [ px: i64, py: i64 ] -> f64
+    x : i64 [ land_u32m[ px * 1664525 + 1013904223 ] ]
+    y : i64 [ land_u32m[ py * 1664525 + 1013904223 ] ]
+    x = land_u32m[ x + y * 1664525 ]
+    y = land_u32m[ y + x * 1664525 ]
+    x = x ^ (x >> 16)
+    y = y ^ (y >> 16)
+    x = land_u32m[ x + y * 1664525 ]
+    y = land_u32m[ y + x * 1664525 ]
+    x = x ^ (x >> 16)
+    return f64[ x ] / 4294967295.0
+
+func land_noise2_c [ px: f64, py: f64 ] -> f64
+    ix : f64 [ floor[ px ] ]
+    iy : f64 [ floor[ py ] ]
+    fx : f64 [ px - ix ]
+    fy : f64 [ py - iy ]
+    ux : f64 [ fx * fx * (3.0 - 2.0 * fx) ]
+    uy : f64 [ fy * fy * (3.0 - 2.0 * fy) ]
+    a  : i64 [ i64[ ix ] ]
+    b  : i64 [ i64[ iy ] ]
+    h00 : f64 land_hash2_c[ a, b ]
+    h10 : f64 land_hash2_c[ a + 1, b ]
+    h01 : f64 land_hash2_c[ a, b + 1 ]
+    h11 : f64 land_hash2_c[ a + 1, b + 1 ]
+    lo : f64 [ h00 + (h10 - h00) * ux ]
+    hi : f64 [ h01 + (h11 - h01) * ux ]
+    return lo + (hi - lo) * uy
+
+func land_fbm2_c [ px: f64, py: f64 ] -> f32
+    s  : f64 [ 0.0 ]
+    am : f64 [ 0.5 ]
+    x  : f64 [ px ]
+    y  : f64 [ py ]
+    for [ i: i32 0, i < 4, i += 1 ]
+        s += land_noise2_c[ x, y ] * am
+        x = x * 2.03 + 17.0
+        y = y * 2.03 + 9.0
+        am *= 0.5
+    return f32[ s ]
+
+func land_smooth_c [ a: f32, b: f32, x: f32 ] -> f32
+    t : f32 [ clamp[ (x - a) / (b - a), 0.0, 1.0 ] ]
+    return t * t * (3.0 - 2.0 * t)
+
+func land_band_c [ x: f32, b: vec3f ] -> f32
+    return land_smooth_c[ b.x - b.z, b.x + b.z, x ]
+         * (1.0 - land_smooth_c[ b.y - b.z, b.y + b.z, x ])
+
+# the 8 spruces the sim grows, each its own settings (levels 2
+
+func land_share [] -> string
+    own : string path.path_share_path[]
+    if [ (path '{own}land').exists[] ] return own
+    return '{own}../silver-earth_terrain/'
+
+# where the build keeps the packs: the module's share
+func land_dir [] -> path
+    return path '{land_share[]}land'
+
+func land_u16 [ b: @u8, o: i64 ] -> i64
+    return i64[ b[ o ] ] | (i64[ b[ o + 1 ] ] << 8)
+
+func land_u32 [ b: @u8, o: i64 ] -> i64
+    return land_u16[ b, o ] | (land_u16[ b, o + 2 ] << 16)
+
+# a positive number in full, to four places ('6620000.0000')
+func land_num [ v: f64 ] -> string
+    tenths : i64 [ i64[ v * 10000.0 + 0.5 ] ]
+    whole : i64 [ tenths / 10000 ]
+    part : i64 [ tenths % 10000 ]
+    pad : string [ (part < 10) ? '000'
+        : ((part < 100) ? '00' : ((part < 1000) ? '0' : '')) ]
+    return '{whole}.{pad}{part}'
+
+# an uncompressed 32-bit float TIFF (tiled or striped), as 3DEP's
+# image server writes it, into n x n heights
+func land_tiff [ src: path, out: @f32, n: i32 ] -> bool
+    fp : handle [ fopen[ '{src}'.chars, 'rb' ] ]
+    if [ !fp ] return false
+    fseek[ fp, 0, 2 ]
+    size : i64 [ ftell[ fp ] ]
+    fseek[ fp, 0, 0 ]
+    if [ size < 64 ]
+        fclose[ fp ]
+        return false
+    bytes : vec u8 [ size ]
+    got : i64 [ i64[ fread[ @bytes[ 0 ], 1, size, fp ] ] ]
+    fclose[ fp ]
+    if [ got != size ] return false
+    b : @u8 [ @bytes[ 0 ] ]
+    if [ b[ 0 ] != 73 || b[ 1 ] != 73 ] return false
+    ifd : i64 [ land_u32[ b, 4 ] ]
+    count : i64 [ land_u16[ b, ifd ] ]
+    width : i64 [ 0 ]
+    height : i64 [ 0 ]
+    tile_w : i64 [ 0 ]
+    tile_h : i64 [ 0 ]
+    offs : i64 [ 0 ]
+    offs_n : i64 [ 0 ]
+    lens : i64 [ 0 ]
+    rows_per : i64 [ 0 ]
+    packed : i64 [ 1 ]
+    bits : i64 [ 0 ]
+    for [ i: i64 0, i < count, i += 1 ]
+        e : i64 [ ifd + 2 + i * 12 ]
+        tag : i64 [ land_u16[ b, e ] ]
+        kind : i64 [ land_u16[ b, e + 2 ] ]
+        many : i64 [ land_u32[ b, e + 4 ] ]
+        val : i64 [ (kind == 3 && many == 1) ? land_u16[ b, e + 8 ]
+                    : land_u32[ b, e + 8 ] ]
+        if [ tag == 256 ] width = val
+        if [ tag == 257 ] height = val
+        if [ tag == 258 ] bits = val
+        if [ tag == 259 ] packed = val
+        if [ tag == 322 ] tile_w = val
+        if [ tag == 323 ] tile_h = val
+        if [ tag == 278 ] rows_per = val
+        if [ tag == 324 || tag == 273 ]
+            offs = val
+            offs_n = many
+        if [ tag == 325 || tag == 279 ] lens = val
+    if [ width != i64[ n ] || height != i64[ n ] || bits != 32
+         || packed != 1 || offs_n == 0 ]
+        return false
+    if [ tile_w == 0 ]
+        tile_w = width
+        tile_h = (rows_per > 0) ? rows_per : height
+    across : i64 [ (width + tile_w - 1) / tile_w ]
+    for [ k: i64 0, k < offs_n, k += 1 ]
+        at : i64 [ (offs_n == 1) ? offs : land_u32[ b, offs + k * 4 ] ]
+        block : i64 [ (offs_n == 1) ? lens
+                      : land_u32[ b, lens + k * 4 ] ]
+        # a block left out is all no data: the sea
+        empty : bool [ at == 0 || block == 0 ]
+        ty : i64 [ k / across ]
+        tx : i64 [ k % across ]
+        for [ y: i64 0, y < tile_h, y += 1 ]
+            gy : i64 [ ty * tile_h + y ]
+            if [ gy >= height ] break
+            for [ x: i64 0, x < tile_w, x += 1 ]
+                gx : i64 [ tx * tile_w + x ]
+                if [ gx >= width ] break
+                v : f32 [ 0.0 ]
+                if [ !empty ]
+                    o : i64 [ at + (y * tile_w + x) * 4 ]
+                    if [ o + 4 > size ] return false
+                    pf : @f32 [ @b[ o ] ]
+                    v = pf[ 0 ]
+                # no data (or nonsense) reads as the sea
+                if [ !(v > -500.0 && v < 9000.0) ] v = 0.0
+                out[ gy * width + gx ] = v
+    return true
+
+# one row of the ground's table: a colour where its height,
+# slope and noise say, over the rows before it. bands are lo, hi,
+
+class LandGet
+    public cx   : i32
+    public cy   : i32
+    public url  : string
+    public tif  : path
+    public ok   : bool
+
+# the build's work: level 8 from 3DEP in pieces of 16 x 16 tiles
+# (2049 x 2049 heights each, 6.25 m apart), then each coarser
+# level from its children's even posts (the grid CDLOD morphs to)
+# a seabed's depth (m) at d m from shore: falling at the shore's
+# steepness s, levelling at b, then 4 m a km deeper
+func land_seabed_depth [ d: f32, s: f32, b: f32 ] -> f32
+    return b * (1.0 - exp[ 0.0 - s * d / b ]) + 0.004 * d
+
+func land_zeros_f32 [ n: i64 ] -> vec f32
+    return land_full_f32[ n, 0.0 ]
+
+func land_full_f32 [ n: i64, x: f32 ] -> vec f32
+    v : vec f32 []
+    for [ i: i64 0, i < n, i += 1 ]
+        v.push[ x ]
+    return v
+
+func land_zeros_i32 [ n: i64 ] -> vec i32
+    v : vec i32 []
+    for [ i: i64 0, i < n, i += 1 ]
+        v.push[ 0 ]
+    return v
+
+func land_zeros_u8 [ n: i64 ] -> vec u8
+    v : vec u8 []
+    for [ i: i64 0, i < n, i += 1 ]
+        v.push[ 0 ]
+    return v
+
+class LandBake
+    public east0  : f64 [ 250000.0 ]
+    public north0 : f64 [ 6620000.0 ]
+    public side   : f64 [ 204800.0 ]
+    public deep   : i32 [ 8 ]
+    # tiles across a piece
+    public piece  : i32 [ 16 ]
+    mutable dir   : path
+    mutable packs : vec LandPack
+    mutable big   : vec f32
+    mutable hs    : vec f32
+    mutable kids  : vec f32
+    # the seabed's work: land (1) or sea, each post's nearest land
+    # post, a row pass's nearest land column, a column's parabolas
+    mutable land  : vec u8
+    mutable near  : vec i32
+    mutable nx    : vec i32
+    mutable cv    : vec i32
+    mutable cz    : vec f64
+    mutable cf    : vec f64
+    # the coarse grid (25 m): heights, distance to land (posts), the
+    # shore's steepness and its levelling depth (m), and scratch
+    mutable hg    : vec f32
+    mutable dcv   : vec f32
+    mutable sv    : vec f32
+    mutable bv    : vec f32
+    mutable rout  : vec f32
+    mutable rtmp  : vec f32
+    mutable bt    : vec f32
+    mutable lg    : vec f32
+    mutable lh    : vec f32
+    # the coarse land's runoff (posts drained), then each river
+    # mouth's strength near a post (0..1)
+    mutable accv  : vec f32
+    # the coast's packs; a tile's coast, its posts' distance to land
+    # and a window's land summed (for how sheltered a post is)
+    mutable coasts : vec ShorePack
+    mutable cs    : vec u8
+    mutable dl    : vec f32
+    mutable sat   : vec i32
+
+    func init []
+        dir = land_dir[]
+        dir.make_dir[]
+        packs = vec LandPack []
+        for [ lv: i32 0, lv <= deep, lv += 1 ]
+            packs.push[ LandPack [ dir: dir, level: lv ] ]
+        big = vec f32 []
+        posts : i32 [ piece * 128 + 1 ]
+        for [ i: i32 0, i < posts * posts, i += 1 ]
+            big.push[ 0.0 ]
+        hs = vec f32 []
+        kids = vec f32 []
+        for [ i: i32 0, i < 129 * 129, i += 1 ]
+            hs.push[ 0.0 ]
+            for [ q: i32 0, q < 4, q += 1 ]
+                kids.push[ 0.0 ]
+
+    # a piece's url: posts on its edges, a half post's margin round
+    func url_of [ cx: i32, cy: i32 ] -> string
+        s : f64 [ side / f64[ 1 << deep ] ]
+        hp : f64 [ s / 256.0 ]
+        posts : i32 [ piece * 128 + 1 ]
+        x0 : f64 [ east0 + f64[ cx * piece ] * s - hp ]
+        y0 : f64 [ north0 + f64[ cy * piece ] * s - hp ]
+        x1 : f64 [ x0 + f64[ posts ] * hp * 2.0 ]
+        y1 : f64 [ y0 + f64[ posts ] * hp * 2.0 ]
+        u : string 'https://elevation.nationalmap.gov/arcgis/rest/'
+        u = '{u}services/3DEPElevation/ImageServer/exportImage'
+        box : string '{land_num[ x0 ]},{land_num[ y0 ]}'
+        box = '{box},{land_num[ x1 ]},{land_num[ y1 ]}'
+        u = '{u}?bbox={box}&bboxSR=32606'
+        u = '{u}&imageSR=32606&size={posts},{posts}&format=tiff'
+        u = '{u}&pixelType=F32'
+        u = '{u}&interpolation=RSP_BilinearInterpolation&f=image'
+        return u
+
+    func piece_done [ cx: i32, cy: i32 ] -> bool
+        pk : LandPack packs[ deep ]
+        for [ r: i32 0, r < piece, r += 1 ]
+            for [ c: i32 0, c < piece, c += 1 ]
+                i : i32 [ pk.at[ cx * piece + c, cy * piece + r ] ]
+                if [ !pk.made[ i ] ] return false
+        return true
+
+    # a fetched piece cut into its level 8 tiles (its row 0 north)
+    func cut [ g: LandGet, fp: handle ] -> bool
+        posts : i32 [ piece * 128 + 1 ]
+        if [ !land_tiff[ g.tif, @big[ 0 ], posts ] ] return false
+        pk : LandPack packs[ deep ]
+        for [ b: i32 0, b < piece, b += 1 ]
+            for [ a: i32 0, a < piece, a += 1 ]
+                top : i32 [ (piece - 1 - b) * 128 ]
+                for [ y: i32 0, y < 129, y += 1 ]
+                    for [ x: i32 0, x < 129, x += 1 ]
+                        hs[ y * 129 + x ] =
+                            big[ (top + y) * posts + a * 128 + x ]
+                i : i32 [ pk.at[ g.cx * piece + a, g.cy * piece + b ] ]
+                pk.put[ i, @hs[ 0 ], fp ]
+        return true
+
+    # level 8: the missing pieces, eight fetched at once
+    func fetch_deep []
+        pk : LandPack packs[ deep ]
+        across : i32 [ (1 << deep) / piece ]
+        stuck : i32 [ 0 ]
+        while [ !pk.complete[] && stuck < 3 ]
+            todo : vec Au []
+            for [ k: i32 0, k < across * across, k += 1 ]
+                cx : i32 [ k % across ]
+                cy : i32 [ k / across ]
+                if [ piece_done[ cx, cy ] ] continue
+                todo.push[ LandGet [ cx: cx, cy: cy,
+                    url: url_of[ cx, cy ],
+                    tif: path '{dir}/piece_{cx}_{cy}.tif' ] ]
+                if [ todo.count >= 8 ] break
+            if [ todo.count == 0 ] break
+            t : async [ work_fn: lambda land_get_run[ a ],
+                        work: todo ]
+            t.sync[ null ]
+            fp : handle [ fopen[ '{pk.dat[]}'.chars, 'ab' ] ]
+            cut_n : i32 [ 0 ]
+            for [ g: LandGet ] in todo
+                if [ g.ok && cut[ g, fp ] ] cut_n += 1
+                unlink[ '{g.tif}'.chars ]
+            fclose[ fp ]
+            pk.save[]
+            stuck = (cut_n == 0) ? stuck + 1 : 0
+            left : i32 [ 0 ]
+            for [ k: i32 0, k < across * across, k += 1 ]
+                if [ !piece_done[ k % across, k / across ] ] left += 1
+            log 'earth_terrain: {cut_n} pieces cut, {left} of {across * across} to go'
+
+    # a coarser level: each tile's posts are its children's even posts
+    func coarsen [ lv: i32 ] -> bool
+        pk : LandPack packs[ lv ]
+        ch : LandPack packs[ lv + 1 ]
+        if [ pk.complete[] ] return true
+        if [ !ch.complete[] ] return false
+        src : handle [ fopen[ '{ch.dat[]}'.chars, 'rb' ] ]
+        fp : handle [ fopen[ '{pk.dat[]}'.chars, 'ab' ] ]
+        for [ r: i32 0, r < pk.n, r += 1 ]
+            for [ c: i32 0, c < pk.n, c += 1 ]
+                i : i32 [ pk.at[ c, r ] ]
+                if [ pk.made[ i ] ] continue
+                # kids: south-west, south-east, north-west, north-east
+                for [ q: i32 0, q < 4, q += 1 ]
+                    ci : i32 [ ch.at[ c * 2 + (q & 1), r * 2 + (q >> 1) ] ]
+                    ch.get[ ci, @kids[ q * 129 * 129 ], src ]
+                for [ y: i32 0, y < 129, y += 1 ]
+                    for [ x: i32 0, x < 129, x += 1 ]
+                        east : i32 [ (x > 64) ? 1 : 0 ]
+                        north : i32 [ (y < 64) ? 1 : 0 ]
+                        q : i32 [ north * 2 + east ]
+                        kx : i32 [ (x - east * 64) * 2 ]
+                        ky : i32 [ (y - (1 - north) * 64) * 2 ]
+                        hs[ y * 129 + x ] =
+                            kids[ q * 129 * 129 + ky * 129 + kx ]
+                pk.put[ i, @hs[ 0 ], fp ]
+        fclose[ fp ]
+        fclose[ src ]
+        pk.save[]
+        return true
+
+    # each post's nearest land post (its index, -1 none) over a w by
+    # h grid of land: exact (Felzenszwalb and Huttenlocher)
+    func edt [ w: i32, h: i32 ]
+        for [ y: i32 0, y < h, y += 1 ]
+            row : i32 [ y * w ]
+            last : i32 [ -1 ]
+            for [ x: i32 0, x < w, x += 1 ]
+                if [ land[ row + x ] != 0 ] last = x
+                nx[ row + x ] = last
+            last = -1
+            for [ x: i32 w - 1, x >= 0, x -= 1 ]
+                if [ land[ row + x ] != 0 ] last = x
+                was : i32 [ nx[ row + x ] ]
+                if [ last >= 0 && (was < 0 || last - x < x - was) ]
+                    nx[ row + x ] = last
+        for [ x: i32 0, x < w, x += 1 ]
+            kk : i32 [ -1 ]
+            for [ q: i32 0, q < h, q += 1 ]
+                n0 : i32 [ nx[ q * w + x ] ]
+                if [ n0 < 0 ] continue
+                fq : f64 [ f64[ (x - n0) * (x - n0) ] ]
+                qq : f64 [ f64[ q ] ]
+                placed : bool [ false ]
+                while [ !placed && kk >= 0 ]
+                    vq : f64 [ f64[ cv[ kk ] ] ]
+                    sp : f64 [ ((fq + qq * qq) - (cf[ kk ] + vq * vq))
+                               / (2.0 * qq - 2.0 * vq) ]
+                    if [ sp <= cz[ kk ] ]
+                        kk -= 1
+                    el
+                        kk += 1
+                        cv[ kk ] = q
+                        cf[ kk ] = fq
+                        cz[ kk ] = sp
+                        cz[ kk + 1 ] = 1e30
+                        placed = true
+                if [ !placed ]
+                    kk = 0
+                    cv[ 0 ] = q
+                    cf[ 0 ] = fq
+                    cz[ 0 ] = -1e30
+                    cz[ 1 ] = 1e30
+            j : i32 [ 0 ]
+            for [ q: i32 0, q < h, q += 1 ]
+                if [ kk < 0 ]
+                    near[ q * w + x ] = -1
+                    continue
+                while [ cz[ j + 1 ] < f64[ q ] ] j += 1
+                r : i32 [ cv[ j ] ]
+                near[ q * w + x ] = r * w + nx[ r * w + x ]
+
+    # accv: each coarse post's water and all the land's above it
+    # (posts), each passed to its lowest neighbour, highest first
+    # (heights sorted in 5 cm buckets)
+    func runoff [ g: i32 ]
+        gg : i64 [ i64[ g ] * i64[ g ] ]
+        nb : i32 [ 70001 ]
+        start : vec i32 land_zeros_i32[ i64[ nb + 1 ] ]
+        for [ k: i64 0, k < gg, k += 1 ]
+            if [ land[ k ] == 0 ] continue
+            b : i32 [ min[ i32[ hg[ k ] * 20.0 ], nb - 1 ] ]
+            start[ b + 1 ] += 1
+        for [ b: i32 0, b < nb, b += 1 ]
+            start[ b + 1 ] += start[ b ]
+        nl : i32 [ start[ nb ] ]
+        order : vec i32 land_zeros_i32[ i64[ nl ] ]
+        for [ k: i64 0, k < gg, k += 1 ]
+            if [ land[ k ] == 0 ] continue
+            b : i32 [ min[ i32[ hg[ k ] * 20.0 ], nb - 1 ] ]
+            order[ start[ b ] ] = i32[ k ]
+            start[ b ] += 1
+        accv = land_zeros_f32[ gg ]
+        for [ k: i64 0, k < gg, k += 1 ]
+            if [ land[ k ] != 0 ] accv[ k ] = 1.0
+        for [ o: i32 nl - 1, o >= 0, o -= 1 ]
+            k : i32 [ order[ o ] ]
+            x : i32 [ k % g ]
+            y : i32 [ k / g ]
+            lo : f32 [ hg[ k ] ]
+            to : i32 [ -1 ]
+            for [ dy: i32 -1, dy <= 1, dy += 1 ]
+                for [ dx: i32 -1, dx <= 1, dx += 1 ]
+                    xx : i32 [ x + dx ]
+                    yy : i32 [ y + dy ]
+                    if [ xx < 0 || yy < 0 || xx >= g || yy >= g ] continue
+                    j : i32 [ yy * g + xx ]
+                    if [ hg[ j ] < lo ]
+                        lo = hg[ j ]
+                        to = j
+            if [ to >= 0 ] accv[ to ] += accv[ k ]
+        log 'earth_terrain: seabed: {nl} land posts drained'
+
+    # rout: the highest of hg within r posts (a square), by rows then
+    # columns (van Herk's prefix and suffix runs)
+    func relief [ g: i32, r: i32 ]
+        bw : i32 [ r * 2 + 1 ]
+        for [ pass: i32 0, pass < 2, pass += 1 ]
+            for [ line: i32 0, line < g, line += 1 ]
+                for [ t: i32 0, t < g, t += 1 ]
+                    k : i64 [ (pass == 0) ? i64[ line ] * i64[ g ] + i64[ t ]
+                                          : i64[ t ] * i64[ g ] + i64[ line ] ]
+                    v : f32 [ (pass == 0) ? max[ hg[ k ], 0.0 ] : rtmp[ k ] ]
+                    lg[ t ] = (t % bw == 0) ? v : max[ lg[ t - 1 ], v ]
+                for [ t: i32 g - 1, t >= 0, t -= 1 ]
+                    k : i64 [ (pass == 0) ? i64[ line ] * i64[ g ] + i64[ t ]
+                                          : i64[ t ] * i64[ g ] + i64[ line ] ]
+                    v : f32 [ (pass == 0) ? max[ hg[ k ], 0.0 ] : rtmp[ k ] ]
+                    lh[ t ] = (t % bw == bw - 1 || t == g - 1) ? v
+                            : max[ lh[ t + 1 ], v ]
+                for [ t: i32 0, t < g, t += 1 ]
+                    k : i64 [ (pass == 0) ? i64[ line ] * i64[ g ] + i64[ t ]
+                                          : i64[ t ] * i64[ g ] + i64[ line ] ]
+                    lo : i32 [ max[ t - r, 0 ] ]
+                    hi : i32 [ min[ t + r, g - 1 ] ]
+                    m : f32 [ max[ lh[ lo ], lg[ hi ] ] ]
+                    if [ pass == 0 ]
+                        rtmp[ k ] = m
+                    el
+                        rout[ k ] = m
+
+    # bt blurred in place: a box of r posts each way, rows then
+    # columns, twice
+    func blur [ g: i32, r: i32 ]
+        n : f32 [ f32[ r * 2 + 1 ] ]
+        for [ it: i32 0, it < 4, it += 1 ]
+            cols : bool [ it % 2 == 1 ]
+            for [ line: i32 0, line < g, line += 1 ]
+                for [ t: i32 0, t < g, t += 1 ]
+                    k : i64 [ (cols) ? i64[ t ] * i64[ g ] + i64[ line ]
+                                     : i64[ line ] * i64[ g ] + i64[ t ] ]
+                    lg[ t ] = bt[ k ]
+                sum : f32 [ 0.0 ]
+                for [ t: i32 0 - r, t <= r, t += 1 ]
+                    sum += lg[ clamp[ t, 0, g - 1 ] ]
+                for [ t: i32 0, t < g, t += 1 ]
+                    k : i64 [ (cols) ? i64[ t ] * i64[ g ] + i64[ line ]
+                                     : i64[ line ] * i64[ g ] + i64[ t ] ]
+                    bt[ k ] = sum / n
+                    sum += lg[ min[ t + r + 1, g - 1 ] ]
+                    sum -= lg[ max[ t - r, 0 ] ]
+
+    # a coarse field (0 distance, 1 steepness, 2 levelling, 3 a
+    # river mouth's strength) between its posts at coarse place x, y
+    # (from the north-west)
+    func coarse_at [ which: i32, x: f32, y: f32, g: i32 ] -> f32
+        x0 : i32 [ clamp[ i32[ floor[ x ] ], 0, g - 2 ] ]
+        y0 : i32 [ clamp[ i32[ floor[ y ] ], 0, g - 2 ] ]
+        fx : f32 [ clamp[ x - f32[ x0 ], 0.0, 1.0 ] ]
+        fy : f32 [ clamp[ y - f32[ y0 ], 0.0, 1.0 ] ]
+        k : i64 [ i64[ y0 ] * i64[ g ] + i64[ x0 ] ]
+        g64 : i64 [ i64[ g ] ]
+        a : f32 field[ which, k ]
+        b : f32 field[ which, k + 1 ]
+        c : f32 field[ which, k + g64 ]
+        d : f32 field[ which, k + g64 + 1 ]
+        return (a + (b - a) * fx) * (1.0 - fy) + (c + (d - c) * fx) * fy
+
+    func field [ which: i32, k: i64 ] -> f32
+        if [ which == 0 ] return dcv[ k ]
+        if [ which == 1 ] return sv[ k ]
+        if [ which == 2 ] return bv[ k ]
+        return accv[ k ]
+
+    # the ground under the sea, inferred from the land: each sea post
+    # falls from its shore at the shore's steepness (100 m inland)
+    # and levels at half the land's height within 2 km (450 m most)
+    func seabed []
+        g : i32 [ 64 * 128 + 1 ]
+        gg : i64 [ i64[ g ] * i64[ g ] ]
+        log 'earth_terrain: seabed: the coarse grid'
+        hg = land_zeros_f32[ gg ]
+        p6 : LandPack packs[ 6 ]
+        f6 : handle [ fopen[ '{p6.dat[]}'.chars, 'rb' ] ]
+        for [ r: i32 0, r < 64, r += 1 ]
+            for [ c: i32 0, c < 64, c += 1 ]
+                p6.get[ p6.at[ c, r ], @hs[ 0 ], f6 ]
+                top : i64 [ i64[ (63 - r) * 128 ] ]
+                for [ y: i32 0, y < 129, y += 1 ]
+                    for [ x: i32 0, x < 129, x += 1 ]
+                        hg[ (top + i64[ y ]) * i64[ g ] + i64[ c * 128 + x ] ]
+                            = hs[ y * 129 + x ]
+        if [ f6 ] fclose[ f6 ]
+        land = land_zeros_u8[ gg ]
+        for [ k: i64 0, k < gg, k += 1 ]
+            if [ hg[ k ] >= 0.4 ] land[ k ] = 1
+        near = land_zeros_i32[ gg ]
+        nx = land_zeros_i32[ gg ]
+        cv = vec i32 []
+        cz = vec f64 []
+        cf = vec f64 []
+        for [ i: i32 0, i <= g + 1, i += 1 ]
+            cv.push[ 0 ]
+            cz.push[ 0.0 ]
+            cf.push[ 0.0 ]
+        lg = land_zeros_f32[ i64[ g ] ]
+        lh = land_zeros_f32[ i64[ g ] ]
+        log 'earth_terrain: seabed: the nearest shore'
+        edt[ g, g ]
+        log 'earth_terrain: seabed: how steep and how big each shore is'
+        rtmp = land_zeros_f32[ gg ]
+        rout = land_zeros_f32[ gg ]
+        relief[ g, 4 ]
+        r1 : vec f32 rout
+        rout = land_zeros_f32[ gg ]
+        relief[ g, 80 ]
+        r2 : vec f32 rout
+        # the rivers: each mouth's strength by the land it drains
+        # (1 at 30 square km), spread 600 m round it and softened
+        log 'earth_terrain: seabed: the rivers'
+        runoff[ g ]
+        for [ k: i64 0, k < gg, k += 1 ]
+            km : f32 [ accv[ k ] * 0.000625 ]
+            hg[ k ] = (land[ k ] == 0 && km > 0.1)
+                ? clamp[ log[ km * 10.0 ] / 5.7, 0.0, 1.0 ] : 0.0
+        rout = land_zeros_f32[ gg ]
+        relief[ g, 24 ]
+        bt = rout
+        blur[ g, 12 ]
+        accv = bt
+        bt = null
+        rtmp = null
+        rout = null
+        dcv = land_zeros_f32[ gg ]
+        sv = land_zeros_f32[ gg ]
+        bv = land_zeros_f32[ gg ]
+        for [ k: i64 0, k < gg, k += 1 ]
+            p : i32 [ near[ k ] ]
+            if [ p < 0 ]
+                dcv[ k ] = 1e6
+                sv[ k ] = 0.03
+                bv[ k ] = 450.0
+                continue
+            ex : i64 [ (k % i64[ g ]) - i64[ p % g ] ]
+            ey : i64 [ (k / i64[ g ]) - i64[ p / g ] ]
+            dcv[ k ] = sqrt[ f32[ ex * ex + ey * ey ] ]
+            sv[ k ] = clamp[ r1[ p ] / 100.0, 0.03, 1.2 ]
+            bv[ k ] = clamp[ r2[ p ] * 0.5, 8.0, 450.0 ]
+        log 'earth_terrain: seabed: smoothing the shores across the sea'
+        bt = sv
+        blur[ g, 8 ]
+        sv = bt
+        bt = bv
+        blur[ g, 8 ]
+        bv = bt
+        bt = null
+        hg = null
+        cs = land_zeros_u8[ i64[ 129 * 129 * 4 ] ]
+        dl = land_zeros_f32[ i64[ 129 * 129 ] ]
+        sat = land_zeros_i32[ i64[ 226 * 226 ] ]
+        seabed_fine[ g ]
+        accv = null
+        near = null
+        nx = null
+        land = null
+        dcv = null
+        sv = null
+        bv = null
+
+    # the finest tiles near the sea: each sea post's depth (its exact
+    # distance to land within 300 m, past that the coarse grid's),
+    # sand bars on gentle shelves and a river's silt fan raising the
+    # bottom; every post's coast (coast_post)
+    func seabed_fine [ g: i32 ]
+        pk : LandPack packs[ deep ]
+        pk.keep_sea = true
+        cp : ShorePack coasts[ deep ]
+        n : i32 [ pk.n ]
+        mg : i32 [ 48 ]
+        ln : i32 [ 129 + mg * 2 ]
+        src : handle [ fopen[ '{pk.dat[]}'.chars, 'rb' ] ]
+        fp : handle [ fopen[ '{pk.dat[]}'.chars, 'ab' ] ]
+        cf8 : handle [ fopen[ '{cp.dat[]}'.chars, 'ab' ] ]
+        done : i32 [ 0 ]
+        for [ r: i32 0, r < n, r += 1 ]
+            for [ c: i32 0, c < n, c += 1 ]
+                i : i32 [ pk.at[ c, r ] ]
+                if [ pk.offs[ i ] == -1 || !sea_by[ c, r ] ] continue
+                for [ k: i32 0, k < ln * ln, k += 1 ]
+                    land[ k ] = 0
+                for [ dr: i32 -1, dr <= 1, dr += 1 ]
+                    for [ dc: i32 -1, dc <= 1, dc += 1 ]
+                        tc : i32 [ c + dc ]
+                        tr : i32 [ r + dr ]
+                        if [ tc < 0 || tr < 0 || tc >= n || tr >= n ] continue
+                        j : i32 [ pk.at[ tc, tr ] ]
+                        if [ pk.offs[ j ] < 0 ] continue
+                        if [ !pk.get[ j, @kids[ 0 ], src ] ] continue
+                        for [ y: i32 0, y < 129, y += 1 ]
+                            ly : i32 [ mg - dr * 128 + y ]
+                            if [ ly < 0 || ly >= ln ] continue
+                            for [ x: i32 0, x < 129, x += 1 ]
+                                lx : i32 [ mg + dc * 128 + x ]
+                                if [ lx < 0 || lx >= ln ] continue
+                                if [ kids[ y * 129 + x ] >= 0.4 ]
+                                    land[ ly * ln + lx ] = 1
+                pk.get[ i, @hs[ 0 ], src ]
+                # the land summed over the window, for shelter
+                for [ k: i32 0, k < (ln + 1) * (ln + 1), k += 1 ]
+                    sat[ k ] = 0
+                for [ y: i32 0, y < ln, y += 1 ]
+                    for [ x: i32 0, x < ln, x += 1 ]
+                        sat[ (y + 1) * (ln + 1) + x + 1 ] =
+                            i32[ land[ y * ln + x ] ]
+                            + sat[ y * (ln + 1) + x + 1 ]
+                            + sat[ (y + 1) * (ln + 1) + x ]
+                            - sat[ y * (ln + 1) + x ]
+                # the sea's posts: their depth from the nearest land
+                edt[ ln, ln ]
+                wet : bool [ false ]
+                for [ y: i32 0, y < 129, y += 1 ]
+                    for [ x: i32 0, x < 129, x += 1 ]
+                        o : i32 [ y * 129 + x ]
+                        if [ hs[ o ] >= 0.4 ] continue
+                        wet = true
+                        p : i32 [ near[ (mg + y) * ln + mg + x ] ]
+                        df : f32 [ 1e9 ]
+                        if [ p >= 0 ]
+                            ex : i32 [ (p % ln) - (mg + x) ]
+                            ey : i32 [ (p / ln) - (mg + y) ]
+                            df = sqrt[ f32[ ex * ex + ey * ey ] ] * 6.25
+                        cx : f32 [ f32[ c * 128 + x ] / 4.0 ]
+                        cy : f32 [ f32[ (n - 1 - r) * 128 + y ] / 4.0 ]
+                        dc25 : f32 [ coarse_at[ 0, cx, cy, g ] * 25.0 ]
+                        t : f32 [ land_smooth_c[ 150.0, 280.0, df ] ]
+                        dd : f32 [ df * (1.0 - t) + dc25 * t ]
+                        sd : f32 [ coarse_at[ 1, cx, cy, g ] ]
+                        bd : f32 [ coarse_at[ 2, cx, cy, g ] ]
+                        ms : f32 [ coarse_at[ 3, cx, cy, g ] ]
+                        h : f32 [ 0.0 - land_seabed_depth[ dd, sd, bd ] ]
+                        # bars along the shore on a gentle shelf
+                        wx : f64 [ f64[ c * 128 + x ] * 6.25 ]
+                        wz : f64 [ f64[ (n - 1 - r) * 128 + y ] * 6.25 ]
+                        bar : f32 [ 0.9 * (1.0 - land_smooth_c[ 0.08, 0.2, sd ])
+                                    * land_smooth_c[ 20.0, 60.0, dd ]
+                                    * (1.0 - land_smooth_c[ 250.0, 500.0, dd ])
+                                    * land_smooth_c[ 0.35, 0.6,
+                                        land_fbm2_c[ wx * 0.004, wz * 0.004 ] ] ]
+                        h += bar * sin[ dd / 70.0 * 6.2831853
+                                        + 3.0 * land_fbm2_c[ wx * 0.002,
+                                                        wz * 0.002 ] ]
+                        # a river's fan raises the bottom off its mouth
+                        lf : f32 [ 150.0 + 500.0 * ms ]
+                        h += 3.0 * ms * (1.0 - land_smooth_c[ 0.0, lf, dd ])
+                        hs[ o ] = min[ h, -0.5 ]
+                        dl[ o ] = dd
+                # the land's posts: their distance to the sea
+                for [ k: i32 0, k < ln * ln, k += 1 ]
+                    land[ k ] = 1 - land[ k ]
+                edt[ ln, ln ]
+                for [ y: i32 0, y < 129, y += 1 ]
+                    for [ x: i32 0, x < 129, x += 1 ]
+                        o : i32 [ y * 129 + x ]
+                        if [ hs[ o ] < 0.4 ] continue
+                        p : i32 [ near[ (mg + y) * ln + mg + x ] ]
+                        dl[ o ] = -1000.0
+                        if [ p >= 0 ]
+                            ex : i32 [ (p % ln) - (mg + x) ]
+                            ey : i32 [ (p / ln) - (mg + y) ]
+                            dl[ o ] = 0.0 - sqrt[ f32[ ex * ex
+                                                       + ey * ey ] ] * 6.25
+                # each post's coast: its distance (land up), shelter
+                # (land in 81 posts square, 500 m), the river near it
+                for [ y: i32 0, y < 129, y += 1 ]
+                    for [ x: i32 0, x < 129, x += 1 ]
+                        o : i32 [ y * 129 + x ]
+                        sgn : f32 [ (hs[ o ] >= 0.4) ? 1.0 : -1.0 ]
+                        # 16 bits: 32 a metre from -1024 m
+                        dq : i32 [ clamp[ i32[ (sgn * abs[ dl[ o ] ]
+                                   + 1024.0) * 32.0 ], 0, 65535 ] ]
+                        y0 : i32 [ y + mg - 40 ]
+                        x0 : i32 [ x + mg - 40 ]
+                        y1 : i32 [ y + mg + 41 ]
+                        x1 : i32 [ x + mg + 41 ]
+                        sum : i32 [ sat[ y1 * (ln + 1) + x1 ]
+                                    - sat[ y0 * (ln + 1) + x1 ]
+                                    - sat[ y1 * (ln + 1) + x0 ]
+                                    + sat[ y0 * (ln + 1) + x0 ] ]
+                        fr : f32 [ f32[ sum ] / 6561.0 ]
+                        cx : f32 [ f32[ c * 128 + x ] / 4.0 ]
+                        cy : f32 [ f32[ (n - 1 - r) * 128 + y ] / 4.0 ]
+                        ms : f32 [ coarse_at[ 3, cx, cy, g ] ]
+                        cs[ o * 4 ] = u8[ dq >> 8 ]
+                        cs[ o * 4 + 1 ] = u8[ fr * 255.0 ]
+                        cs[ o * 4 + 2 ] = u8[ clamp[ ms, 0.0, 1.0 ] * 255.0 ]
+                        cs[ o * 4 + 3 ] = u8[ dq & 255 ]
+                cp.put[ i, @cs[ 0 ], cf8 ]
+                if [ wet ]
+                    pk.put[ i, @hs[ 0 ], fp ]
+                    # its neighbours read it back through src
+                    fflush[ fp ]
+                done += 1
+                if [ done % 2000 == 0 ] log 'earth_terrain: seabed: {done} tiles'
+        fclose[ cf8 ]
+        fclose[ fp ]
+        fclose[ src ]
+        pk.save[]
+        cp.save[]
+        log 'earth_terrain: seabed: {done} tiles by the sea'
+
+    # sea in the tile or one beside it (its heights' lowest)
+    func sea_by [ c: i32, r: i32 ] -> bool
+        pk : LandPack packs[ deep ]
+        for [ dr: i32 -1, dr <= 1, dr += 1 ]
+            for [ dc: i32 -1, dc <= 1, dc += 1 ]
+                tc : i32 [ c + dc ]
+                tr : i32 [ r + dr ]
+                if [ tc < 0 || tr < 0 || tc >= pk.n || tr >= pk.n ] continue
+                j : i32 [ pk.at[ tc, tr ] ]
+                if [ pk.offs[ j ] == -2 ] return true
+                if [ pk.offs[ j ] >= 0 && pk.lohi[ j * 2 ] < 0.4 ] return true
+        return false
+
+    # a coarser level's coast: each tile's posts its children's even
+    # posts; a tile none of whose children kept a coast keeps none
+    func coast_coarsen [ lv: i32 ]
+        pc : ShorePack coasts[ lv ]
+        ch : ShorePack coasts[ lv + 1 ]
+        hk : LandPack packs[ lv + 1 ]
+        src : handle [ fopen[ '{ch.dat[]}'.chars, 'rb' ] ]
+        fp : handle [ fopen[ '{pc.dat[]}'.chars, 'ab' ] ]
+        kc : vec u8 land_zeros_u8[ i64[ 129 * 129 * 4 * 4 ] ]
+        for [ r: i32 0, r < pc.n, r += 1 ]
+            for [ c: i32 0, c < pc.n, c += 1 ]
+                kept : bool [ false ]
+                for [ q: i32 0, q < 4, q += 1 ]
+                    ci : i32 [ ch.at[ c * 2 + (q & 1), r * 2 + (q >> 1) ] ]
+                    if [ ch.offs[ ci ] >= 0 ] kept = true
+                    sea : bool [ hk.offs[ ci ] == -2
+                        || (hk.offs[ ci ] >= 0 && hk.lohi[ ci * 2 + 1 ] < 0.4) ]
+                    ch.get[ ci, @kc[ q * 129 * 129 * 4 ], sea, src ]
+                if [ !kept ] continue
+                for [ y: i32 0, y < 129, y += 1 ]
+                    for [ x: i32 0, x < 129, x += 1 ]
+                        east : i32 [ (x > 64) ? 1 : 0 ]
+                        north : i32 [ (y < 64) ? 1 : 0 ]
+                        q : i32 [ north * 2 + east ]
+                        kx : i32 [ (x - east * 64) * 2 ]
+                        ky : i32 [ (y - (1 - north) * 64) * 2 ]
+                        f : i32 [ (q * 129 * 129 + ky * 129 + kx) * 4 ]
+                        o : i32 [ (y * 129 + x) * 4 ]
+                        for [ b: i32 0, b < 4, b += 1 ]
+                            cs[ o + b ] = kc[ f + b ]
+                pc.put[ pc.at[ c, r ], @cs[ 0 ], fp ]
+        fclose[ fp ]
+        fclose[ src ]
+        pc.save[]
+
+    # a row of tiles decoded into hs-sized slots (n tiles, 129 x
+    # 129 each); off the square: all zero
+    func ao_row [ pk: LandPack, r: i32, row: vec f32, fp: handle ]
+        for [ c: i32 0, c < pk.n, c += 1 ]
+            if [ r < 0 || r >= pk.n ]
+                for [ k: i32 0, k < 16641, k += 1 ]
+                    row[ c * 16641 + k ] = 0.0
+                continue
+            pk.get[ pk.at[ c, r ], @row[ c * 16641 ], fp ]
+
+    # every level's sky openness (AoPack), once
+    func ao_bake []
+        stamp : path '{dir}/ao-1'
+        if [ stamp.exists[] ] return
+        g6 : i32 [ 64 * 128 + 1 ]
+        s6 : f64 [ side / 64.0 / 128.0 ]
+        log 'earth_terrain: sky openness: the level 6 mosaic'
+        mo : vec f32 land_zeros_f32[ i64[ g6 ] * i64[ g6 ] ]
+        p6 : LandPack packs[ 6 ]
+        f6 : handle [ fopen[ '{p6.dat[]}'.chars, 'rb' ] ]
+        for [ r: i32 0, r < 64, r += 1 ]
+            for [ c: i32 0, c < 64, c += 1 ]
+                p6.get[ p6.at[ c, r ], @hs[ 0 ], f6 ]
+                top : i64 [ i64[ (63 - r) * 128 ] ]
+                for [ y: i32 0, y < 129, y += 1 ]
+                    for [ x: i32 0, x < 129, x += 1 ]
+                        mo[ (top + i64[ y ]) * i64[ g6 ]
+                            + i64[ c * 128 + x ] ] = hs[ y * 129 + x ]
+        if [ f6 ] fclose[ f6 ]
+        for [ lv: i32 0, lv <= deep, lv += 1 ]
+            pk : LandPack packs[ lv ]
+            ap : AoPack [ dir: dir, level: lv ]
+            unlink[ '{ap.idx[]}'.chars ]
+            unlink[ '{ap.dat[]}'.chars ]
+            ap = AoPack [ dir: dir, level: lv ]
+            n : i32 [ pk.n ]
+            src : handle [ fopen[ '{pk.dat[]}'.chars, 'rb' ] ]
+            fo : handle [ fopen[ '{ap.dat[]}'.chars, 'wb' ] ]
+            nn : i64 [ i64[ n ] * 16641 ]
+            rs : vec f32 land_zeros_f32[ nn ]
+            rm : vec f32 land_zeros_f32[ nn ]
+            rn : vec f32 land_zeros_f32[ nn ]
+            out : vec u8 land_zeros_u8[ nn ]
+            keep : vec u8 land_zeros_u8[ i64[ n ] ]
+            ao_row[ pk, -1, rs, src ]
+            ao_row[ pk, 0, rm, src ]
+            ao_row[ pk, 1, rn, src ]
+            k : i32 [ min[ 32, n ] ]
+            jobs : vec AoJob []
+            for [ p: i32 0, p < k, p += 1 ]
+                jobs.push[ AoJob [ lvl: lv, n: n, phase: p, stride: k,
+                    sl: side / f64[ n ] / 128.0, side: side, g6: g6,
+                    s6: s6, mo: @mo[ 0 ], out: @out[ 0 ],
+                    keep: @keep[ 0 ] ] ]
+            t0 : i64 [ epoch_micros[] ]
+            for [ r: i32 0, r < n, r += 1 ]
+                for [ c: i32 0, c < n, c += 1 ]
+                    keep[ c ] = (pk.offs[ pk.at[ c, r ] ] >= 0) ? 1 : 0
+                for [ jb: AoJob ] in jobs
+                    jb.r   = r
+                    jb.dn  = @rs[ 0 ]
+                    jb.mid = @rm[ 0 ]
+                    jb.up  = @rn[ 0 ]
+                ta : async [ work_fn: lambda land_ao_run[ a ],
+                             work: jobs ]
+                ta.sync[ null ]
+                for [ c: i32 0, c < n, c += 1 ]
+                    if [ keep[ c ] != 0 ]
+                        ap.put[ pk.at[ c, r ], @out[ c * 16641 ], fo ]
+                # the rows move north: the south one is made again
+                was : vec f32 rs
+                rs = rm
+                rm = rn
+                rn = was
+                ao_row[ pk, r + 2, rn, src ]
+                if [ r % 32 == 31 ]
+                    log 'earth_terrain: sky openness: level {lv}, row {r + 1} of {n}, {(epoch_micros[] - t0) / 1000000} s'
+            fclose[ fo ]
+            if [ src ] fclose[ src ]
+            ap.save[]
+            log 'earth_terrain: sky openness: level {lv} done, {(epoch_micros[] - t0) / 1000000} s'
+        sf : handle [ fopen[ '{stamp}'.chars, 'wb' ] ]
+        if [ sf ] fclose[ sf ]
+
+
+    func run []
+        pk : LandPack packs[ deep ]
+        stamp : path '{dir}/seabed-3'
+        if [ pk.complete[] && packs[ 0 ].complete[] && stamp.exists[] ]
+            log 'earth_terrain: built, in {dir}'
+            return
+        fetch_deep[]
+        for [ lv: i32 deep - 1, lv >= 0, lv -= 1 ]
+            if [ !coarsen[ lv ] ]
+                log 'earth_terrain: level {lv + 1} not complete: run the build again'
+                return
+        if [ !stamp.exists[] ]
+            # the coast made afresh with the seabed
+            coasts = vec ShorePack []
+            for [ lv: i32 0, lv <= deep, lv += 1 ]
+                cp : ShorePack [ dir: dir, level: lv ]
+                unlink[ '{cp.idx[]}'.chars ]
+                unlink[ '{cp.dat[]}'.chars ]
+                coasts.push[ ShorePack [ dir: dir, level: lv ] ]
+            seabed[]
+            # the coarser levels again, from the finest with its seabed
+            for [ lv: i32 0, lv < deep, lv += 1 ]
+                unlink[ '{packs[ lv ].idx[]}'.chars ]
+                unlink[ '{packs[ lv ].dat[]}'.chars ]
+            fresh : vec LandPack []
+            for [ lv: i32 0, lv < deep, lv += 1 ]
+                fresh.push[ LandPack [ dir: dir, level: lv,
+                                          keep_sea: true ] ]
+            fresh.push[ pk ]
+            packs = fresh
+            for [ lv: i32 deep - 1, lv >= 0, lv -= 1 ]
+                coarsen[ lv ]
+                coast_coarsen[ lv ]
+            sf : handle [ fopen[ '{stamp}'.chars, 'wb' ] ]
+            if [ sf ] fclose[ sf ]
+        log 'earth_terrain: built, in {dir}'
+
+# the ground's height at a place (m east, m north of the square's
+# south-west corner): its own level's tiles round the worked one
+# when it is there, else the level 6 mosaic; -1e9 off the square
+func land_ao_h [ j: AoJob, c: i32, e: f64, nm: f64 ] -> f32
+    if [ e < 0.0 || nm < 0.0 || e > j.side || nm > j.side ]
+        return -1e9
+    if [ j.lvl >= 7 ]
+        gx : f64 [ e / j.sl ]
+        gs : f64 [ nm / j.sl ]
+        cc : i32 [ i32[ floor[ gx / 128.0 ] ] ]
+        rr : i32 [ i32[ floor[ gs / 128.0 ] ] ]
+        if [ cc >= c - 1 && cc <= c + 1 && rr >= j.r - 1
+             && rr <= j.r + 1 && cc < j.n && rr < j.n ]
+            lx : f64 [ min[ gx - f64[ cc * 128 ], 127.999 ] ]
+            ly : f64 [ min[ 128.0 - (gs - f64[ rr * 128 ]), 127.999 ] ]
+            x0 : i32 [ i32[ lx ] ]
+            y0 : i32 [ i32[ ly ] ]
+            fx : f32 [ f32[ lx - f64[ x0 ] ] ]
+            fy : f32 [ f32[ ly - f64[ y0 ] ] ]
+            rowp : @f32 [ j.mid ]
+            if [ rr < j.r ] rowp = j.dn
+            if [ rr > j.r ] rowp = j.up
+            o : i64 [ i64[ cc ] * 16641 + i64[ y0 * 129 + x0 ] ]
+            a : f32 [ rowp[ o ] ]
+            b : f32 [ rowp[ o + 1 ] ]
+            d : f32 [ rowp[ o + 129 ] ]
+            q : f32 [ rowp[ o + 130 ] ]
+            return (a + (b - a) * fx) * (1.0 - fy)
+                 + (d + (q - d) * fx) * fy
+    mx : f64 [ min[ e / j.s6, f64[ j.g6 - 1 ] - 0.001 ] ]
+    my : f64 [ min[ (j.side - nm) / j.s6, f64[ j.g6 - 1 ] - 0.001 ] ]
+    x0 : i32 [ i32[ mx ] ]
+    y0 : i32 [ i32[ my ] ]
+    fx : f32 [ f32[ mx - f64[ x0 ] ] ]
+    fy : f32 [ f32[ my - f64[ y0 ] ] ]
+    o : i64 [ i64[ y0 ] * i64[ j.g6 ] + i64[ x0 ] ]
+    g : i64 [ i64[ j.g6 ] ]
+    a : f32 [ j.mo[ o ] ]
+    b : f32 [ j.mo[ o + 1 ] ]
+    d : f32 [ j.mo[ o + g ] ]
+    q : f32 [ j.mo[ o + g + 1 ] ]
+    return (a + (b - a) * fx) * (1.0 - fy) + (d + (q - d) * fx) * fy
+
+# on a worker: its tiles' openness. Twelve ways, each walked out
+# from a post spacing to 20 km in steps a quarter longer each; the
+# ground there dropped by the Earth's curve; the way's highest
+# rise kept; the sky seen that way the square of its cosine
+func land_ao_run [ arg: object :: b: LandBake ]
+    j : AoJob [ arg ]
+    for [ c: i32 j.phase, c < j.n, c += j.stride ]
+        if [ j.keep[ c ] == 0 ] continue
+        for [ y: i32 0, y < 129, y += 1 ]
+            for [ x: i32 0, x < 129, x += 1 ]
+                o : i64 [ i64[ c ] * 16641 + i64[ y * 129 + x ] ]
+                h0 : f32 [ j.mid[ o ] ]
+                e0 : f64 [ f64[ c * 128 + x ] * j.sl ]
+                n0 : f64 [ f64[ j.r * 128 + 128 - y ] * j.sl ]
+                sky : f32 [ 0.0 ]
+                for [ k: i32 0, k < 12, k += 1 ]
+                    an : f64 [ f64[ k ] * 0.5235988 ]
+                    de : f64 [ cos[ an ] ]
+                    dm : f64 [ sin[ an ] ]
+                    top : f32 [ 0.0 ]
+                    d : f64 [ j.sl ]
+                    while [ d < 20000.0 ]
+                        h : f32 land_ao_h[ j, c, e0 + de * d,
+                                            n0 + dm * d ]
+                        if [ h < -1e8 ] break
+                        fall : f32 [ f32[ d * d / 12742000.0 ] ]
+                        t : f32 [ (h - fall - h0) / f32[ d ] ]
+                        if [ t > top ] top = t
+                        d *= 1.25
+                    sky += 1.0 / (1.0 + top * top)
+                j.out[ o ] = u8[ clamp[ sky / 12.0, 0.0, 1.0 ] * 255.0
+                                 + 0.5 ]
+
+# on a worker: one piece's tiff from 3DEP
+func land_get_run [ arg: object :: b: LandBake ]
+    g : LandGet [ arg ]
+    got : i64 [ Http.download[ g.url, g.tif ] ]
+    g.ok = got > 0
+
+# the ground, built once: 3DEP's heights into the share's packs
+export func land_bake []
+    b : LandBake []
+    b.run[]
+    b.ao_bake[]

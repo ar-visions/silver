@@ -21,6 +21,8 @@ Plant GrassField
     public count   : i32 [ 260 ]
     public radius  : f32 [ 1.6 ]
     public blend     : i32 [ 8 ]
+    # named kinds (idents) grown together, over species and blend
+    public picks   : vec string
     # the kinds grown and their weights; the one being grown
     mutable kinds  : vec GrassKind
     mutable g      : GrassKind
@@ -34,11 +36,21 @@ Plant GrassField
     # over 0: grown in a square of this half side (m), not the
     # radius's circle: cells that tile
     public square  : f32 [ 0.0 ]
+    # its plants' heights, a share of the species' own
+    public grow    : f32 [ 1.0 ]
+    # the share of the habit's flowering shoots that flower (1 all;
+    # earlier in the season fewer)
+    public heads   : f32 [ 1.0 ]
 
     # the kinds the field takes: the one asked, else the commonest
     func pick_kinds []
         kinds = vec GrassKind []
         if [ !book || !book.kinds ] return
+        if [ picks && picks.count > 0 ]
+            for [ id: string ] in picks
+                for [ k: GrassKind ] in book.kinds
+                    if [ k.ident == id ] kinds.push[ k ]
+            if [ kinds.count > 0 ] return
         if [ species.count > 0 ]
             for [ k: GrassKind ] in book.kinds
                 if [ k.ident == species ] kinds.push[ k ]
@@ -75,7 +87,7 @@ Plant GrassField
         pick_kinds[]
         tall = radius
         for [ k: GrassKind ] in kinds
-            tall = max[ tall, k.tall_hi * 1.2 ]
+            tall = max[ tall, k.tall_hi * grow * 1.2 ]
         wf_h = 0.0
         wf_s = 0.0
         wf_b = 0.0
@@ -83,7 +95,7 @@ Plant GrassField
         ground_disc[ radius * 1.4 ]
         if [ kinds.count == 0 ] return
         # a coarser level: fewer plants, their parts wider
-        np : i32 [ max[ 2, count >> level ] ]
+        np : i32 [ max[ min[ count, 2 ], count >> level ] ]
         for [ p: i32 0, p < np, p += 1 ]
             an : f32 [ rnd[] * 6.2831853 ]
             r  : f32 [ sqrt[ rnd[] ] * radius ]
@@ -99,7 +111,8 @@ Plant GrassField
         keep : i64 [ rs ]
         rs = (keep + i64[ n ] * 2654435761) % 4294967296
         g = k
-        H : f32 [ k.tall_lo + (k.tall_hi - k.tall_lo) * rnd[] ]
+        H : f32 [ (k.tall_lo + (k.tall_hi - k.tall_lo) * rnd[])
+                  * grow ]
         # a tuft's shoots by its size; spread ones fewer, wider
         nt : i32 [ 6 + i32[ rnd[] * 10.0 ] ]
         reach : f32 [ 0.02 + k.blade_w * 0.003 ]
@@ -110,7 +123,7 @@ Plant GrassField
             nt = 3 + i32[ rnd[] * 3.0 ]
             reach = 0.2
         # flowering shoots: a share of them
-        fl : f32 [ (k.habit == 'tuft') ? 0.3 : 0.5 ]
+        fl : f32 [ ((k.habit == 'tuft') ? 0.3 : 0.5) * heads ]
         ra : f32 [ rnd[] * 6.2831853 ]
         for [ t: i32 0, t < nt, t += 1 ]
             sa : f32 [ rnd[] * 6.2831853 ]
@@ -167,7 +180,7 @@ Plant GrassField
         cz : f32 [ coarse ]
         st : f32 [ 0.012 * cz ]
         ns : i32 [ max[ 3, i32[ sh_H / st ] ] ]
-        rr : f32 [ 0.0008 + g.blade_w * 0.00012 ]
+        rr : f32 [ (0.0008 + g.blade_w * 0.00012) * coarse ]
         for [ q: i32 0, q < ns, q += 1 ]
             ua : f32 [ f32[ q ] / f32[ ns ] ]
             ub : f32 [ f32[ q + 1 ] / f32[ ns ] ]
@@ -204,8 +217,8 @@ Plant GrassField
                      - 0.4 * (1.0 - g.upright) ]
         # how far over its tip falls (longer ones more)
         flop : f32 [ (0.4 + 0.8 * rnd[]) * min[ L / 0.3, 1.6 ] ]
-        w : f32 [ g.blade_w * 0.0005 * (0.8 + 0.4 * rnd[])
-                  * sqrt[ coarse ] ]
+        # half the plants a level: each blade twice as wide
+        w : f32 [ g.blade_w * 0.0005 * (0.8 + 0.4 * rnd[]) * coarse ]
         th : f32 [ 0.0004 ]
         if [ g.blade_roll >= 2 ]
             w = w * 0.4
@@ -314,7 +327,7 @@ Plant GrassField
                                 - 0.15 * spread,
                                 ax.z * (1.0 - spread) + o.z * spread ] ]
         sl : f32 [ g.spikelet * 0.001 * sqrt[ coarse ] ]
-        rr : f32 [ (g.capillary) ? 0.00015 : 0.00035 ]
+        rr : f32 [ ((g.capillary) ? 0.00015 : 0.00035) * coarse ]
         if [ bl > sl ]
             wf_t = sd + ph
             put[ vec3f [ c.x + d.x * bl * 0.5, c.y + d.y * bl * 0.5,
@@ -454,3 +467,4 @@ element grass : trinity
         if [ v ] v.on_key*[ ev ]
 
 import Book
+import Wheat

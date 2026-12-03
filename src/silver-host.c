@@ -88,7 +88,10 @@ static int os_booted(void) {
 #define HOST_AUDIO 49152        // stereo frames of sound per slot (~1 s at 48 kHz)
 typedef struct { int32_t type, a, b, c; } HostMsg;
 typedef struct { volatile uint32_t head, tail; HostMsg m[HM_SLOTS]; } HostRing;
-typedef struct { volatile int32_t pid, fd0, fd1, front, gen, width, height, format; } SharedTex;
+typedef struct {
+    volatile int32_t pid, fd0, fd1, front, gen, width, height, format;
+    volatile int32_t used_w[2], used_h[2];
+} SharedTex;
 typedef struct {
     HostRing  to_ide, to_app;
     SharedTex tex[HOST_TEX];    // 0 app screen, 1 ide overlay, 2.. instruments

@@ -1,0 +1,8 @@
+export 1.0.0
+
+import bluejoint
+import trinity
+
+bluejoint wheat : trinity
+    title : 'Wheat'
+    species : 'triticum_aestivum'

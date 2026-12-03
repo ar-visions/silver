@@ -3240,6 +3240,8 @@ HOST_API void host_tex_publish(int s, int sd, int f0, int f1, int w, int h, int 
 HOST_API int  host_tex_gen(int s, int sd)                        { return 0; }
 HOST_API void host_tex_clear(int s, int sd)                      { }
 HOST_API void host_tex_flip(int s, int sd, int fr)               { }
+HOST_API void host_tex_flip_used(int s, int sd, int fr, int w, int h) { }
+HOST_API int  host_tex_used(int s, int sd, int wh, int* w, int* h) { return 0; }
 HOST_API int  host_tex_front(int s, int sd)                      { return -1; }
 HOST_API int  host_tex_pull(int s, int sd, int wh, int* w, int* h, int* f) { return -1; }
 HOST_API int  host_app_request(const char* nm, int f)            { return -1; }
@@ -3302,10 +3304,12 @@ typedef struct { volatile uint32_t head, tail; HostMsg m[HM_SLOTS]; } HostRing;
 // consumer always samples a COMPLETE frame while the producer fills the
 // other (single-texture sharing tears — the consumer catches the clear).
 // fds are dma-buf fd NUMBERS valid in the publisher (pid); consumers
-// duplicate them via pidfd_getfd. gen bumps on every (re)publish — a resize
-// makes new textures, new fds, a new gen. front flips per finished frame.
+// duplicate them via pidfd_getfd. gen bumps on every (re)publish — a
+// texture too small makes new ones, new fds, a new gen. front flips per
+// finished frame; used_w / used_h: the frame each holds, at its top left
 typedef struct {
     volatile int32_t pid, fd0, fd1, front, gen, width, height, format;
+    volatile int32_t used_w[2], used_h[2];
 } SharedTex;
 typedef struct {
     HostRing  to_ide;      // toward the ide/consumer side
@@ -3947,6 +3951,8 @@ HOST_API void host_tex_publish(int slot, int side, int fd0, int fd1, int w, int 
     t->width  = w;
     t->height = h;
     t->format = fmt;
+    t->used_w[0] = t->used_w[1] = w;
+    t->used_h[0] = t->used_h[1] = h;
     __sync_synchronize();
     t->gen = t->gen + 1;
     if (!side) hs->app[slot].state = 2;
@@ -3975,6 +3981,26 @@ HOST_API void host_tex_flip(int slot, int side, int front) {
     if (!t) return;
     __sync_synchronize();
     t->front = front;
+}
+
+// producer: as host_tex_flip, the frame w x h at the texture's top left
+HOST_API void host_tex_flip_used(int slot, int side, int front, int w,
+                                 int h) {
+    SharedTex* t = host_tex_at(slot, side);
+    if (!t || front < 0 || front > 1) return;
+    t->used_w[front] = w;
+    t->used_h[front] = h;
+    __sync_synchronize();
+    t->front = front;
+}
+
+// consumer: the frame's size in texture which (0 or 1); 0 when unknown
+HOST_API int host_tex_used(int slot, int side, int which, int* w, int* h) {
+    SharedTex* t = host_tex_at(slot, side);
+    if (!t || which < 0 || which > 1) return 0;
+    if (w) *w = t->used_w[which];
+    if (h) *h = t->used_h[which];
+    return 1;
 }
 
 // consumer: which of the two textures holds the newest complete frame

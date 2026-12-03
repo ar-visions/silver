@@ -1,0 +1,835 @@
+extend birdsong
+
+# Perch v2 on the gpu: its onnx graph planned once into steps
+
+# elementwise over six dims; meta: dims, out, a and b strides
+GKern KPerchEw
+    func decl [] -> GLSL none {
+        layout(buffer_reference, std430, buffer_reference_align = 4) buffer I { int v[]; };
+    }
+    func compute [] -> GLSL none {
+        uint i = gl_GlobalInvocationID.x; if (i >= uint(p.n0)) return;
+        I m = I(p.a0); int b = p.n1; int op = p.n2;
+        F x = F(p.a1); F y = F(p.a3);
+        uint r = i; int oo = 0; int oa = 0; int ob = 0;
+        for (int d = 5; d >= 0; d--) {{
+            uint n = uint(m.v[b + d]); int c = int(r % n); r /= n;
+            oo += c * m.v[b + 6 + d]; oa += c * m.v[b + 12 + d]; ob += c * m.v[b + 18 + d];
+        }}
+        float u = x.v[oa]; float w = 0.0;
+        if (op < 10) w = F(p.a2).v[ob];
+        float v = u;
+        if (op == 0) v = u + w;
+        else if (op == 1) v = u * w;
+        else if (op == 2) v = u / w;
+        else if (op == 3) v = u - w;
+        else if (op == 4) v = max(u, w);
+        else if (op == 10) v = -u;
+        else if (op == 11) v = exp(u);
+        else if (op == 12) v = log(u);
+        else if (op == 13) v = sqrt(u);
+        y.v[oo] = v;
+    }
+
+# a group an output: sum, max or l2 over the marked dims
+GKern KPerchReduce
+    func decl [] -> GLSL none {
+        layout(buffer_reference, std430, buffer_reference_align = 4) buffer I { int v[]; };
+        shared float part[256];
+    }
+    func compute [] -> GLSL none {
+        uint i = gl_WorkGroupID.y * 65535u + gl_WorkGroupID.x;
+        if (i >= uint(p.n0)) return;
+        uint l = gl_LocalInvocationID.x;
+        I m = I(p.a0); int b = p.n1; int op = p.n2;
+        F x = F(p.a1); F y = F(p.a2);
+        int base = 0; uint q = i; int R = 1;
+        for (int d = 5; d >= 0; d--) {{
+            int n = m.v[b + d];
+            if (m.v[b + 12 + d] != 0) {{ R *= n; continue; }}
+            int c = int(q % uint(n)); q /= uint(n); base += c * m.v[b + 6 + d];
+        }}
+        float acc = (op == 1) ? -3.4e38 : 0.0;
+        for (int j = int(l); j < R; j += 256) {{
+            int t = j; int off = base;
+            for (int d = 5; d >= 0; d--) {{
+                if (m.v[b + 12 + d] == 0) continue;
+                int n = m.v[b + d]; off += (t % n) * m.v[b + 6 + d]; t /= n;
+            }}
+            float v = x.v[off];
+            if (op == 1) acc = max(acc, v); else if (op == 2) acc += v * v; else acc += v;
+        }}
+        part[l] = acc; barrier();
+        for (uint w = 128u; w > 0u; w >>= 1) {{
+            if (l < w) part[l] = (op == 1) ? max(part[l], part[l + w]) : part[l] + part[l + w];
+            barrier();
+        }}
+        if (l == 0u) y.v[i] = (op == 2) ? sqrt(part[0]) : part[0];
+    }
+
+# a direct 2d conv of one image; meta: ci h w co oh ow kh kw sh sw
+# pt pl groups dh dw
+GKern KPerchConv
+    func decl [] -> GLSL none {
+        layout(buffer_reference, std430, buffer_reference_align = 4) buffer I { int v[]; };
+    }
+    func compute [] -> GLSL none {
+        uint i = gl_GlobalInvocationID.x;
+        I m = I(p.a0); int b = p.n1;
+        int CI = m.v[b]; int H = m.v[b + 1]; int W = m.v[b + 2]; int CO = m.v[b + 3];
+        int OH = m.v[b + 4]; int OW = m.v[b + 5]; int KH = m.v[b + 6]; int KW = m.v[b + 7];
+        int SH = m.v[b + 8]; int SW = m.v[b + 9]; int PT = m.v[b + 10]; int PL = m.v[b + 11];
+        int G = m.v[b + 12]; int DH = m.v[b + 13]; int DW = m.v[b + 14];
+        if (i >= uint(CO * OH * OW)) return;
+        int o = int(i) / (OH * OW); int rr = int(i) - o * OH * OW;
+        int oy = rr / OW; int ox = rr - oy * OW;
+        int cig = CI / G; int cog = CO / G; int g0 = (o / cog) * cig;
+        F x = F(p.a1); F w = F(p.a2); F y = F(p.a4);
+        float s = (p.a3 != 0ul) ? F(p.a3).v[o] : 0.0;
+        for (int c = 0; c < cig; c++) {{
+            int xb = (g0 + c) * H * W; int wb = (o * cig + c) * KH * KW;
+            for (int ky = 0; ky < KH; ky++) {{
+                int iy = oy * SH - PT + ky * DH;
+                if (iy < 0 || iy >= H) continue;
+                for (int kx = 0; kx < KW; kx++) {{
+                    int ix = ox * SW - PL + kx * DW;
+                    if (ix < 0 || ix >= W) continue;
+                    s += x.v[xb + iy * W + ix] * w.v[wb + ky * KW + kx];
+                }}
+            }}
+        }}
+        y.v[i] = s;
+    }
+
+# constant pad; meta: out dims, in dims, in strides, begins
+GKern KPerchPad
+    func decl [] -> GLSL none {
+        layout(buffer_reference, std430, buffer_reference_align = 4) buffer I { int v[]; };
+    }
+    func compute [] -> GLSL none {
+        uint i = gl_GlobalInvocationID.x; if (i >= uint(p.n0)) return;
+        I m = I(p.a0); int b = p.n1; F x = F(p.a1); F y = F(p.a2);
+        uint r = i; int off = 0; bool inside = true;
+        for (int d = 5; d >= 0; d--) {{
+            uint n = uint(m.v[b + d]); int c = int(r % n); r /= n;
+            int ci = c - m.v[b + 18 + d];
+            if (ci < 0 || ci >= m.v[b + 6 + d]) inside = false;
+            off += ci * m.v[b + 12 + d];
+        }}
+        y.v[i] = inside ? x.v[off] : p.f0;
+    }
+
+# a real dft of each row: re and im of the first K bins
+GKern KPerchDft
+    func compute [] -> GLSL none {
+        uint i = gl_GlobalInvocationID.x;
+        int N = p.n1; int K = p.n2;
+        if (i >= uint(p.n0 * K)) return;
+        F tw = F(p.a0); F x = F(p.a1); F y = F(p.a2);
+        int row = int(i) / K; int k = int(i) - row * K;
+        float re = 0.0; float im = 0.0;
+        for (int n = 0; n < N; n++) {{
+            int t = (k * n) % N; float v = x.v[row * N + n];
+            re += v * tw.v[2 * t]; im -= v * tw.v[2 * t + 1];
+        }}
+        y.v[2 * i] = re; y.v[2 * i + 1] = im;
+    }
+
+# a piece of the work arena; its values let it go together
+class PBuf
+    public off   : i64
+    public bytes : i64
+    public live  : i64
+    # weights, the input and the label: never handed back
+    public kept  : bool
+
+# a value of the graph: a strided view of a buffer, or host ints
+class PVal
+    public buf  : PBuf
+    public ar   : GArena
+    public off  : i64
+    public dims : vec i64
+    public st   : vec i64
+    public uses : i64
+    public ints : vec i64
+
+    func addr [] -> u64
+        return ar.base + u64[ off ]
+
+    func elems [] -> i64
+        n : i64 [ 1 ]
+        for [ d: i64 ] in dims
+            n = n * d
+        return n
+
+    func tensor [] -> GTensor
+        return GTensor [ ar: ar, off: off, count: elems[], dims: dims ]
+
+# a step to replay: a dispatch, or a gemm through grad
+class PStep
+    public kern : GKernel
+    public args : GArgs
+    public gx   : i32
+    public gy   : i32
+    # meta is read through a0
+    public meta : bool
+    public va   : GView
+    public vb   : GView
+    public vc   : GView
+    public m    : i64
+    public n    : i64
+    public k    : i64
+
+class PFree
+    public offs : vec i64
+
+class Perch
+    context vk     : vk_context
+    public  src    : path
+    public  gd     : Grad
+    public  ready  : bool
+    public  why    : string
+    # the samples a window takes, and the classes it scores
+    public  frames : i64 [ 160000 ]
+    public  classes : i64
+    intern  model  : handle
+    intern  vals   : map PVal [ string ]
+    intern  steps  : vec PStep
+    intern  meta   : vec i32
+    intern  metat  : GTensor
+    intern  frees  : map PFree [ string ]
+    intern  twid   : GTensor
+    intern  in_val  : PVal
+    intern  out_val  : PVal
+    intern  temps  : vec PVal
+    intern  k_ew   : GKernel
+    intern  k_red  : GKernel
+    intern  k_conv : GKernel
+    intern  k_pad  : GKernel
+    intern  k_dft  : GKernel
+
+    # the model read, its weights up, the graph planned into steps
+    func load [] -> bool
+        if [ ready ] return true
+        if [ !src.exists[] ]
+            why = 'no model at {src}'
+            return false
+        gd = Grad [ vk: vk, keep_mb: 448, work_mb: 320, scratch_mb: 64 ]
+        if [ !gd.valid ]
+            why = 'no gpu memory for the model'
+            return false
+        k_ew = gd.kernel[ 'perch_ew', KPerchEw [] ]
+        k_red = gd.kernel[ 'perch_reduce', KPerchReduce [] ]
+        k_conv = gd.kernel[ 'perch_conv', KPerchConv [] ]
+        k_pad = gd.kernel[ 'perch_pad', KPerchPad [] ]
+        k_dft = gd.kernel[ 'perch_dft', KPerchDft [] ]
+        if [ !k_ew.ready || !k_red.ready || !k_conv.ready
+             || !k_pad.ready || !k_dft.ready ]
+            why = 'the gpu kernels did not build'
+            return false
+        model = onnx_open[ '{src}' ]
+        if [ !model ]
+            why = 'cannot read {src}'
+            return false
+        vals = map PVal [ string ] []
+        steps = vec PStep []
+        meta = vec i32 []
+        frees = map PFree [ string ] []
+        temps = vec PVal []
+        ok : bool plan[]
+        onnx_close[ model ]
+        model = null
+        if [ !ok ]
+            log 'perch: {why}'
+            return false
+        mf : vec f32 [ meta.count ]
+        memcpy[ @mf[ 0 ], @meta[ 0 ], meta.count * 4 ]
+        metat = gd.param[ vec i64 [] [ meta.count ] ]
+        gd.upload[ metat, mf ]
+        for [ s: PStep ] in steps
+            if [ s.meta ] s.args.ad[ 0 ] = metat.addr[]
+        classes = out_val.elems[]
+        ready = true
+        log 'perch: {steps.count} steps, {classes} classes, weights {gd.keep.top / 1048576} MB, work {gd.work.top / 1048576} MB'
+        return true
+
+    # every float weight up, int64 ones kept here
+    func weights []
+        n : i32 onnx_inits[ model ]
+        for [ k: i32 0, k < n, k += 1 ]
+            nm : string [ onnx_init_name[ model, k ] ]
+            ds : vec i64 []
+            for [ d: i32 0, d < onnx_init_rank[ model, k ], d += 1 ]
+                ds.push[ onnx_init_dim[ model, k, d ] ]
+            cnt : i64 onnx_init_count[ model, k ]
+            ty : i32 onnx_init_type[ model, k ]
+            v : PVal [ dims: ds, st: dense_st[ ds ] ]
+            if [ ty == 7 ]
+                iv : vec i64 []
+                ip : cast @i64 [ onnx_init_data[ model, k ] ]
+                for [ j: i64 0, j < cnt, j += 1 ]
+                    iv.push[ ip[ j ] ]
+                v.ints = iv
+            el [ ty == 1 ]
+                sz : i64 [ (cnt > 0) ? cnt : 1 ]
+                t : GTensor gd.param[ vec i64 [] [ sz ] ]
+                if [ cnt > 0 ]
+                    gd.upload_raw[ t, cast @f32 [ onnx_init_data[ model, k ] ],
+                                   cnt ]
+                v.ar = gd.keep
+                v.off = t.off
+                v.buf = PBuf [ kept: true, live: 1 ]
+            vals[ nm ] = v
+
+    func dense_st [ ds: vec i64 ] -> vec i64
+        st : vec i64 []
+        acc : i64 [ 1 ]
+        for [ i: i64 ds.count - 1, i >= 0, i -= 1 ]
+            st.push[ 0 ]
+        for [ i: i64 ds.count - 1, i >= 0, i -= 1 ]
+            st[ i ] = acc
+            acc = acc * ds[ i ]
+        return st
+
+    func is_dense [ v: PVal ] -> bool
+        ds : vec i64 dense_st[ v.dims ]
+        for [ i: i64 0, i < v.dims.count, i += 1 ]
+            if [ v.dims[ i ] != 1 && v.st[ i ] != ds[ i ] ] return false
+        return true
+
+    # a buffer of n bytes: one handed back, else the arena's next
+    func take_buf [ bytes: i64 ] -> PBuf
+        key : string '{bytes}'
+        if [ frees.contains[ key ] ]
+            fl : PFree frees[ key ]
+            if [ fl.offs.count > 0 ]
+                at : i64 fl.offs[ fl.offs.count - 1 ]
+                fl.offs.remove[ fl.offs.count - 1 ]
+                return PBuf [ off: at, bytes: bytes, live: 1 ]
+        at : i64 gd.work.take[ bytes ]
+        if [ at < 0 ] return null
+        return PBuf [ off: at, bytes: bytes, live: 1 ]
+
+    func fresh [ ds: vec i64, st: vec i64 ] -> PVal
+        n : i64 [ 1 ]
+        for [ d: i64 ] in ds
+            n = n * d
+        b : PBuf take_buf[ ((n > 0) ? n : 1) * 4 ]
+        if [ !b ]
+            why = 'the work arena is full'
+            return null
+        return PVal [ buf: b, ar: gd.work, off: b.off, dims: ds, st: st ]
+
+    func give_back [ v: PVal ]
+        if [ !v || !v.buf || v.buf.kept ] return
+        v.buf.live -= 1
+        if [ v.buf.live > 0 ] return
+        key : string '{v.buf.bytes}'
+        if [ !frees.contains[ key ] ]
+            frees[ key ] = PFree [ offs: vec i64 [] ]
+        frees[ key ].offs.push[ v.buf.off ]
+
+    # a view over the same buffer
+    func view_of [ v: PVal, ds: vec i64, st: vec i64 ] -> PVal
+        if [ v.buf ] v.buf.live += 1
+        return PVal [ buf: v.buf, ar: v.ar, off: v.off, dims: ds, st: st ]
+
+    # six dims for a kernel: size 1 dims dropped, the rest padded
+    # in front; strides likewise, from each list in sts
+    func put6 [ ds: vec i64, sts: vec i64, lists: i64 ] -> bool
+        r : i64 [ ds.count ]
+        keep : vec i64 []
+        for [ i: i64 0, i < r, i += 1 ]
+            if [ ds[ i ] != 1 ] keep.push[ i ]
+        if [ keep.count > 6 ]
+            why = 'more than six dims'
+            return false
+        pad : i64 [ 6 - keep.count ]
+        for [ j: i64 0, j < pad, j += 1 ]
+            meta.push[ 1 ]
+        for [ i: i64 ] in keep
+            meta.push[ i32[ ds[ i ] ] ]
+        for [ l: i64 0, l < lists, l += 1 ]
+            for [ j: i64 0, j < pad, j += 1 ]
+                meta.push[ 0 ]
+            for [ i: i64 ] in keep
+                meta.push[ i32[ sts[ l * r + i ] ] ]
+        return true
+
+    func groups [ n: i64 ] -> i32
+        return i32[ (n + 255) / 256 ]
+
+    func step [ k: GKernel, g: GArgs, gx: i32, gy: i32 ]
+        steps.push[ PStep [ kern: k, args: g, gx: gx, gy: gy,
+                            meta: true ] ]
+
+    # an elementwise op: out over the broadcast dims; laid out as
+    # the operand of its shape, so a channel first map stays so
+    func ew [ xa: PVal, xb: PVal, op: i32 ] -> PVal
+        r : i64 [ (xb && xb.dims.count > xa.dims.count) ? xb.dims.count
+                  : xa.dims.count ]
+        ds : vec i64 []
+        for [ i: i64 0, i < r, i += 1 ]
+            da : i64 dim_at[ xa, i, r ]
+            db : i64 [ (xb) ? dim_at[ xb, i, r ] : 1 ]
+            dv : i64 [ (da == 1) ? db : da ]
+            ds.push[ dv ]
+        lay : PVal [ (same[ xa.dims, ds ]) ? xa
+                     : ((xb && same[ xb.dims, ds ]) ? xb : null) ]
+        y : PVal fresh[ ds, layout_of[ lay, ds ] ]
+        if [ !y ] return null
+        sts : vec i64 []
+        for [ i: i64 0, i < r, i += 1 ]
+            sts.push[ y.st[ i ] ]
+        for [ i: i64 0, i < r, i += 1 ]
+            sts.push[ stride_at[ xa, i, r ] ]
+        for [ i: i64 0, i < r, i += 1 ]
+            sb : i64 [ (xb) ? stride_at[ xb, i, r ] : 0 ]
+            sts.push[ sb ]
+        base : i64 [ meta.count ]
+        if [ !put6[ ds, sts, 3 ] ] return null
+        g : GArgs []
+        g.ad[ 1 ] = xa.addr[]
+        g.ad[ 2 ] = (xb) ? xb.addr[] : 0
+        g.ad[ 3 ] = y.addr[]
+        g.nn[ 0 ] = i32[ y.elems[] ]
+        g.nn[ 1 ] = i32[ base ]
+        g.nn[ 2 ] = op
+        step[ k_ew, g, groups[ y.elems[] ], 1 ]
+        return y
+
+    func dim_at [ v: PVal, i: i64, r: i64 ] -> i64
+        j : i64 [ i - (r - v.dims.count) ]
+        return (j < 0) ? 1 : v.dims[ j ]
+
+    func stride_at [ v: PVal, i: i64, r: i64 ] -> i64
+        j : i64 [ i - (r - v.dims.count) ]
+        if [ j < 0 || v.dims[ j ] == 1 ] return 0
+        return v.st[ j ]
+
+    func same [ x: vec i64, z: vec i64 ] -> bool
+        if [ x.count != z.count ] return false
+        for [ i: i64 0, i < x.count, i += 1 ]
+            if [ x[ i ] != z[ i ] ] return false
+        return true
+
+    # dense strides in the order of lay's (largest first); row major
+    # with none
+    func layout_of [ lay: PVal, ds: vec i64 ] -> vec i64
+        if [ !lay ] return dense_st[ ds ]
+        r : i64 [ ds.count ]
+        order : vec i64 []
+        for [ i: i64 0, i < r, i += 1 ]
+            at : i64 [ order.count ]
+            for [ j: i64 0, j < order.count, j += 1 ]
+                if [ lay.st[ i ] > lay.st[ order[ j ] ] ]
+                    at = j
+                    break
+            order.insert[ i, at ]
+        st : vec i64 []
+        for [ i: i64 0, i < r, i += 1 ]
+            st.push[ 0 ]
+        acc : i64 [ 1 ]
+        for [ j: i64 r - 1, j >= 0, j -= 1 ]
+            st[ order[ j ] ] = acc
+            acc = acc * ds[ order[ j ] ]
+        return st
+
+    # v laid out row major, copied when it is not
+    func dense_of [ v: PVal ] -> PVal
+        if [ is_dense[ v ] ] return v
+        y : PVal fresh[ v.dims, dense_st[ v.dims ] ]
+        if [ !y ] return null
+        sts : vec i64 []
+        for [ s: i64 ] in y.st
+            sts.push[ s ]
+        for [ s: i64 ] in v.st
+            sts.push[ s ]
+        for [ s: i64 ] in v.st
+            sts.push[ 0 ]
+        base : i64 [ meta.count ]
+        if [ !put6[ v.dims, sts, 3 ] ] return null
+        g : GArgs []
+        g.ad[ 1 ] = v.addr[]
+        g.ad[ 3 ] = y.addr[]
+        g.nn[ 0 ] = i32[ y.elems[] ]
+        g.nn[ 1 ] = i32[ base ]
+        g.nn[ 2 ] = 14
+        step[ k_ew, g, groups[ y.elems[] ], 1 ]
+        temps.push[ y ]
+        return y
+
+    func axis_of [ ax: i64, r: i64 ] -> i64
+        return (ax < 0) ? ax + r : ax
+
+    func attr_ints [ i: i32, nm: string ] -> vec i64
+        buf : local i64 [ 16 ]
+        n : i32 onnx_attr_ints[ model, i, nm.chars, @buf[ 0 ], 16 ]
+        out : vec i64 []
+        for [ j: i32 0, j < n, j += 1 ]
+            out.push[ buf[ j ] ]
+        return out
+
+    func attr_int [ i: i32, nm: string, dflt: i64 ] -> i64
+        return onnx_attr_int[ model, i, nm.chars, dflt ]
+
+    # the nodes the label needs, in order, each turned into steps
+    func plan [] -> bool
+        weights[]
+        nn : i32 onnx_nodes[ model ]
+        prod : map i64 [ string ] []
+        for [ i: i32 0, i < nn, i += 1 ]
+            for [ j: i32 0, j < onnx_out_count[ model, i ], j += 1 ]
+                prod[ string [ onnx_out[ model, i, j ] ] ] = i64[ i ]
+        out_name : string 'label'
+        in_name : string [ onnx_input[ model, 0 ] ]
+        need : vec bool [ i64[ nn ] ]
+        for [ i: i32 0, i < nn, i += 1 ]
+            need[ i ] = false
+        # a copy: the list lets its own go
+        todo : vec string [] [ '{out_name}' ]
+        while [ todo.count > 0 ]
+            # a copy: remove lets the list's own go
+            nm : string '{todo[ todo.count - 1 ]}'
+            todo.remove[ todo.count - 1 ]
+            if [ !prod.contains[ nm ] ] continue
+            ni : i64 prod[ nm ]
+            if [ need[ ni ] ] continue
+            need[ ni ] = true
+            for [ j: i32 0, j < onnx_in_count[ model, i32[ ni ] ], j += 1 ]
+                todo.push[ string [ onnx_in[ model, i32[ ni ], j ] ] ]
+        uses : map i64 [ string ] []
+        for [ i: i32 0, i < nn, i += 1 ]
+            if [ !need[ i ] ] continue
+            for [ j: i32 0, j < onnx_in_count[ model, i ], j += 1 ]
+                k : string [ onnx_in[ model, i, j ] ]
+                uses[ k ] = ((uses.contains[ k ]) ? uses[ k ] : 0) + 1
+        in_val = fresh[ vec i64 [] [ 1, frames ], dense_st[
+            vec i64 [] [ 1, frames ] ] ]
+        in_val.buf.kept = true
+        vals[ in_name ] = in_val
+        for [ i: i32 0, i < nn, i += 1 ]
+            if [ !need[ i ] ] continue
+            op : string [ onnx_op[ model, i ] ]
+            ins : vec PVal []
+            for [ j: i32 0, j < onnx_in_count[ model, i ], j += 1 ]
+                k : string [ onnx_in[ model, i, j ] ]
+                iv : PVal [ (k.count > 0 && vals.contains[ k ])
+                            ? vals[ k ] : null ]
+                ins.push[ iv ]
+            y : PVal node[ i, op, ins ]
+            if [ !y ]
+                if [ !why ] why = '{op} (node {i}) is not supported'
+                el why = '{op} (node {i}): {why}'
+                return false
+            on : string [ onnx_out[ model, i, 0 ] ]
+            y.uses = (uses.contains[ on ]) ? uses[ on ] : 0
+            vals[ on ] = y
+            for [ t: PVal ] in temps
+                give_back[ t ]
+            temps = vec PVal []
+            for [ j: i32 0, j < onnx_in_count[ model, i ], j += 1 ]
+                k : string [ onnx_in[ model, i, j ] ]
+                if [ k.count == 0 || !vals.contains[ k ] ] continue
+                v : PVal vals[ k ]
+                v.uses -= 1
+                if [ v.uses == 0 && k != on ] give_back[ v ]
+            if [ y.uses == 0 && on != out_name ] give_back[ y ]
+        if [ !vals.contains[ out_name ] ]
+            why = 'no label output'
+            return false
+        out_val = dense_of[ vals[ out_name ] ]
+        if [ !out_val ] return false
+        out_val.buf.kept = true
+        temps = vec PVal []
+        return true
+
+    # one node's steps; its output value
+    func node [ i: i32, op: string, ins: vec PVal ] -> PVal
+        x : PVal [ (ins.count > 0) ? ins[ 0 ] : null ]
+        if [ !x ]
+            why = 'its input is not known'
+            return null
+        if [ op == 'Add' ] return ew[ x, ins[ 1 ], 0 ]
+        if [ op == 'Mul' ] return ew[ x, ins[ 1 ], 1 ]
+        if [ op == 'Div' ] return ew[ x, ins[ 1 ], 2 ]
+        if [ op == 'Sub' ] return ew[ x, ins[ 1 ], 3 ]
+        if [ op == 'Max' ]
+            if [ ins.count != 2 ] return null
+            return ew[ x, ins[ 1 ], 4 ]
+        if [ op == 'Neg' ] return ew[ x, null, 10 ]
+        if [ op == 'Exp' ] return ew[ x, null, 11 ]
+        if [ op == 'Log' ] return ew[ x, null, 12 ]
+        if [ op == 'Sqrt' ] return ew[ x, null, 13 ]
+        if [ op == 'Transpose' ] return transpose[ i, x ]
+        if [ op == 'Reshape' ] return reshape[ x, ins[ 1 ] ]
+        if [ op == 'Unsqueeze' ] return unsqueeze[ x, ins[ 1 ] ]
+        if [ op == 'ReduceSum' ] return reduce[ i, x, ins, 0 ]
+        if [ op == 'ReduceMax' ] return reduce[ i, x, ins, 1 ]
+        if [ op == 'ReduceL2' ] return reduce[ i, x, ins, 2 ]
+        if [ op == 'Conv' ] return conv[ i, x, ins ]
+        if [ op == 'MatMul' ] return matmul[ x, ins[ 1 ] ]
+        if [ op == 'Pad' ] return pad[ i, x, ins ]
+        if [ op == 'DFT' ] return dft[ i, x, ins ]
+        return null
+
+    func transpose [ i: i32, x: PVal ] -> PVal
+        pm : vec i64 attr_ints[ i, 'perm' ]
+        r : i64 [ x.dims.count ]
+        if [ pm.count == 0 ]
+            for [ j: i64 r - 1, j >= 0, j -= 1 ]
+                pm.push[ j ]
+        ds : vec i64 []
+        st : vec i64 []
+        for [ p: i64 ] in pm
+            ds.push[ x.dims[ p ] ]
+            st.push[ x.st[ p ] ]
+        return view_of[ x, ds, st ]
+
+    func reshape [ x: PVal, sh: PVal ] -> PVal
+        if [ !sh || !sh.ints ] return null
+        d : PVal dense_of[ x ]
+        if [ !d ] return null
+        ds : vec i64 []
+        known : i64 [ 1 ]
+        hole : i64 [ -1 ]
+        for [ j: i64 0, j < sh.ints.count, j += 1 ]
+            v : i64 sh.ints[ j ]
+            if [ v == 0 ] v = x.dims[ j ]
+            if [ v < 0 ]
+                hole = j
+                v = 1
+            ds.push[ v ]
+            known = known * v
+        if [ hole >= 0 ] ds[ hole ] = x.elems[] / known
+        return view_of[ d, ds, dense_st[ ds ] ]
+
+    func unsqueeze [ x: PVal, ax: PVal ] -> PVal
+        if [ !ax || !ax.ints ] return null
+        r : i64 [ x.dims.count + ax.ints.count ]
+        mark : vec bool [ r ]
+        for [ j: i64 0, j < r, j += 1 ]
+            mark[ j ] = false
+        for [ av: i64 ] in ax.ints
+            mark[ axis_of[ av, r ] ] = true
+        ds : vec i64 []
+        st : vec i64 []
+        k : i64 [ 0 ]
+        for [ j: i64 0, j < r, j += 1 ]
+            if [ mark[ j ] ]
+                ds.push[ 1 ]
+                st.push[ 0 ]
+            el
+                ds.push[ x.dims[ k ] ]
+                st.push[ x.st[ k ] ]
+                k += 1
+        return view_of[ x, ds, st ]
+
+    func reduce [ i: i32, x: PVal, ins: vec PVal, op: i32 ] -> PVal
+        r : i64 [ x.dims.count ]
+        axes : vec i64 [ (ins.count > 1 && ins[ 1 ]) ? ins[ 1 ].ints
+                         : attr_ints[ i, 'axes' ] ]
+        if [ !axes ] axes = vec i64 []
+        kd : i64 attr_int[ i, 'keepdims', 1 ]
+        red : vec i64 []
+        for [ j: i64 0, j < r, j += 1 ]
+            rv : i64 [ (axes.count == 0) ? 1 : 0 ]
+            red.push[ rv ]
+        for [ av: i64 ] in axes
+            red[ axis_of[ av, r ] ] = 1
+        ds : vec i64 []
+        for [ j: i64 0, j < r, j += 1 ]
+            if [ red[ j ] == 0 ] ds.push[ x.dims[ j ] ]
+            el [ kd != 0 ] ds.push[ 1 ]
+        y : PVal fresh[ ds, dense_st[ ds ] ]
+        if [ !y ] return null
+        keep : vec i64 []
+        for [ j: i64 0, j < r, j += 1 ]
+            if [ x.dims[ j ] != 1 ] keep.push[ j ]
+        if [ keep.count > 6 ]
+            why = 'more than six dims'
+            return null
+        base : i64 [ meta.count ]
+        pad : i64 [ 6 - keep.count ]
+        for [ j: i64 0, j < pad, j += 1 ]
+            meta.push[ 1 ]
+        for [ j: i64 ] in keep
+            meta.push[ i32[ x.dims[ j ] ] ]
+        for [ j: i64 0, j < pad, j += 1 ]
+            meta.push[ 0 ]
+        for [ j: i64 ] in keep
+            meta.push[ i32[ x.st[ j ] ] ]
+        for [ j: i64 0, j < pad, j += 1 ]
+            meta.push[ 0 ]
+        for [ j: i64 ] in keep
+            meta.push[ i32[ red[ j ] ] ]
+        n : i64 y.elems[]
+        g : GArgs []
+        g.ad[ 1 ] = x.addr[]
+        g.ad[ 2 ] = y.addr[]
+        g.nn[ 0 ] = i32[ n ]
+        g.nn[ 1 ] = i32[ base ]
+        g.nn[ 2 ] = op
+        gx : i64 [ (n < 65535) ? n : 65535 ]
+        step[ k_red, g, i32[ gx ], i32[ (n + 65534) / 65535 ] ]
+        return y
+
+    func conv [ i: i32, x: PVal, ins: vec PVal ] -> PVal
+        w : PVal ins[ 1 ]
+        b : PVal [ (ins.count > 2) ? ins[ 2 ] : null ]
+        if [ x.dims.count != 4 || x.dims[ 0 ] != 1 || w.dims.count != 4 ]
+            why = 'only one 2d image at a time'
+            return null
+        d : PVal dense_of[ x ]
+        if [ !d ] return null
+        gr : i64 attr_int[ i, 'group', 1 ]
+        pd : vec i64 attr_ints[ i, 'pads' ]
+        sd : vec i64 attr_ints[ i, 'strides' ]
+        dl : vec i64 attr_ints[ i, 'dilations' ]
+        pt : i64 [ (pd.count == 4) ? pd[ 0 ] : 0 ]
+        pl : i64 [ (pd.count == 4) ? pd[ 1 ] : 0 ]
+        pb : i64 [ (pd.count == 4) ? pd[ 2 ] : 0 ]
+        pr : i64 [ (pd.count == 4) ? pd[ 3 ] : 0 ]
+        sh : i64 [ (sd.count == 2) ? sd[ 0 ] : 1 ]
+        sw : i64 [ (sd.count == 2) ? sd[ 1 ] : 1 ]
+        dh : i64 [ (dl.count == 2) ? dl[ 0 ] : 1 ]
+        dw : i64 [ (dl.count == 2) ? dl[ 1 ] : 1 ]
+        ci : i64 x.dims[ 1 ]
+        h : i64 x.dims[ 2 ]
+        wd : i64 x.dims[ 3 ]
+        co : i64 w.dims[ 0 ]
+        kh : i64 w.dims[ 2 ]
+        kw : i64 w.dims[ 3 ]
+        oh : i64 [ (h + pt + pb - dh * (kh - 1) - 1) / sh + 1 ]
+        ow : i64 [ (wd + pl + pr - dw * (kw - 1) - 1) / sw + 1 ]
+        ds : vec i64 [] [ 1, co, oh, ow ]
+        y : PVal fresh[ ds, dense_st[ ds ] ]
+        if [ !y ] return null
+        base : i64 [ meta.count ]
+        cm : vec i64 [] [ ci, h, wd, co, oh, ow, kh, kw, sh, sw, pt, pl,
+                          gr, dh, dw ]
+        for [ v: i64 ] in cm
+            meta.push[ i32[ v ] ]
+        g : GArgs []
+        g.ad[ 1 ] = d.addr[]
+        g.ad[ 2 ] = w.addr[]
+        g.ad[ 3 ] = (b) ? b.addr[] : 0
+        g.ad[ 4 ] = y.addr[]
+        g.nn[ 1 ] = i32[ base ]
+        step[ k_conv, g, groups[ y.elems[] ], 1 ]
+        return y
+
+    # a by a weight [k, n] through grad's gemm
+    func matmul [ x: PVal, w: PVal ] -> PVal
+        if [ !w || w.dims.count != 2 || !w.buf || !w.buf.kept ]
+            why = 'only xa weight on the right'
+            return null
+        xa : PVal dense_of[ x ]
+        if [ !xa ] return null
+        kk : i64 w.dims[ 0 ]
+        nn : i64 w.dims[ 1 ]
+        rows : i64 [ xa.elems[] / kk ]
+        ds : vec i64 []
+        for [ j: i64 0, j < xa.dims.count - 1, j += 1 ]
+            ds.push[ xa.dims[ j ] ]
+        ds.push[ nn ]
+        y : PVal fresh[ ds, dense_st[ ds ] ]
+        if [ !y ] return null
+        steps.push[ PStep [
+            va: GView [ t: xa.tensor[], rs: kk, cs: 1, bs: 0 ],
+            vb: GView [ t: w.tensor[], rs: nn, cs: 1, bs: 0 ],
+            vc: GView [ t: y.tensor[], rs: nn, cs: 1, bs: 0 ],
+            m: rows, n: nn, k: kk ] ]
+        return y
+
+    func pad [ i: i32, x: PVal, ins: vec PVal ] -> PVal
+        pv : PVal [ (ins.count > 1) ? ins[ 1 ] : null ]
+        if [ !pv || !pv.ints ] return null
+        if [ ins.count > 2 && ins[ 2 ] ]
+            why = 'a pad value'
+            return null
+        r : i64 [ x.dims.count ]
+        if [ r > 6 ] return null
+        ds : vec i64 []
+        for [ j: i64 0, j < r, j += 1 ]
+            ds.push[ x.dims[ j ] + pv.ints[ j ] + pv.ints[ j + r ] ]
+        y : PVal fresh[ ds, dense_st[ ds ] ]
+        if [ !y ] return null
+        base : i64 [ meta.count ]
+        pre : i64 [ 6 - r ]
+        for [ l: i32 0, l < 4, l += 1 ]
+            for [ j: i64 0, j < pre, j += 1 ]
+                one : i32 [ (l < 2) ? 1 : 0 ]
+                meta.push[ one ]
+            for [ j: i64 0, j < r, j += 1 ]
+                v : i64 [ (l == 0) ? ds[ j ] : ((l == 1) ? x.dims[ j ]
+                          : ((l == 2) ? x.st[ j ] : pv.ints[ j ])) ]
+                meta.push[ i32[ v ] ]
+        g : GArgs []
+        g.ad[ 1 ] = x.addr[]
+        g.ad[ 2 ] = y.addr[]
+        g.nn[ 0 ] = i32[ y.elems[] ]
+        g.nn[ 1 ] = i32[ base ]
+        g.ff[ 0 ] = 0.0
+        step[ k_pad, g, groups[ y.elems[] ], 1 ]
+        return y
+
+    # a real signal's dft along the axis before its last (size 1)
+    func dft [ i: i32, x: PVal, ins: vec PVal ] -> PVal
+        r : i64 [ x.dims.count ]
+        ax : i64 axis_of[ attr_int[ i, 'axis', 1 ], r ]
+        one : i64 attr_int[ i, 'onesided', 0 ]
+        if [ attr_int[ i, 'inverse', 0 ] != 0 || ax != r - 2
+             || x.dims[ r - 1 ] != 1 ]
+            why = 'only a forward real dft on the second last axis'
+            return null
+        nn : i64 x.dims[ ax ]
+        if [ ins.count > 1 && ins[ 1 ] && ins[ 1 ].ints
+             && ins[ 1 ].ints.count > 0 && ins[ 1 ].ints[ 0 ] != nn ]
+            why = 'a dft length unlike its axis'
+            return null
+        d : PVal dense_of[ x ]
+        if [ !d ] return null
+        kk : i64 [ (one != 0) ? nn / 2 + 1 : nn ]
+        ds : vec i64 []
+        for [ j: i64 0, j < ax, j += 1 ]
+            ds.push[ x.dims[ j ] ]
+        ds.push[ kk ]
+        ds.push[ 2 ]
+        y : PVal fresh[ ds, dense_st[ ds ] ]
+        if [ !y ] return null
+        if [ !twid ]
+            tv : vec f32 [ nn * 2 ]
+            for [ j: i64 0, j < nn, j += 1 ]
+                an : f64 [ 6.283185307179586 * f64[ j ] / f64[ nn ] ]
+                tv[ j * 2 ] = f32[ cos[ an ] ]
+                tv[ j * 2 + 1 ] = f32[ sin[ an ] ]
+            twid = gd.param[ vec i64 [] [ nn * 2 ] ]
+            gd.upload[ twid, tv ]
+        rows : i64 [ d.elems[] / nn ]
+        g : GArgs []
+        g.ad[ 0 ] = twid.addr[]
+        g.ad[ 1 ] = d.addr[]
+        g.ad[ 2 ] = y.addr[]
+        g.nn[ 0 ] = i32[ rows ]
+        g.nn[ 1 ] = i32[ nn ]
+        g.nn[ 2 ] = i32[ kk ]
+        steps.push[ PStep [ kern: k_dft, args: g,
+                            gx: groups[ rows * kk ], gy: 1 ] ]
+        return y
+
+    # one window's logits: frames samples at 32 kHz
+    func run [ pcm: vec f32 ] -> vec f32
+        if [ !ready ] return null
+        win : vec f32 [ frames ]
+        for [ j: i64 0, j < frames, j += 1 ]
+            win[ j ] = (j < pcm.count) ? pcm[ j ] : 0.0
+        gd.upload[ in_val.tensor[], win ]
+        for [ s: PStep ] in steps
+            if [ s.kern ]
+                gd.rn.dispatch[ s.kern, s.args, s.gx, s.gy, 1 ]
+            el
+                gd.scratch.top = 0
+                gd.gemm[ s.va, s.vb, s.vc, s.m, s.n, s.k, 1, 1.0, 0.0 ]
+        gd.rn.finish[]
+        return gd.download[ out_val.tensor[] ]

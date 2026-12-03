@@ -59,7 +59,7 @@ packages/*
 flightsim/models/
 flightsim/sounds/
 # source data, not output (*.txt is ignored above)
-!flightsim/ground/forest-crowns.txt
+!terrain/ground/forest-crowns.txt
 !flightsim/tools/hidden_meshes.txt
 mozart.mp3
 athlete

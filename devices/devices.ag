@@ -56,6 +56,8 @@ func host_tex_gen     [ slot: i32, side: i32 ] -> i32
 func host_tex_clear   [ slot: i32, side: i32 ]
 func host_tex_flip    [ slot: i32, side: i32, front: i32 ]
 func host_tex_front   [ slot: i32, side: i32 ] -> i32
+func host_tex_flip_used [ slot: i32, side: i32, front: i32, w2: i32, h2: i32 ]
+func host_tex_used    [ slot: i32, side: i32, which: i32, w2: @i32, h2: @i32 ] -> i32
 func host_tex_pull    [ slot: i32, side: i32, which: i32, w2: @i32, h2: @i32, fmt: @i32 ] -> i32
 func host_audio_put   [ slot: i32, pcm: @i16, frames: i32, rate: i32, channels: i32 ]
 func host_audio_take  [ slot: i32, out: @i16, max_frames: i32 ] -> i32

@@ -860,6 +860,8 @@ func orbiter.draw_view [ w: Window, cv: Canvas, pi: i32, iid: i32,
     pw : f32 [ 0.0 ]
     ph : f32 [ 0.0 ]
     ft : Texture null
+    su : f32 [ 1.0 ]
+    sv : f32 [ 1.0 ]
     # its content's size, not its texture's (rounded up)
     if [ th ]
         pw = f32[ th.content_w ]
@@ -873,6 +875,12 @@ func orbiter.draw_view [ w: Window, cv: Canvas, pi: i32, iid: i32,
         if [ !ft ] return
         pw = f32[ ft.width ]
         ph = f32[ ft.height ]
+        # an app's frame: its part of the texture
+        if [ wv == 0 ]
+            pw = f32[ av.aw ]
+            ph = f32[ av.ah ]
+            su = av.used_u[]
+            sv = av.used_v[]
     if [ pw <= 0.0 || ph <= 0.0 ] return
     # it fills the box: the view's top, cut to the box's shape
     fit : f32 [ max[ bx.w / pw, bx.h / ph ] ]
@@ -880,7 +888,9 @@ func orbiter.draw_view [ w: Window, cv: Canvas, pi: i32, iid: i32,
     vh : f32 [ min[ bx.h / (ph * fit), 1.0 ] ]
     u0 : f32 [ (1.0 - uw) * 0.5 ]
     if [ th ] cv.draw_canvas_crop[ th, bx, u0, 0.0, u0 + uw, vh ]
-    el cv.draw_image_crop[ ft, bx, u0, 0.0, u0 + uw, vh ]
+    el
+        cv.draw_image_crop[ ft, bx, u0 * su, 0.0, (u0 + uw) * su,
+                            vh * sv ]
 
 # the full navigator's fade toward shown or gone, 150 ms whole
 func orbiter.fade_nav [ w: Window ]

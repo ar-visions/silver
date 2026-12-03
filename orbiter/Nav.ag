@@ -90,6 +90,11 @@ NavHost OrbNavHost
             return window_texture[ orb.ux.screen, wv ]
         return (av.have_frame) ? av.front[] : null
 
+    func instance_part [ iid: i32 ] -> vec2f
+        av : AppView orb.instance_by[ iid ]
+        if [ !av || orb.window_of[ av ] != 0 ] return vec2f [ 1.0, 1.0 ]
+        return vec2f [ av.used_u[], av.used_v[] ]
+
     func instance_name [ iid: i32 ] -> string
         av : AppView orb.instance_by[ iid ]
         return (av) ? orb.instance_name[ av ] : ''

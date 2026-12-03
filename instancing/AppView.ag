@@ -106,6 +106,8 @@ class AppView
     mutable was_other  : Texture
     mutable was_w      : i32
     mutable was_h      : i32
+    mutable was_tw     : i32
+    mutable was_th     : i32
     # the texture last shown whole (0 or 1)
     mutable shown_fr   : i32
     # flips seen since the pair's import, and the last front seen
@@ -152,8 +154,12 @@ class AppView
     # parked in the debugger: never ask it anything
     mutable stopped    : bool
     mutable note       : string
+    # the shown frame's size; the textures may be larger (room to
+    # spare): tw x th, the frame at their top left
     mutable aw         : i32
     mutable ah         : i32
+    mutable tw         : i32
+    mutable th         : i32
     # the picture's shape as the app told it (HM.aspect); 0 = unknown
     mutable pic_w      : i32
     # shown nowhere this frame (a tab behind another): set by the
@@ -496,6 +502,8 @@ class AppView
                     was_other = (shown_fr == 1) ? tex0 : tex1
                     was_w = aw
                     was_h = ah
+                    was_tw = tw
+                    was_th = th
                 el [ tex0 ]
                     tex0.drop[]
                     tex1.drop[]
@@ -507,6 +515,8 @@ class AppView
                 tex1.hold[]
                 aw  = w_
                 ah  = h_
+                tw  = w_
+                th  = h_
                 gen = g_
                 ready      = true
                 have_frame = true
@@ -646,11 +656,8 @@ class AppView
                 pend_h  = nh
                 pend_us = epoch_micros[]
             if [ nw != i32[ awp[] ] || nh != i32[ ahp[] ] ]
-                # told at once, no wait; a size a pixel off the last
-                # asked is the layout settling: not a new size
-                far : bool [ abs[ nw - req_w ] > 1
-                             || abs[ nh - req_h ] > 1 ]
-                if [ far ]
+                # told at once, every pixel, no wait
+                if [ nw != req_w || nh != req_h ]
                     req_w = nw
                     req_h = nh
                     host_post2[ slot, 1, i32[ HM.resize ], nw, nh, 0 ]
@@ -671,6 +678,12 @@ class AppView
         # since, and both textures hold frames drawn after it
         if [ flips_in < 3 ] return null
         shown_fr = fr
+        uw : i32
+        uh : i32
+        host_tex_used[ slot, 0, fr, @uw, @uh ]
+        if [ uw > 0 && uh > 0 && uw <= tw && uh <= th ]
+            aw = uw
+            ah = uh
         # the new size has a whole frame: the old picture goes
         if [ was_tex ]
             was_tex.drop[]
@@ -842,16 +855,17 @@ class AppView
                 if [ oh > bounds.h ]
                     oh = bounds.h
                     ow = oh * ar
-                cv.draw_image[ was_tex,
+                cv.draw_image_crop[ was_tex,
                     rect [ x: bounds.x + (bounds.w - ow) * 0.5,
                            y: bounds.y + (bounds.h - oh) * 0.5,
-                           w: ow, h: oh ] ]
+                           w: ow, h: oh ],
+                    0.0, 0.0, was_u[], was_v[] ]
             el
                 cw : f32 [ (bounds.w < ow) ? bounds.w : ow ]
                 ch : f32 [ (bounds.h < oh) ? bounds.h : oh ]
                 cv.draw_image_crop[ was_tex,
                     rect [ x: bounds.x, y: bounds.y, w: cw, h: ch ],
-                    0.0, 0.0, cw / ow, ch / oh ]
+                    0.0, 0.0, cw / ow * was_u[], ch / oh * was_v[] ]
             return
         if [ ft && have_frame ]
             request_frame[ cv ]
@@ -867,9 +881,10 @@ class AppView
                 fity = bounds.y + (bounds.h - fh) * 0.5
                 fitw = fw
                 fith = fh
-                cv.draw_image[ ft,
+                cv.draw_image_crop[ ft,
                                rect [ x: fitx, y: fity, w: fitw,
-                                      h: fith ] ]
+                                      h: fith ],
+                    0.0, 0.0, used_u[], used_v[] ]
             el
                 # the app at its own size (points, not device pixels),
                 # cropped to the pane until the resize lands
@@ -882,7 +897,7 @@ class AppView
                 cv.draw_image_crop[ ft,
                                     rect [ x: fitx, y: fity, w: cw,
                                            h: ch ],
-                    0.0, 0.0, cw / fitw, ch / fith ]
+                    0.0, 0.0, cw / fitw * used_u[], ch / fith * used_v[] ]
         # no frame yet: say what it is doing instead of drawing nothing
         if [ ended || halted[] || !have_frame ]
             overlay[ cv, bounds ]
@@ -893,7 +908,17 @@ class AppView
         if [ !ft || !have_frame || aw <= 0 || ah <= 0 ] return
         request_frame[ cv ]
         req_drawn = true
-        cv.draw_image[ ft, box ]
+        cv.draw_image_crop[ ft, box, 0.0, 0.0, used_u[], used_v[] ]
+
+    # the share of the texture the shown frame covers, across and down
+    func used_u [] -> f32
+        return (tw > 0) ? f32[ aw ] / f32[ tw ] : 1.0
+    func used_v [] -> f32
+        return (th > 0) ? f32[ ah ] / f32[ th ] : 1.0
+    func was_u [] -> f32
+        return (was_tw > 0) ? f32[ was_w ] / f32[ was_tw ] : 1.0
+    func was_v [] -> f32
+        return (was_th > 0) ? f32[ was_h ] / f32[ was_th ] : 1.0
 
     # a paned app draws one frame per frame we draw. the request goes
     # out as the pane reads the last one, after the tick's work, so the

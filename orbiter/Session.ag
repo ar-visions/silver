@@ -406,7 +406,10 @@ func orbiter.copy_shot [ av: AppView ]
     if [ !tx ]
         log 'screenshot: {instance_name[ av ]} has no frame yet'
         return
-    im : Image [ tx ]
+    whole : Image [ tx ]
+    if [ !whole ] return
+    # the frame is the texture's top left
+    im : Image whole.crop[ 0, 0, av.aw, av.ah ]
     if [ !im ] return
     dir : path '{path.path_cache[ 'orbiter' ]}/shots'
     dir.make_dir[]

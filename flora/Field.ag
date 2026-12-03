@@ -1,0 +1,199 @@
+extend flora
+
+# plants as voxels alone, a cage each laid on the ground (a field's
+# grass): each variant's grid baked once from its Gaussians (or
+# read from file, nothing grown), each cage marched by VoxelLit at
+# any distance, the farthest first
+class VoxelField
+    # the plants baked, their level, the grids' cells (x up z)
+    public variants : vec Plant
+    public level    : i32
+    public dim      : vec3f [ 32.0, 32.0, 32.0 ]
+    # the baked grids kept here (its base path; '' none)
+    public file     : string
+    # a field's cell (m): each grid tiles it (0: the plant's box)
+    public tile     : f32
+    public max_cages : i32 [ 20000 ]
+    public sky_tex   : Texture
+    public shade_tex : Texture
+    # the cages (8 a cage: x y z size turn - variant, the land's
+    # tone: its grey x 100 x 4 + its shade) and the ground under
+    # each (4: its corners over its middle)
+    public cages    : vec f32
+    public corners  : vec f32
+    public  nv      : i32
+    public  vimg    : Image
+    public  vi      : vec f32
+    mutable vox     : Texture
+    mutable vinfo   : Buffer
+    mutable vdim    : vec4f
+    mutable tbuf    : Buffer
+    mutable kbuf    : Buffer
+    mutable vl      : VoxelLit
+    public  mvox    : Model
+    mutable shown   : i32
+
+    # every variant grown and made into its grid
+    public func bake []
+        t0 : i64 [ epoch_micros[] ]
+        nv = i32[ variants.count ]
+        nx : i32 [ i32[ dim.x ] ]
+        ny : i32 [ i32[ dim.y ] ]
+        nz : i32 [ i32[ dim.z ] ]
+        W  : i32 [ nx * nv ]
+        vimg = Image [ width: W, height: ny * nz,
+                       format: Pixel.rgba8, linear: true ]
+        d : @u8 [ vimg.vdata[] ]
+        vi = vec f32 []
+        for [ v: i32 0, v < nv, v += 1 ]
+            p : Plant variants[ v ]
+            p.make[]
+            for [ gv: f32 ] in vox_grid[ p, level, v, nx, ny, nz, W,
+                                         d, tile ]
+                vi.push[ gv ]
+        log 'flora: field {nv} grids of {nx} x {ny} x {nz} baked in {(epoch_micros[] - t0) / 1000} ms'
+
+    # the grids to file: the variants and cells, each one's corner
+    # and cell sizes, then the grids' bytes
+    public func save []
+        if [ !file || file.count == 0 ] return
+        fp : handle [ fopen[ '{file}.vox'.chars, 'wb' ] ]
+        if [ !fp ] return
+        hd : vec f32 [] [ f32[ nv ], dim.x, dim.y, dim.z ]
+        fwrite[ @hd[ 0 ], 4, 4, fp ]
+        fwrite[ @vi[ 0 ], 4, vi.count, fp ]
+        fwrite[ vimg.vdata[], 1, i64[ vimg.width ] * i64[ vimg.height ]
+                * 4, fp ]
+        fclose[ fp ]
+
+    # the grids from file: false when there are none (or other cells)
+    public func load [] -> bool
+        if [ !file || file.count == 0 ] return false
+        fp : handle [ fopen[ '{file}.vox'.chars, 'rb' ] ]
+        if [ !fp ] return false
+        hd : vec f32 [] [ 0.0, 0.0, 0.0, 0.0 ]
+        ok : bool [ fread[ @hd[ 0 ], 4, 4, fp ] == 4
+                    && hd[ 1 ] == dim.x && hd[ 2 ] == dim.y
+                    && hd[ 3 ] == dim.z ]
+        if [ ok ]
+            nv = i32[ hd[ 0 ] ]
+            vi = vec f32 []
+            for [ k: i32 0, k < nv * 8, k += 1 ]
+                vi.push[ 0.0 ]
+            ok = fread[ @vi[ 0 ], 4, nv * 8, fp ] == nv * 8
+        if [ ok ]
+            nx : i32 [ i32[ dim.x ] ]
+            vimg = Image [ width: nx * nv,
+                           height: i32[ dim.y ] * i32[ dim.z ],
+                           format: Pixel.rgba8, linear: true ]
+            n : i64 [ i64[ vimg.width ] * i64[ vimg.height ] * 4 ]
+            ok = fread[ vimg.vdata[], 1, n, fp ] == n
+        fclose[ fp ]
+        return ok
+
+    # its grids on the GPU (read, else baked and kept), its rows
+    # and draw; q the plants' quad
+    public func setup [ vk: vk_context, w: Window, q: GltfModel ]
+        if [ !load[] ]
+            bake[]
+            save[]
+        vinfo = host_floats_vk[ vk, vi ]
+        vox = Texture [ vk: vk, w: w, sampler: vimg,
+                        depth: i32[ dim.z ], mip_levels: 4,
+                        linear: true ]
+        vdim = vec4f [ dim.x, dim.y, dim.z, f32[ nv ] ]
+        tbuf = Buffer [ vk: vk, size: i64[ max_cages + 1 ] * 32,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        kbuf = Buffer [ vk: vk, size: i64[ max_cages + 1 ] * 16,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        vl = VoxelLit [ vk: vk, name: 'flora-voxels',
+                        transparent: true ]
+        mvox = Model [ vk: vk, w: w, s: vl, cull_none: true,
+            samplers: map Au[string] [ 'trees': tbuf, 'icorn': kbuf,
+                'vox': vox, 'vinfo': vinfo, 'rim': sky_tex,
+                'cshadow': shade_tex ] ]
+        mvox.id = q
+
+    # the host's sky map and cloud shadow
+    public func set_world [ sky: Texture, shade: Texture ]
+        if [ !mvox ] return
+        mvox.samplers[ 'rim' ]     = sky
+        mvox.samplers[ 'cshadow' ] = shade
+        mvox.rebind_model[]
+
+    # this frame's cages to the GPU, the farthest first (their
+    # blend over one another), seen from eye
+    public func list [ eye: vec3f ]
+        n : i32 [ min[ i32[ cages.count / 8 ], max_cages ] ]
+        shown = n
+        if [ n == 0 ] return
+        # by distance into 256 buckets, far to near
+        far : f32 [ 1.0 ]
+        ds : vec f32 []
+        for [ c: i32 0, c < n, c += 1 ]
+            dx : f32 [ cages[ c * 8 ] - eye.x ]
+            dz : f32 [ cages[ c * 8 + 2 ] - eye.z ]
+            dd : f32 [ sqrt[ dx * dx + dz * dz ] ]
+            ds.push[ dd ]
+            far = max[ far, dd ]
+        cnt : vec i32 []
+        for [ k: i32 0, k < 257, k += 1 ]
+            cnt.push[ 0 ]
+        bk : vec i32 []
+        for [ c: i32 0, c < n, c += 1 ]
+            b : i32 [ 255 - min[ i32[ ds[ c ] / far * 255.0 ], 255 ] ]
+            bk.push[ b ]
+            cnt[ b + 1 ] += 1
+        for [ k: i32 0, k < 256, k += 1 ]
+            cnt[ k + 1 ] += cnt[ k ]
+        td : @f32 [ tbuf.data ]
+        kd : @f32 [ kbuf.data ]
+        for [ c: i32 0, c < n, c += 1 ]
+            row : i32 [ cnt[ bk[ c ] ] ]
+            cnt[ bk[ c ] ] += 1
+            o  : i32 [ c * 8 ]
+            an : f32 [ cages[ o + 4 ] * 0.78539816 ]
+            td[ row * 8 ]     = cages[ o ]
+            td[ row * 8 + 1 ] = cages[ o + 1 ]
+            td[ row * 8 + 2 ] = cages[ o + 2 ]
+            td[ row * 8 + 3 ] = cages[ o + 3 ]
+            td[ row * 8 + 4 ] = cos[ an ]
+            td[ row * 8 + 5 ] = sin[ an ]
+            td[ row * 8 + 6 ] = 1000.0 * floor[ cages[ o + 6 ] ]
+            td[ row * 8 + 7 ] = cages[ o + 7 ]
+            for [ k: i32 0, k < 4, k += 1 ]
+                kd[ row * 4 + k ] = (i32[ corners.count ] >= c * 4 + 4)
+                    ? corners[ c * 4 + k ] : 0.0
+
+    # its cages drawn in r, lit as src lights the plants
+    public func draw [ r: Render, src: SplatLit ]
+        if [ !mvox || shown == 0 ] return
+        one : vec Model []
+        one.push[ mvox ]
+        vl.model = src.model
+        vl.view  = src.view
+        vl.proj  = src.proj
+        vl.eye   = src.eye
+        vl.sun   = src.sun
+        vl.look_sun = src.look_sun
+        vl.look_sky = src.look_sky
+        vl.look_air = src.look_air
+        vl.look_fin = src.look_fin
+        vl.look_wld = src.look_wld
+        # z: a field (its cages carry the land's tone)
+        vl.stand = vec4f [ 0.0, 0.0, 1.0, 0.0 ]
+        vl.vdim  = vdim
+        for [ pp: Pipeline ] in mvox.pipelines
+            pp.instances = shown * 6
+        r.draw_with[ one ]
+
+# numbers into a buffer the host writes and the GPU reads
+func host_floats_vk [ vk: vk_context, v: vec f32 ] -> Buffer
+    b : Buffer [ vk: vk, size: i64[ v.count + 8 ] * 4,
+        u_storage: true, m_host_visible: true, m_host_coherent: true ]
+    d : @f32 [ b.data ]
+    for [ i: i32 0, i < i32[ v.count ], i += 1 ]
+        d[ i ] = v[ i ]
+    return b

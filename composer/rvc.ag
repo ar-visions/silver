@@ -4,52 +4,6 @@ import <math.h>
 
 # rvc v2 40 kHz synthesizer on the gpu engine
 
-# torchaudio's sinc resample: hann, 6 zero crossings
-func resample_sinc [ pcm: vec f32, from: i32, to: i32 ] -> vec f32
-    g : i32 [ from ]
-    h : i32 [ to ]
-    while [ h != 0 ]
-        r : i32 [ g % h ]
-        g = h
-        h = r
-    orig : i32 [ from / g ]
-    nw   : i32 [ to / g ]
-    if [ orig == nw ] return pcm
-    base : f64 [ f64[ (orig < nw) ? orig : nw ] * 0.99 ]
-    width : i32 [ ceil[ 6.0 * f64[ orig ] / base ] ]
-    kn : i32 [ 2 * width + orig ]
-    ker : vec f32 [ i64[ nw ] * kn ]
-    for [ j: i32 0, j < nw, j += 1 ]
-        for [ k: i32 0, k < kn, k += 1 ]
-            tv : f64 [
-                (0.0 - f64[ j ]) / f64[ nw ]
-                + f64[ k - width ] / f64[ orig ] ]
-            tv = tv * base
-            if [ tv < -6.0 ] tv = -6.0
-            if [ tv > 6.0 ] tv = 6.0
-            wv : f64 [ cos[ tv * 3.14159265358979323846 / 12.0 ] ]
-            wv = wv * wv
-            tv = tv * 3.14159265358979323846
-            sv : f64 [ (tv == 0.0) ? 1.0 : sin[ tv ] / tv ]
-            ix_ : i64 [ i64[ j ] * kn + k ]
-            ker[ ix_ ] = f32[ sv * wv * base / f64[ orig ] ]
-    n : i64 [ pcm.count ]
-    target : i64 [ (i64[ nw ] * n + i64[ orig ] - 1) / i64[ orig ] ]
-    frames : i64 [
-        (n + i64[ 2 * width + orig ] - i64[ kn ]) / i64[ orig ] + 1 ]
-    out : vec f32 [ target ]
-    for [ i: i64 0, i < frames, i += 1 ]
-        for [ j: i32 0, j < nw, j += 1 ]
-            o : i64 [ i * nw + j ]
-            if [ o >= target ] break
-            s : f32 [ 0.0 ]
-            for [ k: i32 0, k < kn, k += 1 ]
-                src_ : i64 [ i * orig + k - width ]
-                if [ src_ >= 0 && src_ < n ]
-                    s += ker[ i64[ j ] * kn + k ] * pcm[ src_ ]
-            out[ o ] = s
-    return out
-
 # tensors as one f32 safetensors file, swapped in whole
 func rvc_save_tensors [ gd: Grad, keys: vec string, ts: vec GTensor,
                         to: path ] -> bool

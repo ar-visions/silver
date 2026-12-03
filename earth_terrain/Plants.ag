@@ -1,0 +1,646 @@
+extend earth_terrain
+
+# the plants on the ground round the eye, by what the land cover
+# says grows there: each species flora's field (marched Gaussians
+# near, its bake farther), its roots placed on the ground in cells
+# round the eye, one plant a cell (none over another)
+
+# one species on the ground: its plant (or a patch of it), bake
+# and field shader, its roots in the eye's frame where they were
+# placed (20 floats: x, south, size, height scale; turn cos, sin,
+# lean east, south; the ground's height, the share of the ground's
+# look, its rise per metre east, south; the ground's colour and sky
+# openness; the height to the terrain's coarser level, where its
+# morph to it starts and ends, 0)
+class LandSpecies
+    public ident  : string
+    public plant  : Plant
+    public march  : FieldMarch
+    public model  : Model
+    public bins   : FieldBins
+    public roots  : Buffer
+    public order  : Buffer
+    public base   : vec f32
+    public count  : i32
+    public most   : i32
+    # the roots a placement under way has made
+    public fresh  : vec f32
+    public fresh_n : i32
+
+# a ring of roots round the eye, out to outer (m), one a cell (m
+# side), its species (by slot), the ground read at the level the
+# terrain draws there. Its anchor is the eye snapped to step (m):
+# each step divides the next ring's, so a coarser ring is placed
+# again only with every finer one, and each edge between two rings
+# is judged on the coarser one's cells from its anchor (they meet
+# with no gap or overlap)
+class LandRing
+    public kinds  : vec LandSpecies
+    public inner  : f64
+    public outer  : f64
+    public cell   : f64
+    public step   : f64
+    # a patch of each slot's plant (0: single plants)
+    public across : i32
+    mutable at_e  : f64 [ -1e9 ]
+    mutable at_n  : f64 [ -1e9 ]
+    mutable from  : Dvec
+    # a placement under way, a few rows a frame: its anchor, the
+    # eye then, the cells' range and the next row
+    mutable job    : bool
+    # the placement's time so far (micros)
+    mutable spent  : i64
+    mutable want_e : f64 [ -1e9 ]
+    mutable want_n : f64 [ -1e9 ]
+    mutable job_from : Dvec
+    mutable job_east : Dvec
+    mutable job_north : Dvec
+    mutable job_up : Dvec
+    # the anchor's ground (0 m) in that frame, and how a metre east,
+    # north and up moves there
+    mutable job_base : Dvec
+    mutable job_de : Dvec
+    mutable job_dn : Dvec
+    mutable job_dh : Dvec
+    mutable c0x : i64
+    mutable c1x : i64
+    mutable row : i64
+    mutable c1y : i64
+
+# the rings, the cells and the species they take
+class LandFlora
+    public g      : LandGround
+    public cover  : LandCover
+    public kinds  : vec LandSpecies
+    public rings  : vec LandRing
+    # the single plants' cells (m) and reach (m); the most roots a
+    # species holds
+    public cell   : f64 [ 4.0 ]
+    public reach  : f64 [ 2000.0 ]
+    public most   : i32 [ 400000 ]
+    public far_most : i32 [ 150000 ]
+    # how much of the ground's colour and sky openness each plant
+    # takes
+    public soil   : f32 [ 0.5 ]
+    # within this of the eye (m) the plants are their Gaussians,
+    # past it their bake
+    public near_r : f32 [ 4.0 ]
+    # a placement's share of a frame (micros), and what it took
+    public place_us : i64 [ 3000 ]
+    public most_us  : i64 [ 16000 ]
+    mutable place_spent  : i64
+    mutable place_frames : i32
+    mutable near  : vec f32
+    mutable bins  : vec i32
+    mutable shade : Texture
+    mutable quad  : GltfModel
+
+    # a species' field: its plant baked once (kept in the share as
+    # name), its shader and model; tile the bake's pixels a view.
+    # A patch (made: what made it) comes from its export's bake and
+    # bounds alone, none when they are missing or made otherwise
+    func field_of [ vk: vk_context, w: Window, id: string, p: Plant,
+                    name: string, tile: i32, nr: f32, mx: i32,
+                    made: vec f32 ] -> LandSpecies
+        bake : ImpostorBake []
+        base : string '{land_dir[]}/{name}'
+        maps : map Au [ string ] []
+        fb : FieldBins []
+        grid : vec4f [ 0.0, 0.0, 0.0, -1.0 ]
+        if [ made ]
+            grid = fb.load[ base, made, maps, vk ]
+            if [ grid.w < 0.0 || !bake.load[ base ] ]
+                log 'earth_terrain: {name} not baked: run its export'
+                return null
+        el [ !bake.load[ base ] ]
+            ps : vec Plant []
+            ps.push[ p ]
+            bake.bake_all[ ps, 1, 12, tile ]
+            bake.save[ base ]
+            log 'earth_terrain: {name} baked'
+        field_filter[ bake ]
+        info : vec f32 bake.info
+        fm : FieldMarch [ vk: vk, name: 'earth-{name}',
+                          transparent: true ]
+        fm.plant = vec4f [ info[0], info[1], info[2], info[3] ]
+        fm.field_size = vec4f [ 0.001, info[4], nr, bake.views ]
+        fm.world = vec4f [ 0.0, 1.0, 5.0, g.far ]
+        images : vec Image [] [ bake.col, bake.nrm, bake.ext ]
+        names : vec string [] [ 'colour', 'normal', 'extra' ]
+        size : i32 [ bake.res ]
+        levels : i32 [ 1 ]
+        while [ size > 1 ]
+            size = size / 2
+            levels += 1
+        for [ i: i32 0, i < images.count, i += 1 ]
+            maps[ names[i] ] = Texture [ vk: vk, w: w,
+                sampler: images[i], linear: true,
+                mip_levels: levels ]
+        if [ !made ] grid = fb.build[ p, maps, vk ]
+        fm.grid = grid
+        fm.low = fb.low
+        fm.high = fb.high
+        fm.bands = fb.bands
+        sp : LandSpecies [ ident: id, plant: p, march: fm, bins: fb,
+                           base: vec f32 [], most: mx ]
+        sp.roots = Buffer [ vk: vk, size: i64[ mx ] * 80,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        sp.order = Buffer [ vk: vk, size: i64[ mx + 4 ] * 4,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        maps[ 'roots' ] = sp.roots
+        maps[ 'order' ] = sp.order
+        maps[ 'shade' ] = shade
+        sp.model = Model [ vk: vk, w: w, s: fm, id: quad,
+                           cull_none: true, samplers: maps ]
+        kinds.push[ sp ]
+        log 'earth_terrain: {name}: {p.n} Gaussians, its field ready'
+        return sp
+
+    # each species and each patch of the commonest: grown, baked
+    # (once), its field shader and model; the rings that place them
+    func setup [ vk: vk_context, w: Window ]
+        cover = LandCover [ dir: land_dir[] ]
+        if [ !cover.load[] ]
+            log 'earth_terrain: no land cover (cover-2.u8): no plants'
+        kinds = vec LandSpecies []
+        rings = vec LandRing []
+        white : Image [ width: 1, height: 1, format: Pixel.rgba8,
+                        linear: true ]
+        wd : @u8 [ white.vdata[] ]
+        for [ k: i32 0, k < 4, k += 1 ] wd[ k ] = 255
+        shade = Texture [ vk: vk, w: w, sampler: white, linear: true ]
+        mesh : PlantDraw []
+        quad = mesh.quad[]
+        ids : vec string land_tree_ids[]
+        trees : vec Plant []
+        near_ring : LandRing [ kinds: vec LandSpecies [], inner: 0.0,
+                               outer: reach, cell: cell,
+                               step: reach * 0.1, across: 0 ]
+        for [ id: string ] in ids
+            p : WoodyPlant woody_plant[ id, 7, 3, true ]
+            if [ !p ] return
+            p.make[]
+            trees.push[ p ]
+            near_ring.kinds.push[ field_of[ vk, w, id, p,
+                'plant-{id}', 512, near_r, most, null ] ]
+        rings.push[ near_ring ]
+        # the patches, as their export baked them
+        start : f64 [ reach ]
+        for [ k: i32 ] in land_patch_sizes[]
+            sd : f64 [ cell * f64[ k ] ]
+            rg : LandRing [ kinds: vec LandSpecies [], inner: start,
+                            outer: start * 2.0, cell: sd,
+                            step: start * 0.1, across: k ]
+            for [ i: i32 0, i < 3, i += 1 ]
+                cp : ClusterPlant land_patch[ trees, k, i ]
+                id : string land_patch_id[ i ]
+                sp : LandSpecies field_of[ vk, w, id, cp,
+                    'patch{k}-{id}', 128, 0.001, far_most,
+                    land_patch_made[ cp ] ]
+                # a slot with no patch holds an empty one
+                if [ !sp ]
+                    sp = LandSpecies [ ident: id, base: vec f32 [],
+                                       most: 0 ]
+                rg.kinds.push[ sp ]
+            rings.push[ rg ]
+            start = start * 2.0
+
+    # a cell's own number 0..1 (salt: which)
+    func cell_u [ cx: i64, cy: i64, salt: i64 ] -> f64
+        v : i64 [ (cx * 73856093) ^ (cy * 19349663)
+                  ^ (salt * 83492791) ]
+        v = (v ^ (v >> 13)) * 1274126177
+        v = v ^ (v >> 16)
+        return f64[ v & 16777215 ] / 16777216.0
+
+    # the species a cell takes by its cover: -1 none (each kind's
+    # share where it grows)
+    func species_at [ cls: i32, u: f64 ] -> i32
+        # shrub: alder and willow
+        if [ cls == 52 ]
+            if [ u < 0.45 ] return 0
+            if [ u < 0.7 ] return 1
+            return -1
+        # deciduous and mixed forest: birch and aspen
+        if [ cls == 41 || cls == 43 ]
+            if [ u < 0.45 ] return 2
+            if [ u < 0.75 ] return 3
+            return -1
+        # woody wetland: willow
+        if [ cls == 90 ]
+            if [ u < 0.5 ] return 1
+            return -1
+        return -1
+
+    # a patch's slot by its cover: the commonest species there
+    func patch_at [ cls: i32 ] -> i32
+        if [ cls == 52 ] return 0
+        if [ cls == 90 ] return 1
+        if [ cls == 41 || cls == 43 ] return 2
+        return -1
+
+    # ring j's placement round its wanted anchor begun: the cells'
+    # range (past its edge by the coarser cells and the anchors'
+    # drift), the eye now, nothing made yet
+    func start [ j: i32 ]
+        rg : LandRing rings[ j ]
+        nx : LandRing null
+        if [ j + 1 < rings.count ] nx = rings[ j + 1 ]
+        cs : f64 [ rg.cell ]
+        wr : f64 [ rg.outer + 2.0 * ((nx) ? nx.cell + nx.step : cs) ]
+        rg.c0x = i64[ floor[ (rg.want_e - wr) / cs ] ]
+        rg.c1x = i64[ floor[ (rg.want_e + wr) / cs ] ]
+        rg.row = i64[ floor[ (rg.want_n - wr) / cs ] ]
+        rg.c1y = i64[ floor[ (rg.want_n + wr) / cs ] ]
+        rg.job_from = g.ee
+        rg.job_east = g.ex
+        rg.job_north = g.en
+        rg.job_up = g.eu
+        ae : f64 [ rg.want_e ]
+        an : f64 [ rg.want_n ]
+        rg.job_base = job_eye[ rg, g.ecef_at[ ae, an, 0.0 ] ]
+        pe : Dvec job_eye[ rg, g.ecef_at[ ae + 1.0, an, 0.0 ] ]
+        pn : Dvec job_eye[ rg, g.ecef_at[ ae, an + 1.0, 0.0 ] ]
+        ph : Dvec job_eye[ rg, g.ecef_at[ ae, an, 1.0 ] ]
+        rg.job_de = dv_sub[ pe, rg.job_base ]
+        rg.job_dn = dv_sub[ pn, rg.job_base ]
+        rg.job_dh = dv_sub[ ph, rg.job_base ]
+        rg.job = true
+        for [ sp: LandSpecies ] in rg.kinds
+            sp.fresh = vec f32 []
+            sp.fresh_n = 0
+
+    # a place (ECEF) in the eye's frame as it was when ring rg's
+    # placement began (all its roots in one frame, made over many)
+    func job_eye [ rg: LandRing, p: Dvec ] -> Dvec
+        d : Dvec dv_sub[ p, rg.job_from ]
+        return Dvec [ dv_dot[ d, rg.job_east ], dv_dot[ d, rg.job_up ],
+                      0.0 - dv_dot[ d, rg.job_north ] ]
+
+    # a place (m east and north of ring rg's anchor, h m up) in its
+    # round's frame: within 16 km by the anchor's east, north and
+    # up, the ground falling away by the Earth's curve and up
+    # leaning outward with it (under 0.6 m off there), farther the
+    # whole conversion
+    func job_place [ rg: LandRing, de: f64, dn: f64, h: f64 ] -> Dvec
+        if [ rg.outer > 16000.0 ]
+            p : Dvec g.ecef_at[ rg.want_e + de, rg.want_n + dn, h ]
+            return job_eye[ rg, p ]
+        r : f64 [ 6371000.0 ]
+        u : Dvec rg.job_dh
+        o : Dvec dv_add[ dv_scale[ rg.job_de, de ],
+                         dv_scale[ rg.job_dn, dn ] ]
+        dd : f64 dv_dot[ o, o ]
+        up : f64 [ h - dd / (2.0 * r) ]
+        return Dvec [ rg.job_base.x + o.x * (1.0 + h / r) + u.x * up,
+                      rg.job_base.y + o.y * (1.0 + h / r) + u.y * up,
+                      rg.job_base.z + o.z * (1.0 + h / r) + u.z * up ]
+
+    # ring j's placement, rows of cells until the clock passes
+    # until (micros): each cell past the finer ring's edge (on
+    # these cells, from this anchor) and whose coarser ring's cell
+    # is within its own edge (from that one's anchor), its species
+    # by its cover, on the ground; true once every row is done
+    func work [ j: i32, until: i64 ] -> bool
+        rg : LandRing rings[ j ]
+        e : f64 [ rg.want_e ]
+        n : f64 [ rg.want_n ]
+        nx : LandRing null
+        if [ j + 1 < rings.count ] nx = rings[ j + 1 ]
+        fine : f64 [ 0.0 ]
+        if [ j > 0 ] fine = rings[ j - 1 ].outer
+        cs : f64 [ rg.cell ]
+        outer_r : f64 [ rg.outer ]
+        patch : bool [ rg.across > 0 ]
+        while [ rg.row <= rg.c1y ]
+            if [ epoch_micros[] > until ] return false
+            cy : i64 [ rg.row ]
+            rg.row += 1
+            for [ cx: i64 rg.c0x, cx <= rg.c1x, cx += 1 ]
+                jx : f64 [ 0.5 ]
+                jy : f64 [ 0.5 ]
+                if [ !patch ]
+                    jx = 0.2 + 0.6 * cell_u[ cx, cy, 1 ]
+                    jy = 0.2 + 0.6 * cell_u[ cx, cy, 2 ]
+                pe : f64 [ (f64[ cx ] + jx) * cs ]
+                pn : f64 [ (f64[ cy ] + jy) * cs ]
+                me : f64 [ (f64[ cx ] + 0.5) * cs - e ]
+                mn : f64 [ (f64[ cy ] + 0.5) * cs - n ]
+                if [ me * me + mn * mn < fine * fine ] continue
+                if [ nx ]
+                    pc : f64 [ nx.cell ]
+                    ue : f64 [ (floor[ (f64[ cx ] + 0.5) * cs / pc ]
+                                + 0.5) * pc - nx.want_e ]
+                    un : f64 [ (floor[ (f64[ cy ] + 0.5) * cs / pc ]
+                                + 0.5) * pc - nx.want_n ]
+                    if [ ue * ue + un * un >= outer_r * outer_r ]
+                        continue
+                el [ me * me + mn * mn >= outer_r * outer_r ]
+                    continue
+                cls : i32 cover.at[ pe, pn ]
+                k : i32 [ (patch) ? patch_at[ cls ]
+                          : species_at[ cls, cell_u[ cx, cy, 3 ] ] ]
+                if [ k < 0 || k >= rg.kinds.count ] continue
+                sp : LandSpecies rg.kinds[ k ]
+                if [ sp.fresh_n >= sp.most ] continue
+                # the level the terrain draws at its distance (the
+                # finest whose morph is not done there), and its
+                # coarser one it morphs to
+                # (from the flat distance first: no finer than that)
+                lv : i32 [ g.deepest ]
+                dh : f64 [ sqrt[ me * me + mn * mn ] ]
+                while [ lv > 0 && dh >= 0.97 * g.reach_of[ lv ] ]
+                    lv -= 1
+                h : f64 g.post_h[ pe, pn, lv ]
+                q : Dvec job_place[ rg, pe - e, pn - n, h ]
+                while [ lv > 0
+                        && dv_len[ q ] >= 0.97 * g.reach_of[ lv ] ]
+                    lv -= 1
+                    h = g.post_h[ pe, pn, lv ]
+                    q = job_place[ rg, pe - e, pn - n, h ]
+                if [ h < 0.4 ] continue
+                # the coarser level's height over this one's, along
+                # up (its turn over the rings is under a degree)
+                drop : f64 [ 0.0 ]
+                if [ lv > 0 ]
+                    drop = max[ g.post_h[ pe, pn, lv - 1 ], 0.0 ] - h
+                rl : f64 g.reach_of[ lv ]
+                # the ground's look two levels coarser (a post 25 m
+                # apart nearest): plants take it softly
+                lk : vec4f g.ground_look[ pe, pn, max[ lv - 2, 0 ] ]
+                sz : f32 [ 1.0 ]
+                ht : f32 [ 1.0 ]
+                an : f32 [ 0.0 ]
+                lx : f32 [ 0.0 ]
+                lz : f32 [ 0.0 ]
+                rise_e : f32 [ 0.0 ]
+                rise_s : f32 [ 0.0 ]
+                if [ patch ]
+                    # a patch lies on the ground's slope, square to
+                    # its east, a quarter turn of four
+                    hd : f64 [ cs * 0.5 ]
+                    # off the square or in the sea: its own height
+                    he : f64 g.post_h[ pe + hd, pn, lv ]
+                    hn : f64 g.post_h[ pe, pn + hd, lv ]
+                    if [ he < 0.4 ] he = h
+                    if [ hn < 0.4 ] hn = h
+                    qe : Dvec job_place[ rg, pe + hd - e, pn - n, he ]
+                    qn : Dvec job_place[ rg, pe - e, pn + hd - n, hn ]
+                    ax : f64 [ qe.x - q.x ]
+                    az : f64 [ qe.z - q.z ]
+                    ay : f64 [ qe.y - q.y ]
+                    bx : f64 [ qn.x - q.x ]
+                    bz : f64 [ qn.z - q.z ]
+                    by : f64 [ qn.y - q.y ]
+                    det : f64 [ ax * bz - az * bx ]
+                    if [ abs[ det ] > 1e-6 ]
+                        rise_e = f32[ clamp[ (ay * bz - az * by) / det,
+                                             -1.0, 1.0 ] ]
+                        rise_s = f32[ clamp[ (ax * by - ay * bx) / det,
+                                             -1.0, 1.0 ] ]
+                    an = f32[ atan2[ az, ax ] + 1.5707963
+                              * floor[ 4.0 * cell_u[ cx, cy, 5 ] ] ]
+                el
+                    sz = f32[ 0.75 + 0.45 * cell_u[ cx, cy, 4 ] ]
+                    an = f32[ 6.2831853 * cell_u[ cx, cy, 5 ] ]
+                    ht = f32[ 0.9 + 0.2 * cell_u[ cx, cy, 6 ] ]
+                    lx = f32[ 0.03 * (cell_u[ cx, cy, 7 ] - 0.5) ]
+                    lz = f32[ 0.03 * (cell_u[ cx, cy, 8 ] - 0.5) ]
+                b : vec f32 sp.fresh
+                b.push[ f32[ q.x ] ]
+                b.push[ f32[ q.z ] ]
+                b.push[ sz ]
+                b.push[ sz * ht ]
+                b.push[ cos[ an ] ]
+                b.push[ sin[ an ] ]
+                b.push[ lx ]
+                b.push[ lz ]
+                b.push[ f32[ q.y ] ]
+                b.push[ soil ]
+                b.push[ rise_e ]
+                b.push[ rise_s ]
+                b.push[ lk.x ]
+                b.push[ lk.y ]
+                b.push[ lk.z ]
+                b.push[ lk.w ]
+                b.push[ f32[ drop ] ]
+                b.push[ f32[ 0.75 * rl ] ]
+                b.push[ f32[ 0.97 * rl ] ]
+                b.push[ 0.0 ]
+                sp.fresh_n += 1
+        return true
+
+    # ring j's finished placement taken in place of the last: its
+    # roots to the GPU, far first
+    func finish [ j: i32 ]
+        rg : LandRing rings[ j ]
+        rg.job = false
+        rg.at_e = rg.want_e
+        rg.at_n = rg.want_n
+        rg.from = rg.job_from
+        for [ sp: LandSpecies ] in rg.kinds
+            if [ !sp.roots ] continue
+            sp.base = sp.fresh
+            sp.count = sp.fresh_n
+            sp.fresh = null
+            d : @f32 [ sp.roots.data ]
+            bb : vec f32 sp.base
+            for [ i: i32 0, i < sp.count * 20, i += 1 ] d[ i ] = bb[ i ]
+            order_far[ sp, rg.outer, 0.0, 0.0 ]
+
+    # a species' order far first, by its roots' distance from the
+    # eye (its shift tx, tz from where they were placed)
+    func order_far [ sp: LandSpecies, outer_r: f64, tx: f32, tz: f32 ]
+        if [ !bins ]
+            bins = vec i32 []
+            for [ i: i32 0, i < 1025, i += 1 ] bins.push[ 0 ]
+        o : @f32 [ sp.order.data ]
+        b : vec f32 sp.base
+        near = vec f32 []
+        for [ i: i32 0, i < sp.count, i += 1 ]
+            x : f32 [ b[ i * 20 ] + tx ]
+            z : f32 [ b[ i * 20 + 1 ] + tz ]
+            near.push[ sqrt[ x * x + z * z ] ]
+        for [ i: i32 0, i < 1025, i += 1 ] bins[ i ] = 0
+        for [ i: i32 0, i < sp.count, i += 1 ]
+            bk : i32 [ 1023 - clamp[ i32[ f64[ near[ i ] ] / outer_r
+                                          * 1023.0 ], 0, 1023 ] ]
+            bins[ bk + 1 ] += 1
+        for [ i: i32 0, i < 1024, i += 1 ]
+            bins[ i + 1 ] += bins[ i ]
+        for [ i: i32 0, i < sp.count, i += 1 ]
+            bk : i32 [ 1023 - clamp[ i32[ f64[ near[ i ] ] / outer_r
+                                          * 1023.0 ], 0, 1023 ] ]
+            o[ bins[ bk ] ] = f32[ i ]
+            bins[ bk ] += 1
+
+    # the rings' placement this frame: with none under way, every
+    # anchor wanted now (a ring's edge reads the next one's) and
+    # the rings it moved begun; then rows of them for a few ms (all
+    # of them the first time), and all taken together once done
+    func place_some [ e: f64, n: f64 ]
+        busy : bool [ false ]
+        for [ rg: LandRing ] in rings
+            if [ rg.job ] busy = true
+        # a round half the plants' reach behind the eye is dropped:
+        # one where the eye is now begins
+        plants : LandRing rings[ 0 ]
+        we : f64 [ e - plants.want_e ]
+        wn : f64 [ n - plants.want_n ]
+        if [ busy && we * we + wn * wn > 0.25 * reach * reach ]
+            for [ rg: LandRing ] in rings
+                rg.job = false
+            busy = false
+            log 'earth_terrain: a placement left behind, begun again'
+        if [ !busy ]
+            for [ rg: LandRing ] in rings
+                rg.want_e = floor[ e / rg.step ] * rg.step
+                rg.want_n = floor[ n / rg.step ] * rg.step
+            for [ j: i32 0, j < rings.count, j += 1 ]
+                rg : LandRing rings[ j ]
+                if [ rg.want_e != rg.at_e || rg.want_n != rg.at_n ]
+                    start[ j ]
+                    busy = true
+        if [ !busy ] return
+        # a frame's share grows with how far the eye is from what is
+        # drawn: to most_us once it is a reach away (all the first
+        # time)
+        first : bool [ plants.at_e < -1e8 ]
+        de : f64 [ e - plants.at_e ]
+        dn : f64 [ n - plants.at_n ]
+        far : f64 [ min[ sqrt[ de * de + dn * dn ] / reach, 1.0 ] ]
+        us : i64 [ place_us + i64[ f64[ most_us - place_us ] * far ] ]
+        t0 : i64 [ epoch_micros[] ]
+        until : i64 [ t0 + ((first) ? 1000000000 : us) ]
+        done : bool [ true ]
+        for [ j: i32 0, j < rings.count, j += 1 ]
+            rg : LandRing rings[ j ]
+            if [ !rg.job ] continue
+            tj : i64 [ epoch_micros[] ]
+            if [ !work[ j, until ] ] done = false
+            rg.spent += epoch_micros[] - tj
+        place_spent += epoch_micros[] - t0
+        place_frames += 1
+        if [ !done ] return
+        each : string ''
+        for [ j: i32 0, j < rings.count, j += 1 ]
+            rg : LandRing rings[ j ]
+            if [ !rg.job ] continue
+            finish[ j ]
+            each = '{each} {rg.outer / 1000.0} km {rg.spent / 1000} ms;'
+            rg.spent = 0
+        ms : i64 [ place_spent / 1000 ]
+        fr : i32 [ place_frames ]
+        log 'earth_terrain: placed: {ms} ms in {fr} frames:{each}'
+        place_spent = 0
+        place_frames = 0
+
+    # this frame: the rings' placement, each ring's roots moved by
+    # the eye's shift in the view (the nearest sorted again), far
+    # rings drawn first
+    func frame [ e: f64, n: f64, view: mat4f, prj: mat4f, sv: vec4f,
+                 px: f32 ]
+        if [ kinds.count == 0 ] return
+        draws : vec Model []
+        place_some[ e, n ]
+        for [ j: i32 i32[ rings.count ] - 1, j >= 0, j -= 1 ]
+            rg : LandRing rings[ j ]
+            # moved from where they were placed: the eye frame's turn
+            # over that is small, so a shift alone
+            t : Dvec g.to_eye[ rg.from ]
+            sh : vec3f [ f32[ t.x ], f32[ t.y ], f32[ t.z ] ]
+            vw : mat4f view.translate[ sh ]
+            for [ sp: LandSpecies ] in rg.kinds
+                if [ sp.count == 0 ] continue
+                if [ rg.inner == 0.0 ]
+                    order_far[ sp, rg.outer, sh.x, sh.z ]
+                fm : FieldMarch sp.march
+                fm.view = vw
+                fm.proj = prj
+                fm.eye = vec4f [ 0.0 - sh.x, 0.0 - sh.y, 0.0 - sh.z,
+                                 px ]
+                fm.detail_pixel = px
+                fm.sun = vec4f [ sv.x, sv.y, sv.z, 1.0 ]
+                fm.first_root = 0
+                for [ pp: Pipeline ] in sp.model.pipelines
+                    pp.instances = sp.count + 1
+                draws.push[ sp.model ]
+        if [ draws.count > 0 ] g.render.draw_with[ draws ]
+
+# past the plants' reach, patches of the commonest species, across
+# this many plants a side, each twice the last, each to twice its
+# start
+func land_patch_sizes [] -> vec i32
+    return vec i32 [] [ 4, 8, 16, 32, 64 ]
+
+# the species the trees are grown as
+func land_tree_ids [] -> vec string
+    return vec string [] [ 'alnus_viridis_sinuata', 'salix_alaxensis',
+                           'betula_papyrifera', 'populus_tremuloides' ]
+
+# a patch slot's species: alder (shrub), willow (woody wetland),
+# birch (forest)
+func land_patch_id [ slot: i32 ] -> string
+    ids : vec string land_tree_ids[]
+    return ids[ (slot == 0) ? 0 : ((slot == 1) ? 1 : 2) ]
+
+# a patch of a slot's tree, across x across, 4 m apart, each kept
+# as its cover keeps plants (not made)
+func land_patch [ trees: vec Plant, across: i32, slot: i32 ]
+    -> ClusterPlant
+    fills : vec f32 [] [ 0.7, 0.5, 0.75 ]
+    tree : Plant trees[ (slot == 0) ? 0 : ((slot == 1) ? 1 : 2) ]
+    return ClusterPlant [ tree: tree, across: across, spacing: 4.0,
+                          fill: fills[ slot ], seed: 11 + slot,
+                          levels: 1, ground: false ]
+
+# what made a patch: its tree's Gaussians, across, spacing, fill,
+# seed and cap (a bake made otherwise is not taken)
+func land_patch_made [ cp: ClusterPlant ] -> vec f32
+    return vec f32 [] [ f32[ cp.tree.n ], f32[ cp.across ], cp.spacing,
+                        cp.fill, f32[ cp.seed ], f32[ cp.cap ] ]
+
+# the far patches baked into the share (with their bounds), each
+# only when missing or made otherwise
+export func land_patches []
+    vk : vk_context []
+    trees : vec Plant []
+    for [ id: string ] in land_tree_ids[]
+        p : WoodyPlant woody_plant[ id, 7, 3, true ]
+        if [ !p ] return
+        p.make[]
+        trees.push[ p ]
+    sizes : vec i32 land_patch_sizes[]
+    total : i32 [ i32[ sizes.count ] * 3 ]
+    at : i32 [ 0 ]
+    for [ k: i32 ] in sizes
+        for [ i: i32 0, i < 3, i += 1 ]
+            at += 1
+            cp : ClusterPlant land_patch[ trees, k, i ]
+            made : vec f32 land_patch_made[ cp ]
+            name : string 'patch{k}-{land_patch_id[ i ]}'
+            base : string '{land_dir[]}/{name}'
+            fb : FieldBins []
+            maps : map Au [ string ] []
+            bake : ImpostorBake []
+            if [ fb.load[ base, made, maps, vk ].w >= 0.0
+                 && bake.load[ base ] ]
+                log 'land_patches: {at} of {total}: {name} current'
+                continue
+            log 'land_patches: {at} of {total}: {name}: making'
+            t0 : i64 Au.epoch_micros[]
+            cp.make[]
+            t1 : i64 Au.epoch_micros[]
+            ms : i64 [ (t1 - t0) / 1000000 ]
+            log 'land_patches: {name}: made in {ms} s, baking views'
+            ps : vec Plant []
+            ps.push[ cp ]
+            bake.bake_all[ ps, 1, 12, 128 ]
+            bake.save[ base ]
+            fb.save[ base, made, fb.build[ cp, maps, vk ] ]
+            t2 : i64 Au.epoch_micros[]
+            bs : i64 [ (t2 - t1) / 1000000 ]
+            log 'land_patches: {at} of {total}: {name} baked in {bs} s'
+

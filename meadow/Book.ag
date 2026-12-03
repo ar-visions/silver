@@ -461,7 +461,7 @@ func open_ground [ t: string ] -> i32
     return 0
 
 # its band by its tallest
-func band_of [ f: FlowerKind ] -> string
+func tall_band_of [ f: FlowerKind ] -> string
     if [ f.tall_hi < 0.2 ] return 'low'
     if [ f.tall_hi <= 0.6 ] return 'mid'
     return 'tall'
@@ -586,7 +586,7 @@ export func flower_book []
             log 'meadow: {name}: no height measured, left out'
             continue
         if [ f.tall_hi < f.tall_lo ] f.tall_hi = f.tall_lo
-        f.band = band_of[ f ]
+        f.band = tall_band_of[ f ]
         if [ f.band == 'low' && have_low >= 3 ] continue
         if [ f.band == 'mid' && have_mid >= 3 ] continue
         if [ f.band == 'tall' && have_tall >= 2 ] continue

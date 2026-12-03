@@ -1,0 +1,235 @@
+# the ground composed with the sky's clouds and its own: the sim's
+# layer over the terrain module's picture
+extend flightsim
+
+# the ground and the clouds before it: where ground was drawn, the
+# clouds' layer (premultiplied) over it; elsewhere clear (the sky)
+enum GroundSurface
+    ground   : 0
+    clouds   : 1
+    gdepth   : 2
+    cdepth   : 3
+    clouds_b : 4
+    cfar     : 5
+    fdepth   : 6
+
+ModelViewProject GroundCompose
+    attrib ground : LayoutBinding [ type:typeid[ GroundSurface ],
+        id:GroundSurface.ground, count:1, format: typeid[ rgba8 ] ]
+    attrib clouds : LayoutBinding [ type:typeid[ GroundSurface ],
+        id:GroundSurface.clouds, count:1, format: typeid[ rgba8 ] ]
+    attrib gdepth : LayoutBinding [ type:typeid[ GroundSurface ],
+        id:GroundSurface.gdepth, count:1, format: typeid[ f32 ] ]
+    attrib cdepth : LayoutBinding [ type:typeid[ GroundSurface ],
+        id:GroundSurface.cdepth, count:1, format: typeid[ f32 ] ]
+    attrib clouds_b : LayoutBinding [ type:typeid[ GroundSurface ],
+        id:GroundSurface.clouds_b, count:1, format: typeid[ rgba8 ] ]
+    attrib cfar : LayoutBinding [ type:typeid[ GroundSurface ],
+        id:GroundSurface.cfar, count:1, format: typeid[ rgba8 ] ]
+    attrib fdepth : LayoutBinding [ type:typeid[ GroundSurface ],
+        id:GroundSurface.fdepth, count:1, format: typeid[ f32 ] ]
+    # x: log2(1 + far), the ground depth's code; y: the clouds';
+    # z: which of the clouds' two pictures is this frame's (1: b);
+    # w: 1 with a far cloud pass
+    mutable code : vec4f
+
+    attrib pos       : VertexInput    [ type:typeid[ vec3f ] ]
+    attrib uv        : VertexInput    [ type:typeid[ vec2f ] ]
+    attrib v_uv      : VertexOutput   [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init []
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    func vertex [] -> GLSL none {
+        v_uv        = uv;
+        gl_Position = vec4(pos.x, pos.y, 0.0, 1.0);
+    }
+
+    func fragment [] -> GLSL none {
+        // the ground, premultiplied (clear where none: the sky and
+        // sea are behind this layer); the clouds go over both
+        vec4 g = texture(ground, v_uv);
+        // the cloud texels round this pixel under a tent two texels
+        // wide (it evens out the march's still noise), each kept only
+        // where it lies before this pixel's own ground
+        float gw = exp2(texture(gdepth, v_uv).r * ubo.code.x) - 1.0;
+        float bd = 0.03 * gw + 40.0;
+        vec2  cs = vec2(textureSize(clouds, 0));
+        vec2  f  = v_uv * cs - 0.5;
+        vec2  b  = floor(f);
+        vec2  fr = f - b;
+        vec4  c  = vec4(0.0);
+        float ws = 0.0;
+        for (int j = -1; j <= 2; j++)
+            for (int i = -1; i <= 2; i++) {
+                vec2  o   = vec2(float(i), float(j));
+                vec2  tuv = (b + o + 0.5) / cs;
+                vec2  tw  = max(vec2(1.5) - abs(o - fr), vec2(0.0));
+                float wt  = tw.x * tw.y;
+                float cd  = texture(cdepth, tuv).r;
+                float cw  = exp2(cd * ubo.code.y) - 1.0;
+                // no cloud met this frame: the history's stands
+                // behind the ground, still seen through the share of
+                // the pixel it leaves open (a plant's soft edge)
+                float vis = (cd >= 0.99999) ? 1.0
+                          : max(smoothstep(-bd, bd, gw - cw),
+                                1.0 - g.a);
+                vec4  ct  = (ubo.code.z > 0.5) ? texture(clouds_b, tuv)
+                                               : texture(clouds, tuv);
+                c  += ct * wt * vis;
+                ws += wt;
+            }
+        c /= ws;
+        // the far clouds the same way, behind the near ones
+        vec2  fsz = vec2(textureSize(cfar, 0));
+        vec2  ff  = v_uv * fsz - 0.5;
+        vec2  fb  = floor(ff);
+        vec2  fr2 = ff - fb;
+        vec4  cf  = vec4(0.0);
+        float wf  = 0.0;
+        for (int j = -1; j <= 2; j++)
+            for (int i = -1; i <= 2; i++) {
+                vec2  o   = vec2(float(i), float(j));
+                vec2  tuv = (fb + o + 0.5) / fsz;
+                vec2  tw  = max(vec2(1.5) - abs(o - fr2), vec2(0.0));
+                float wt  = tw.x * tw.y;
+                float cd  = texture(fdepth, tuv).r;
+                float cw  = exp2(cd * ubo.code.y) - 1.0;
+                float vis = (cd >= 0.99999) ? 1.0
+                          : max(smoothstep(-bd, bd, gw - cw),
+                                1.0 - g.a);
+                cf += texture(cfar, tuv) * wt * vis;
+                wf += wt;
+            }
+        cf /= wf;
+        c = c + (1.0 - c.a) * cf * ubo.code.w;
+        // premultiplied cloud over premultiplied ground
+        fragColor = vec4(c.rgb + (1.0 - c.a) * g.rgb,
+                         c.a + (1.0 - c.a) * g.a);
+    }
+
+# the ground's picture over the sky, under the aircraft's; the
+# clouds before it over it (GroundCompose, at the ground's size)
+element TerrainLayer
+    style : CSS {
+        area: l0 t0 r0 b0
+    }
+    public tex  : Texture
+    # the clouds nearer than the ground (the sky's, premultiplied)
+    public over : Texture
+    # the sky drawn this frame before this layer: its clouds
+    public sky  : SkyView
+    # their front depth and the ground's, log coded to far
+    public over_depth : Texture
+    public depth      : Texture
+    public far        : f32
+    public over_code  : f32
+    mutable joined : Render
+    mutable joiner : Model
+    mutable mixer  : GroundCompose
+
+    # this draw's ms on the CPU, waits included
+    public cpu_ms : f32
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !tex ] return
+        t_in : i64 [ epoch_micros[] ]
+        put[ w ]
+        cpu_ms = f32[ epoch_micros[] - t_in ] / 1000.0
+
+    func put [ w: Window ]
+        cv : Canvas [ w.screen ]
+        r : rect [ x: 0.0, y: 0.0, w: bounds.w, h: bounds.h ]
+        if [ sky ]
+            over       = sky.over_ground[]
+            over_depth = sky.over_depth[]
+        if [ !over || !over_depth || !depth ]
+            cv.draw_image[ tex, r ]
+            return
+        # the clouds alternate two pictures: both bound, one picked
+        ca : Texture [ (sky) ? sky.over_tex[ 0 ] : over ]
+        cb : Texture [ (sky) ? sky.over_tex[ 1 ] : over ]
+        if [ !ca ] ca = over
+        if [ !cb ] cb = over
+        pick : f32 [ (sky && sky.over_index[] == 1) ? 1.0 : 0.0 ]
+        # the far clouds; none: the near ones' depth, nothing drawn
+        fc : Texture [ (sky) ? sky.over_far[] : null ]
+        fd : Texture [ (sky) ? sky.over_far_depth[] : null ]
+        if [ !fc ] fc = over
+        if [ !fd ] fd = over_depth
+        if [ !joined ]
+            sm : map Au [ string ] [ 'ground': tex, 'clouds': ca,
+                'clouds_b': cb, 'gdepth': depth, 'cdepth': over_depth,
+                'cfar': fc, 'fdepth': fd ]
+            mixer  = GroundCompose [ vk: cv.vk, name: 'ground-compose' ]
+            joiner = Model [ vk: cv.vk, w: w, s: mixer, samplers: sm ]
+            joined = Render [ vk: cv.vk, w: w, width: tex.width,
+                height: tex.height, wscale: 0.0,
+                clear_color: vec4f [ 0.0, 0.0, 0.0, 0.0 ],
+                models: [ joiner ] ]
+            joined.owner = a
+            joined.skip = true
+            w.element_targets[ 'fs_ground_mix' ] = joined
+        # a texture replaced (a resize): bound again, once
+        if [ joiner.samplers[ 'ground' ] != tex
+             || joiner.samplers[ 'clouds' ] != ca
+             || joiner.samplers[ 'clouds_b' ] != cb
+             || joiner.samplers[ 'gdepth' ] != depth
+             || joiner.samplers[ 'cdepth' ] != over_depth
+             || joiner.samplers[ 'cfar' ] != fc
+             || joiner.samplers[ 'fdepth' ] != fd ]
+            joiner.samplers[ 'ground' ]   = tex
+            joiner.samplers[ 'clouds' ]   = ca
+            joiner.samplers[ 'clouds_b' ] = cb
+            joiner.samplers[ 'gdepth' ]   = depth
+            joiner.samplers[ 'cdepth' ]   = over_depth
+            joiner.samplers[ 'cfar' ]     = fc
+            joiner.samplers[ 'fdepth' ]   = fd
+            joiner.rebind_model[]
+        has_far : f32 [ (sky && sky.over_far[]) ? 1.0 : 0.0 ]
+        mixer.code = vec4f [ log2[ far + 1.0 ], over_code, pick,
+                             has_far ]
+        joined.width  = tex.width
+        joined.height = tex.height
+        joined.update[]
+        joined.draw[]
+        joined.seal[]
+        cv.draw_image[ joined.color, r ]
+
+# the nearest land, checked by hand on a 7 x 5 grid: two land posts
+expect func t_seabed_nearest [] -> bool
+    b : TerrainBake []
+    b.land = zeros_u8[ 35 ]
+    b.near = zeros_i32[ 35 ]
+    b.nx = zeros_i32[ 35 ]
+    b.cv = zeros_i32[ 8 ]
+    b.cz = vec f64 []
+    b.cf = vec f64 []
+    for [ i: i32 0, i < 8, i += 1 ]
+        b.cz.push[ 0.0 ]
+        b.cf.push[ 0.0 ]
+    b.land[ 1 * 7 + 1 ] = 1
+    b.land[ 3 * 7 + 5 ] = 1
+    b.edt[ 7, 5 ]
+    ok : bool [ true ]
+    for [ y: i32 0, y < 5, y += 1 ]
+        for [ x: i32 0, x < 7, x += 1 ]
+            a : i32 [ (x - 1) * (x - 1) + (y - 1) * (y - 1) ]
+            c : i32 [ (x - 5) * (x - 5) + (y - 3) * (y - 3) ]
+            got : i32 [ b.near[ y * 7 + x ] ]
+            gx : i32 [ got % 7 ]
+            gy : i32 [ got / 7 ]
+            gd : i32 [ (x - gx) * (x - gx) + (y - gy) * (y - gy) ]
+            if [ gd != min[ a, c ] ]
+                log 'seabed nearest: {x} {y} got {gx} {gy}'
+                ok = false
+    # a cliff falls faster than a beach, both 0 at the shore
+    cliff : f32 seabed_depth[ 25.0, 1.0, 200.0 ]
+    beach : f32 seabed_depth[ 25.0, 0.03, 200.0 ]
+    log 'seabed 25 m out: cliff {cliff} m, beach {beach} m'
+    return ok && cliff > beach * 10.0
+        && seabed_depth[ 0.0, 1.0, 200.0 ] == 0.0
+

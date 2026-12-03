@@ -598,6 +598,9 @@ abstract live_app media_app
     # DIAG: frames drawn on the fallback timer
     intern  pane_tmo    : i32
     intern  pane_sec    : i64
+    # frames owed for a new size from the host: it shows the new
+    # textures after three flips
+    intern  host_sized  : i32
     public  screenshot  : path
     # --shot-frame N: which frame to capture (default 60)
     public  shot_frame  : i32 [ 60 ]
@@ -643,6 +646,9 @@ abstract live_app media_app
     # the copy in flight into share_back
     intern  share_fence : VkFence
     intern  share_cmd   : VkCommandBuffer
+    # the frame copied into share_back: its size in the texture
+    intern  share_uw    : i32
+    intern  share_uh    : i32
     # one shared surface per instrument, on side 2 + its slot. a toggled
     # off slot keeps its place, so a live instrument's side never moves
     intern  instr_slots : vec string
@@ -1234,15 +1240,24 @@ abstract live_app media_app
                 if [ !vk.copy_done[ share_fence, share_cmd ] ] return
                 share_fence = null
                 share_cmd   = null
-                host_tex_flip[ host_slot[], side, share_back ]
+                host_tex_flip_used[ host_slot[], side, share_back,
+                                    share_uw, share_uh ]
                 share_back = 1 - share_back
-            if [ !share_tex0 || share_tex0.width != tx.width
-                 || share_tex0.height != tx.height ]
-                share_tex0 = Texture [ vk: vk, w: wn, width: tx.width,
-                                       height: tx.height,
+            # room to spare: a pane dragged larger reuses the pair (new
+            # textures cost the host an import and three frames); made
+            # again when a frame does not fit, or fits in half
+            fits : bool [ share_tex0 && share_tex0.width >= tx.width
+                          && share_tex0.height >= tx.height
+                          && (share_tex0.width <= tx.width * 2
+                              || share_tex0.height <= tx.height * 2) ]
+            if [ !fits ]
+                cw : i32 [ (tx.width + tx.width / 4 + 255) / 256 * 256 ]
+                ch : i32 [ (tx.height + tx.height / 4 + 255) / 256 * 256 ]
+                share_tex0 = Texture [ vk: vk, w: wn, width: cw,
+                                       height: ch,
                     vk_format: tx.vk_format, shareable: true ]
-                share_tex1 = Texture [ vk: vk, w: wn, width: tx.width,
-                                       height: tx.height,
+                share_tex1 = Texture [ vk: vk, w: wn, width: cw,
+                                       height: ch,
                     vk_format: tx.vk_format, shareable: true ]
                 share_back = 0
                 # no exportable memory on this driver: nothing to share
@@ -1252,7 +1267,7 @@ abstract live_app media_app
                 host_tex_publish[ host_slot[], side,
                                   share_tex0.shared_fd,
                                   share_tex1.shared_fd,
-                    tx.width, tx.height, i32[ tx.vk_format ] ]
+                    cw, ch, i32[ tx.vk_format ] ]
             bt : (share_back == 0) ? share_tex0 : share_tex1
             # in step with the host: the frame it asked for is front
             # before it draws, so the copy waits here. otherwise it runs
@@ -1264,11 +1279,14 @@ abstract live_app media_app
                     vkWaitForFences[ vk.device, 1, @copy_fence, VK_TRUE,
                                      UINT64_MAX ]
                     vk.copy_done[ copy_fence, copy_cmd ]
-                host_tex_flip[ host_slot[], side, share_back ]
+                host_tex_flip_used[ host_slot[], side, share_back,
+                                    tx.width, tx.height ]
                 share_back = 1 - share_back
             el
                 share_fence = vk.copy_image_async[ tx, bt ]
                 share_cmd   = vk.copy_cmd_last
+                share_uw    = tx.width
+                share_uh    = tx.height
 
         # every instrument this app offers, in a fixed order — its index
         # IS its surface side. nothing is toggled off, so a name never
@@ -1711,6 +1729,8 @@ abstract live_app media_app
                         if [ wn.pwin ]
                             platform_window_set_size[ wn.pwin, rw, rh ]
                         wn.resize[ rw, rh ]
+                        # a new size draws even when nothing moves
+                        host_sized = 3
                         width  = rw
                         height = rh
             return true
@@ -1780,6 +1800,7 @@ abstract live_app media_app
                             platform_window_set_size[ wn.pwin, wide,
                                     tall ]
                         wn.resize[ wide, tall ]
+                        host_sized = 3
 
         # agent socket (debug builds): line commands become real Events
         func agent_find [ e: element, aid: string ] -> element
@@ -1830,6 +1851,7 @@ abstract live_app media_app
             for [ aa ]
                 st : string agent_next[]
                 if [ st.count == 0 ] break
+                agent_ask_note[ st ]
                 aa.on_agent*[ 'status {st}' ]
             wn.term_pump[]
             if [ !agent_on ]
@@ -2055,6 +2077,34 @@ abstract live_app media_app
                     gs : string [ (gv) ? string [ gv ] : '' ]
                     agent_sock_reply[ (gs.count > 0) ? '{gs}\n\n'
                         : '\n\n' ]
+                    continue
+                # agent: the agent standing by and its state
+                el [ cmd == 'agent' ]
+                    agent_sock_reply[ '{agent_state[]}\n' ]
+                    continue
+                # ask <text>: a message to the agent standing by, as
+                # the exchange's prompt sends it; answers its number
+                el [ cmd == 'ask' && parts.count >= 2 ]
+                    cur : agent_cur
+                    rest : string set_word[ line, parts ]
+                    if [ !cur || !aa ]
+                        agent_sock_reply[ 'none\n' ]
+                        continue
+                    if [ !agent_post_as[ aa, cur.name, null, rest,
+                                         'now' ] ]
+                        agent_sock_reply[ 'failed {agent_error[]}\n' ]
+                        continue
+                    agent_asked += 1
+                    agent_ask = agent_asked
+                    agent_sock_reply[ 'asked {agent_asked}\n' ]
+                    continue
+                # answers <n>: that message's statuses so far, a line
+                # each; an empty line ends the answer (ask_block)
+                el [ cmd == 'answers' && parts.count >= 2 ]
+                    ak : string parts[1]
+                    tx : string [ (agent_asks && agent_asks.contains[ ak ])
+                        ? agent_asks[ ak ] : '' ]
+                    agent_sock_reply[ '{tx}\n' ]
                     continue
                 el [ cmd == 'call' && parts.count >= 2 ]
                     fm : Au_t [ (aa) ? find_member[ typeid[ aa ],
@@ -9050,7 +9100,7 @@ abstract media_app trinity
              && !window.will_animate
              && !window.restyle && !window.anim_seen && !bg_due
              && !tree_changed[ window.root ]
-             && !host_fronts[]
+             && !host_fronts[] && host_sized == 0
              && window.pending_w == 0 ]
         # the quarter second's frame polls: the app and its elements
         # tick, and only what they change draws
@@ -9074,6 +9124,7 @@ abstract media_app trinity
                    now_us - drawn_us >= 250000 ]
         drawn_us = now_us
         drew = true
+        if [ host_sized > 0 ] host_sized -= 1
         fronts_note[]
         fronts_drawn = 0
         window.will_animate = false
@@ -9422,6 +9473,8 @@ func agent_models [ obj: Au, name: string ] -> vec string
 func agent_post_as [ obj: Au, pick: string, model: string,
                      text: string, priority: string ] -> bool
     if [ !obj ] return false
+    # a message of the user's own: no socket message is answered
+    agent_ask = 0
     an : string [ (pick
         && pick.count > 0) ? pick : cast string [ obj.get_property[ 'agent' ] ] ]
     nm : string [ (an && an.count > 0) ? an : 'claude' ]

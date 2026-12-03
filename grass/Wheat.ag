@@ -1,0 +1,73 @@
+extend grass
+
+GrassField BreadWheat
+    func build []
+        rs = (i64[seed]*7919 + 17) & 4294967295
+        g = GrassKind [ ident: 'triticum_aestivum',
+            taxon: 'Triticum aestivum L.', genus: 'Triticum',
+            common: 'bread wheat', perennial: false, head: 'spike',
+            tall_lo: 0.82, tall_hi: 1.03, blade_w: 11, blade_l: 22,
+            head_l: 9, spikelet: 13, florets: 3, awn: 32,
+            leaf_r: 0.24, leaf_g: 0.20, leaf_b: 0.047,
+            head_r: 0.74, head_g: 0.40, head_b: 0.083,
+            source: 'Grass Genera of the World, Kew, VicFlora' ]
+        tall = g.tall_hi + g.head_l*0.01 + g.awn*0.001
+        turn : rnd[] * 6.2831853
+        for [ i: i32 0, i < 4, i += 1 ]
+            lean_a = turn + i*1.5707963 + rnd[]*0.35
+            lean = 0.035 + rnd[]*0.075
+            sd = rnd[]*8.0
+            foot = vec3f [ cos[lean_a]*0.008, 0, sin[lean_a]*0.008 ]
+            sh_H = g.tall_lo + (g.tall_hi - g.tall_lo)*rnd[]
+            stem[]
+            for [ j: i32 0, j < 3, j += 1 ]
+                node : 0.21 + 0.26*j
+                length : g.blade_l*0.01*(1.15 - 0.18*j)
+                blade[stem_at[node], lean_a + j*3.1415927, length, node]
+            ear[]
+
+    func ear []
+        top : stem_at[1.0]
+        axis : unit[vec3f [cos[lean_a]*lean*2.0, 1,
+            sin[lean_a]*lean*2.0]]
+        across : unit[cross3[axis, vec3f [cos[sd], 0, sin[sd]]]]
+        wide : cross3[axis, across]
+        length : g.head_l*0.01
+        nodes : i32 [ 21 ]
+        solid = 0.0
+        for [ i: i32 0, i < nodes, i += 1 ]
+            u : (i + 0.5) / nodes
+            side : (i % 2 == 0) ? 1.0 : -1.0
+            width : 0.65 + 0.35*sin[u*3.1415927]
+            base : vec3f [ top.x + axis.x*length*u,
+                top.y + axis.y*length*u, top.z + axis.z*length*u ]
+            put[base, 0.96, sc[axis, length/nodes*0.66],
+                sc[wide, 0.0016], sc[across, 0.0014],
+                vec3f [0.32, 0.16, 0.039]]
+            for [ j: i32 0, j < g.florets, j += 1 ]
+                fan : (j - 1)*0.44
+                d : unit[vec3f [ axis.x + side*across.x*0.72
+                    + wide.x*fan, axis.y + side*across.y*0.72
+                    + wide.y*fan, axis.z + side*across.z*0.72
+                    + wide.z*fan ]]
+                flank : unit[cross3[d, across]]
+                back : cross3[d, flank]
+                husk : g.spikelet*0.001*width
+                mid : vec3f [ base.x + d.x*husk*0.5,
+                    base.y + d.y*husk*0.5, base.z + d.z*husk*0.5 ]
+                tone : 0.65 + 0.52*rnd[]
+                dye : vec3f [ g.head_r*tone, g.head_g*tone,
+                    g.head_b*tone ]
+                put[mid, 0.98, sc[d, husk*0.36], sc[flank, 0.0021],
+                    sc[back, 0.0016], dye]
+                keel : vec3f [ mid.x + side*across.x*0.0017,
+                    mid.y + side*across.y*0.0017,
+                    mid.z + side*across.z*0.0017 ]
+                put[keel, 0.82, sc[d, husk*0.36], sc[flank, 0.0005],
+                    sc[back, 0.0006], sc[dye, 0.59]]
+                beard : g.awn*0.001*(0.55 + 0.55*u + 0.25*rnd[])
+                mid = vec3f [ base.x + d.x*(husk + beard*0.5),
+                    base.y + d.y*(husk + beard*0.5),
+                    base.z + d.z*(husk + beard*0.5) ]
+                put[mid, 0.84, sc[d, beard*0.23], sc[flank, 0.00019],
+                    sc[back, 0.00015], dye]

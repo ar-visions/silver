@@ -1,0 +1,244 @@
+extend earth_terrain
+
+# what covers the ground: USGS's NLCD 2016 Alaska land cover (30 m,
+# its classes: 11 water, 31 barren, 41 deciduous forest, 42
+# evergreen, 43 mixed, 51 dwarf scrub, 52 shrub, 71 grassland, 72
+# sedge, 73 lichens, 74 moss, 90 woody wetland, 95 emergent
+# wetland ...), read at 25 m (4 of the finest posts) over the square
+# into land/cover-2.u8: 8192 x 8192 bytes, row 0 the north edge
+# (cover.u8 was the first, each piece misplaced)
+class LandCover
+    public dir  : path
+    public east0  : f64 [ 250000.0 ]
+    public north0 : f64 [ 6620000.0 ]
+    public side   : f64 [ 204800.0 ]
+    mutable n   : i32 [ 8192 ]
+    mutable cls : vec u8
+
+    func file [] -> path
+        return path '{dir}/cover-2.u8'
+
+    # piece cx, cy (8 x 8 of 1024 cells, from the south-west) from
+    # MRLC's coverage service, in UTM zone 6
+    func url_of [ cx: i32, cy: i32 ] -> string
+        span : f64 [ side / 8.0 ]
+        e : f64 [ east0 + f64[ cx ] * span ]
+        s : f64 [ north0 + f64[ cy ] * span ]
+        return 'https://www.mrlc.gov/geoserver/mrlc_download/wcs?service=WCS&version=1.0.0&request=GetCoverage&coverage=mrlc_download:NLCD_2016_Land_Cover_AK&crs=EPSG:26906&response_crs=EPSG:26906&bbox={i64[ e ]},{i64[ s ]},{i64[ e + span ]},{i64[ s + span ]}&width=1024&height=1024&format=GeoTIFF'
+
+    # the whole cover, a piece at a time (once: the file kept); each
+    # piece's trouble said
+    func bake []
+        if [ file[].exists[] ] return
+        cls = land_zeros_u8[ i64[ n ] * i64[ n ] ]
+        piece : vec u8 land_zeros_u8[ i64[ 1024 * 1024 ] ]
+        # a piece's place: its north-west corner (m east, north) and
+        # a cell's size east and north, as the service says
+        geo : vec f64 [] [ 0.0, 0.0, 0.0, 0.0 ]
+        cell : f64 [ side / f64[ n ] ]
+        left : i32 [ 0 ]
+        for [ k: i32 0, k < 64, k += 1 ]
+            cx : i32 [ k % 8 ]
+            cy : i32 [ k / 8 ]
+            tif : path '{dir}/cover_{cx}_{cy}.tif'
+            ok : bool [ false ]
+            for [ t: i32 0, t < 4 && !ok, t += 1 ]
+                got : i64 [ Http.download[ url_of[ cx, cy ], tif ] ]
+                ok = got > 0 && land_cover_tiff[ tif, @piece[ 0 ],
+                                                 1024, @geo[ 0 ] ]
+                if [ !ok ]
+                    log 'earth_terrain: land cover piece {cx} {cy}: try {t + 1}: {got} bytes, not a 1024 x 1024 8 bit tiff'
+                    usleep[ 3000000 ]
+            if [ ok ]
+                # each of the square's cells in this piece (row 0
+                # north) read from the piece's own grid (NLCD's
+                # 30 m: the service keeps it, whatever is asked)
+                top : i64 [ i64[ 7 - cy ] * 1024 ]
+                for [ y: i32 0, y < 1024, y += 1 ]
+                    nm : f64 [ north0 + side
+                               - (f64[ top + i64[ y ] ] + 0.5) * cell ]
+                    py : i64 [ i64[ floor[ (nm - geo[ 1 ])
+                                           / geo[ 3 ] ] ] ]
+                    o : i64 [ (top + i64[ y ]) * i64[ n ]
+                              + i64[ cx * 1024 ] ]
+                    for [ x: i32 0, x < 1024, x += 1 ]
+                        e : f64 [ east0
+                            + (f64[ cx * 1024 + x ] + 0.5) * cell ]
+                        px : i64 [ i64[ floor[ (e - geo[ 0 ])
+                                               / geo[ 2 ] ] ] ]
+                        if [ px >= 0 && px < 1024 && py >= 0
+                             && py < 1024 ]
+                            cls[ o + i64[ x ] ]
+                                = piece[ py * 1024 + px ]
+                unlink[ '{tif}'.chars ]
+            el left += 1
+            log 'earth_terrain: land cover: {k + 1 - left} of 64 pieces'
+        if [ left > 0 ]
+            log 'earth_terrain: land cover: {left} pieces not fetched (their tiffs kept)'
+            return
+        part : string '{file[]}.part'
+        fp : handle [ fopen[ part.chars, 'wb' ] ]
+        if [ !fp ] return
+        fwrite[ @cls[ 0 ], 1, i64[ n ] * i64[ n ], fp ]
+        fclose[ fp ]
+        rename[ part.chars, '{file[]}'.chars ]
+        log 'earth_terrain: land cover written: {file[]}'
+
+    # read the file in (false: not baked)
+    func load [] -> bool
+        f : path file[]
+        if [ !f.exists[] ] return false
+        cls = land_zeros_u8[ i64[ n ] * i64[ n ] ]
+        fp : handle [ fopen[ '{f}'.chars, 'rb' ] ]
+        if [ !fp ] return false
+        nn : i64 [ i64[ n ] * i64[ n ] ]
+        got : i64 [ i64[ fread[ @cls[ 0 ], 1, nn, fp ] ] ]
+        fclose[ fp ]
+        return got == nn
+
+    # the class at a place (m east, m north of the square's south-
+    # west corner); 0 off the square or not loaded
+    func at [ e: f64, nm: f64 ] -> i32
+        if [ !cls || e < 0.0 || nm < 0.0 || e >= side || nm >= side ]
+            return 0
+        x : i64 [ i64[ e / side * f64[ n ] ] ]
+        y : i64 [ i64[ f64[ n ] - nm / side * f64[ n ] ] ]
+        y = min[ y, i64[ n - 1 ] ]
+        return i32[ cls[ y * i64[ n ] + x ] ]
+
+# a class's name
+func land_cover_name [ c: i32 ] -> string
+    if [ c == 11 ] return 'open water'
+    if [ c == 12 ] return 'ice and snow'
+    if [ c == 21 || c == 22 || c == 23 || c == 24 ] return 'developed'
+    if [ c == 31 ] return 'barren'
+    if [ c == 32 ] return 'unconsolidated shore'
+    if [ c == 41 ] return 'deciduous forest'
+    if [ c == 42 ] return 'evergreen forest'
+    if [ c == 43 ] return 'mixed forest'
+    if [ c == 51 ] return 'dwarf scrub'
+    if [ c == 52 ] return 'shrub'
+    if [ c == 71 ] return 'grassland'
+    if [ c == 72 ] return 'sedge'
+    if [ c == 73 ] return 'lichens'
+    if [ c == 74 ] return 'moss'
+    if [ c == 81 || c == 82 ] return 'farmland'
+    if [ c == 90 ] return 'woody wetland'
+    if [ c == 95 ] return 'emergent wetland'
+    return 'none'
+
+func land_be16 [ b: @u8, o: i64 ] -> i64
+    return (i64[ b[ o ] ] << 8) | i64[ b[ o + 1 ] ]
+
+func land_be32 [ b: @u8, o: i64 ] -> i64
+    return (i64[ b[ o ] ] << 24) | (i64[ b[ o + 1 ] ] << 16)
+         | (i64[ b[ o + 2 ] ] << 8) | i64[ b[ o + 3 ] ]
+
+# a big-endian double at o
+func land_be64f [ b: @u8, o: i64 ] -> f64
+    v : vec u8 [] [ 0, 0, 0, 0, 0, 0, 0, 0 ]
+    for [ k: i32 0, k < 8, k += 1 ] v[ k ] = b[ o + 7 - k ]
+    d : vec f64 [] [ 0.0 ]
+    memcpy[ @d[ 0 ], @v[ 0 ], 8 ]
+    return d[ 0 ]
+
+# an n x n coverage TIFF as MRLC sends it: big-endian, 8 bits, no
+# compression, in strips or tiles; its bytes into out (row 0
+# north), its place into geo (its north-west corner east, north;
+# a cell east, north: north below 0)
+func land_cover_tiff [ src: path, out: @u8, n: i32, geo: @f64 ]
+    -> bool
+    fp : handle [ fopen[ '{src}'.chars, 'rb' ] ]
+    if [ !fp ] return false
+    fseek[ fp, 0, 2 ]
+    size : i64 [ ftell[ fp ] ]
+    fseek[ fp, 0, 0 ]
+    if [ size < 64 ]
+        fclose[ fp ]
+        return false
+    bytes : vec u8 [ size ]
+    got : i64 [ i64[ fread[ @bytes[ 0 ], 1, size, fp ] ] ]
+    fclose[ fp ]
+    if [ got != size ] return false
+    b : @u8 [ @bytes[ 0 ] ]
+    if [ b[ 0 ] != 77 || b[ 1 ] != 77 ] return false
+    ifd : i64 [ land_be32[ b, 4 ] ]
+    count : i64 [ land_be16[ b, ifd ] ]
+    width : i64 [ 0 ]
+    height : i64 [ 0 ]
+    bits : i64 [ 0 ]
+    comp : i64 [ 1 ]
+    rows : i64 [ 0 ]
+    offs : i64 [ 0 ]
+    offs_n : i64 [ 0 ]
+    offs_k : i64 [ 0 ]
+    tw : i64 [ 0 ]
+    th : i64 [ 0 ]
+    xform : i64 [ 0 ]
+    tie : i64 [ 0 ]
+    scale : i64 [ 0 ]
+    for [ i: i64 0, i < count, i += 1 ]
+        e : i64 [ ifd + 2 + i * 12 ]
+        tag : i64 [ land_be16[ b, e ] ]
+        kind : i64 [ land_be16[ b, e + 2 ] ]
+        num : i64 [ land_be32[ b, e + 4 ] ]
+        # a short in the entry sits in its first two bytes
+        val : i64 [ (kind == 3) ? land_be16[ b, e + 8 ]
+                                : land_be32[ b, e + 8 ] ]
+        if [ tag == 256 ] width = val
+        if [ tag == 257 ] height = val
+        if [ tag == 258 ] bits = val
+        if [ tag == 259 ] comp = val
+        if [ tag == 278 ] rows = val
+        if [ tag == 34264 ] xform = val
+        if [ tag == 33922 ] tie = val
+        if [ tag == 33550 ] scale = val
+        if [ tag == 322 ] tw = val
+        if [ tag == 323 ] th = val
+        if [ tag == 273 || tag == 324 ]
+            offs = val
+            offs_n = num
+            offs_k = kind
+    if [ width != i64[ n ] || height != i64[ n ] || bits != 8
+         || comp != 1 || (rows <= 0 && tw <= 0) ]
+        return false
+    if [ xform > 0 ]
+        geo[ 0 ] = land_be64f[ b, xform + 24 ]
+        geo[ 2 ] = land_be64f[ b, xform ]
+        geo[ 1 ] = land_be64f[ b, xform + 56 ]
+        geo[ 3 ] = land_be64f[ b, xform + 40 ]
+    el [ tie > 0 && scale > 0 ]
+        geo[ 0 ] = land_be64f[ b, tie + 24 ]
+        geo[ 1 ] = land_be64f[ b, tie + 32 ]
+        geo[ 2 ] = land_be64f[ b, scale ]
+        geo[ 3 ] = 0.0 - land_be64f[ b, scale + 8 ]
+    el return false
+    if [ tw > 0 && th > 0 ]
+        across : i64 [ (width + tw - 1) / tw ]
+        for [ t: i64 0, t < offs_n, t += 1 ]
+            at : i64 [ (offs_n == 1) ? offs
+                : ((offs_k == 3) ? land_be16[ b, offs + t * 2 ]
+                                 : land_be32[ b, offs + t * 4 ]) ]
+            if [ at + tw * th > size ] return false
+            x0 : i64 [ (t % across) * tw ]
+            y0 : i64 [ (t / across) * th ]
+            for [ y: i64 0, y < th && y0 + y < height, y += 1 ]
+                for [ x: i64 0, x < tw && x0 + x < width, x += 1 ]
+                    out[ (y0 + y) * width + x0 + x ]
+                        = b[ at + y * tw + x ]
+        return true
+    for [ s: i64 0, s < offs_n, s += 1 ]
+        at : i64 [ (offs_n == 1) ? offs
+            : ((offs_k == 3) ? land_be16[ b, offs + s * 2 ]
+                             : land_be32[ b, offs + s * 4 ]) ]
+        y0 : i64 [ s * rows ]
+        nb : i64 [ min[ rows, height - y0 ] * width ]
+        if [ at + nb > size ] return false
+        for [ k: i64 0, k < nb, k += 1 ]
+            out[ y0 * width + k ] = b[ at + k ]
+    return true
+
+# the land cover, fetched once into the share
+export func land_cover []
+    c : LandCover [ dir: land_dir[] ]
+    c.bake[]

@@ -135,7 +135,7 @@ element AppPane
             ft : Texture v.front[]
             if [ ft ]
                 screen_input[ v, ft ]
-                screen.show[ ft ]
+                screen.show_part[ ft, v.aw, v.ah ]
                 v.request_frame[ w.screen ]
             el
                 screen.events.clear[]
@@ -158,9 +158,9 @@ element AppPane
     # the screen window's events to the app, in its points: the
     # picture is fitted to the screen as show draws it
     func screen_input [ v: AppView, t: Texture ]
-        if [ v.slot < 0 || t.width <= 0 || t.height <= 0 ] return
-        tw : f64 [ t.width ]
-        th : f64 [ t.height ]
+        if [ v.slot < 0 || v.aw <= 0 || v.ah <= 0 ] return
+        tw : f64 [ v.aw ]
+        th : f64 [ v.ah ]
         k : f64 [ min[ f64[ screen.width ] / tw,
                        f64[ screen.height ] / th ] ]
         ox : f64 [ (f64[ screen.width ] - tw * k) * 0.5 ]

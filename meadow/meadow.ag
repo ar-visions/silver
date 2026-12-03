@@ -22,6 +22,11 @@ Plant MeadowField
     # plants, the patch's radius (m)
     public count   : i32 [ 90 ]
     public radius  : f32 [ 1.6 ]
+    # named kinds (idents) grown together, over species
+    public picks   : vec string
+    # over 0: grown in a square of this half side (m), not the
+    # radius's circle: cells that tile
+    public square  : f32 [ 0.0 ]
     mutable kinds  : vec FlowerKind
     mutable f      : FlowerKind
     # the stem being grown: foot, lean way and amount, height, seed
@@ -34,6 +39,11 @@ Plant MeadowField
     func pick_kinds []
         kinds = vec FlowerKind []
         if [ !book || !book.kinds ] return
+        if [ picks && picks.count > 0 ]
+            for [ id: string ] in picks
+                for [ k: FlowerKind ] in book.kinds
+                    if [ k.ident == id ] kinds.push[ k ]
+            return
         for [ k: FlowerKind ] in book.kinds
             if [ species.count == 0 || k.ident == species ]
                 kinds.push[ k ]
@@ -58,6 +68,7 @@ Plant MeadowField
         for [ k: FlowerKind ] in kinds
             top = max[ top, k.tall_hi ]
         rad : f32 [ min[ radius, max[ 0.35, top * 2.5 ] ] ]
+        if [ square > 0.0 ] rad = square
         tall = max[ rad, top * 1.2 ]
         wf_h = 0.0
         wf_s = 0.0
@@ -69,8 +80,11 @@ Plant MeadowField
         for [ p: i32 0, p < np, p += 1 ]
             an : f32 [ rnd[] * 6.2831853 ]
             r  : f32 [ sqrt[ rnd[] ] * rad ]
-            grow_plant[ vec3f [ cos[ an ] * r, 0.0, sin[ an ] * r ],
-                        draw_kind[], p ]
+            at : vec3f [ cos[ an ] * r, 0.0, sin[ an ] * r ]
+            if [ square > 0.0 ]
+                at = vec3f [ (an / 3.1415927 - 1.0) * square, 0.0,
+                             (rnd[] * 2.0 - 1.0) * square ]
+            grow_plant[ at, draw_kind[], p ]
 
     # one plant: its stems by habit (one, a clump, a low mat), a
     # rosette at the foot when its leaves are basal
@@ -424,6 +438,53 @@ Plant MeadowField
 
 # the app: a meadow patch of Alaska's flowers in the flora viewer;
 # n and p step through them one at a time, m all again
+# a patch of grasses and flowers together: a grass field and a
+# flower field grown over one square (half side square), their
+# Gaussians joined level by level into this one plant
+Plant MeadowPatch
+    public gbook   : GrassBook
+    public fbook   : FlowerBook
+    # the grasses' and the flowers' kinds (idents); none: no flowers
+    public grasses : vec string
+    public flowers : vec string
+    # plants a square metre; the flowers' share of that count
+    public density : f32 [ 44.0 ]
+    public fshare  : f32 [ 0.0 ]
+    # the grasses' heights, a share of their species' own
+    public grow    : f32 [ 1.0 ]
+    public square  : f32 [ 1.0 ]
+    mutable gf     : GrassField
+    mutable mf     : MeadowField
+
+    func build []
+        if [ level == first ]
+            np : i32 [ max[ 4, i32[ density * 4.0 * square * square ] ] ]
+            gf = GrassField [ book: gbook, picks: grasses, ground: false,
+                first: first, levels: levels, count: np, radius: square,
+                square: square, grow: grow, seed: seed ]
+            gf.make[]
+            mf = null
+            if [ fshare > 0.0 && flowers && flowers.count > 0 ]
+                nf : i32 [ max[ 1, i32[ f32[ np ] * fshare ] ] ]
+                mf = MeadowField [ book: fbook, picks: flowers,
+                    ground: false, first: first, levels: levels,
+                    count: nf, radius: square, square: square,
+                    seed: seed + 7 ]
+                mf.make[]
+            tall = gf.tall
+            if [ mf ] tall = max[ tall, mf.tall ]
+        take[ gf ]
+        if [ mf ] take[ mf ]
+
+    # this level's Gaussians of p into the patch
+    func take [ p: Plant ]
+        li : i32 [ level - p.first ]
+        g0 : i32 [ p.level_at[ li ] ]
+        g1 : i32 [ p.level_at[ li + 1 ] ]
+        for [ i: i32 g0 * 24, i < g1 * 24, i += 1 ]
+            src.push[ p.src[ i ] ]
+        n += g1 - g0
+
 element meadow : trinity
     width  : i32    [ 1280 ]
     height : i32    [ 800 ]

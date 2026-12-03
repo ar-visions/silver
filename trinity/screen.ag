@@ -116,13 +116,18 @@ class ScreenOut
 
     # the picture, fitted to the screen; false when it was not shown
     func show [ t: Texture ] -> bool
+        if [ !t ] return false
+        return show_part[ t, t.width, t.height ]
+
+    # the picture at the texture's top left, sw x sh
+    func show_part [ t: Texture, sw: i32, sh: i32 ] -> bool
         if [ win && platform_window_should_close[ win ] ] closed = true
         if [ !out || !t || !t.vk_image ] return false
         if [ resize ]
             resize = false
             screen_out_resize[ out, width, height ]
-        if [ screen_out_frame[ out, t.vk_image, t.vk_layout, t.width,
-                               t.height ] == 0 ]
+        if [ screen_out_frame[ out, t.vk_image, t.vk_layout, sw,
+                               sh ] == 0 ]
             return false
         vk.qlock.lock[]
         stale : i32 [ screen_out_submit[ out, vk.queue ] ]

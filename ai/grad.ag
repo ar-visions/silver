@@ -1345,7 +1345,16 @@ class GKernel
             (dc && dc.body) ? string [ dc.body ] : string [ '' ] ]
         text : string '{grad_header[]}layout(local_size_x = {kern.lx}, local_size_y = {kern.ly}) in;\n{dtext}\nvoid main() {{\n{string [ mn.body ]}\n}}\n'
         fo : @FILE [ fopen[ src.chars, 'wb' ] ]
-        if [ !fo ] return
+        if [ !fo ]
+            # an app's view cannot write silver's folder: its own /tmp
+            dir = '/tmp/silver-grad'
+            mkdir[ dir.chars, 0x1ED ]
+            src = '{dir}/{name}.comp'
+            spv = '{dir}/{name}.spv'
+            fo = fopen[ src.chars, 'wb' ]
+        if [ !fo ]
+            log 'grad: {name}: cannot write {src}'
+            return
         fwrite[ text.chars, 1, text.count, fo ]
         fclose[ fo ]
         if [ trinity_glsl_to_spv[ src.chars, spv.chars ] != 0 ]

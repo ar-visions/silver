@@ -246,6 +246,28 @@ agent_sid  : i32
 agent_free : string
 agent_why  : string
 
+# messages sent over an app's socket (`ask`): the one answered
+# now (0 none) and each one's statuses, a line each
+agent_ask   : i32
+agent_asked : i32
+agent_asks  : map string [ string ]
+
+# a status of the agent on screen kept for the socket's message
+func agent_ask_note [ st: string ]
+    if [ agent_ask == 0 ] return
+    if [ !agent_asks ] agent_asks = map string [ string ] []
+    k : string '{agent_ask}'
+    was : string [ (agent_asks.contains[ k ]) ? agent_asks[ k ] : '' ]
+    agent_asks[ k ] = '{was}{st}\n'
+    if [ st.starts_with[ 'done ' ] || st.starts_with[ 'needs ' ] ]
+        agent_ask = 0
+
+# the agent standing by: its name and busy or idle, else none
+func agent_state [] -> string
+    cur : agent_cur
+    if [ !cur ] return 'none'
+    return '{cur.name} {(cur.running && !cur.done) ? "busy" : "idle"}'
+
 # the agent named nm: its module loaded, its class made (null: no
 # such module)
 func agent_make [ nm: string ] -> AgentRun
@@ -474,3 +496,18 @@ func agent_term_line_in [ sid: i32, nm: string, root: string,
     for [ w: string ] in run.terminal*[ model ]
         line = '{line} {shell_word[ w ]}'
     return line
+
+# a socket message's statuses kept under its number, until its end
+expect func t_agent_ask_note [] -> bool
+    agent_asked = 41
+    agent_ask = 41
+    agent_ask_note[ 'busy working' ]
+    agent_ask_note[ 'note made the map' ]
+    agent_ask_note[ 'done done' ]
+    agent_ask_note[ 'note after the end' ]
+    got : string agent_asks[ '41' ]
+    ok : bool [ got == 'busy working\nnote made the map\ndone done\n'
+                && agent_ask == 0 ]
+    agent_asks.rm[ '41' ]
+    agent_asked = 0
+    return ok

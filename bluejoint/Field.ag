@@ -1,0 +1,214 @@
+extend bluejoint
+
+PlantView BluejointField
+    public roots_across : i32
+    mutable march : FieldMarch
+    mutable faces : vec Model
+    mutable bins : FieldBins
+    mutable motion_scale : f32 [ 1.0 ]
+    mutable frame_start : i64
+    mutable frame_count : i32
+    mutable gpu_time : f32
+    mutable sample_ms : i64
+    mutable sample_frame : i64
+    mutable fps : i32 [ -1 ]
+    mutable slot : i32
+    mutable shown : i32 [ -1 ]
+    mutable slots : i32 [ 8 ]
+    # the view's size: 1 for bluejoint, its plants' height over it
+    mutable scale : f32 [ 1.0 ]
+
+    func init []
+        animated = true
+        yaw = 1.35
+        yaw_to = yaw
+        pitch = 0.43
+        pitch_to = pitch
+        dist = 4.5
+        dist_to = dist
+
+    public func render [] -> Elements
+        e : Elements []
+        e['layer'] = PlantLayer [ animated: true ]
+        return e
+
+    func method_text [] -> string
+        if [ !march || shown < 0 ] return ''
+        mesh : string [ (march.raised != 0) ? 'Raised ground mesh'
+            : 'Per-plant screen rectangles' ]
+        method : 'Auto (near Gaussians, far bake)'
+        if [ shown == 1 ] method = 'Fine Gaussians'
+        el [ shown == 2 ] method = 'Medium Gaussians'
+        el [ shown == 3 ] method = 'Coarse Gaussians'
+        el [ shown > 3 ] method = 'Baked projection'
+        if [ fps < 0 ] return '{mesh}  |  {method}'
+        return '{fps} FPS  |  {mesh}  |  {method}'
+
+    func field_setup [ cv: Canvas, w: Window ]
+        plant.make[]
+        bake : ImpostorBake []
+        plants : vec Plant []
+        bins = FieldBins []
+        plants.push[ plant ]
+        bake.bake_all[ plants, 1, views, bake_px ]
+        field_filter[ bake ]
+        info : vec f32 bake.info
+        march = FieldMarch [ vk: cv.vk, name: 'bluejoint-field',
+            transparent: true ]
+        march.plant = vec4f [ info[0], info[1], info[2], info[3] ]
+        # its test field: the ground tilted 0.12, soil under it
+        march.world = vec4f [ 0.12, 0.0, 2.0, 0.0 ]
+        march.field_size = vec4f [ 18.0, info[4], 200.0, bake.views ]
+        images : vec Image [] [ bake.col, bake.nrm, bake.ext ]
+        names : vec string [] [ 'colour', 'normal', 'extra' ]
+        maps : map Au [ string ] []
+        size : bake.res
+        levels : i32 [ 1 ]
+        while [ size > 1 ]
+            size = size / 2
+            levels += 1
+        for [ i: i32 0, i < images.count, i += 1 ]
+            maps[ names[i] ] = Texture [ vk: cv.vk, w: w,
+                sampler: images[i], linear: true, mip_levels: levels ]
+        march.grid = bins.build[ plant, maps, cv.vk ]
+        march.low = bins.low
+        march.high = bins.high
+        # plants a side: 0.43 of their own reach apart (bluejoint's
+        # 0.18 m)
+        reach : max[bins.high.x - bins.low.x,
+                    bins.high.z - bins.low.z] * 0.5
+        fs : vec4f march.field_size
+        across : i32 [ clamp[round[2.0*fs.x / (reach*0.43)], 4, 200] ]
+        if [ roots_across > 0 ] across = roots_across
+        march.field_size = vec4f [ fs.x, fs.y, across, fs.w ]
+        log 'bluejoint: plant reach {reach} m, {march.field_size.z} a side'
+        scale = max[ 1.0, bins.tallest * info[4] / 2.47 ]
+        dist = dist * scale
+        dist_to = dist
+        march.bands = bins.bands
+        maps['roots'] = bins.roots[plant, march.field_size,
+            cv.vk, slots]
+        maps['order'] = bins.sorted
+        light : FieldLight []
+        sun : vec3f [ -0.55, 0.73, 0.4 ]
+        light_dir : plant.unit[vec3f [(sun.x + 0.12*sun.y)/sqrt[1.0144],
+            (sun.y - 0.12*sun.x)/sqrt[1.0144], sun.z]]
+        tall : bins.high.y * bins.tallest
+        march.sun = vec4f [ light_dir.x, light_dir.y, light_dir.z,
+            tall ]
+        shade : light.bake[plant, bins.poses, light_dir,
+            march.field_size.x, tall]
+        maps['shade'] = Texture [ vk: cv.vk, w: w, sampler: shade,
+            linear: true ]
+        mesh : PlantDraw []
+        mdl : Model [ vk: cv.vk, w: w, s: march, id: mesh.quad[],
+            cull_none: true, samplers: maps ]
+        faces = vec Model []
+        faces.push[ mdl ]
+        target = Render [ vk: cv.vk, w: w, width: bounds.w,
+            height: bounds.h, models: faces, timing: true,
+            clear_color: vec4f [ 0.55, 0.66, 0.78, 1.0 ],
+            tag: 'bluejoint-field' ]
+        target.owner = a
+        target.wscale = 0.0
+        target.skip = true
+        w.element_targets[ 'bluejoint-field' ] = target
+        span : march.field_size.x * 2.0
+        short_m : bins.shortest * info[4]
+        tall_m : bins.tallest * info[4]
+        log 'bluejoint: field {span} m square, {bins.depths.count} plants, plant heights {short_m} to {tall_m} m'
+
+    public func on_key [ ev: Event ]
+        if [ ev.key.state && i32[ ev.key.unicode ] == 32 && march ]
+            march.mode = (march.mode + 1) % (plant.levels + 2)
+            pristine = false
+            if [ layer ] layer.pristine = false
+            ux.will_animate = true
+            ev.no_default = true
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : Canvas [ w.screen ]
+        if [ !target ] field_setup[ cv, w ]
+        now_ms : epoch_millis[]
+        elapsed_ms : now_ms - sample_ms
+        if [ sample_ms == 0 || elapsed_ms >= 1000 ]
+            frame : frame_id[]
+            if [ sample_ms != 0 ]
+                rate : i32 [ ((frame - sample_frame)*1000
+                    + elapsed_ms/2) / elapsed_ms ]
+                if [ rate != fps ]
+                    fps = rate
+                    ux.restyle = true
+            sample_ms = now_ms
+            sample_frame = frame
+        width : i32 [ max[1, bounds.w] ]
+        height : i32 [ max[1, bounds.h] ]
+        moving : abs[yaw_to - yaw] + abs[pitch_to - pitch]
+            + abs[dist_to - dist] > 0.00005
+        rw : width
+        rh : height
+        if [ (moving || dragging) && march.mode == 0 ]
+            now : epoch_micros[]
+            if [ frame_count == 0 ]
+                frame_start = now
+                gpu_time = 0.0
+            gpu_time += target.gpu_us
+            frame_count += 1
+            if [ frame_count == 12 ]
+                elapsed : (now - frame_start) / 11.0
+                cost : gpu_time / frame_count
+                if [ cost <= 0.0 ] cost = elapsed - 2500.0
+                if [ cost > 23000.0 || elapsed > 28000.0 ]
+                    motion_scale = max[0.625, motion_scale - 0.25]
+                el [ cost > 14500.0 || elapsed > 18500.0 ]
+                    motion_scale = max[0.625, motion_scale - 0.125]
+                el [ cost < 9600.0 && elapsed < 17300.0 ]
+                    motion_scale = min[1.0, motion_scale + 0.125]
+                frame_count = 0
+            rw = max[1, round[width * motion_scale]]
+            rh = max[1, round[height * motion_scale]]
+        el frame_count = 0
+        if [ !moving && yaw == yaw_to && pitch == pitch_to
+            && dist == dist_to && shown == march.mode
+            && rw == target.width && rh == target.height ]
+            if [ layer ] layer.tex = target.color
+            return
+        target.width = rw
+        target.height = rh
+        march.detail_pixel = max[0.8456 / height, 0.00132]
+        if [ !moving ]
+            yaw = yaw_to
+            pitch = pitch_to
+            dist = dist_to
+        el ux.will_animate = true
+        yaw += (yaw_to - yaw) * 0.2
+        pitch += (pitch_to - pitch) * 0.2
+        dist += (dist_to - dist) * 0.2
+        aim : vec3f [ 0.0, 0.6 * scale, 0.0 ]
+        eye : vec3f [ cos[pitch] * sin[yaw] * dist,
+            max[0.2, aim.y + sin[pitch] * dist],
+            cos[pitch] * cos[yaw] * dist ]
+        raised : eye.y / sqrt[1.0144] > march.sun.w + 0.04
+        if [ march.raised != i32[raised] || shown != march.mode ]
+            march.raised = raised
+            shown = march.mode
+            ux.restyle = true
+        eye.y += 0.12 * eye.x
+        march.view = mat4f.look_at[ eye, aim, vec3f [ 0.0, 1.0, 0.0 ] ]
+        march.proj = mat4f.perspective[ 0.8f, bounds.w / bounds.h,
+            0.02f, 500.0f ]
+        march.proj.m[5] = 0.0 - march.proj.m[5]
+        march.eye = vec4f [ eye.x, eye.y, eye.z,
+            0.8456 / target.height ]
+        target.update[]
+        if [ slot == 0 ] target.sync_fence[]
+        march.first_root = slot * bins.depths.count
+        count : bins.sort_roots[march.view, march.proj,
+            march.field_size.x, slot]
+        slot = (slot + 1) % slots
+        for [ pp: Pipeline ] in faces[0].pipelines
+            pp.instances = count + 1
+        target.draw_with[ faces ]
+        target.seal[]
+        if [ layer ] layer.tex = target.color

@@ -891,6 +891,10 @@ PlantLook VoxelLit
     attrib vox : LayoutBinding [ type:typeid[ PlantMap ],
         id:PlantMap.vox, count:1, format: typeid[ rgba8 ],
         volume: true ]
+    # the ground under each (its corners' heights over its middle,
+    # m: -x -z, +x -z, -x +z, +x +z, at its box's sides)
+    attrib icorn : StorageBuffer [ type:typeid[ PlantMap ],
+        id:PlantMap.icorn, count:1, format: typeid[ vec4f ] ]
 
     attrib a_pos    : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
@@ -899,6 +903,9 @@ PlantLook VoxelLit
     attrib v_tp  : VertexOutput [ type:typeid[ vec4f ] ]
     # cos, sin of its turn; its variant
     attrib v_tq  : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_kc  : VertexOutput [ type:typeid[ vec4f ] ]
+    # a field's cage: the land's tone over it (grey x 400 + shade)
+    attrib v_tn  : VertexOutput [ type:typeid[ f32 ] ]
 
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
@@ -917,9 +924,14 @@ PlantLook VoxelLit
         mat3  R  = mat3(tq.x, 0.0, -tq.y, 0.0, 1.0, 0.0,
                         tq.y, 0.0, tq.x) * tp.w;
         float vv = floor(tq.z / 1000.0);
-        vec4  gi = vinfo[int(vv)];
+        vec4  gi = vinfo[int(vv) * 2];
+        vec4  gk = vinfo[int(vv) * 2 + 1];
         vec3  lo = gi.xyz;
-        vec3  hi = lo + ubo.vdim.xyz * gi.w;
+        vec3  hi = lo + ubo.vdim.xyz * vec3(gi.w, gk.x, gk.y);
+        // its box over the ground's rise and fall under it
+        vec4  kc = icorn[int(ubo.stand.y) + ti];
+        lo.y += min(min(min(kc.x, kc.y), min(kc.z, kc.w)), 0.0) / tp.w;
+        hi.y += max(max(max(kc.x, kc.y), max(kc.z, kc.w)), 0.0) / tp.w;
         int   ax = fc >> 1;
         float sd = float(fc & 1);
         vec2  q  = a_pos.xy * 0.5 + 0.5;
@@ -943,6 +955,8 @@ PlantLook VoxelLit
         // a half over the variant: interpolated, a whole number
         // came out a hair under it and floor took the one before
         v_tq = vec3(tq.xy, vv + 0.5 + 0.25 * step(0.25, fract(tq.z)));
+        v_kc = kc;
+        v_tn = tq.w;
         gl_Position = ubo.proj * ubo.view * vec4(w, 1.0);
     }
 
@@ -960,17 +974,27 @@ PlantLook VoxelLit
                          sn * rd.x + c * rd.z) / s;
         float vv = floor(v_tq.z);
         float fo = step(0.6, fract(v_tq.z));
-        vec4  gi = vinfo[int(vv)];
+        vec4  gi = vinfo[int(vv) * 2];
+        vec4  gk = vinfo[int(vv) * 2 + 1];
         vec3  lo = gi.xyz;
         float cs = gi.w;
-        vec3  ext = ubo.vdim.xyz * cs;
+        vec3  ext = ubo.vdim.xyz * vec3(gi.w, gk.x, gk.y);
         // this variant's grid in the row of them
         float nv = ubo.vdim.w;
         float vx = vv;
         vec3  hi = lo + ext;
+        // the box bent onto the ground: the ray met over its rise
+        // and fall, each sample lowered by the ground under it
+        vec4  kc = v_kc;
+        float kd = min(min(min(kc.x, kc.y), min(kc.z, kc.w)), 0.0) / s;
+        float ku = max(max(max(kc.x, kc.y), max(kc.z, kc.w)), 0.0) / s;
+        bool  bent = kd < 0.0 || ku > 0.0;
+        float hw = 0.5 * ext.x * s;
+        vec3  lob = vec3(lo.x, lo.y + kd, lo.z);
+        vec3  hib = vec3(hi.x, hi.y + ku, hi.z);
         vec3  iv = 1.0 / ld3;
-        vec3  ta = (lo - lo3) * iv;
-        vec3  tb = (hi - lo3) * iv;
+        vec3  ta = (lob - lo3) * iv;
+        vec3  tb = (hib - lo3) * iv;
         vec3  tn = min(ta, tb);
         vec3  tf = max(ta, tb);
         float t0 = max(max(max(tn.x, tn.y), tn.z), 0.0);
@@ -994,6 +1018,22 @@ PlantLook VoxelLit
             float lv = clamp(log2(fp / cw), 0.0, 5.0);
             float dt = fp * 0.6;
             vec3  u  = (lo3 + ld3 * t - lo) / ext;
+            if (bent) {
+                // its quarter's blend: the middle (on the ground:
+                // 0), the two sides' middles, the corner
+                vec2  gf = (d0.xz + rd.xz * t) / hw;
+                vec2  ga = min(abs(gf), vec2(1.0));
+                float ex = (gf.x < 0.0) ? (kc.x + kc.z) * 0.5
+                                        : (kc.y + kc.w) * 0.5;
+                float ez = (gf.y < 0.0) ? (kc.x + kc.y) * 0.5
+                                        : (kc.z + kc.w) * 0.5;
+                float kq = (gf.x < 0.0) ? ((gf.y < 0.0) ? kc.x : kc.z)
+                                        : ((gf.y < 0.0) ? kc.y : kc.w);
+                float gy = ga.x * (1.0 - ga.y) * ex
+                         + (1.0 - ga.x) * ga.y * ez + ga.x * ga.y * kq;
+                u.y -= gy / (s * ext.y);
+                if (u.y < 0.0 || u.y > 1.0) { t += dt; continue; }
+            }
             // kept a texel in from its grid's sides (no neighbour)
             float hx = exp2(lv) * 0.5 / ubo.vdim.x;
             u.x = (vx + clamp(u.x, hx, 1.0 - hx)) / nv;
@@ -1017,10 +1057,30 @@ PlantLook VoxelLit
                 float tr  = max(dot(-ns, L), 0.0) * 0.45;
                 vec3  col = v.rgb * v.rgb * (1.0 - fo * 0.85
                           * (1.0 - smoothstep(0.3, 0.95, u.y)));
+                // a field's: the land's tone under it, greyed then
+                // shaded as the land is
+                if (ubo.stand.z > 0.5) {
+                    float gq = floor(v_tn / 4.0);
+                    float gt = v_tn - gq * 4.0;
+                    col = mix(col, vec3(dot(col, vec3(0.299, 0.587,
+                              0.114))), gq / 100.0) * gt;
+                }
                 vec2  sh  = look_shade(ro + rd * t);
                 vec3  li  = col * (ubo.look_sun.rgb * sh.x
                                    * (lam + tr * vec3(0.8, 1.0, 0.45))
                                  + look_skylight(ns, sh.y) * 0.6);
+                // the sun's shine off its shapes (a waxy leaf: GGX,
+                // roughness 0.45)
+                vec3  hv  = normalize(L - rd);
+                float nl  = max(dot(ns, L), 0.0);
+                float nh  = max(dot(ns, hv), 0.0);
+                float nv  = max(dot(ns, -rd), 1e-3);
+                float a2  = 0.041;
+                float dd  = nh * nh * (a2 - 1.0) + 1.0;
+                float fs  = 0.04 + 0.96 * pow(1.0 - max(dot(hv, -rd),
+                                                        0.0), 5.0);
+                li += ubo.look_sun.rgb * sh.x * fs * nl
+                    * a2 / (3.1415927 * dd * dd) / (4.0 * nv + 0.1);
                 acc += T * sa * li;
                 if (T >= 0.5 && T * (1.0 - sa) < 0.5) th = t;
                 T   *= 1.0 - sa;
@@ -1411,6 +1471,81 @@ Plant PlantFloor
         rs = i64[ seed ] * 7919 + 17
         ground_disc[ reach ]
 
+# a patch of one plant, across x across of it spacing (m) apart,
+# each kept by fill, jittered, turned and sized as the ground's
+# own; the plant merged down first to its share of cap (at least
+# 8), so a patch holds about cap Gaussians (a far patch, baked as
+# one)
+Plant ClusterPlant
+    public tree    : Plant
+    public across  : i32 [ 4 ]
+    public spacing : f32 [ 4.0 ]
+    public fill    : f32 [ 1.0 ]
+    public cap     : i32 [ 300000 ]
+
+    func build []
+        rs = i64[ seed ] * 7919 + 17
+        nt : i32 [ across * across ]
+        share : i32 [ max[ cap / nt, 8 ] ]
+        # the plant's finest level within four of its share, then
+        # merged a quarter at a time to within twice it
+        nl : i32 [ i32[ tree.level_at.count ] - 1 ]
+        lv : i32 [ 0 ]
+        while [ lv < nl - 1 && (tree.level_at[ lv + 1 ]
+                - tree.level_at[ lv ]) > share * 4 ]
+            lv += 1
+        ts : vec f32 tree.src
+        for [ k: i32 tree.level_at[ lv ] * 24,
+              k < tree.level_at[ lv + 1 ] * 24, k += 1 ]
+            src.push[ ts[ k ] ]
+        n = tree.level_at[ lv + 1 ] - tree.level_at[ lv ]
+        start : i32 [ 0 ]
+        while [ n - start > share * 2 ]
+            e : i32 [ n ]
+            merge_level[ start, e ]
+            start = e
+        one : vec f32 []
+        for [ k: i32 start * 24, k < n * 24, k += 1 ]
+            one.push[ src[ k ] ]
+        per : i32 [ n - start ]
+        log 'patch: {across} x {across}: {per} Gaussians a plant'
+        src = vec f32 []
+        n = 0
+        half : f32 [ f32[ across ] * spacing * 0.5 ]
+        for [ j: i32 0, j < across, j += 1 ]
+            for [ i: i32 0, i < across, i += 1 ]
+                u  : f32 rnd[]
+                jx : f32 rnd[]
+                jz : f32 rnd[]
+                an : f32 [ rnd[] * 6.2831853 ]
+                sz : f32 [ 0.75 + 0.45 * rnd[] ]
+                ht : f32 [ sz * (0.9 + 0.2 * rnd[]) ]
+                if [ u > fill ] continue
+                px : f32 [ (f32[ i ] + 0.2 + 0.6 * jx) * spacing
+                           - half ]
+                pz : f32 [ (f32[ j ] + 0.2 + 0.6 * jz) * spacing
+                           - half ]
+                c : f32 cos[ an ]
+                sn : f32 sin[ an ]
+                for [ g: i32 0, g < per, g += 1 ]
+                    o : i32 [ g * 24 ]
+                    for [ k: i32 0, k < 24, k += 1 ]
+                        v : f32 [ one[ o + k ] ]
+                        m : i32 [ k & 3 ]
+                        if [ k < 16 && m == 0 ]
+                            v = (c * one[ o + k ]
+                                 - sn * one[ o + k + 2 ]) * sz
+                              + ((k == 0) ? px : 0.0)
+                        el [ k < 16 && m == 2 ]
+                            v = (sn * one[ o + k - 2 ]
+                                 + c * one[ o + k ]) * sz
+                              + ((k == 2) ? pz : 0.0)
+                        el [ k < 16 && m == 1 ]
+                            v = v * ht
+                        src.push[ v ]
+                    n += 1
+        log 'patch: {across} x {across}: {n} Gaussians'
+
 # a plant drawn as a stand of trees: its Gaussians on the GPU, each
 # level's tufts (its soft Gaussians binned by a grid in the tree's
 # frame, 64 a tuft at most, one quad each; a coarser level takes
@@ -1436,6 +1571,8 @@ class PlantStand
     # the level the voxel grid is made from: the last drawn as
     # Gaussians, so a tree looks the same either side of the switch
     public vox_level : i32 [ 3 ]
+    # the voxel grid's cells across, up and deep
+    public vox_dim   : vec3f [ 32.0, 64.0, 32.0 ]
     public max_trees : i32 [ 0 ]
     # the soft Gaussians tuft by tuft (each level where its soft
     # list starts); 4 numbers a tuft (first, count, from its
@@ -1878,12 +2015,14 @@ class PlantStand
                 'cshadow': shade_tex ] ]
         mwd.id = q
         if [ fixed < 0 ]
-            voxelize[ vk, w, min[ vox_level, nlev[] - 1 ], 32, 64,
-                      32 ]
+            voxelize[ vk, w, min[ vox_level, nlev[] - 1 ],
+                      i32[ vox_dim.x ], i32[ vox_dim.y ],
+                      i32[ vox_dim.z ] ]
             vl = VoxelLit [ vk: vk, name: 'flora-voxels',
                             transparent: true ]
             mvox = Model [ vk: vk, w: w, s: vl, cull_none: true,
                 samplers: map Au[string] [ 'trees': tbuf,
+                    'icorn': kbuf,
                     'vox': vox, 'vinfo': vinfo, 'rim': sky_tex,
                     'cshadow': shade_tex ] ]
             mvox.id = q
@@ -2434,11 +2573,10 @@ class PlantStand
         d : @u8 [ vimg.vdata[] ]
         vi : vec f32 []
         for [ v: i32 0, v < nv, v += 1 ]
-            g : vec4f vox_one[ variants[ v ], lv, v, nx, ny, nz, W, d ]
-            vi.push[ g.x ]
-            vi.push[ g.y ]
-            vi.push[ g.z ]
-            vi.push[ g.w ]
+            g : vec f32 vox_grid[ variants[ v ], lv, v, nx, ny, nz, W,
+                                 d, 0.0 ]
+            for [ gv: f32 ] in g
+                vi.push[ gv ]
         vinfo = host_floats[ vk, vi ]
         vox = Texture [ vk: vk, w: w, sampler: vimg, depth: nz,
                         mip_levels: 4, linear: true ]
@@ -2474,164 +2612,6 @@ class PlantStand
         mimp.id = q
         wd : string (got) ? 'read' : 'baked'
         log 'flora: impostors {nv} x {ib.views * ib.views} views of {ib.res} px, {ib.W} x {ib.H}, {wd} in {(epoch_micros[] - t0) / 1000} ms'
-
-    # variant v's grid into the row at d (W cells across); its low
-    # corner and cell size back
-    func vox_one [ p: Plant, lv: i32, v: i32, nx: i32, ny: i32,
-                   nz: i32, W: i32, d: @u8 ] -> vec4f
-        g0 : i32 [ p.level_at[ lv ] ]
-        g1 : i32 [ p.level_at[ lv + 1 ] ]
-        sr : vec f32 p.src
-        lo : vec3f [ 1e30, 1e30, 1e30 ]
-        hi : vec3f [ -1e30, -1e30, -1e30 ]
-        for [ i: i32 g0, i < g1, i += 1 ]
-            o : i32 [ i * 24 ]
-            if [ sr[ o + 1 ] < 0.0 ] continue
-            lo = vec3f [ min[ lo.x, sr[ o ] ], min[ lo.y, sr[ o + 1 ] ],
-                         min[ lo.z, sr[ o + 2 ] ] ]
-            hi = vec3f [ max[ hi.x, sr[ o ] ], max[ hi.y, sr[ o + 1 ] ],
-                         max[ hi.z, sr[ o + 2 ] ] ]
-        pad : f32 [ 0.15 ]
-        lo = vec3f [ lo.x - pad, lo.y - pad, lo.z - pad ]
-        hi = vec3f [ hi.x + pad, hi.y + pad, hi.z + pad ]
-        # one cell size on all three axes, the grid's cells fixed
-        cs : f32 [ max[ max[ (hi.x - lo.x) / f32[ nx ],
-                             (hi.y - lo.y) / f32[ ny ] ],
-                        (hi.z - lo.z) / f32[ nz ] ] ]
-        nc : i32 [ nx * ny * nz ]
-        ms : vec f32 []
-        cr : vec f32 []
-        cg : vec f32 []
-        cb : vec f32 []
-        for [ k: i32 0, k < nc, k += 1 ]
-            ms.push[ 0.0 ]
-            cr.push[ 0.0 ]
-            cg.push[ 0.0 ]
-            cb.push[ 0.0 ]
-        for [ i: i32 g0, i < g1, i += 1 ]
-            o : i32 [ i * 24 ]
-            if [ sr[ o + 1 ] < 0.0 ] continue
-            l1 : f32 [ sqrt[ sr[ o + 4 ] * sr[ o + 4 ]
-                             + sr[ o + 5 ] * sr[ o + 5 ]
-                             + sr[ o + 6 ] * sr[ o + 6 ] ] ]
-            l2 : f32 [ sqrt[ sr[ o + 8 ] * sr[ o + 8 ]
-                             + sr[ o + 9 ] * sr[ o + 9 ]
-                             + sr[ o + 10 ] * sr[ o + 10 ] ] ]
-            l3 : f32 [ sqrt[ sr[ o + 12 ] * sr[ o + 12 ]
-                             + sr[ o + 13 ] * sr[ o + 13 ]
-                             + sr[ o + 14 ] * sr[ o + 14 ] ] ]
-            mn : f32 [ min[ min[ l1, l2 ], l3 ] ]
-            # the two longest axes: the cross section it stops light on
-            sec : f32 [ l1 * l2 * l3 / max[ mn, 1e-6 ] ]
-            op : f32 [ min[ sr[ o + 3 ], 0.98 ] ]
-            m  : f32 [ (0.0 - log[ 1.0 - op ]) * 6.2831853 * sec ]
-            if [ m <= 0.0 ] continue
-            r  : f32 [ sr[ o + 16 ] ]
-            gg : f32 [ sr[ o + 17 ] ]
-            b  : f32 [ sr[ o + 18 ] ]
-            px : f32 [ (sr[ o ] - lo.x) / cs - 0.5 ]
-            py : f32 [ (sr[ o + 1 ] - lo.y) / cs - 0.5 ]
-            pz : f32 [ (sr[ o + 2 ] - lo.z) / cs - 0.5 ]
-            rc : i32 [ i32[ 3.0 * max[ max[ l1, l2 ], l3 ] / cs ] ]
-            if [ rc < 1 ]
-                # smaller than a cell: shared over the nearest eight
-                x0 : i32 [ i32[ floor[ px ] ] ]
-                y0 : i32 [ i32[ floor[ py ] ] ]
-                z0 : i32 [ i32[ floor[ pz ] ] ]
-                fx : f32 [ px - f32[ x0 ] ]
-                fy : f32 [ py - f32[ y0 ] ]
-                fz : f32 [ pz - f32[ z0 ] ]
-                for [ c8: i32 0, c8 < 8, c8 += 1 ]
-                    dx : i32 [ c8 & 1 ]
-                    dy : i32 [ (c8 >> 1) & 1 ]
-                    dz : i32 [ (c8 >> 2) & 1 ]
-                    x : i32 [ clamp[ x0 + dx, 0, nx - 1 ] ]
-                    y : i32 [ clamp[ y0 + dy, 0, ny - 1 ] ]
-                    zc : i32 [ clamp[ z0 + dz, 0, nz - 1 ] ]
-                    wx : f32 [ (dx == 1) ? fx : 1.0 - fx ]
-                    wy : f32 [ (dy == 1) ? fy : 1.0 - fy ]
-                    wz : f32 [ (dz == 1) ? fz : 1.0 - fz ]
-                    wm : f32 [ m * wx * wy * wz ]
-                    ci : i32 [ (zc * ny + y) * nx + x ]
-                    ms[ ci ] += wm
-                    cr[ ci ] += wm * r
-                    cg[ ci ] += wm * gg
-                    cb[ ci ] += wm * b
-                continue
-            # bigger: each cell by the Gaussian at its middle
-            i1 : f32 [ 1.0 / max[ l1 * l1, 1e-12 ] ]
-            i2 : f32 [ 1.0 / max[ l2 * l2, 1e-12 ] ]
-            i3 : f32 [ 1.0 / max[ l3 * l3, 1e-12 ] ]
-            xc : i32 [ i32[ floor[ px + 0.5 ] ] ]
-            yc : i32 [ i32[ floor[ py + 0.5 ] ] ]
-            zm : i32 [ i32[ floor[ pz + 0.5 ] ] ]
-            ws : f32 [ 0.0 ]
-            for [ pass: i32 0, pass < 2, pass += 1 ]
-                for [ zc: i32 max[ zm - rc, 0 ],
-                      zc <= min[ zm + rc, nz - 1 ], zc += 1 ]
-                    for [ y: i32 max[ yc - rc, 0 ],
-                          y <= min[ yc + rc, ny - 1 ], y += 1 ]
-                        for [ x: i32 max[ xc - rc, 0 ],
-                              x <= min[ xc + rc, nx - 1 ], x += 1 ]
-                            ex : f32 [ (f32[ x ] - px) * cs ]
-                            ey : f32 [ (f32[ y ] - py) * cs ]
-                            ez : f32 [ (f32[ zc ] - pz) * cs ]
-                            # in sigmas along each axis
-                            q1 : f32 [ (ex * sr[ o + 4 ]
-                                        + ey * sr[ o + 5 ]
-                                        + ez * sr[ o + 6 ]) * i1 ]
-                            q2 : f32 [ (ex * sr[ o + 8 ]
-                                        + ey * sr[ o + 9 ]
-                                        + ez * sr[ o + 10 ]) * i2 ]
-                            q3 : f32 [ (ex * sr[ o + 12 ]
-                                        + ey * sr[ o + 13 ]
-                                        + ez * sr[ o + 14 ]) * i3 ]
-                            qq : f32 [ q1 * q1 + q2 * q2 + q3 * q3 ]
-                            if [ qq > 9.0 ] continue
-                            wv : f32 [ exp[ -0.5 * qq ] ]
-                            if [ pass == 0 ]
-                                ws += wv
-                                continue
-                            wm : f32 [ m * wv / ws ]
-                            ci : i32 [ (zc * ny + y) * nx + x ]
-                            ms[ ci ] += wm
-                            cr[ ci ] += wm * r
-                            cg[ ci ] += wm * gg
-                            cb[ ci ] += wm * b
-                if [ ws <= 0.0 ] break
-        # the tree's mean colour, for its empty cells: coarser grids
-        # average cells, and black ones would darken it
-        tm : f32 [ 0.0 ]
-        tr : f32 [ 0.0 ]
-        tg : f32 [ 0.0 ]
-        tb : f32 [ 0.0 ]
-        for [ ci: i32 0, ci < nc, ci += 1 ]
-            tm += ms[ ci ]
-            tr += cr[ ci ]
-            tg += cg[ ci ]
-            tb += cb[ ci ]
-        tm = max[ tm, 1e-12 ]
-        for [ ci: i32 0, ci < nc, ci += 1 ]
-            mm : f32 [ ms[ ci ] ]
-            a  : f32 [ 1.0 - exp[ 0.0 - mm / (cs * cs) ] ]
-            if [ mm <= 0.0 ]
-                cr[ ci ] = tr / tm
-                cg[ ci ] = tg / tm
-                cb[ ci ] = tb / tm
-                mm = 1.0
-            iv : f32 [ 1.0 / mm ]
-            cv : vec3f [ sqrt[ cr[ ci ] * iv ], sqrt[ cg[ ci ] * iv ],
-                         sqrt[ cb[ ci ] * iv ] ]
-            # its place in the row of grids (W across)
-            gx : i32 [ ci % nx ]
-            gy : i32 [ (ci / nx) % ny ]
-            gz : i32 [ ci / (nx * ny) ]
-            di : i32 [ ((gz * ny + gy) * W + v * nx + gx) * 4 ]
-            d[ di ]     = u8[ min[ cv.x, 1.0 ] * 255.0 + 0.5 ]
-            d[ di + 1 ] = u8[ min[ cv.y, 1.0 ] * 255.0 + 0.5 ]
-            d[ di + 2 ] = u8[ min[ cv.z, 1.0 ] * 255.0 + 0.5 ]
-            d[ di + 3 ] = u8[ clamp[ a, 0.0, 1.0 ] * 255.0 + 0.5 ]
-        return vec4f [ lo.x, lo.y, lo.z, cs ]
 
     # this frame's impostor trees from row start, n of them (far
     # first), one quad each
@@ -2681,6 +2661,185 @@ class PlantStand
         for [ pp: Pipeline ] in mvox.pipelines
             pp.instances = vox_n * 6
         r.draw_with[ one ]
+
+# plant p's grid (level lv) as variant v in the row at d (W cells
+# across): its low corner and each axis's cell size back
+# tile: a field's cell (m): its grid is the cell's square, what
+# crosses an edge comes in at the other (0: the plant's box)
+func vox_grid [ p: Plant, lv: i32, v: i32, nx: i32, ny: i32,
+              nz: i32, W: i32, d: @u8, tile: f32 ] -> vec f32
+    g0 : i32 [ p.level_at[ lv ] ]
+    g1 : i32 [ p.level_at[ lv + 1 ] ]
+    sr : vec f32 p.src
+    lo : vec3f [ 1e30, 1e30, 1e30 ]
+    hi : vec3f [ -1e30, -1e30, -1e30 ]
+    for [ i: i32 g0, i < g1, i += 1 ]
+        o : i32 [ i * 24 ]
+        if [ sr[ o + 1 ] < 0.0 ] continue
+        lo = vec3f [ min[ lo.x, sr[ o ] ], min[ lo.y, sr[ o + 1 ] ],
+                     min[ lo.z, sr[ o + 2 ] ] ]
+        hi = vec3f [ max[ hi.x, sr[ o ] ], max[ hi.y, sr[ o + 1 ] ],
+                     max[ hi.z, sr[ o + 2 ] ] ]
+    pad : f32 [ 0.15 ]
+    lo = vec3f [ lo.x - pad, lo.y - pad, lo.z - pad ]
+    hi = vec3f [ hi.x + pad, hi.y + pad, hi.z + pad ]
+    if [ tile > 0.0 ]
+        mx : f32 [ 0.5 * (lo.x + hi.x) ]
+        mz : f32 [ 0.5 * (lo.z + hi.z) ]
+        lo = vec3f [ mx - 0.5 * tile, lo.y, mz - 0.5 * tile ]
+        hi = vec3f [ mx + 0.5 * tile, hi.y, mz + 0.5 * tile ]
+    # each axis its own cell size, the grid's cells fixed (a
+    # wide low patch keeps its height in cells)
+    csx : f32 [ (hi.x - lo.x) / f32[ nx ] ]
+    csy : f32 [ (hi.y - lo.y) / f32[ ny ] ]
+    csz : f32 [ (hi.z - lo.z) / f32[ nz ] ]
+    nc : i32 [ nx * ny * nz ]
+    ms : vec f32 []
+    cr : vec f32 []
+    cg : vec f32 []
+    cb : vec f32 []
+    for [ k: i32 0, k < nc, k += 1 ]
+        ms.push[ 0.0 ]
+        cr.push[ 0.0 ]
+        cg.push[ 0.0 ]
+        cb.push[ 0.0 ]
+    for [ i: i32 g0, i < g1, i += 1 ]
+        o : i32 [ i * 24 ]
+        if [ sr[ o + 1 ] < 0.0 ] continue
+        l1 : f32 [ sqrt[ sr[ o + 4 ] * sr[ o + 4 ]
+                         + sr[ o + 5 ] * sr[ o + 5 ]
+                         + sr[ o + 6 ] * sr[ o + 6 ] ] ]
+        l2 : f32 [ sqrt[ sr[ o + 8 ] * sr[ o + 8 ]
+                         + sr[ o + 9 ] * sr[ o + 9 ]
+                         + sr[ o + 10 ] * sr[ o + 10 ] ] ]
+        l3 : f32 [ sqrt[ sr[ o + 12 ] * sr[ o + 12 ]
+                         + sr[ o + 13 ] * sr[ o + 13 ]
+                         + sr[ o + 14 ] * sr[ o + 14 ] ] ]
+        mn : f32 [ min[ min[ l1, l2 ], l3 ] ]
+        # the two longest axes: the cross section it stops light on
+        sec : f32 [ l1 * l2 * l3 / max[ mn, 1e-6 ] ]
+        op : f32 [ min[ sr[ o + 3 ], 0.98 ] ]
+        m  : f32 [ (0.0 - log[ 1.0 - op ]) * 6.2831853 * sec ]
+        if [ m <= 0.0 ] continue
+        r  : f32 [ sr[ o + 16 ] ]
+        gg : f32 [ sr[ o + 17 ] ]
+        b  : f32 [ sr[ o + 18 ] ]
+        px : f32 [ (sr[ o ] - lo.x) / csx - 0.5 ]
+        py : f32 [ (sr[ o + 1 ] - lo.y) / csy - 0.5 ]
+        pz : f32 [ (sr[ o + 2 ] - lo.z) / csz - 0.5 ]
+        r3 : f32 [ 3.0 * max[ max[ l1, l2 ], l3 ] ]
+        rx : i32 [ i32[ r3 / csx ] ]
+        ry : i32 [ i32[ r3 / csy ] ]
+        rz : i32 [ i32[ r3 / csz ] ]
+        if [ rx < 1 && ry < 1 && rz < 1 ]
+            # smaller than a cell: shared over the nearest eight
+            x0 : i32 [ i32[ floor[ px ] ] ]
+            y0 : i32 [ i32[ floor[ py ] ] ]
+            z0 : i32 [ i32[ floor[ pz ] ] ]
+            fx : f32 [ px - f32[ x0 ] ]
+            fy : f32 [ py - f32[ y0 ] ]
+            fz : f32 [ pz - f32[ z0 ] ]
+            for [ c8: i32 0, c8 < 8, c8 += 1 ]
+                dx : i32 [ c8 & 1 ]
+                dy : i32 [ (c8 >> 1) & 1 ]
+                dz : i32 [ (c8 >> 2) & 1 ]
+                x : i32 [ clamp[ x0 + dx, 0, nx - 1 ] ]
+                y : i32 [ clamp[ y0 + dy, 0, ny - 1 ] ]
+                zc : i32 [ clamp[ z0 + dz, 0, nz - 1 ] ]
+                if [ tile > 0.0 ]
+                    x  = ((x0 + dx) % nx + nx) % nx
+                    zc = ((z0 + dz) % nz + nz) % nz
+                wx : f32 [ (dx == 1) ? fx : 1.0 - fx ]
+                wy : f32 [ (dy == 1) ? fy : 1.0 - fy ]
+                wz : f32 [ (dz == 1) ? fz : 1.0 - fz ]
+                wm : f32 [ m * wx * wy * wz ]
+                ci : i32 [ (zc * ny + y) * nx + x ]
+                ms[ ci ] += wm
+                cr[ ci ] += wm * r
+                cg[ ci ] += wm * gg
+                cb[ ci ] += wm * b
+            continue
+        # bigger: each cell by the Gaussian at its middle
+        i1 : f32 [ 1.0 / max[ l1 * l1, 1e-12 ] ]
+        i2 : f32 [ 1.0 / max[ l2 * l2, 1e-12 ] ]
+        i3 : f32 [ 1.0 / max[ l3 * l3, 1e-12 ] ]
+        xc : i32 [ i32[ floor[ px + 0.5 ] ] ]
+        yc : i32 [ i32[ floor[ py + 0.5 ] ] ]
+        zm : i32 [ i32[ floor[ pz + 0.5 ] ] ]
+        ws : f32 [ 0.0 ]
+        for [ pass: i32 0, pass < 2, pass += 1 ]
+            # a tile's cells past its edges wrap round
+            za : i32 [ (tile > 0.0) ? zm - rz : max[ zm - rz, 0 ] ]
+            zb : i32 [ (tile > 0.0) ? zm + rz : min[ zm + rz, nz - 1 ] ]
+            xa : i32 [ (tile > 0.0) ? xc - rx : max[ xc - rx, 0 ] ]
+            xb : i32 [ (tile > 0.0) ? xc + rx : min[ xc + rx, nx - 1 ] ]
+            for [ zc: i32 za, zc <= zb, zc += 1 ]
+                for [ y: i32 max[ yc - ry, 0 ],
+                      y <= min[ yc + ry, ny - 1 ], y += 1 ]
+                    for [ x: i32 xa, x <= xb, x += 1 ]
+                        ex : f32 [ (f32[ x ] - px) * csx ]
+                        ey : f32 [ (f32[ y ] - py) * csy ]
+                        ez : f32 [ (f32[ zc ] - pz) * csz ]
+                        # in sigmas along each axis
+                        q1 : f32 [ (ex * sr[ o + 4 ]
+                                    + ey * sr[ o + 5 ]
+                                    + ez * sr[ o + 6 ]) * i1 ]
+                        q2 : f32 [ (ex * sr[ o + 8 ]
+                                    + ey * sr[ o + 9 ]
+                                    + ez * sr[ o + 10 ]) * i2 ]
+                        q3 : f32 [ (ex * sr[ o + 12 ]
+                                    + ey * sr[ o + 13 ]
+                                    + ez * sr[ o + 14 ]) * i3 ]
+                        qq : f32 [ q1 * q1 + q2 * q2 + q3 * q3 ]
+                        if [ qq > 9.0 ] continue
+                        wv : f32 [ exp[ -0.5 * qq ] ]
+                        if [ pass == 0 ]
+                            ws += wv
+                            continue
+                        wm : f32 [ m * wv / ws ]
+                        wx : i32 [ ((x % nx) + nx) % nx ]
+                        wz : i32 [ ((zc % nz) + nz) % nz ]
+                        ci : i32 [ (wz * ny + y) * nx + wx ]
+                        ms[ ci ] += wm
+                        cr[ ci ] += wm * r
+                        cg[ ci ] += wm * gg
+                        cb[ ci ] += wm * b
+            if [ ws <= 0.0 ] break
+    # the tree's mean colour, for its empty cells: coarser grids
+    # average cells, and black ones would darken it
+    tm : f32 [ 0.0 ]
+    tr : f32 [ 0.0 ]
+    tg : f32 [ 0.0 ]
+    tb : f32 [ 0.0 ]
+    for [ ci: i32 0, ci < nc, ci += 1 ]
+        tm += ms[ ci ]
+        tr += cr[ ci ]
+        tg += cg[ ci ]
+        tb += cb[ ci ]
+    tm = max[ tm, 1e-12 ]
+    for [ ci: i32 0, ci < nc, ci += 1 ]
+        mm : f32 [ ms[ ci ] ]
+        # the light it stops along its x side (the march's step)
+        a  : f32 [ 1.0 - exp[ 0.0 - mm / (csy * csz) ] ]
+        if [ mm <= 0.0 ]
+            cr[ ci ] = tr / tm
+            cg[ ci ] = tg / tm
+            cb[ ci ] = tb / tm
+            mm = 1.0
+        iv : f32 [ 1.0 / mm ]
+        cv : vec3f [ sqrt[ cr[ ci ] * iv ], sqrt[ cg[ ci ] * iv ],
+                     sqrt[ cb[ ci ] * iv ] ]
+        # its place in the row of grids (W across)
+        gx : i32 [ ci % nx ]
+        gy : i32 [ (ci / nx) % ny ]
+        gz : i32 [ ci / (nx * ny) ]
+        di : i32 [ ((gz * ny + gy) * W + v * nx + gx) * 4 ]
+        d[ di ]     = u8[ min[ cv.x, 1.0 ] * 255.0 + 0.5 ]
+        d[ di + 1 ] = u8[ min[ cv.y, 1.0 ] * 255.0 + 0.5 ]
+        d[ di + 2 ] = u8[ min[ cv.z, 1.0 ] * 255.0 + 0.5 ]
+        d[ di + 3 ] = u8[ clamp[ a, 0.0, 1.0 ] * 255.0 + 0.5 ]
+    return vec f32 [] [ lo.x, lo.y, lo.z, csx, csy, csz, 0.0,
+                        0.0 ]
 
 # the near Gaussians drawn by screen tiles (16 x 16 px), as the
 # Gaussian splatting renderer does: each projected one binned into
@@ -3094,6 +3253,9 @@ class PlantDraw
     # every stand's baked plants in one draw, far to near; made
     # once the stands are added
     public baked : ImpostorMix
+    # the fields of voxel cages (a field's grass), drawn after the
+    # stands' voxel trees
+    public fields : vec VoxelField
     mutable vkc : vk_context
     mutable win : Window
     # the near Gaussians by screen tiles (false: by tufts)
@@ -3104,8 +3266,12 @@ class PlantDraw
     mutable t_y : i32
     # the tiles' lists together, most entries (a scratch as
     # large after them)
-    mutable t_imax : i32 [ 10000000 ]
-    mutable t_gmax : i32 [ 3000000 ]
+    # the most Gaussian-by-tile entries a frame (a near field's
+    # blades span many tiles at a grazing view: a host raises it)
+    public  t_imax : i32 [ 10000000 ]
+    # the most Gaussians kept a frame over every stand (a near
+    # field adds millions: a host raises it)
+    public  t_gmax : i32 [ 3000000 ]
     mutable t_gauss : Buffer
     mutable t_count : Buffer
     mutable t_items : Buffer
@@ -3131,6 +3297,7 @@ class PlantDraw
         vkc = vk
         win = w
         stands = vec PlantStand []
+        fields = vec VoxelField []
         wm : vec Model []
         wood_r = Render [ vk: vk, w: w, width: gw, height: gh,
             use_depth: true, paint_n: 128, models: wm,
@@ -3162,6 +3329,8 @@ class PlantDraw
         if [ baked ]
             baked.set_world[ (sky) ? sky : white,
                            (shade) ? shade : white ]
+        for [ f: VoxelField ] in fields
+            f.set_world[ (sky) ? sky : white, (shade) ? shade : white ]
 
     # a stand made and kept (cap: its most Gaussians a frame)
     public func add [ vk: vk_context, w: Window, st: PlantStand,
@@ -3172,6 +3341,13 @@ class PlantDraw
         wood_r.models.push[ st.mwd ]
         st.mwd.finish[ wood_r, 0 ]
         stands.push[ st ]
+
+    # a field made and kept (its grids read, else baked)
+    public func add_field [ vk: vk_context, w: Window, f: VoxelField ]
+        if [ !f.sky_tex ] f.sky_tex = white
+        if [ !f.shade_tex ] f.shade_tex = white
+        f.setup[ vk, w, q ]
+        fields.push[ f ]
 
     # every pass's model, for the host's picture (the mixed draw
     # made here: every stand is added by now)
@@ -3187,6 +3363,9 @@ class PlantDraw
             ms.push[ st.mcore ]
             ms.push[ st.mclu ]
             if [ st.mvox ] ms.push[ st.mvox ]
+            if [ st.mimp && !st.mixed ] ms.push[ st.mimp ]
+        for [ f: VoxelField ] in fields
+            ms.push[ f.mvox ]
         if [ baked.mmix ] ms.push[ baked.mmix ]
         return ms
 
@@ -3229,6 +3408,8 @@ class PlantDraw
         # (the kinds overlap: none is painted whole over another)
         for [ st: PlantStand ] in stands
             if [ !st.mixed ] st.voxels_draw[ r, lit ]
+        for [ f: VoxelField ] in fields
+            f.draw[ r, lit ]
         for [ k: i32 0, k < band_n[], k += 1 ]
             if [ baked ] baked.draw[ r, lit, k ]
             if [ tiled ] continue
@@ -3651,3 +3832,7 @@ element PlantView
 
 import Impostor
 import Mix
+import Field
+import March
+import Bins
+import Light

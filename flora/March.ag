@@ -1,0 +1,499 @@
+extend flora
+
+enum FieldMap
+    colour : 0
+    normal : 1
+    extra  : 2
+    kernels : 3
+    cells : 4
+    members : 5
+    roots : 6
+    shade : 7
+    order : 8
+
+ModelViewProject FieldMarch
+    mutable eye   : vec4f
+    mutable plant : vec4f
+    mutable field_size : vec4f
+    mutable grid : vec4f
+    mutable first_root : i32
+    mutable detail_pixel : f32
+    mutable sun : vec4f
+    mutable mode : i32
+    mutable raised : i32
+    mutable low : vec3f
+    mutable high : vec3f
+    mutable bands : mat4f
+    # the world it stands in: x the ground's tilt (bluejoint's test
+    # field 0.12, flat 0), y 1 no soil drawn under it, z vec4s a
+    # root (2; 3: the third's x the ground's height under it, y the
+    # share it takes of the ground's look; 4: the fourth the
+    # ground's colour and its sky openness), w the far plane (m) of
+    # a log depth to write (0: none)
+    mutable world : vec4f
+    attrib roots : StorageBuffer [ type:typeid[ FieldMap ],
+        id:FieldMap.roots, count:1, format:typeid[ vec4f ] ]
+    attrib order : StorageBuffer [ type:typeid[ FieldMap ],
+        id:FieldMap.order, count:1, format:typeid[ vec4f ] ]
+    attrib kernels : StorageBuffer [ type:typeid[ FieldMap ],
+        id:FieldMap.kernels, count:1, format:typeid[ vec4f ] ]
+    attrib cells : StorageBuffer [ type:typeid[ FieldMap ],
+        id:FieldMap.cells, count:1, format:typeid[ vec4f ] ]
+    attrib members : StorageBuffer [ type:typeid[ FieldMap ],
+        id:FieldMap.members, count:1, format:typeid[ vec4f ] ]
+    attrib colour : LayoutBinding [ type:typeid[ FieldMap ],
+        id:FieldMap.colour, count:1, format:typeid[ rgba8 ] ]
+    attrib normal : LayoutBinding [ type:typeid[ FieldMap ],
+        id:FieldMap.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib extra : LayoutBinding [ type:typeid[ FieldMap ],
+        id:FieldMap.extra, count:1, format:typeid[ rgba8 ] ]
+    attrib shade : LayoutBinding [ type:typeid[ FieldMap ],
+        id:FieldMap.shade, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib point : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib pose : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib place : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib lean : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib rise : VertexOutput [ type:typeid[ f32 ] ]
+    attrib slope : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib under : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib share : VertexOutput [ type:typeid[ f32 ] ]
+    attrib atlas : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib lower_left : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib lower_right : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib upper_left : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib upper_right : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func frame [] -> GLSL mat3f {
+        vec3 along = normalize(vec3(1.0, ubo.world.x, 0.0));
+        vec3 across = vec3(0.0, 0.0, 1.0);
+        return mat3(along, cross(across, along), across);
+    }
+
+    func direction [ tile: vec2f ] -> GLSL vec4f {
+        vec2 e = (min(tile, ubo.field_size.w - 1.0) + 0.5)
+               / ubo.field_size.w * 2.0 - 1.0;
+        vec2 axes = vec2(e.x + e.y, e.x - e.y) * 0.5;
+        vec3 d = normalize(vec3(axes.x, 1.0 - dot(abs(axes),
+                                vec2(1)), axes.y));
+        return vec4(d, inversesqrt(max(dot(d.xz,d.xz), 1e-12)));
+    }
+
+    func vertex [] -> GLSL none {
+        vec3 eye = transpose(frame()) * ubo.eye.xyz;
+        bool soil = gl_InstanceIndex == 0;
+        share = 0.0;
+        under = vec4(0, 0, 0, 1);
+        rise = 0.0;
+        slope = vec2(0);
+        if (soil && ubo.world.y > 0.5) {
+            pose = vec4(0);
+            gl_Position = vec4(0, 0, 2, 1);
+            return;
+        }
+        if (soil) {
+            pose = vec4(0);
+            gl_Position = vec4(a_pos.xy, 0.999, 1);
+            vec3 dir = vec3(a_pos.x / ubo.proj[0][0],
+                            a_pos.y / ubo.proj[1][1], -1.0);
+            point = transpose(frame()) * transpose(mat3(ubo.view))*dir;
+            atlas = vec4(0);
+            return;
+        }
+        int index = ubo.first_root + gl_InstanceIndex - 1;
+        int st = clamp(int(ubo.world.z + 0.5), 2, 5);
+        int at = int(order[index >> 2][index & 3]) * st;
+        vec4 root = roots[at];
+        vec4 facing = roots[at + 1];
+        rise = (st >= 3) ? roots[at + 2].x : 0.0;
+        share = (st >= 4) ? roots[at + 2].y : 0.0;
+        // the ground's morph to its coarser level, by the root's
+        // distance as the terrain's own (difference, start, end)
+        if (st >= 5) {
+            vec4 mo = roots[at + 4];
+            float d = length(vec3(root.x, rise, root.y) - eye);
+            rise += mo.x * clamp((d - mo.y) / max(mo.z - mo.y, 1.0),
+                                 0.0, 1.0);
+        }
+        // a patch on a hill: its rise per metre east and south
+        slope = (st >= 3) ? roots[at + 2].zw : vec2(0);
+        under = (st >= 4) ? roots[at + 3] : vec4(0, 0, 0, 1);
+        place = root.xy;
+        pose = vec4(facing.xy, root.zw);
+        lean = facing.zw;
+        mat2 rot = mat2(pose.x, pose.y, -pose.y, pose.x);
+        mat4 camera = ubo.proj * ubo.view;
+        float h = ubo.high.y * root.w;
+        if (ubo.raised != 0) {
+            vec2 mid = (ubo.low.xz + ubo.high.xz) * (0.5 * root.z);
+            vec2 ext = (ubo.high.xz - ubo.low.xz) * (0.5 * root.z);
+            vec2 delta = place + rot * mid - eye.xz;
+            vec2 along = normalize(delta + vec2(1e-7, 0));
+            mat2 plane = mat2(vec2(along.y, -along.x), along);
+            mat2 axes = transpose(plane) * rot;
+            vec2 halfBox = abs(axes[0])*ext.x + abs(axes[1])*ext.y;
+            vec2 base = transpose(plane) * delta;
+            vec2 top = base + transpose(plane) * lean*h;
+            float rise = eye.y - ubo.sun.w;
+            float baseScale = rise / eye.y;
+            float topScale = rise / (eye.y - h);
+            vec2 lo = min((top - halfBox)*topScale,
+                          (base - halfBox)*baseScale);
+            vec2 hi = max((top + halfBox)*topScale,
+                          (base + halfBox)*baseScale);
+            vec2 uv = mix(lo, hi, a_pos.xy * 0.5 + 0.5);
+            vec2 p = eye.xz + plane*uv;
+            point = vec3(p.x, ubo.sun.w, p.y) - eye;
+            gl_Position = camera * vec4(frame() * (point + eye), 1);
+        } else {
+            vec2 lo = vec2(1), hi = vec2(-1);
+            float front = -1.0;
+            for (int i = 0; i < 8; i++) {
+                vec3 edge = vec3(i & 1, i >> 2, (i >> 1) & 1);
+                vec3 p = mix(ubo.low, ubo.high, edge) * root.zwz;
+                p.xz = place + rot * p.xz + lean * p.y;
+                p.y += rise + dot(slope, p.xz - place);
+                vec3 w = frame() * p;
+                vec4 clip = camera * vec4(w, 1);
+                vec2 ndc = clip.xy / max(clip.w, 0.00001);
+                lo = min(lo, ndc);
+                hi = max(hi, ndc);
+                front = max(front, clip.w);
+            }
+            vec2 ndc = mix(max(lo,-1.0), min(hi,1.0),
+                           a_pos.xy * 0.5 + 0.5);
+            gl_Position = vec4(ndc, 0.5, 1);
+            if (front < 0.02 || any(greaterThan(lo, vec2(1))) ||
+                any(lessThan(hi,vec2(-1))))
+                gl_Position = vec4(0,0,2,1);
+            vec3 dir = vec3(ndc.x / ubo.proj[0][0],
+                            ndc.y / ubo.proj[1][1], -1.0);
+            point = transpose(frame()) * transpose(mat3(ubo.view))*dir;
+        }
+        vec3 local = eye;
+        local.y -= rise + dot(slope, eye.xz - place);
+        local.xz = transpose(rot) * (eye.xz - place - lean*local.y);
+        vec3 view = normalize(local / root.zwz - ubo.plant.xyz);
+        view.y = max(view.y, 0.0);
+        vec2 oct = view.xz / max(dot(abs(view), vec3(1)), 0.001);
+        vec2 g = (vec2(oct.x + oct.y, oct.x - oct.y) * 0.5 + 0.5)
+               * ubo.field_size.w - 0.5;
+        g = clamp(g, vec2(0), vec2(ubo.field_size.w - 1.0));
+        atlas = vec4(floor(g), smoothstep(0.28, 0.72, fract(g)));
+        lower_left = direction(atlas.xy);
+        lower_right = direction(atlas.xy + vec2(1,0));
+        upper_left = direction(atlas.xy + vec2(0,1));
+        upper_right = direction(atlas.xy + vec2(1,1));
+    }
+
+    func sunlight [ pos: vec3f ] -> FragGLSL float {
+        vec2 ground = pos.xz - pos.y * ubo.sun.xz / ubo.sun.y;
+        vec2 uv = ground / (2.0 * ubo.field_size.x) + 0.5;
+        if (any(greaterThan(abs(uv - 0.5), vec2(0.499)))) return 1.0;
+        vec4 light = textureLod(shade, uv, 0.0);
+        float h = clamp(pos.y / ubo.sun.w * 4.0, 0.0, 3.9999);
+        int band = int(h);
+        float next = band == 3 ? 1.0 : light[band + 1];
+        return mix(light[band], next, fract(h));
+    }
+
+    func daylight [ dye: vec3f, axis: vec3f, leaf: float, at: vec3f,
+                    light: float ]
+        -> FragGLSL vec3f {
+        vec3 n = axis;
+        n.xz = mat2(pose.x,pose.y,-pose.y,pose.x) * n.xz;
+        n.y = n.y * pose.z / pose.w - dot(n.xz, lean);
+        n = normalize(frame() * n + vec3(0, 1e-6, 0));
+        vec3 v = -frame() * normalize(point);
+        if (leaf > 0.5 && dot(n,v) < 0.0) n = -n;
+        vec3 sun = frame() * ubo.sun.xyz;
+        float facing = dot(n, sun);
+        float sky = mix(0.72, 1.0, n.y * 0.5 + 0.5);
+        float h = at.y;
+        float open = smoothstep(0.0, ubo.high.y, h);
+        vec3 ambient = vec3(1.04, 1.19, 1.38) * sky
+                     * mix(0.63, 1.0, open);
+        vec3 direct = vec3(2.7, 2.53, 2.16) * max(facing, 0.0);
+        vec3 through = vec3(1.45, 1.8, 0.72) * leaf
+                     * max(-facing, 0.0);
+        // the ground's colour and sky openness taken by its share
+        ambient *= mix(1.0, under.a, share);
+        vec3 rgb = mix(dye, under.rgb, share)
+                 * (ambient + light*(direct + through));
+        // in the world: its own shade, 80% at the foot and by the
+        // trunk, none at the top or the crown's edge
+        if (ubo.world.w > 0.0) {
+            vec2 reach = max(abs(ubo.low.xz), abs(ubo.high.xz));
+            float side = length(at.xz / max(reach, vec2(1e-4)));
+            float up = h / ubo.high.y;
+            // the trunk's shade fades out toward the sunlit top
+            float shade = min(up, max(side, up * up));
+            rgb *= mix(0.2, 1.0, clamp(shade, 0.0, 1.0));
+        }
+        return pow(rgb / (1.0 + rgb), vec3(1.0 / 2.2));
+    }
+
+    func baked_view [ tile: vec2f, basis: vec4f,
+                      origin: vec3f, ray: vec3f,
+                      enter: float, leave: float ] -> FragGLSL mat3f {
+        vec3 d = basis.xyz;
+        vec3 right = vec3(d.z, 0, -d.x) * basis.w;
+        vec3 up = cross(d, right);
+        float den = dot(ray, d);
+        if (abs(den) < 0.001) return mat3(0);
+        float plane = dot(ubo.plant.xyz - origin, d) / den;
+        float across = dot(ray.xz, ray.xz);
+        float stem = dot(ubo.plant.xz - origin.xz, ray.xz)
+                   / max(across, 1e-6);
+        float t = clamp(mix(plane, stem, smoothstep(0.05, 0.25,
+                        across)), enter, leave);
+        vec3 delta = origin + ray * t - ubo.plant.xyz;
+        float diameter = 2.0 * ubo.plant.w;
+        vec2 uv = vec2(dot(delta,right), -dot(delta,up)) / diameter;
+        float pixels = textureSize(colour, 0).x / ubo.field_size.w;
+        float lod = clamp(log2(t * ubo.eye.w * pixels
+                          / (abs(den)*diameter)), 0.0,
+                          float(textureQueryLevels(colour) - 1));
+        float inset = min(0.5, exp2(lod) / pixels);
+        vec2 base = (tile + clamp(uv + 0.5, inset, 1.0 - inset))
+                  / ubo.field_size.w;
+        vec3 mat = textureLod(extra, base, lod).rgb;
+        if (mat.z < 0.004) return mat3(0);
+        float depth = mat.y / max(mat.z, 0.004) - 0.5;
+        float dt = (depth*diameter - dot(delta,d)) / den;
+        vec2 shift = dt * vec2(dot(ray,right), -dot(ray,up)) / diameter;
+        uv += shift / max(1.0, length(shift)*pixels / 1.5);
+        if (any(greaterThan(abs(uv), vec2(0.5)))) return mat3(0);
+        vec2 at = (tile + clamp(uv + 0.5, inset, 1.0 - inset))
+                / ubo.field_size.w;
+        vec4 c = textureLod(colour, at, lod);
+        if (c.a < 0.004) return mat3(0);
+        vec4 n = textureLod(normal, at, lod);
+        return mat3(c.rgb*c.rgb/c.a, n.rgb*2.0 - c.a,
+                    vec3(c.a, n.a, (origin.y + ray.y*t)*c.a));
+    }
+
+    func project_bake [ origin: vec3f, ray: vec3f, enter: float,
+                        leave: float ] -> FragGLSL vec4f {
+        mat3 material = mat3(0);
+        for (int i = 0; i < 4; i++) {
+            vec2 corner = vec2(i & 1, i >> 1);
+            vec2 w = mix(1.0 - atlas.zw, atlas.zw, corner);
+            float weight = w.x*w.y;
+            if (weight == 0.0) continue;
+            vec4 basis = i == 0 ? lower_left : i == 1 ? lower_right
+                       : i == 2 ? upper_left : upper_right;
+            material += weight * baked_view(atlas.xy + corner, basis,
+                                            origin, ray, enter, leave);
+        }
+        float a = material[2].x;
+        if (a < 0.004) return vec4(0);
+        float h = material[2].z/a;
+        float light = sunlight(vec3(place.x, h*pose.w, place.y));
+        // where the ray is at that height, else nearest the trunk
+        float across = dot(ray.xz, ray.xz);
+        float t = mix(-dot(origin.xz, ray.xz) / max(across, 1e-6),
+                      (h - origin.y) / ray.y,
+                      smoothstep(0.15, 0.4, abs(ray.y)));
+        vec3 at = origin + ray * clamp(t, enter, leave);
+        at.y = h;
+        vec3 rgb = daylight(material[0]/a, material[1],
+                            material[2].y/a, at, light);
+        return vec4(rgb*a, a);
+    }
+
+    func march [ origin: vec3f, ray: vec3f, start: float, end: float,
+                 level: int ] -> FragGLSL vec4f {
+        float cs = ubo.grid.x;
+        int side = int(ubo.grid.y);
+        vec3 dir = mix(vec3(1e-8), ray,
+                       greaterThan(abs(ray), vec3(1e-8)));
+        vec3 stepDir = sign(dir);
+        vec3 pos = origin + ray * (start + 0.000001);
+        vec3 cell = floor((pos - ubo.low) / cs);
+        vec3 wall = ubo.low + (cell + step(vec3(0), dir)) * cs;
+        vec3 next = (wall - origin) / dir;
+        vec3 delta = abs(cs / dir);
+        vec4 sum = vec4(0);
+        float t = start;
+        int limit = side * 2 + int(ubo.grid.z) + 3;
+        for (int walk = 0; walk < limit && t < end; walk++) {
+            if (sum.a >= 0.995) break;
+            float stop = min(end, min(next.x, min(next.y, next.z)));
+            ivec2 k = clamp(ivec2(cell.xz), ivec2(0), ivec2(side-1));
+            int y = clamp(int(cell.y), 0, int(ubo.grid.z) - 1);
+            int index = ((level * int(ubo.grid.z) + y) * side
+                         + k.y) * side + k.x;
+            vec3 run = cells[index].xyz;
+            if (run.z > 1.0) {
+                vec3 block = floor(cell / run.z) * run.z;
+                vec3 edge = block + step(vec3(0), dir) * run.z;
+                vec3 exitAt = (ubo.low + edge * cs - origin) / dir;
+                float leave = min(exitAt.x, min(exitAt.y,exitAt.z));
+                if (leave >= end) break;
+                t = max(t, leave);
+                vec3 at = floor((origin + ray*t - ubo.low) / cs);
+                cell = clamp(at, block, block + run.z - 1.0);
+                cell = mix(cell, edge - step(dir, vec3(0)),
+                           lessThanEqual(exitAt, vec3(leave)));
+                wall = ubo.low + (cell + step(vec3(0), dir)) * cs;
+                next = (wall - origin) / dir;
+                continue;
+            }
+            vec3 mid = origin + ray * (0.5 * (t + stop));
+            for (int i = int(run.x); i < int(run.y); i++) {
+                int off = int(members[i >> 2][i & 3]) * 5;
+                vec4 cp = kernels[off];
+                vec3 rel = mid - cp.xyz;
+                vec4 a = kernels[off + 1];
+                vec4 b = kernels[off + 2];
+                vec4 c = kernels[off + 3];
+                mat3 axes = mat3(a.xyz, b.xyz, c.xyz);
+                vec3 r = ray * axes;
+                vec3 q = rel * axes;
+                float speed = max(dot(r,r), 1e-9);
+                float dt = -dot(r,q) / speed;
+                float hit = (t + stop) * 0.5 + dt;
+                if (hit < t || hit >= stop) continue;
+                q += dt * r;
+                float power = dot(q,q);
+                if (power > 9.0) continue;
+                float gain = sqrt(dot(r*r, vec3(a.w,b.w,c.w)) / speed);
+                float al = min(0.99, cp.w * gain * exp(-0.5 * power));
+                vec4 dye = kernels[off + 4];
+                float leaf = float(dye.w > 0.2 && dye.w < 0.5);
+                vec2 xz = mat2(pose.x,pose.y,-pose.y,pose.x) * cp.xz;
+                xz = place + xz*pose.z + lean*cp.y*pose.w;
+                float light = sunlight(vec3(xz.x, cp.y*pose.w, xz.y));
+                vec3 rgb = daylight(dye.rgb, c.xyz, leaf, cp.xyz,
+                                    light);
+                sum += (1.0 - sum.a) * al * vec4(rgb,1);
+            }
+            bvec3 crossWall = lessThanEqual(next, vec3(stop));
+            cell += mix(vec3(0), stepDir, crossWall);
+            next += mix(vec3(0), delta, crossWall);
+            t = stop;
+        }
+        return sum;
+    }
+
+    func background [] -> FragGLSL vec3f {
+        vec3 eye = transpose(frame()) * ubo.eye.xyz;
+        vec3 rd = normalize(point);
+        float t = -eye.y / (abs(rd.y) < 1e-6 ? 1e-6 : rd.y);
+        vec2 p = eye.xz + rd.xz * t;
+        if (t > 0.0 && all(lessThan(abs(p),vec2(ubo.field_size.x)))) {
+            float litter = 0.5 + 0.25*sin(p.x*2.7 + sin(p.y*2.2))
+                               + 0.25*sin(p.y*3.1 + cos(p.x*1.4));
+            vec3 soil = mix(vec3(0.25,0.27,0.14),vec3(0.48,0.43,0.27),
+                            litter);
+            return soil * mix(0.60, 1.0, sunlight(vec3(p.x, 0, p.y)));
+        }
+        vec3 world = frame() * rd;
+        float up = smoothstep(-0.08, 0.85, world.y);
+        return mix(vec3(0.84,0.89,0.91), vec3(0.39,0.63,0.85), up);
+    }
+
+    func fragment [] -> GLSL none {
+        if (pose.w == 0.0) {
+            fragColor = vec4(background(), 1);
+            gl_FragDepth = gl_FragCoord.z;
+            return;
+        }
+        mat2 invRot = mat2(pose.x, -pose.y, pose.y, pose.x);
+        vec3 origin = transpose(frame()) * ubo.eye.xyz;
+        origin.y -= rise + dot(slope, origin.xz - place);
+        origin.xz = invRot * (origin.xz - place - lean*origin.y);
+        origin /= pose.zwz;
+        vec3 ray = normalize(point);
+        ray.y -= dot(slope, ray.xz);
+        ray.xz = invRot * (ray.xz - lean*ray.y);
+        ray.y *= pose.z / pose.w;
+        vec3 inv = 1.0 / mix(vec3(0.000001), ray,
+                             greaterThan(abs(ray), vec3(0.000001)));
+        vec3 a = (ubo.low - origin) * inv;
+        vec3 b = (ubo.high - origin) * inv;
+        vec3 near = min(a, b), far = max(a, b);
+        float begin = max(max(max(near.x, near.y), near.z), 0.0);
+        float end = min(min(far.x, far.y), far.z);
+        if (end <= begin) discard;
+        // One pixel spans 0.75 mm at the first detail level.
+        float width = max(0.001, begin) * ubo.detail_pixel;
+        float lod = clamp(log2(width / 0.00075), 0.0, ubo.grid.w);
+        // in the world: Gaussians within a radius of the eye
+        // (field_size.z m), the bake past it, faded over its last
+        // fifth
+        if (ubo.world.w > 0.0) {
+            float rr = ubo.field_size.z;
+            lod = mix(min(lod, ubo.grid.w - 1.0), ubo.grid.w,
+                      smoothstep(0.8 * rr, rr, begin * pose.z));
+        }
+        if (ubo.mode > 0) lod = float(ubo.mode - 1);
+        int level = int(lod);
+        float fade = smoothstep(0.35, 0.65, fract(lod));
+        if (fade == 1.0) {
+            level += 1;
+            fade = 0.0;
+        }
+        vec4 sum = vec4(0);
+        float first = begin, last = end;
+        if (level < int(ubo.grid.w)) {
+            vec4 x = (ubo.bands[0] - origin.x) * inv.x;
+            vec4 z = (ubo.bands[1] - origin.z) * inv.z;
+            vec4 xx = (ubo.bands[2] - origin.x) * inv.x;
+            vec4 zz = (ubo.bands[3] - origin.z) * inv.z;
+            float rise = (ubo.high.y - ubo.low.y)*0.25 * inv.y;
+            vec4 y = (ubo.low.y - origin.y)*inv.y + vec4(0,1,2,3)*rise;
+            vec4 a = max(max(min(x,xx), min(z,zz)), y + min(rise,0.0));
+            vec4 b = min(min(max(x,xx), max(z,zz)), y + max(rise,0.0));
+            bvec4 hit = greaterThan(b,a);
+            a = mix(vec4(end), a, hit);
+            b = mix(vec4(begin), b, hit);
+            first = max(begin, min(min(a.x,a.y), min(a.z,a.w)));
+            last = min(end, max(max(b.x,b.y), max(b.z,b.w)));
+        }
+        if (level < int(ubo.grid.w) && last > first)
+            sum = march(origin, ray, first, last, level);
+        if (level == int(ubo.grid.w))
+            sum = project_bake(origin, ray, begin, end);
+        else if (fade > 0.0) {
+            vec4 next;
+            if (level + 1 == int(ubo.grid.w))
+                next = project_bake(origin, ray, begin, end);
+            else next = last > first
+                      ? march(origin, ray, first, last, level + 1)
+                      : vec4(0);
+            sum = mix(sum, next, fade);
+        }
+        if (sum.a < 0.004) discard;
+        // the ground's log depth of where the ray enters the box:
+        // begin is in the plant's units (metres / its size), the
+        // depth the camera's w, as the ground writes it
+        float wd = gl_FragCoord.z;
+        if (ubo.world.w > 0.0) {
+            vec3 at = ubo.eye.xyz
+                    + frame() * normalize(point) * (begin * pose.z);
+            vec4 cl = ubo.proj * ubo.view * vec4(at, 1);
+            wd = log2(max(1e-6, 1.0 + cl.w)) / log2(ubo.world.w + 1.0);
+        }
+        gl_FragDepth = wd;
+        fragColor = vec4(sum.rgb / sum.a, sum.a);
+    }
+
+# a bake's maps as the field reads them: colour and normal by
+# their cover, the leaf share and depth kept beside
+func field_filter [ bake: ImpostorBake ]
+    colour : @u8 [ bake.col.vdata[] ]
+    normal : @u8 [ bake.nrm.vdata[] ]
+    extra : @u8 [ bake.ext.vdata[] ]
+    for [ i: i32 0, i < bake.W*bake.H*4, i += 4 ]
+        cover : i32 [ colour[i + 3] ]
+        depth : i32 [ normal[i + 3] ]
+        leaf : i32 [ extra[i] ]
+        for [ k: i32 i, k < i + 3, k += 1 ]
+            colour[k] = (i32[colour[k]]*cover + 127) / 255
+            normal[k] = (i32[normal[k]]*cover + 127) / 255
+        normal[i + 3] = (leaf*cover + 127) / 255
+        extra[i + 1] = (depth*cover + 127) / 255
+        extra[i + 2] = cover

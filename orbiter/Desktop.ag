@@ -939,20 +939,32 @@ element WinRow
             cv.set_opacity[ fa ]
             ft : Texture (av.have_frame) ? av.front[] : null
             wv : u64 o.window_of[ av ]
-            if [ wv != 0 ] ft = window_texture[ cv, wv ]
+            # an app's frame: its part of the texture
+            pw : f32 [ (ft) ? f32[ av.aw ] : 0.0 ]
+            ph : f32 [ (ft) ? f32[ av.ah ] : 0.0 ]
+            su : f32 av.used_u[]
+            sv : f32 av.used_v[]
+            if [ wv != 0 ]
+                ft = window_texture[ cv, wv ]
+                pw = (ft) ? f32[ ft.width ] : 0.0
+                ph = (ft) ? f32[ ft.height ] : 0.0
+                su = 1.0
+                sv = 1.0
             cv.save[]
             cv.rounded[ rd, rd, rd, rd ]
             cv.fill_color[ rgba [ '#000' ] ]
             cv.stroke_width[ 0.0 ]
             cv.rect_to[ x, y, cw, ch ]
             cv.paint[]
-            if [ ft && ft.width > 0 && ft.height > 0 ]
-                sc : f32 [ min[ cw / f32[ ft.width ],
-                                ch / f32[ ft.height ] ] ]
-                dw : f32 [ round[ f32[ ft.width ] * sc ] ]
-                dh : f32 [ round[ f32[ ft.height ] * sc ] ]
-                cv.draw_image[ ft, rect [ x: x + round[ (cw - dw) * 0.5 ],
-                    y: y + round[ (ch - dh) * 0.5 ], w: dw, h: dh ] ]
+            if [ ft && pw > 0.0 && ph > 0.0 ]
+                sc : f32 [ min[ cw / pw, ch / ph ] ]
+                dw : f32 [ round[ pw * sc ] ]
+                dh : f32 [ round[ ph * sc ] ]
+                cv.draw_image_crop[ ft,
+                    rect [ x: x + round[ (cw - dw) * 0.5 ],
+                           y: y + round[ (ch - dh) * 0.5 ], w: dw,
+                           h: dh ],
+                    0.0, 0.0, su, sv ]
             ak : string 'a:{av.iid}'
             on : bool [ ak == sk ]
             cv.fill_color[ rgba [ '#0000' ] ]

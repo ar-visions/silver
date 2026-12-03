@@ -98,6 +98,8 @@ static string device_cmake_toolchain(silver a) {
     concat(content, f(string,
         "set(CMAKE_MODULE_LINKER_FLAGS \"-fuse-ld=lld %s\" CACHE STRING \"\")\n",
         platform_abi_link(a)));
+    // an import's own linker flags replace these; this stays
+    concat(content, string("set(CMAKE_LINKER_TYPE LLD)\n"));
     // bionic keeps libm apart, in the api-level dir cmake never searches:
     // name it on every link, since find_library comes back empty. our clang
     // is not the ndk's, so it does not add the shared libc++ itself either —

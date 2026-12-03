@@ -9,8 +9,9 @@ import trinity
 import clouds
 import flora
 import pine
-import fireweed
 import grass
+import meadow
+import terrain
 import devices
 import tls
 # the stick: declarations only, the symbols come with the module
@@ -23,7 +24,7 @@ import <stdlib.h>
 import <unistd.h>
 import <math.h>
 
-import Terrain
+import Ground
 
 
 ModelViewProject PlaneLit
@@ -1027,6 +1028,23 @@ element FlightView
     # with meadow_view: the camera tours the meadows (meadow_stops)
     public  meadow_tour : bool
     mutable meadows_at  : vec f32
+    # with tree_view: the camera tours the cliffs (cliff_stops)
+    public  cliff_tour  : bool
+    mutable cliffs_at   : vec f32
+    # with tree_view: the camera tours the grass at four heights
+    public  grass_tour  : bool
+    mutable grass_k     : i32
+    # with tree_view: the ground test (every brush on every shape
+    # at five distances, each twice: drawn the same when still)
+    public  ground_test : bool
+    mutable gt_cases    : vec f32
+    mutable gt_v        : i32
+    mutable gt_phase    : i32
+    mutable gt_t        : f32
+    mutable gt_a        : vec u8
+    mutable gt_w        : i32
+    mutable gt_h        : i32
+    mutable gt_report   : vec string
     # the clouds' clock against real time (their drift, their shadows)
     public  time_scale : f32 [ 1.0 ]
     # the day runs (hour: where it starts); a day is 40 minutes at
@@ -3723,6 +3741,15 @@ element FlightView
         if [ meadow_tour ]
             mtour[ dt ]
             return
+        if [ cliff_tour ]
+            ctour[ dt ]
+            return
+        if [ grass_tour ]
+            gtour[ dt ]
+            return
+        if [ ground_test ]
+            gtest[ dt ]
+            return
         sp : f32 [ (k_fast) ? 20.0 : 4.0 ]
         fw : f32 [ ((k_thr_up) ? 1.0 : 0.0) - ((k_thr_dn) ? 1.0 : 0.0) ]
         rt : f32 [ ((k_yaw_r) ? 1.0 : 0.0) - ((k_yaw_l) ? 1.0 : 0.0) ]
@@ -3772,6 +3799,53 @@ element FlightView
         px += dz * 10.0 * dt
         pz -= dx * 10.0 * dt
 
+    # the cliffs' tour: 300 m out from each face, over the ground,
+    # looking back at it, drifting along it 3 m/s; the next every 12 s
+    func ctour [ dt: f32 ]
+        if [ !cliffs_at ]
+            if [ !terrain ] return
+            cliffs_at = terrain.cliff_stops[]
+            shore_i = -1
+            shore_t = 1e9
+        n : i32 [ i32[ cliffs_at.count ] / 4 ]
+        if [ n == 0 ] return
+        # its 12 s counted once the place is loaded and shown
+        if [ !loading ] shore_t += dt
+        dx : f32 [ cliffs_at[ max[ shore_i, 0 ] * 4 + 2 ] ]
+        dz : f32 [ cliffs_at[ max[ shore_i, 0 ] * 4 + 3 ] ]
+        if [ shore_t > 12.0 ]
+            shore_t = 0.0
+            shore_i = (shore_i + 1) % n
+            o : i32 [ shore_i * 4 ]
+            cx : f32 [ cliffs_at[ o ] ]
+            cz : f32 [ cliffs_at[ o + 1 ] ]
+            dx = cliffs_at[ o + 2 ]
+            dz = cliffs_at[ o + 3 ]
+            ch : f32 [ terrain.height_at[ f64[ cx ], f64[ cz ] ] ]
+            # standing on the land below it, facing it: the first
+            # dry ground from 300 m out toward it
+            od : f32 [ 300.0 ]
+            gh : f32 [ 0.0 ]
+            while [ od > 30.0 ]
+                gh = terrain.height_at[ f64[ cx + dx * od ],
+                                        f64[ cz + dz * od ] ]
+                if [ gh > 0.5 ] break
+                od -= 15.0
+            px = cx + dx * od
+            pz = cz + dz * od
+            py = gh + 1.8
+            orb_yaw      = atan2[ 0.0 - dx, 0.0 - dz ]
+            orb_yaw_to   = orb_yaw
+            orb_pitch    = atan2[ ch - py, od ]
+            orb_pitch_to = orb_pitch
+            log 'flightsim: cliff {shore_i + 1} of {n}: {cx} {cz}, {ch} m'
+            return
+        px += dz * 3.0 * dt
+        pz -= dx * 3.0 * dt
+        gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
+        # walking along: at eye height over the ground
+        py = max[ gh, 0.0 ] + 1.8
+
     # the meadows' tour: standing in the grass at eye height, walking
     # slowly on (0.6 m/s) over the ground; the next every 12 s
     func mtour [ dt: f32 ]
@@ -3802,6 +3876,157 @@ element FlightView
         pz += dz * 0.6 * dt
         gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
         if [ gh > 0.0 ] py = gh + 1.6
+
+    # the grass's tour: each meadow from 1.6, 15, 70 and 250 m over
+    # it, 8 s each: in it, then 20, 150 and 600 m back looking
+    # down at its middle, drifting 1 m/s; the next after the four
+    func gtour [ dt: f32 ]
+        if [ !meadows_at ]
+            if [ !terrain ] return
+            meadows_at = terrain.meadow_stops[]
+            shore_i = -1
+            grass_k = 3
+            shore_t = 1e9
+        n : i32 [ i32[ meadows_at.count ] / 4 ]
+        if [ n == 0 ] return
+        if [ !loading ] shore_t += dt
+        dx : f32 [ meadows_at[ max[ shore_i, 0 ] * 4 + 2 ] ]
+        dz : f32 [ meadows_at[ max[ shore_i, 0 ] * 4 + 3 ] ]
+        ups  : vec f32 [] [ 1.6, 15.0, 70.0, 250.0 ]
+        backs : vec f32 [] [ 0.0, 20.0, 150.0, 600.0 ]
+        if [ shore_t > 8.0 ]
+            shore_t = 0.0
+            grass_k = (grass_k + 1) % 4
+            if [ grass_k == 0 ] shore_i = (shore_i + 1) % n
+            o : i32 [ shore_i * 4 ]
+            mx : f32 [ meadows_at[ o ] ]
+            mz : f32 [ meadows_at[ o + 1 ] ]
+            dx = meadows_at[ o + 2 ]
+            dz = meadows_at[ o + 3 ]
+            mh : f32 [ terrain.height_at[ f64[ mx ], f64[ mz ] ] ]
+            bk : f32 [ backs[ grass_k ] ]
+            px = mx - dx * bk
+            pz = mz - dz * bk
+            gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
+            py = max[ gh, 0.0 ] + ups[ grass_k ]
+            orb_yaw      = atan2[ dx, dz ]
+            orb_yaw_to   = orb_yaw
+            orb_pitch    = atan2[ mh - py, max[ bk, 40.0 ] ]
+            orb_pitch_to = orb_pitch
+            log 'flightsim: grass {shore_i + 1} of {n} at {ups[ grass_k ]} m: {mx} {mz}'
+            return
+        px += dz * dt
+        pz -= dx * dt
+        if [ grass_k == 0 ]
+            gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
+            py = max[ gh, 0.0 ] + 1.6
+
+    # the ground test's folder
+    func gt_dir [] -> path
+        hd : string getenv[ 'HOME' ]
+        d : path '{hd}/Pictures/trinity/ground-test'
+        d.make_dir[]
+        return d
+
+    # the window's last picture
+    func gt_shot [] -> Image
+        rd : Render ux.last_render[]
+        if [ !rd || !rd.color ] return null
+        im : Image [ rd.color ]
+        return im
+
+    # the share of pixels the first picture (kept) and b differ in
+    # by over 24 levels
+    func gt_diff [ b: Image ] -> f32
+        if [ !b || b.width != gt_w || b.height != gt_h || gt_w == 0 ]
+            return 1.0
+        pa : @u8 [ @gt_a[ 0 ] ]
+        pb : @u8 [ b.vdata[] ]
+        np : i64 [ i64[ gt_w ] * i64[ gt_h ] ]
+        nd : i64 [ 0 ]
+        for [ k: i64 0, k < np, k += 1 ]
+            o : i64 [ k * 4 ]
+            dm : i32 [ 0 ]
+            for [ ch: i32 0, ch < 3, ch += 1 ]
+                dv : i32 [ abs[ i32[ pa[ o + ch ] ] - i32[ pb[ o + ch ] ] ] ]
+                dm = max[ dm, dv ]
+            if [ dm > 24 ] nd += 1
+        return f32[ nd ] / f32[ max[ np, i64[ 1 ] ] ]
+
+    # the ground test: each place from 2, 20, 100, 500 and 2000 m,
+    # still; a picture once it is loaded, another 0.3 s on; the
+    # share of pixels that changed between them (none should)
+    func gtest [ dt: f32 ]
+        if [ !gt_cases ]
+            if [ !terrain ] return
+            gt_cases = terrain.ground_cases[]
+            gt_report = vec string []
+            gt_v = 0
+            gt_phase = 0
+        nc : i32 [ i32[ gt_cases.count ] / 6 ]
+        if [ gt_v >= nc * 5 ]
+            if [ gt_phase != 9 ]
+                gt_phase = 9
+                fp : handle [ fopen[ '{gt_dir[]}/report.txt'.chars, 'w' ] ]
+                if [ fp ]
+                    for [ ln: string ] in gt_report
+                        fputs[ '{ln}\n'.chars, fp ]
+                    fclose[ fp ]
+                log 'ground test: done, {nc} places, report in {gt_dir[]}'
+            return
+        o : i32 [ (gt_v / 5) * 6 ]
+        dists : vec f32 [] [ 2.0, 20.0, 100.0, 500.0, 2000.0 ]
+        d : f32 [ dists[ gt_v % 5 ] ]
+        if [ gt_phase == 0 ]
+            mx : f32 [ gt_cases[ o ] ]
+            mz : f32 [ gt_cases[ o + 1 ] ]
+            ox : f32 [ gt_cases[ o + 2 ] ]
+            oz : f32 [ gt_cases[ o + 3 ] ]
+            mh : f32 [ terrain.height_at[ f64[ mx ], f64[ mz ] ] ]
+            px = mx + ox * d
+            pz = mz + oz * d
+            gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
+            py = max[ gh + 1.6, mh + d * 0.3 ]
+            orb_yaw      = atan2[ 0.0 - ox, 0.0 - oz ]
+            orb_yaw_to   = orb_yaw
+            orb_pitch    = atan2[ mh - py, max[ d, 1.0 ] ]
+            orb_pitch_to = orb_pitch
+            gt_t = 0.0
+            gt_phase = 1
+            return
+        gt_t += dt
+        if [ gt_phase == 1 ]
+            if [ (loading || !terrain.ready[] || gt_t < 2.0) && gt_t < 30.0 ]
+                return
+            a : Image gt_shot[]
+            gt_w = 0
+            gt_h = 0
+            if [ a ]
+                n : i64 [ i64[ a.width ] * i64[ a.height ] * 4 ]
+                gt_a = vec u8 [ n ]
+                pa : @u8 [ a.vdata[] ]
+                memcpy[ @gt_a[ 0 ], pa, n ]
+                gt_w = a.width
+                gt_h = a.height
+            gt_t = 0.0
+            gt_phase = 2
+            return
+        if [ gt_t < 0.3 ] return
+        b : Image gt_shot[]
+        t : vec GroundBrush ground_table[]
+        shapes : vec string [] [ 'flat', 'slope', 'steep', 'crest',
+                                 'hollow' ]
+        bn : string t[ i32[ gt_cases[ o + 4 ] ] ].name
+        sn : string shapes[ i32[ gt_cases[ o + 5 ] ] ]
+        nm : string '{bn}-{sn}-{i32[ d ]}m'
+        if [ b ] b.png[ path '{gt_dir[]}/{nm}.png' ]
+        df : f32 gt_diff[ b ]
+        ok : string (df < 0.005) ? 'ok' : 'CHANGES'
+        ln : string '{nm}: {ok}, {df * 100.0}% of pixels changed when still'
+        log 'ground test: {ln}'
+        gt_report.push[ ln ]
+        gt_v += 1
+        gt_phase = 0
 
     func step []
         dbg_n += 1
@@ -4066,17 +4291,9 @@ element FlightView
         pose_node[ aill_node, aill_rest, axis_qv[ alx.x, alx.y, alx.z, ail_d * 0.6 ] ]
         pose_node[ ailr_node, ailr_rest, axis_qv[ arx.x, arx.y, arx.z, 0.0 - ail_d * 0.6 ] ]
 
-    # beside a screenshot: the eye, and the meadow patches new on
-    # screen in the last 2 s (120 frames), each with its frame
+    # beside a screenshot: the eye
     public func shot_notes [] -> string
-        fr : i64 frame_id[]
-        s : string 'eye x {px} y {py} z {pz}\n'
-        if [ !terrain || !terrain.appeared ] return s
-        for [ i: i32 0, i < terrain.appeared.count, i += 1 ]
-            if [ terrain.appeared_at[ i ] >= fr - 120 ]
-                s.append[ terrain.appeared[ i ].chars ]
-                s.append[ '\n' ]
-        return s
+        return 'eye x {px} y {py} z {pz}\n'
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen ] return
@@ -5717,6 +5934,12 @@ element flightsim : trinity
     public shores     : bool
     # a camera touring the meadows' grass, 12 s a meadow
     public meadows    : bool
+    # a camera touring the cliffs, 12 s a cliff
+    public cliffs     : bool
+    # a camera touring the grass from 1.6 m to 250 m over it
+    public grasses    : bool
+    # the ground test: every brush on every shape at five distances
+    public ground_test : bool
     # a demo: --demo_rec <name> records the flight from the start
     # (to quitting, or F5); --demo <name> plays it round and round
     # (F6 takes the controls back)
@@ -5895,10 +6118,14 @@ element flightsim : trinity
                                 approach: approach,
                                 intercept: intercept,
                                 tree_view: trees || meadow || shores
-                                           || meadows,
+                                           || meadows || cliffs
+                                           || grasses || ground_test,
                                 shore_view: shores,
                                 meadow_view: meadow || meadows,
                                 meadow_tour: meadows,
+                                cliff_tour: cliffs,
+                                grass_tour: grasses,
+                                ground_test: ground_test,
                                 plane_only: plane_only,
                                 ground_only: ground_only,
                                 thrust_bias: thrust_bias,
@@ -5929,29 +6156,3 @@ element flightsim : trinity
                     sel_mask: (i == menu_ix) ? 1 : 0,
                     area: Region [ 'l50%-180px t{y}px w360px h52px' ] ]
         return e
-
-# the forest's 32 spruces, grown once into the share
-export func forest_bake []
-    forest_bake_all[]
-
-# the spruces' impostors, baked once into the share
-export func spruce_impostors []
-    spruce_imp_bake[]
-
-# the meadows' fireweed and grasses as pictures at each cell size
-# (2, 8, 32 m), baked once
-export func meadow_impostors []
-    for [ cl: f32 ] in carpet_cells[]
-        # the 2 m patches are seen from 3 to 5 m: sharp, fewer ways
-        near : bool [ cl < 2.5 ]
-        meadow_imp_bake[ carpet_base[ 'fireweed', cl ],
-                         weed_variants[ cl ], (near) ? 8 : 12,
-                         (near) ? 256 : 0 ]
-        meadow_imp_bake[ carpet_base[ 'grass', cl ],
-                         sward_variants[ cl ], (near) ? 8 : 12,
-                         (near) ? 256 : 0 ]
-
-# the ground, built once: 3DEP's heights into the share's packs
-export func terrain_bake []
-    b : TerrainBake []
-    b.run[]

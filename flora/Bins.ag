@@ -1,0 +1,336 @@
+extend flora
+
+class FieldBins
+    mutable low : vec3f
+    mutable high : vec3f
+    mutable bands : mat4f
+
+    mutable poses : vec f32
+    mutable depths : vec i32
+    mutable offsets : vec i32
+    mutable sorted : Buffer
+    mutable shortest : f32
+    mutable tallest : f32
+
+    func roots [ plant: Plant, field: vec4f, vk: vk_context,
+                 slots: i32 ] -> Buffer
+        poses = vec f32 []
+        depths = vec i32 []
+        offsets = vec i32 []
+        for [ i: i32 0, i < 1024, i += 1 ] offsets.push[0]
+        plant.rs = plant.rs & 4294967295
+        span : field.x * 2.0
+        spacing : span / field.z
+        gap : spacing * 0.6
+        step : gap * 0.7
+        side : i32 [ ceil[span / step] ]
+        used : vec i32 []
+        for [ i: i32 0, i < side * side, i += 1 ] used.push[-1]
+        count : i32 [ field.z * field.z ]
+        shortest = 1e9
+        tallest = 0.0
+        while [ depths.count < count ]
+            x : plant.rnd[] * span
+            z : plant.rnd[] * span
+            ix : i32 [ floor[x / step] ]
+            iz : i32 [ floor[z / step] ]
+            keep : true
+            for [ j: i32 max[0, iz - 2], j <= min[side - 1, iz + 2],
+                  j += 1 ]
+                for [ i: i32 max[0, ix - 2],
+                      i <= min[side - 1, ix + 2], i += 1 ]
+                    at : used[j * side + i]
+                    if [ at < 0 ] continue
+                    dx : poses[at] + field.x - x
+                    dz : poses[at + 1] + field.x - z
+                    if [ dx*dx + dz*dz < gap*gap ] keep = false
+            if [ !keep ] continue
+            used[iz * side + ix] = poses.count
+            rx : x - field.x
+            rz : z - field.x
+            lush : plant.noise[x*0.46, 0.37, z*0.46]
+            width : 0.64 + 0.32*plant.rnd[] + 0.24*lush
+            patch : plant.noise2o[rx / 6.0, 0.37, rz / 6.0]
+            height : width * clamp[1.0 + 1.5*patch, 0.5, 1.65]
+            shortest = min[shortest, height]
+            tallest = max[tallest, height]
+            angle : 6.2831853 * plant.rnd[]
+            poses.push[rx]
+            poses.push[rz]
+            poses.push[width]
+            poses.push[height]
+            poses.push[cos[angle]]
+            poses.push[sin[angle]]
+            poses.push[0.16*sin[angle*4.21] + 0.08*sin[rx*1.31+rz*0.63]]
+            poses.push[0.16*cos[angle*2.71] + 0.08*sin[rz*1.07-rx*0.56]]
+            depths.push[0]
+        words : (count*slots + 3) / 4
+        sorted = Buffer [ vk: vk, size: words * 16,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        return host_floats_vk[vk, poses]
+
+    func sort_roots [ view: mat4f, proj: mat4f, half: f32, slot: i32 ]
+        -> i32
+        for [ i: i32 0, i < offsets.count, i += 1 ] offsets[i] = 0
+        factor : 511.0 / (1.6*half + high.y*2.0)
+        sx : 1.0 / abs[proj.m[0]]
+        sy : 1.0 / abs[proj.m[5]]
+        margin : max[abs[low.x], abs[high.x]]
+            + max[abs[low.z], abs[high.z]] + 0.8*high.y
+        bx : margin * sqrt[1.0 + sx*sx]
+        by : margin * sqrt[1.0 + sy*sy]
+        for [ i: i32 0, i < depths.count, i += 1 ]
+            o : i * 8
+            size : max[poses[o + 2], poses[o + 3]]
+            h : 0.5*high.y*poses[o + 3]
+            x : (poses[o] - 0.12*h) / sqrt[1.0144]
+            y : (0.12*poses[o] + h) / sqrt[1.0144]
+            z : poses[o + 1]
+            d : x*view.m[2] + y*view.m[6] + z*view.m[10]
+            front : 0.0 - d - view.m[14]
+            right : x*view.m[0] + y*view.m[4] + z*view.m[8]
+                + view.m[12]
+            up : x*view.m[1] + y*view.m[5] + z*view.m[9] + view.m[13]
+            if [ front + size*margin < 0.02
+                || abs[right] > front*sx + size*bx
+                || abs[up] > front*sy + size*by ]
+                depths[i] = -1
+                continue
+            bin : i32 [ clamp[512.0 + factor*d, 0.0, 1023.0] ]
+            depths[i] = bin
+            offsets[bin] += 1
+        head : i32 [ 0 ]
+        for [ i: i32 0, i < offsets.count, i += 1 ]
+            n : offsets[i]
+            offsets[i] = head
+            head += n
+        dst : @f32 [ sorted.data ]
+        for [ i: i32 0, i < depths.count, i += 1 ]
+            bin : depths[i]
+            if [ bin < 0 ] continue
+            at : offsets[bin] + slot * depths.count
+            offsets[bin] += 1
+            dst[at] = i
+
+        return head
+
+    func build [ plant: Plant, maps: map Au [ string ],
+                 vk: vk_context ] -> vec4f
+        side : i32 [ 16 ]
+        low = vec3f [ 1e9, 1e9, 1e9 ]
+        high = vec3f [ -1e9, -1e9, -1e9 ]
+        src : plant.src
+        for [ i: i32 0, i < plant.n, i += 1 ]
+            o : i * 24
+            for [ axis: i32 0, axis < 3, axis += 1 ]
+                a : src[o + 4 + axis]
+                b : src[o + 8 + axis]
+                c : src[o + 12 + axis]
+                reach : 3.0 * sqrt[a*a + b*b + c*c] + 0.01
+                v : src[o + axis]
+                if [ axis == 0 ]
+                    low.x = min[low.x, v - reach]
+                    high.x = max[high.x, v + reach]
+                el [ axis == 1 ]
+                    low.y = min[low.y, v - reach]
+                    high.y = max[high.y, v + reach]
+                el
+                    low.z = min[low.z, v - reach]
+                    high.z = max[high.z, v + reach]
+        low.y = max[low.y, 0.0]
+        cs : max[high.x - low.x, high.z - low.z] / side
+        rows : i32 [ ceil[(high.y - low.y) / cs] + 1 ]
+        count : rows * side * side
+        data : vec f32 []
+        boxes : vec i32 []
+        lens : vec i32 []
+        for [ i: i32 0, i < count * plant.levels, i += 1 ] lens.push[0]
+        bands = mat4f.identity[]
+        for [ b: i32 0, b < 4, b += 1 ]
+            bands.m[b] = high.x
+            bands.m[b + 4] = high.z
+            bands.m[b + 8] = low.x
+            bands.m[b + 12] = low.z
+        level : i32 [ 0 ]
+        for [ i: i32 0, i < plant.n, i += 1 ]
+            while [ i >= plant.level_at[level + 1] ] level += 1
+            o : i * 24
+            x : src[o]
+            y : src[o + 1]
+            z : src[o + 2]
+            data.push[x]
+            data.push[y]
+            data.push[z]
+            data.push[src[o + 3]]
+            xx : f32 [ 0 ]
+            yy : f32 [ 0 ]
+            zz : f32 [ 0 ]
+            pixel : 0.00075 * (1 << level)
+            variance : 0.3 * pixel * pixel
+            for [ a: i32 o + 4, a < o + 16, a += 4 ]
+                ax : src[a]
+                ay : src[a + 1]
+                az : src[a + 2]
+                xx += ax*ax
+                yy += ay*ay
+                zz += az*az
+                squared : max[ax*ax + ay*ay + az*az, 1e-14]
+                ratio : squared / (squared + variance)
+                inv : sqrt[ratio] / squared
+                data.push[ax*inv]
+                data.push[ay*inv]
+                data.push[az*inv]
+                data.push[ratio]
+            at : i * 20
+            ratios : vec3f [ data[at + 7], data[at + 11],
+                data[at + 15] ]
+            data[at + 7] = ratios.y * ratios.z
+            data[at + 11] = ratios.x * ratios.z
+            data[at + 15] = ratios.x * ratios.y
+            for [ a: i32 o + 16, a < o + 20, a += 1 ]
+                data.push[src[a]]
+            rx : 3.0 * sqrt[xx + variance]
+            ry : 3.0 * sqrt[yy + variance]
+            rz : 3.0 * sqrt[zz + variance]
+            for [ b: i32 0, b < 4, b += 1 ]
+                step : (high.y - low.y) * 0.25
+                bottom : low.y + b*step
+                if [ y + ry < bottom || y - ry > bottom + step ]
+                    continue
+                bands.m[b] = min[bands.m[b], x - rx]
+                bands.m[b + 4] = min[bands.m[b + 4], z - rz]
+                bands.m[b + 8] = max[bands.m[b + 8], x + rx]
+                bands.m[b + 12] = max[bands.m[b + 12], z + rz]
+            boxes.push[floor[(x - low.x - rx) / cs]]
+            boxes.push[floor[(x - low.x + rx) / cs]]
+            boxes.push[max[0, floor[(y - low.y - ry) / cs]]]
+            boxes.push[min[rows - 1, floor[(y - low.y + ry) / cs]]]
+            boxes.push[floor[(z - low.z - rz) / cs]]
+            boxes.push[floor[(z - low.z + rz) / cs]]
+            boxes.push[level * count]
+        ranges : vec f32 []
+        ids : vec f32 []
+        for [ pass: i32 0, pass < 2, pass += 1 ]
+            for [ k: i32 0, k < boxes.count, k += 7 ]
+                for [ y: i32 boxes[k + 2], y <= boxes[k + 3], y += 1 ]
+                    for [ z: i32 max[0, boxes[k + 4]],
+                          z <= min[side - 1, boxes[k + 5]],
+                          z += 1 ]
+                        row : (y * side + z) * side
+                        row += boxes[k + 6]
+                        for [ x: i32 max[0, boxes[k]],
+                              x <= min[side - 1, boxes[k + 1]],
+                              x += 1 ]
+                            o : (k / 7) * 20
+                            dx : low.x + (x + 0.5)*cs - data[o]
+                            dy : low.y + (y + 0.5)*cs - data[o + 1]
+                            dz : low.z + (z + 0.5)*cs - data[o + 2]
+                            keep : true
+                            for [ a: i32 o + 4, a < o + 16, a += 4 ]
+                                ax : data[a]
+                                ay : data[a + 1]
+                                az : data[a + 2]
+                                q : abs[dx*ax + dy*ay + dz*az]
+                                r : (abs[ax]+abs[ay]+abs[az])*cs*0.5
+                                if [ q > 3.0 + r ]
+                                    keep = false
+                                    break
+                            if [ !keep ] continue
+                            at : row + x
+                            if [ pass == 1 ] ids[lens[at]] = k / 7
+                            lens[at] += 1
+            if [ pass == 0 ]
+                off : i32 [ 0 ]
+                for [ i: i32 0, i < lens.count, i += 1 ]
+                    n : lens[i]
+                    lens[i] = off
+                    ranges.push[off]
+                    off += n
+                    ranges.push[off]
+                    ranges.push[(n == 0) ? 1.0 : 0.0]
+                    ranges.push[0.0]
+                for [ i: i32 0, i < off + 3, i += 1 ] ids.push[0.0]
+        for [ lv: i32 0, lv < plant.levels, lv += 1 ]
+            width : i32 [ 2 ]
+            while [ width <= 8 ]
+                half : width / 2
+                for [ y: i32 0, y + width <= rows, y += width ]
+                    for [ z: i32 0, z < side, z += width ]
+                        for [ x: i32 0, x < side, x += width ]
+                            base : ((lv*rows + y)*side + z)*side + x
+                            free : true
+                            for [ i: i32 0, i < 8, i += 1 ]
+                                off : ((i >> 2)*side + ((i >> 1) & 1))
+                                off = (off*side + (i & 1))*half
+                                if [ ranges[(base + off)*4 + 2] < half ]
+                                    free = false
+                                    break
+                            if [ !free ] continue
+                            for [ j: i32 0, j < width, j += 1 ]
+                                for [ k: i32 0, k < width, k += 1 ]
+                                    row : base + (j*side + k)*side
+                                    for [ i: i32 0, i < width, i += 1 ]
+                                        ranges[(row + i)*4 + 2] = width
+                width *= 2
+        maps['kernels'] = host_floats_vk[ vk, data ]
+        maps['cells'] = host_floats_vk[ vk, ranges ]
+        maps['members'] = host_floats_vk[ vk, ids ]
+        return vec4f [ cs, side, rows, plant.levels ]
+
+    # the bounds, bands and grid kept beside a bake, after what
+    # made them (made): a far patch drawn from its bake alone
+    public func save [ base: string, made: vec f32, grid: vec4f ]
+        v : vec f32 []
+        v.push[ f32[ made.count ] ]
+        for [ m: f32 ] in made
+            v.push[ m ]
+        v.push[ low.x ]
+        v.push[ low.y ]
+        v.push[ low.z ]
+        v.push[ high.x ]
+        v.push[ high.y ]
+        v.push[ high.z ]
+        for [ i: i32 0, i < 16, i += 1 ]
+            v.push[ bands.m[ i ] ]
+        v.push[ grid.x ]
+        v.push[ grid.y ]
+        v.push[ grid.z ]
+        v.push[ grid.w ]
+        part : string '{base}.bins.part'
+        fh : handle [ fopen[ part.chars, 'wb' ] ]
+        fwrite[ @v[ 0 ], 4, v.count, fh ]
+        fclose[ fh ]
+        rename[ part.chars, '{base}.bins'.chars ]
+
+    # those kept beside a bake, when made the same; empty storage
+    # in place of the Gaussians (never marched); its grid, else w
+    # under 0
+    public func load [ base: string, made: vec f32,
+                       maps: map Au [ string ], vk: vk_context ]
+        -> vec4f
+        none : vec4f [ 0.0, 0.0, 0.0, -1.0 ]
+        bp : path '{base}.bins'
+        if [ !bp.exists[] ] return none
+        nm : i32 [ i32[ made.count ] ]
+        v : vec f32 []
+        for [ i: i32 0, i < nm + 27, i += 1 ] v.push[ 0.0 ]
+        fh : handle [ fopen[ '{bp}'.chars, 'rb' ] ]
+        got : i64 [ i64[ fread[ @v[ 0 ], 4, nm + 27, fh ] ] ]
+        fclose[ fh ]
+        if [ got != i64[ nm + 27 ] || i32[ v[ 0 ] ] != nm ] return none
+        for [ i: i32 0, i < nm, i += 1 ]
+            if [ v[ i + 1 ] != made[ i ] ] return none
+        o : i32 [ nm + 1 ]
+        low = vec3f [ v[ o ], v[ o + 1 ], v[ o + 2 ] ]
+        high = vec3f [ v[ o + 3 ], v[ o + 4 ], v[ o + 5 ] ]
+        bands = mat4f.identity[]
+        for [ i: i32 0, i < 16, i += 1 ]
+            bands.m[ i ] = v[ o + 6 + i ]
+        empty : vec f32 []
+        for [ i: i32 0, i < 32, i += 1 ] empty.push[ 0.0 ]
+        maps['kernels'] = host_floats_vk[ vk, empty ]
+        maps['cells'] = host_floats_vk[ vk, empty ]
+        maps['members'] = host_floats_vk[ vk, empty ]
+        return vec4f [ v[ o + 22 ], v[ o + 23 ], v[ o + 24 ],
+                       v[ o + 25 ] ]
