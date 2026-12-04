@@ -28,9 +28,22 @@ ModelViewProject FieldMarch
     # field 0.12, flat 0), y 1 no soil drawn under it, z vec4s a
     # root (2; 3: the third's x the ground's height under it, y the
     # share it takes of the ground's look; 4: the fourth the
-    # ground's colour and its sky openness), w the far plane (m) of
-    # a log depth to write (0: none)
+    # ground's colour and its sky openness; 5: the fifth its morph
+    # to the coarser ground and its autumn's timing; 6: the sixth
+    # how wet and dry it stands), w the far plane (m) of a log depth
+    # to write (0: none)
     mutable world : vec4f
+    # the leaves' turn: x the season (0 summer, 1 late autumn);
+    # autumn the species' turned leaf (x its hue 0..1, y and z its
+    # saturation and brightness scale, w how much it turns)
+    mutable season : vec4f
+    mutable autumn : vec4f
+    # the ground's colour multiplied through each plant: against
+    # rgb (its mean), by w (0 none)
+    mutable ground : vec4f
+    # x 1: a patch of many plants (no trunk's shade across it), y
+    # their spacing (m), z half the patch's side (m)
+    mutable form : vec4f
     attrib roots : StorageBuffer [ type:typeid[ FieldMap ],
         id:FieldMap.roots, count:1, format:typeid[ vec4f ] ]
     attrib order : StorageBuffer [ type:typeid[ FieldMap ],
@@ -58,6 +71,8 @@ ModelViewProject FieldMarch
     attrib slope : VertexOutput [ type:typeid[ vec2f ] ]
     attrib under : VertexOutput [ type:typeid[ vec4f ] ]
     attrib share : VertexOutput [ type:typeid[ f32 ] ]
+    attrib timing : VertexOutput [ type:typeid[ f32 ] ]
+    attrib water : VertexOutput [ type:typeid[ vec2f ] ]
     attrib atlas : VertexOutput [ type:typeid[ vec4f ] ]
     attrib lower_left : VertexOutput [ type:typeid[ vec4f ] ]
     attrib lower_right : VertexOutput [ type:typeid[ vec4f ] ]
@@ -84,6 +99,8 @@ ModelViewProject FieldMarch
         vec3 eye = transpose(frame()) * ubo.eye.xyz;
         bool soil = gl_InstanceIndex == 0;
         share = 0.0;
+        timing = 0.0;
+        water = vec2(0);
         under = vec4(0, 0, 0, 1);
         rise = 0.0;
         slope = vec2(0);
@@ -102,7 +119,7 @@ ModelViewProject FieldMarch
             return;
         }
         int index = ubo.first_root + gl_InstanceIndex - 1;
-        int st = clamp(int(ubo.world.z + 0.5), 2, 5);
+        int st = clamp(int(ubo.world.z + 0.5), 2, 6);
         int at = int(order[index >> 2][index & 3]) * st;
         vec4 root = roots[at];
         vec4 facing = roots[at + 1];
@@ -118,6 +135,10 @@ ModelViewProject FieldMarch
         }
         // a patch on a hill: its rise per metre east and south
         slope = (st >= 3) ? roots[at + 2].zw : vec2(0);
+        // when in the season this one turns (0 first, 1 last)
+        timing = (st >= 5) ? roots[at + 4].w : 0.0;
+        // how wet and how dry it stands
+        water = (st >= 6) ? roots[at + 5].xy : vec2(0);
         under = (st >= 4) ? roots[at + 3] : vec4(0, 0, 0, 1);
         place = root.xy;
         pose = vec4(facing.xy, root.zw);
@@ -198,6 +219,59 @@ ModelViewProject FieldMarch
         return mix(light[band], next, fract(h));
     }
 
+    # a colour as hue, saturation and brightness, and back
+    func hsv_of [ c: vec3f ] -> FragGLSL vec3f {
+        vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+        vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy),
+                     step(c.b, c.g));
+        vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx),
+                     step(p.x, c.r));
+        float d = q.x - min(q.w, q.y);
+        return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)),
+                    d / (q.x + 1e-10), q.x);
+    }
+
+    func rgb_of [ c: vec3f ] -> FragGLSL vec3f {
+        vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0))
+                     * 6.0 - 3.0);
+        return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+    }
+
+    # how far a leaf has turned by the season: each tree from its
+    # own time (0.15 to 0.65 into it) over the next 0.3, a pixel
+    # mostly leaf counted whole
+    func turn_of [ leaf: float ] -> FragGLSL float {
+        if (ubo.autumn.w <= 0.0 || leaf <= 0.0) return 0.0;
+        float from = 0.15 + 0.5 * timing;
+        return clamp((ubo.season.x - from) / 0.3, 0.0, 1.0)
+             * ubo.autumn.w * min(leaf * 1.5, 1.0);
+    }
+
+    # a leaf's colour by its water: wet darker and fuller, dry
+    # paler, thinner and a little toward yellow
+    func watered [ dye: vec3f, leaf: float ] -> FragGLSL vec3f {
+        float k = min(leaf * 1.5, 1.0);
+        if (k <= 0.0 || water.x + water.y <= 0.0) return dye;
+        vec3 h = hsv_of(dye);
+        float wet = water.x * k;
+        float dry = water.y * k;
+        h.x = max(h.x - 0.03 * dry, 0.0);
+        h.y = clamp(h.y * (1.0 + 0.3 * wet - 0.35 * dry), 0.0, 1.0);
+        h.z *= 1.0 - 0.2 * wet + 0.1 * dry;
+        return rgb_of(h);
+    }
+
+    # a leaf's colour turned that far toward its species' autumn
+    func turned [ dye: vec3f, t: float ] -> FragGLSL vec3f {
+        if (t <= 0.0) return dye;
+        vec3 h = hsv_of(dye);
+        // leaves' hues (green to red) lie on one side of the wheel
+        h.x = mix(h.x, ubo.autumn.x, t);
+        h.y = clamp(h.y * mix(1.0, ubo.autumn.y, t), 0.0, 1.0);
+        h.z *= mix(1.0, ubo.autumn.z, t);
+        return rgb_of(h);
+    }
+
     func daylight [ dye: vec3f, axis: vec3f, leaf: float, at: vec3f,
                     light: float ]
         -> FragGLSL vec3f {
@@ -218,18 +292,38 @@ ModelViewProject FieldMarch
         vec3 through = vec3(1.45, 1.8, 0.72) * leaf
                      * max(-facing, 0.0);
         // the ground's colour and sky openness taken by its share
-        ambient *= mix(1.0, under.a, share);
-        vec3 rgb = mix(dye, under.rgb, share)
-                 * (ambient + light*(direct + through));
+        // turned leaves keep their own colour over the ground's
+        float t = turn_of(leaf);
+        float sh = share * (1.0 - 0.6 * t);
+        ambient *= mix(1.0, under.a, sh);
+        vec3 tint = vec3(1.0);
+        if (ubo.ground.w > 0.0)
+            tint = mix(vec3(1.0), clamp(under.rgb / ubo.ground.rgb,
+                                        vec3(0.4), vec3(2.5)),
+                       ubo.ground.w);
+        vec3 rgb = mix(turned(watered(dye, leaf), t), under.rgb, sh)
+                 * tint * (ambient + light*(direct + through));
         // in the world: its own shade, 80% at the foot and by the
         // trunk, none at the top or the crown's edge
         if (ubo.world.w > 0.0) {
             vec2 reach = max(abs(ubo.low.xz), abs(ubo.high.xz));
             float side = length(at.xz / max(reach, vec2(1e-4)));
             float up = h / ubo.high.y;
-            // the trunk's shade fades out toward the sunlit top
-            float shade = min(up, max(side, up * up));
+            // the trunk's shade fades out toward the sunlit top (a
+            // patch's middle is no trunk: its foot's shade alone)
+            float shade = (ubo.form.x > 0.5) ? up
+                        : min(up, max(side, up * up));
             rgb *= mix(0.2, 1.0, clamp(shade, 0.0, 1.0));
+            // a patch's plants told apart: each one's cell (its own
+            // place in the patch) and the patch's place, a light of
+            // its own
+            if (ubo.form.x > 0.5) {
+                vec2 cell = floor((at.xz + ubo.form.z) / ubo.form.y);
+                vec2 key = cell + floor(place * 0.37) * 131.0;
+                float u = fract(sin(dot(key, vec2(12.9898, 78.233)))
+                                * 43758.5453);
+                rgb *= 0.78 + 0.4 * u;
+            }
         }
         return pow(rgb / (1.0 + rgb), vec3(1.0 / 2.2));
     }

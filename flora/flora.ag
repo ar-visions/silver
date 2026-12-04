@@ -1473,9 +1473,9 @@ Plant PlantFloor
 
 # a patch of one plant, across x across of it spacing (m) apart,
 # each kept by fill, jittered, turned and sized as the ground's
-# own; the plant merged down first to its share of cap (at least
-# 8), so a patch holds about cap Gaussians (a far patch, baked as
-# one)
+# own, each its own brightness and warmth; the plant merged down
+# first to its share of cap (at least 8), so a patch holds about
+# cap Gaussians (a far patch, baked as one)
 Plant ClusterPlant
     public tree    : Plant
     public across  : i32 [ 4 ]
@@ -1520,6 +1520,10 @@ Plant ClusterPlant
                 an : f32 [ rnd[] * 6.2831853 ]
                 sz : f32 [ 0.75 + 0.45 * rnd[] ]
                 ht : f32 [ sz * (0.9 + 0.2 * rnd[]) ]
+                # its own colour: brighter or darker, a little warmer
+                # or cooler (one crown apart from the next)
+                br : f32 [ 0.8 + 0.35 * rnd[] ]
+                warm : f32 [ 0.12 * (rnd[] - 0.5) ]
                 if [ u > fill ] continue
                 px : f32 [ (f32[ i ] + 0.2 + 0.6 * jx) * spacing
                            - half ]
@@ -1542,6 +1546,12 @@ Plant ClusterPlant
                               + ((k == 2) ? pz : 0.0)
                         el [ k < 16 && m == 1 ]
                             v = v * ht
+                        el [ k == 16 ]
+                            v = v * br * (1.0 + warm)
+                        el [ k == 17 ]
+                            v = v * br
+                        el [ k == 18 ]
+                            v = v * br * (1.0 - warm)
                         src.push[ v ]
                     n += 1
         log 'patch: {across} x {across}: {n} Gaussians'

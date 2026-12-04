@@ -16,6 +16,8 @@ import physics
 import tls
 import flora
 import woody
+import pine
+import grass
 import <stdio.h>
 import <stdlib.h>
 import <unistd.h>
@@ -40,6 +42,7 @@ enum LandMap
     forest  : 10
     snow    : 11
     gravel  : 12
+    canopy  : 13
 
 # UTM zone 6 (east, north m) to latitude and longitude (radians):
 # the transverse Mercator inverse (Snyder 1987, 8-18 to 8-25)
@@ -154,6 +157,9 @@ ModelViewProject LandLit
     # the cliffs' paint: a cell's side (m), the least and most of
     # the picture a cell shows (zoom), its turn either way (degrees)
     mutable paint  : vec4f
+    # the canopy map's middle (m east, north of the square's
+    # corner) and its near and far halves (m)
+    mutable shade_at : vec4f
 
     # each post: r its height (m), g its distance from the water (m,
     # land up), b its shelter, a its sky openness
@@ -185,6 +191,10 @@ ModelViewProject LandLit
         id:LandMap.snow, count:1, format: typeid[ rgba8 ] ]
     attrib gravel : LayoutBinding [ type:typeid[ LandMap ],
         id:LandMap.gravel, count:1, format: typeid[ rgba8 ] ]
+    # the plants' cover over the ground round the eye: r near (2 m
+    # a pixel), g far (32 m), b the near canopy's height (64 m at 1)
+    attrib canopy : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.canopy, count:1, format: typeid[ rgba8 ] ]
 
     attrib a_pos     : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_normal  : VertexInput [ type:typeid[ vec3f ] ]
@@ -484,6 +494,30 @@ ModelViewProject LandLit
                      0.0, 1.0);
     }
 
+    # the plants' cover at a place (m east, north of the square's
+    # corner): the near map inside its middle, the far one past it
+    func canopy_at [ g: vec2f ] -> GLSL float {
+        vec2 d = g - ubo.shade_at.xy;
+        vec2 un = d / (2.0 * ubo.shade_at.z) + 0.5;
+        vec2 uf = d / (2.0 * ubo.shade_at.w) + 0.5;
+        float far = texture(canopy, uf).g;
+        float m = max(abs(un.x - 0.5), abs(un.y - 0.5));
+        if (m >= 0.5) return far;
+        float near = texture(canopy, un).r;
+        return mix(near, far, smoothstep(0.42, 0.5, m));
+    }
+
+    # the near canopy's cover and height (m) at a place; none past
+    # the near map
+    func canopy_tall [ g: vec2f ] -> GLSL vec2f {
+        vec2 un = (g - ubo.shade_at.xy) / (2.0 * ubo.shade_at.z) + 0.5;
+        if (any(lessThan(un, vec2(0.0))) || any(greaterThan(un,
+                                                vec2(1.0))))
+            return vec2(0.0);
+        vec4 t = texture(canopy, un);
+        return vec2(t.r, t.b * 64.0);
+    }
+
     func fragment [] -> GLSL none {
         // a land edge's skirt cut under the sea
         bool  cut = v_sk > 0.5 && v_h < 0.4 && v_top >= 0.4;
@@ -618,6 +652,27 @@ ModelViewProject LandLit
         vec3  L   = normalize(ubo.sun.xyz);
         float lam = max(dot(nw, L), 0.0);
         vec3  amb = sky_at(U) * ao;
+        // under the plants: the sky's light by the cover here, the
+        // sun's by the canopy toward it tall enough to reach down
+        // here at the sun's height (each tree's shadow its length)
+        if (ubo.shade_at.z > 0.0) {
+            vec2 way = vec2(dot(L, E), dot(L, N));
+            float lw = max(length(way), 1e-3);
+            float rise = max(dot(L, U), 0.05) / lw;
+            way /= lw;
+            float here = canopy_at(gp);
+            float lit = 0.0;
+            float steps[9] = float[9](1.5, 3.5, 6.0, 9.0, 12.5,
+                                      16.5, 21.0, 27.0, 34.0);
+            for (int i = 0; i < 9; i++) {
+                vec2 at = gp + way * steps[i];
+                vec2 c = canopy_tall(at);
+                lit = max(lit, c.x * smoothstep(0.0, 2.0,
+                                    c.y - steps[i] * rise));
+            }
+            amb *= 1.0 - 0.45 * here;
+            lam *= 1.0 - 0.75 * lit;
+        }
         vec3  col = alb * (ubo.sun_col.rgb * ubo.tile.z * lam
                            + amb * (0.6 + 0.3 * ns.y));
         // the sun's shine (GGX): each brush's roughness, rock

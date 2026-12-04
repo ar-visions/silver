@@ -11,7 +11,8 @@ extend earth_terrain
 # lean east, south; the ground's height, the share of the ground's
 # look, its rise per metre east, south; the ground's colour and sky
 # openness; the height to the terrain's coarser level, where its
-# morph to it starts and ends, 0)
+# morph to it starts and ends, when in the season it turns 0..1;
+# how wet and how dry it stands 0..1, 0, 0)
 class LandSpecies
     public ident  : string
     public plant  : Plant
@@ -26,6 +27,19 @@ class LandSpecies
     # the roots a placement under way has made
     public fresh  : vec f32
     public fresh_n : i32
+    # each root's spot on the ground for the canopy map (m east,
+    # north, its crown's or patch's half width, its cover, its
+    # height), and
+    # those of the placement under way; a plant's crown (m, its
+    # size 1), a patch's half side (m) and share of plants kept
+    public spots  : vec f32
+    public fresh_spots : vec f32
+    public crown  : f32
+    public tall   : f32
+    public half   : f32
+    public fill   : f32
+    # a square of grass a cell wide: laid on the slope, no canopy
+    public tile   : bool
 
 # a ring of roots round the eye, out to outer (m), one a cell (m
 # side), its species (by slot), the ground read at the level the
@@ -40,6 +54,9 @@ class LandRing
     public outer  : f64
     public cell   : f64
     public step   : f64
+    # its outer margin (m) the next ring takes a share of: none at
+    # its start, all at outer, the share rising evenly between
+    public blend  : f64
     # a patch of each slot's plant (0: single plants)
     public across : i32
     mutable at_e  : f64 [ -1e9 ]
@@ -79,12 +96,22 @@ class LandFlora
     public reach  : f64 [ 2000.0 ]
     public most   : i32 [ 400000 ]
     public far_most : i32 [ 150000 ]
+    # the grasses' reach (m; past 80% of it fewer), where their
+    # squares join two and four cells a side (m), the most roots
+    public grass_r : f64 [ 2000.0 ]
+    public grass_join : vec f64 [] [ 0.0, 300.0, 800.0 ]
+    public grass_most : i32 [ 100000 ]
     # how much of the ground's colour and sky openness each plant
     # takes
     public soil   : f32 [ 0.5 ]
     # within this of the eye (m) the plants are their Gaussians,
     # past it their bake
     public near_r : f32 [ 4.0 ]
+    # the single plants' outer margin the patches take a rising
+    # share of (m)
+    public soft   : f64 [ 1200.0 ]
+    # how far into autumn (0 summer, 1 late autumn)
+    public season : f32
     # a placement's share of a frame (micros), and what it took
     public place_us : i64 [ 3000 ]
     public most_us  : i64 [ 16000 ]
@@ -94,6 +121,16 @@ class LandFlora
     mutable bins  : vec i32
     mutable shade : Texture
     mutable quad  : GltfModel
+    # the canopy map (the ground's shader reads it), its middle and
+    # halves (as shade_at), its sums near and far, its pixels
+    public canopy : Texture
+    public shade_at : vec4f
+    mutable next_at : vec4f
+    mutable canopy_due : bool
+    mutable cnear : vec f32
+    mutable cfar  : vec f32
+    mutable ctall : vec f32
+    mutable cbuf  : vec u8
 
     # a species' field: its plant baked once (kept in the share as
     # name), its shader and model; tile the bake's pixels a view.
@@ -124,7 +161,15 @@ class LandFlora
                           transparent: true ]
         fm.plant = vec4f [ info[0], info[1], info[2], info[3] ]
         fm.field_size = vec4f [ 0.001, info[4], nr, bake.views ]
-        fm.world = vec4f [ 0.0, 1.0, 5.0, g.far ]
+        fm.world = vec4f [ 0.0, 1.0, 6.0, g.far ]
+        fm.autumn = land_autumn[ id ]
+        # the ground multiplied through each plant: against its mean
+        # here (linear, measured over a round), at 0.6
+        fm.ground = vec4f [ 0.055, 0.042, 0.03, 0.6 ]
+        if [ made ]
+            cp : ClusterPlant p
+            fm.form = vec4f [ 1.0, cp.spacing,
+                              cp.spacing * f32[ cp.across ] * 0.5, 0.0 ]
         images : vec Image [] [ bake.col, bake.nrm, bake.ext ]
         names : vec string [] [ 'colour', 'normal', 'extra' ]
         size : i32 [ bake.res ]
@@ -143,7 +188,14 @@ class LandFlora
         fm.bands = fb.bands
         sp : LandSpecies [ ident: id, plant: p, march: fm, bins: fb,
                            base: vec f32 [], most: mx ]
-        sp.roots = Buffer [ vk: vk, size: i64[ mx ] * 80,
+        sp.crown = 0.8 * max[ max[ abs[ fb.low.x ], abs[ fb.high.x ] ],
+                              max[ abs[ fb.low.z ], abs[ fb.high.z ] ] ]
+        sp.tall = fb.high.y
+        if [ made ]
+            pc : ClusterPlant p
+            sp.half = pc.spacing * f32[ pc.across ] * 0.5
+            sp.fill = pc.fill
+        sp.roots = Buffer [ vk: vk, size: i64[ mx ] * 96,
             u_storage: true, m_host_visible: true,
             m_host_coherent: true ]
         sp.order = Buffer [ vk: vk, size: i64[ mx + 4 ] * 4,
@@ -177,14 +229,33 @@ class LandFlora
         trees : vec Plant []
         near_ring : LandRing [ kinds: vec LandSpecies [], inner: 0.0,
                                outer: reach, cell: cell,
-                               step: reach * 0.1, across: 0 ]
+                               step: reach * 0.05,
+                               blend: soft, across: 0 ]
         for [ id: string ] in ids
-            p : WoodyPlant woody_plant[ id, 7, 3, true ]
+            p : Plant land_tree[ id ]
             if [ !p ] return
             p.make[]
             trees.push[ p ]
             near_ring.kinds.push[ field_of[ vk, w, id, p,
                 'plant-{id}', 512, near_r, most, null ] ]
+        # the grasses: a square of clumps a cell wide each, at each
+        # density (sparse to thick, the thick a little taller)
+        gb : GrassBook grass_book_read[]
+        hs : f32 [ f32[ cell ] * 0.5 ]
+        counts : vec i32 land_grass_counts[]
+        for [ id: string ] in land_grass_ids[]
+            for [ d: i32 0, d < counts.count, d += 1 ]
+                gf : GrassField [ book: gb, species: id,
+                    count: counts[ d ], radius: hs, square: hs,
+                    seed: 7 + d, grow: 0.8 + 0.1 * f32[ d ],
+                    levels: 3, merged: true, ground: false ]
+                gf.make[]
+                gs : LandSpecies field_of[ vk, w, id, gf,
+                    'grass-{id}-{counts[ d ]}', 128, near_r,
+                    grass_most, null ]
+                if [ !gs ] return
+                gs.tile = true
+                near_ring.kinds.push[ gs ]
         rings.push[ near_ring ]
         # the patches, as their export baked them
         start : f64 [ reach ]
@@ -192,12 +263,15 @@ class LandFlora
             sd : f64 [ cell * f64[ k ] ]
             rg : LandRing [ kinds: vec LandSpecies [], inner: start,
                             outer: start * 2.0, cell: sd,
-                            step: start * 0.1, across: k ]
-            for [ i: i32 0, i < 3, i += 1 ]
-                cp : ClusterPlant land_patch[ trees, k, i ]
+                            step: start * 0.05, across: k ]
+            # each slot's variants together (slot x variants + v)
+            for [ q: i32 0, q < 4 * land_patch_variants[], q += 1 ]
+                i : i32 [ q / land_patch_variants[] ]
+                v : i32 [ q % land_patch_variants[] ]
+                cp : ClusterPlant land_patch[ trees, k, i, v ]
                 id : string land_patch_id[ i ]
                 sp : LandSpecies field_of[ vk, w, id, cp,
-                    'patch{k}-{id}', 128, 0.001, far_most,
+                    land_patch_name[ k, i, v ], 128, 0.001, far_most,
                     land_patch_made[ cp ] ]
                 # a slot with no patch holds an empty one
                 if [ !sp ]
@@ -215,30 +289,186 @@ class LandFlora
         v = v ^ (v >> 16)
         return f64[ v & 16777215 ] / 16777216.0
 
+    # a smooth number -1..1 over the ground, a lattice of w m (salt:
+    # which)
+    func smooth_u [ x: f64, y: f64, w: f64, salt: i64 ] -> f64
+        gx : f64 [ x / w ]
+        gy : f64 [ y / w ]
+        ix : i64 [ i64[ floor[ gx ] ] ]
+        iy : i64 [ i64[ floor[ gy ] ] ]
+        fx : f64 [ gx - f64[ ix ] ]
+        fy : f64 [ gy - f64[ iy ] ]
+        fx = fx * fx * (3.0 - 2.0 * fx)
+        fy = fy * fy * (3.0 - 2.0 * fy)
+        a : f64 [ cell_u[ ix, iy, salt ] ]
+        b : f64 [ cell_u[ ix + 1, iy, salt ] ]
+        c : f64 [ cell_u[ ix, iy + 1, salt ] ]
+        d : f64 [ cell_u[ ix + 1, iy + 1, salt ] ]
+        v : f64 [ (a + (b - a) * fx) * (1.0 - fy)
+                  + (c + (d - c) * fx) * fy ]
+        return v * 2.0 - 1.0
+
+    # where a plant at (e, n) reads its cover: a little away, by a
+    # smooth warp (up to 30 m, its edges bent off the map's 25 m
+    # squares) and its own jitter (up to 15 m, the two sides mixed
+    # by chance near an edge); z unused
+    func cover_shift [ e: f64, n: f64, cx: i64, cy: i64 ] -> Dvec
+        wx : f64 [ 30.0 * smooth_u[ e, n, 90.0, 13 ] ]
+        wy : f64 [ 30.0 * smooth_u[ e, n, 90.0, 14 ] ]
+        jx : f64 [ 30.0 * (cell_u[ cx, cy, 11 ] - 0.5) ]
+        jy : f64 [ 30.0 * (cell_u[ cx, cy, 12 ] - 0.5) ]
+        return Dvec [ e + wx + jx, n + wy + jy, 0.0 ]
+
+    # how wet the cover says a plant at c (class cls) stands: in a
+    # wetland 0.8; open water within 50 m 1, a wetland 0.6
+    func water_of [ c: Dvec, cls: i32 ] -> f32
+        w : f32 [ (cls == 90 || cls == 95) ? 0.8 : 0.0 ]
+        for [ k: i32 0, k < 4, k += 1 ]
+            dx : f64 [ (k == 0) ? 50.0 : ((k == 1) ? -50.0 : 0.0) ]
+            dy : f64 [ (k == 2) ? 50.0 : ((k == 3) ? -50.0 : 0.0) ]
+            nc : i32 cover.at[ c.x + dx, c.y + dy ]
+            if [ nc == 11 ] w = 1.0
+            el [ (nc == 90 || nc == 95) && w < 0.6 ] w = 0.6
+        return w
+
+    # the growing season's sun on the ground at (e, n), level lv's
+    # slope and facing against the mean sun here (from the south,
+    # 30 degrees up): 1 on flat ground, more facing it
+    func sun_of [ e: f64, n: f64, lv: i32 ] -> f32
+        sp : f64 [ g.size_of[ lv ] / 128.0 ]
+        ge : f64 [ (g.post_h[ e + sp, n, lv ]
+                    - g.post_h[ e - sp, n, lv ]) / (2.0 * sp) ]
+        gn : f64 [ (g.post_h[ e, n + sp, lv ]
+                    - g.post_h[ e, n - sp, lv ]) / (2.0 * sp) ]
+        ln : f64 [ sqrt[ ge * ge + gn * gn + 1.0 ] ]
+        return f32[ max[ (0.5 + 0.866 * gn) / ln, 0.0 ] / 0.5 ]
+
+    # how much a plant reading its cover at c (class cls) is at an
+    # edge: the share of the four 20 m round it that differ
+    func edge_of [ c: Dvec, cls: i32 ] -> f32
+        k : i32 [ 0 ]
+        if [ cover.at[ c.x + 20.0, c.y ] != cls ] k += 1
+        if [ cover.at[ c.x - 20.0, c.y ] != cls ] k += 1
+        if [ cover.at[ c.x, c.y + 20.0 ] != cls ] k += 1
+        if [ cover.at[ c.x, c.y - 20.0 ] != cls ] k += 1
+        return f32[ k ] * 0.25
+
     # the species a cell takes by its cover: -1 none (each kind's
     # share where it grows)
     func species_at [ cls: i32, u: f64 ] -> i32
+        # 0 alder, 1 willow, 2 birch, 3 aspen, 4 spruce
         # shrub: alder and willow
         if [ cls == 52 ]
             if [ u < 0.45 ] return 0
             if [ u < 0.7 ] return 1
             return -1
-        # deciduous and mixed forest: birch and aspen
-        if [ cls == 41 || cls == 43 ]
+        # deciduous forest: birch and aspen
+        if [ cls == 41 ]
             if [ u < 0.45 ] return 2
             if [ u < 0.75 ] return 3
             return -1
-        # woody wetland: willow
+        # evergreen forest: spruce
+        if [ cls == 42 ]
+            if [ u < 0.7 ] return 4
+            return -1
+        # mixed forest: spruce, birch and aspen
+        if [ cls == 43 ]
+            if [ u < 0.35 ] return 4
+            if [ u < 0.6 ] return 2
+            if [ u < 0.8 ] return 3
+            return -1
+        # woody wetland: willow and spruce
         if [ cls == 90 ]
-            if [ u < 0.5 ] return 1
+            if [ u < 0.4 ] return 1
+            if [ u < 0.55 ] return 4
             return -1
         return -1
+
+    # the tree a single plant's cell takes (-1 none), as placed
+    func tree_at [ x: i64, y: i64 ] -> i32
+        pe : f64 [ (f64[ x ] + 0.2 + 0.6 * cell_u[ x, y, 1 ]) * cell ]
+        pn : f64 [ (f64[ y ] + 0.2 + 0.6 * cell_u[ x, y, 2 ]) * cell ]
+        at : Dvec cover_shift[ pe, pn, x, y ]
+        return species_at[ cover.at[ at.x, at.y ], cell_u[ x, y, 3 ] ]
+
+    # a treeless cell's grass block by its distance from the eye
+    # (e, n): the level (0 the cell alone, 1 two a side, 2 four), -1
+    # when another cell holds it (the block's first with no tree).
+    # Each block's edge is its own (so the levels run into each
+    # other)
+    func grass_level [ cx: i64, cy: i64, e: f64, n: f64 ] -> i32
+        for [ l: i32 2, l >= 1, l -= 1 ]
+            b : i64 [ i64[ 1 ] << i64[ l ] ]
+            bx : i64 [ i64[ floor[ f64[ cx ] / f64[ b ] ] ] ]
+            by : i64 [ i64[ floor[ f64[ cy ] / f64[ b ] ] ] ]
+            de : f64 [ (f64[ bx ] + 0.5) * f64[ b ] * cell - e ]
+            dn : f64 [ (f64[ by ] + 0.5) * f64[ b ] * cell - n ]
+            ju : f64 cell_u[ bx, by, 17 + i64[ l ] ]
+            at : f64 [ grass_join[ l ] + 120.0 * (ju - 0.5) ]
+            if [ de * de + dn * dn > at * at ]
+                for [ y: i64 by * b, y < by * b + b, y += 1 ]
+                    for [ x: i64 bx * b, x < bx * b + b, x += 1 ]
+                        if [ x == cx && y == cy ] return l
+                        if [ tree_at[ x, y ] < 0 ] return -1
+                return -1
+        return 0
+
+    # how much grass a cover holds 0..1, and its grasses' shares
+    # (bluejoint, foxtail barley, Altai fescue, spike trisetum)
+    func grass_of [ cls: i32 ] -> vec4f
+        if [ cls == 71 ] return vec4f [ 0.45, 0.1, 0.25, 0.2 ]
+        if [ cls == 95 ] return vec4f [ 0.85, 0.15, 0.0, 0.0 ]
+        if [ cls == 51 ] return vec4f [ 0.0, 0.0, 0.65, 0.35 ]
+        if [ cls == 31 ] return vec4f [ 0.0, 0.0, 0.5, 0.5 ]
+        if [ (cls >= 21 && cls <= 24) || cls == 81 || cls == 82 ]
+            return vec4f [ 0.4, 0.6, 0.0, 0.0 ]
+        if [ cls == 52 || cls == 41 || cls == 42 || cls == 43
+             || cls == 90 || cls == 72 ]
+            return vec4f [ 1.0, 0.0, 0.0, 0.0 ]
+        return vec4f [ 0.0, 0.0, 0.0, 0.0 ]
+
+    func grass_amount [ cls: i32 ] -> f64
+        if [ cls == 71 || cls == 95 || cls == 72 ] return 1.0
+        if [ cls == 52 || cls == 90 || cls == 51 ] return 0.7
+        if [ cls >= 41 && cls <= 43 ] return 0.5
+        if [ (cls >= 21 && cls <= 24) || cls == 81 || cls == 82 ]
+            return 0.5
+        if [ cls == 31 ] return 0.25
+        return 0.0
+
+    # the grass a cell holds (its kind's index, -1 none): its
+    # species and thickness from smooth noise over the ground (drifts
+    # of one grass about 10 m across, thick and thin running
+    # into each other), the cover's amount scaling the thickness,
+    # the steps between thicknesses fuzzed a little a cell
+    func grass_at [ cls: i32, e: f64, n: f64, cx: i64, cy: i64 ]
+        -> i32
+        am : f64 grass_amount[ cls ]
+        if [ am <= 0.0 ] return -1
+        v : f64 [ 0.5 + 0.32 * smooth_u[ e, n, 8.75, 21 ]
+                  + 0.18 * smooth_u[ e, n, 4.4, 22 ] ]
+        nd : i32 [ i32[ land_grass_counts[].count ] ]
+        j : f64 [ 0.5 * (cell_u[ cx, cy, 16 ] - 0.5) ]
+        lv : f64 [ v * am * f64[ nd + 1 ] * 1.25 + j ]
+        d : i32 [ i32[ floor[ lv ] ] - 1 ]
+        if [ d < 0 ] return -1
+        d = min[ d, nd - 1 ]
+        sh : vec4f grass_of[ cls ]
+        su : f32 [ f32[ 0.5 + 0.5 * smooth_u[ e, n, 11.25, 24 ] ] ]
+        t : f32 [ sh.x + sh.y + sh.z + sh.w ]
+        x : f32 [ su * t ]
+        g : i32 [ 3 ]
+        if [ x < sh.x ] g = 0
+        el [ x < sh.x + sh.y ] g = 1
+        el [ x < sh.x + sh.y + sh.z ] g = 2
+        return 5 + g * nd + d
 
     # a patch's slot by its cover: the commonest species there
     func patch_at [ cls: i32 ] -> i32
         if [ cls == 52 ] return 0
         if [ cls == 90 ] return 1
-        if [ cls == 41 || cls == 43 ] return 2
+        if [ cls == 41 ] return 2
+        if [ cls == 42 || cls == 43 ] return 3
         return -1
 
     # ring j's placement round its wanted anchor begun: the cells'
@@ -270,6 +500,7 @@ class LandFlora
         rg.job = true
         for [ sp: LandSpecies ] in rg.kinds
             sp.fresh = vec f32 []
+            sp.fresh_spots = vec f32 []
             sp.fresh_n = 0
 
     # a place (ECEF) in the eye's frame as it was when ring rg's
@@ -298,6 +529,15 @@ class LandFlora
                       rg.job_base.y + o.y * (1.0 + h / r) + u.y * up,
                       rg.job_base.z + o.z * (1.0 + h / r) + u.z * up ]
 
+    # whether the ring past fr takes its cell (cx, cy on its grid,
+    # d m from its anchor): past fr's edge, or in fr's margin by
+    # the cell's own number against its share there
+    func coarse_takes [ fr: LandRing, d: f64, cx: i64, cy: i64 ] -> bool
+        if [ d >= fr.outer ] return true
+        if [ fr.blend <= 0.0 || d < fr.outer - fr.blend ] return false
+        share : f64 [ (d - (fr.outer - fr.blend)) / fr.blend ]
+        return cell_u[ cx, cy, 9 ] < share
+
     # ring j's placement, rows of cells until the clock passes
     # until (micros): each cell past the finer ring's edge (on
     # these cells, from this anchor) and whose coarser ring's cell
@@ -309,8 +549,8 @@ class LandFlora
         n : f64 [ rg.want_n ]
         nx : LandRing null
         if [ j + 1 < rings.count ] nx = rings[ j + 1 ]
-        fine : f64 [ 0.0 ]
-        if [ j > 0 ] fine = rings[ j - 1 ].outer
+        fr : LandRing null
+        if [ j > 0 ] fr = rings[ j - 1 ]
         cs : f64 [ rg.cell ]
         outer_r : f64 [ rg.outer ]
         patch : bool [ rg.across > 0 ]
@@ -324,24 +564,64 @@ class LandFlora
                 if [ !patch ]
                     jx = 0.2 + 0.6 * cell_u[ cx, cy, 1 ]
                     jy = 0.2 + 0.6 * cell_u[ cx, cy, 2 ]
+                # a patch a little off its cell's middle (no rows)
+                el
+                    jx = 0.5 + 0.24 * (cell_u[ cx, cy, 1 ] - 0.5)
+                    jy = 0.5 + 0.24 * (cell_u[ cx, cy, 2 ] - 0.5)
                 pe : f64 [ (f64[ cx ] + jx) * cs ]
                 pn : f64 [ (f64[ cy ] + jy) * cs ]
                 me : f64 [ (f64[ cx ] + 0.5) * cs - e ]
                 mn : f64 [ (f64[ cy ] + 0.5) * cs - n ]
-                if [ me * me + mn * mn < fine * fine ] continue
+                md : f64 [ sqrt[ me * me + mn * mn ] ]
+                if [ fr && !coarse_takes[ fr, md, cx, cy ] ] continue
                 if [ nx ]
                     pc : f64 [ nx.cell ]
-                    ue : f64 [ (floor[ (f64[ cx ] + 0.5) * cs / pc ]
-                                + 0.5) * pc - nx.want_e ]
-                    un : f64 [ (floor[ (f64[ cy ] + 0.5) * cs / pc ]
-                                + 0.5) * pc - nx.want_n ]
-                    if [ ue * ue + un * un >= outer_r * outer_r ]
-                        continue
+                    fx : f64 [ (f64[ cx ] + 0.5) * cs / pc ]
+                    fy : f64 [ (f64[ cy ] + 0.5) * cs / pc ]
+                    px : i64 [ i64[ floor[ fx ] ] ]
+                    py : i64 [ i64[ floor[ fy ] ] ]
+                    ue : f64 [ (f64[ px ] + 0.5) * pc - nx.want_e ]
+                    un : f64 [ (f64[ py ] + 0.5) * pc - nx.want_n ]
+                    ud : f64 [ sqrt[ ue * ue + un * un ] ]
+                    if [ coarse_takes[ rg, ud, px, py ] ] continue
                 el [ me * me + mn * mn >= outer_r * outer_r ]
                     continue
-                cls : i32 cover.at[ pe, pn ]
+                at : Dvec cover_shift[ pe, pn, cx, cy ]
+                cls : i32 cover.at[ at.x, at.y ]
                 k : i32 [ (patch) ? patch_at[ cls ]
                           : species_at[ cls, cell_u[ cx, cy, 3 ] ] ]
+                # a patch: one of its slot's variants by the cell (the
+                # first while another is not baked)
+                if [ patch && k >= 0 ]
+                    nv : i32 land_patch_variants[]
+                    pv : i32 [ i32[ cell_u[ cx, cy, 27 ] * f64[ nv ] ] ]
+                    k = k * nv + min[ pv, nv - 1 ]
+                    if [ k < rg.kinds.count && rg.kinds[ k ].most == 0 ]
+                        k = k - k % nv
+                # grass: its square on its block of cells (one, two
+                # or four a side by distance), held by the block's
+                # first cell
+                gj : i64 [ 1 ]
+                if [ !patch && k < 0 ]
+                    gl : i32 grass_level[ cx, cy, e, n ]
+                    if [ gl < 0 ] continue
+                    gj = i64[ 1 ] << i64[ gl ]
+                    gx : f64 [ floor[ f64[ cx ] / f64[ gj ] ] ]
+                    gy : f64 [ floor[ f64[ cy ] / f64[ gj ] ] ]
+                    # off the block's middle a little (no rows)
+                    jw : f64 [ 0.3 * f64[ gj ] * cs ]
+                    pe = (gx + 0.5) * f64[ gj ] * cs
+                    pn = (gy + 0.5) * f64[ gj ] * cs
+                    pe += jw * (cell_u[ cx, cy, 25 ] - 0.5)
+                    pn += jw * (cell_u[ cx, cy, 26 ] - 0.5)
+                    k = grass_at[ cls, pe, pn, cx, cy ]
+                    if [ k < 0 ] continue
+                    me = pe - e
+                    mn = pn - n
+                    # fewer past 80% of the reach
+                    gr : f64 [ grass_r * (0.8 + 0.2
+                               * cell_u[ cx, cy, 15 ]) ]
+                    if [ me * me + mn * mn >= gr * gr ] continue
                 if [ k < 0 || k >= rg.kinds.count ] continue
                 sp : LandSpecies rg.kinds[ k ]
                 if [ sp.fresh_n >= sp.most ] continue
@@ -370,6 +650,21 @@ class LandFlora
                 # the ground's look two levels coarser (a post 25 m
                 # apart nearest): plants take it softly
                 lk : vec4f g.ground_look[ pe, pn, max[ lv - 2, 0 ] ]
+                # its water and sun, from the ground three levels
+                # coarser: wet near a dip in the sky's openness or by
+                # water in the cover, dry where the sun is strong and
+                # the water is not
+                lvc : i32 [ max[ lv - 3, 0 ] ]
+                aoc : f32 [ g.ground_look[ pe, pn, lvc ].w ]
+                dip : f32 [ clamp[ (0.985 - aoc) / 0.045, 0.0, 1.0 ] ]
+                wet : f32 [ max[ dip, water_of[ at, cls ] ] ]
+                dry : f32 [ clamp[ (sun_of[ pe, pn, lvc ] - 1.0) * 2.5,
+                                   0.0, 1.0 ] * (1.0 - wet) ]
+                # the ground under wet plants darker
+                dk : f32 [ 1.0 - 0.3 * wet ]
+                lk = vec4f [ lk.x * dk, lk.y * dk, lk.z * dk, lk.w ]
+                # at an edge every size varies more
+                edge : f32 edge_of[ at, cls ]
                 sz : f32 [ 1.0 ]
                 ht : f32 [ 1.0 ]
                 an : f32 [ 0.0 ]
@@ -377,10 +672,10 @@ class LandFlora
                 lz : f32 [ 0.0 ]
                 rise_e : f32 [ 0.0 ]
                 rise_s : f32 [ 0.0 ]
-                if [ patch ]
+                if [ patch || sp.tile ]
                     # a patch lies on the ground's slope, square to
                     # its east, a quarter turn of four
-                    hd : f64 [ cs * 0.5 ]
+                    hd : f64 [ cs * f64[ gj ] * 0.5 ]
                     # off the square or in the sea: its own height
                     he : f64 g.post_h[ pe + hd, pn, lv ]
                     hn : f64 g.post_h[ pe, pn + hd, lv ]
@@ -400,14 +695,37 @@ class LandFlora
                                              -1.0, 1.0 ] ]
                         rise_s = f32[ clamp[ (ax * by - ay * bx) / det,
                                              -1.0, 1.0 ] ]
-                    an = f32[ atan2[ az, ax ] + 1.5707963
-                              * floor[ 4.0 * cell_u[ cx, cy, 5 ] ] ]
+                    ht = f32[ 1.0 + edge * (0.6 * cell_u[ cx, cy, 6 ]
+                                            - 0.4) ]
+                    ht *= 1.0 + 0.15 * wet - 0.2 * dry
+                    # grass: its height in smooth drifts, 0.55..1.45
+                    if [ sp.tile ]
+                        hv : f64 smooth_u[ pe, pn, 4.0, 23 ]
+                        ht *= f32[ 1.0 + 0.45 * hv ]
+                    # at any turn (no grid)
+                    an = f32[ atan2[ az, ax ]
+                              + 6.2831853 * cell_u[ cx, cy, 5 ] ]
+                    # a patch a little wider than its cell: they overlap
+                    if [ patch ]
+                        sz = 1.15
+                        ht = ht / sz
                 el
-                    sz = f32[ 0.75 + 0.45 * cell_u[ cx, cy, 4 ] ]
+                    u4 : f32 [ f32[ cell_u[ cx, cy, 4 ] ] ]
+                    sz = 0.75 + 0.45 * u4 + edge * (0.4 * u4 - 0.3)
                     an = f32[ 6.2831853 * cell_u[ cx, cy, 5 ] ]
-                    ht = f32[ 0.9 + 0.2 * cell_u[ cx, cy, 6 ] ]
-                    lx = f32[ 0.03 * (cell_u[ cx, cy, 7 ] - 0.5) ]
-                    lz = f32[ 0.03 * (cell_u[ cx, cy, 8 ] - 0.5) ]
+                    u6 : f32 [ f32[ cell_u[ cx, cy, 6 ] ] ]
+                    ht = 0.9 + 0.2 * u6 + edge * (0.5 * u6 - 0.3)
+                    # watered bigger and taller, dry smaller
+                    sz *= 1.0 + 0.1 * wet - 0.2 * dry
+                    ht *= 1.0 + 0.15 * wet - 0.2 * dry
+                    lean : f32 [ 0.03 * (1.0 + 3.0 * edge) ]
+                    lx = f32[ lean * (cell_u[ cx, cy, 7 ] - 0.5) ]
+                    lz = f32[ lean * (cell_u[ cx, cy, 8 ] - 0.5) ]
+                # grass: wider than its block, so the squares overlap
+                # (a joined one more), as tall
+                if [ sp.tile ]
+                    sz = f32[ gj ] * ((gj > 1) ? 1.35 : 1.2)
+                    ht = ht / sz
                 b : vec f32 sp.fresh
                 b.push[ f32[ q.x ] ]
                 b.push[ f32[ q.z ] ]
@@ -428,8 +746,22 @@ class LandFlora
                 b.push[ f32[ drop ] ]
                 b.push[ f32[ 0.75 * rl ] ]
                 b.push[ f32[ 0.97 * rl ] ]
+                # when in the season it turns, from where it stands
+                # (a dry one sooner)
+                tu : f32 [ f32[ cell_u[ cx, cy, 10 ] ] ]
+                b.push[ tu * (1.0 - 0.6 * dry) ]
+                b.push[ wet ]
+                b.push[ dry ]
+                b.push[ 0.0 ]
                 b.push[ 0.0 ]
                 sp.fresh_n += 1
+                if [ sp.tile ] continue
+                fs : vec f32 sp.fresh_spots
+                fs.push[ f32[ pe ] ]
+                fs.push[ f32[ pn ] ]
+                fs.push[ (patch) ? sp.half : sp.crown * sz ]
+                fs.push[ (patch) ? sp.fill : 1.0 ]
+                fs.push[ sp.tall * sz * ht ]
         return true
 
     # ring j's finished placement taken in place of the last: its
@@ -444,10 +776,12 @@ class LandFlora
             if [ !sp.roots ] continue
             sp.base = sp.fresh
             sp.count = sp.fresh_n
+            sp.spots = sp.fresh_spots
             sp.fresh = null
+            sp.fresh_spots = null
             d : @f32 [ sp.roots.data ]
             bb : vec f32 sp.base
-            for [ i: i32 0, i < sp.count * 20, i += 1 ] d[ i ] = bb[ i ]
+            for [ i: i32 0, i < sp.count * 24, i += 1 ] d[ i ] = bb[ i ]
             order_far[ sp, rg.outer, 0.0, 0.0 ]
 
     # a species' order far first, by its roots' distance from the
@@ -460,8 +794,8 @@ class LandFlora
         b : vec f32 sp.base
         near = vec f32 []
         for [ i: i32 0, i < sp.count, i += 1 ]
-            x : f32 [ b[ i * 20 ] + tx ]
-            z : f32 [ b[ i * 20 + 1 ] + tz ]
+            x : f32 [ b[ i * 24 ] + tx ]
+            z : f32 [ b[ i * 24 + 1 ] + tz ]
             near.push[ sqrt[ x * x + z * z ] ]
         for [ i: i32 0, i < 1025, i += 1 ] bins[ i ] = 0
         for [ i: i32 0, i < sp.count, i += 1 ]
@@ -475,6 +809,106 @@ class LandFlora
                                           * 1023.0 ], 0, 1023 ] ]
             o[ bins[ bk ] ] = f32[ i ]
             bins[ bk ] += 1
+
+    # the plants' cover over the ground round the plants' anchor:
+    # each root's crown (or patch) stamped by its area, near (2 km
+    # each way, 2 m a pixel) into r and far (32 km, 32 m) into g
+    func paint_canopy []
+        if [ !canopy ] return
+        n : i32 canopy_n[]
+        ce : f64 [ rings[ 0 ].at_e ]
+        cn : f64 [ rings[ 0 ].at_n ]
+        hn : f64 [ 2048.0 ]
+        hf : f64 [ 32768.0 ]
+        if [ !cnear ]
+            cnear = land_full_f32[ i64[ n * n ], 0.0 ]
+            cfar = land_full_f32[ i64[ n * n ], 0.0 ]
+            ctall = land_full_f32[ i64[ n * n ], 0.0 ]
+            cbuf = vec u8 []
+            for [ i: i32 0, i < n * n * 4, i += 1 ] cbuf.push[ 0 ]
+        for [ i: i32 0, i < n * n, i += 1 ]
+            cnear[ i ] = 0.0
+            cfar[ i ] = 0.0
+            ctall[ i ] = 0.0
+        for [ rg: LandRing ] in rings
+            for [ sp: LandSpecies ] in rg.kinds
+                if [ !sp.spots ] continue
+                sv : vec f32 sp.spots
+                for [ k: i32 0, k < sp.count * 5, k += 5 ]
+                    x : f64 [ f64[ sv[ k ] ] - ce ]
+                    y : f64 [ f64[ sv[ k + 1 ] ] - cn ]
+                    r : f64 [ f64[ sv[ k + 2 ] ] ]
+                    c : f64 [ f64[ sv[ k + 3 ] ] ]
+                    sq : bool [ sp.fill > 0.0 ]
+                    stamp[ cnear, x, y, r, c, sq, hn ]
+                    stamp[ cfar, x, y, r, c, sq, hf ]
+                    # the near canopy's height: the tallest there
+                    tall_at[ x, y, r, f64[ sv[ k + 4 ] ], sq, hn ]
+        for [ i: i32 0, i < n * n, i += 1 ]
+            vn : f32 [ min[ cnear[ i ], 1.0 ] ]
+            vf : f32 [ min[ cfar[ i ], 1.0 ] ]
+            cbuf[ i * 4 ] = u8[ i32[ vn * 255.0 ] ]
+            cbuf[ i * 4 + 1 ] = u8[ i32[ vf * 255.0 ] ]
+            vt : f32 [ min[ ctall[ i ] / 64.0, 1.0 ] ]
+            cbuf[ i * 4 + 2 ] = u8[ i32[ vt * 255.0 ] ]
+        # taken at the next frame's start, map and middle together
+        # (the ground drawn this frame read the last ones)
+        next_at = vec4f [ f32[ ce ], f32[ cn ], f32[ hn ], f32[ hf ] ]
+        canopy_due = true
+
+    # a map made last frame: up to the GPU with its middle, before
+    # the ground draws
+    func apply_canopy []
+        if [ !canopy_due ] return
+        canopy_due = false
+        n : i32 canopy_n[]
+        canopy.upload_region[ 0, 0, n, n, @cbuf[ 0 ], n * n * 4 ]
+        shade_at = next_at
+
+    # one root's cover into a map of half side h (m) round its middle:
+    # a crown (r its half width) a disc over the pixels it covers (by
+    # its area at one pixel when smaller than one), a patch (r its
+    # half side) its share over its square
+    func stamp [ m: vec f32, x: f64, y: f64, r: f64, cov: f64,
+                 sq: bool, h: f64 ]
+        n : i32 canopy_n[]
+        px : f64 [ 2.0 * h / f64[ n ] ]
+        gx : f64 [ (x + h) / px ]
+        gy : f64 [ (y + h) / px ]
+        if [ gx < 0.0 || gy < 0.0 || gx >= f64[ n ] || gy >= f64[ n ] ]
+            return
+        if [ r < px * 0.5 ]
+            area : f64 [ (sq) ? 4.0 * r * r : 3.14159 * r * r ]
+            i : i32 [ i32[ gy ] * n + i32[ gx ] ]
+            m[ i ] = m[ i ] + f32[ cov * area / (px * px) ]
+            return
+        x0 : i32 [ max[ i32[ (x - r + h) / px ], 0 ] ]
+        x1 : i32 [ min[ i32[ (x + r + h) / px ], n - 1 ] ]
+        y0 : i32 [ max[ i32[ (y - r + h) / px ], 0 ] ]
+        y1 : i32 [ min[ i32[ (y + r + h) / px ], n - 1 ] ]
+        for [ yy: i32 y0, yy <= y1, yy += 1 ]
+            for [ xx: i32 x0, xx <= x1, xx += 1 ]
+                if [ !sq ]
+                    dx : f64 [ (f64[ xx ] + 0.5) * px - h - x ]
+                    dy : f64 [ (f64[ yy ] + 0.5) * px - h - y ]
+                    if [ dx * dx + dy * dy > r * r ] continue
+                m[ yy * n + xx ] = m[ yy * n + xx ] + f32[ cov ]
+
+    # a root's height (m) into the near map's tallest: its pixel, or
+    # a patch's square
+    func tall_at [ x: f64, y: f64, r: f64, t: f64, sq: bool, h: f64 ]
+        n : i32 canopy_n[]
+        px : f64 [ 2.0 * h / f64[ n ] ]
+        rr : f64 [ r ]
+        x0 : i32 [ max[ i32[ (x - rr + h) / px ], 0 ] ]
+        x1 : i32 [ min[ i32[ (x + rr + h) / px ], n - 1 ] ]
+        y0 : i32 [ max[ i32[ (y - rr + h) / px ], 0 ] ]
+        y1 : i32 [ min[ i32[ (y + rr + h) / px ], n - 1 ] ]
+        if [ x + rr + h < 0.0 || y + rr + h < 0.0 ] return
+        for [ yy: i32 y0, yy <= y1, yy += 1 ]
+            for [ xx: i32 x0, xx <= x1, xx += 1 ]
+                if [ f32[ t ] > ctall[ yy * n + xx ] ]
+                    ctall[ yy * n + xx ] = f32[ t ]
 
     # the rings' placement this frame: with none under way, every
     # anchor wanted now (a ring's edge reads the next one's) and
@@ -531,6 +965,7 @@ class LandFlora
             finish[ j ]
             each = '{each} {rg.outer / 1000.0} km {rg.spent / 1000} ms;'
             rg.spent = 0
+        paint_canopy[]
         ms : i64 [ place_spent / 1000 ]
         fr : i32 [ place_frames ]
         log 'earth_terrain: placed: {ms} ms in {fr} frames:{each}'
@@ -563,6 +998,7 @@ class LandFlora
                                  px ]
                 fm.detail_pixel = px
                 fm.sun = vec4f [ sv.x, sv.y, sv.z, 1.0 ]
+                fm.season = vec4f [ season, 0.0, 0.0, 0.0 ]
                 fm.first_root = 0
                 for [ pp: Pipeline ] in sp.model.pipelines
                     pp.instances = sp.count + 1
@@ -575,32 +1011,101 @@ class LandFlora
 func land_patch_sizes [] -> vec i32
     return vec i32 [] [ 4, 8, 16, 32, 64 ]
 
+# a species' leaves in autumn: their hue (0..1), saturation and
+# brightness scale, how much they turn
+func land_autumn [ id: string ] -> vec4f
+    # grasses: to straw
+    for [ gi: string ] in land_grass_ids[]
+        if [ id == gi ] return vec4f [ 0.11, 0.7, 1.1, 0.9 ]
+    # spruce: evergreen, it does not turn
+    if [ id == 'picea_glauca' ]
+        return vec4f [ 0.0, 1.0, 1.0, 0.0 ]
+    # alder: to a yellow-brown
+    if [ id == 'alnus_viridis_sinuata' ]
+        return vec4f [ 0.12, 1.0, 0.9, 0.85 ]
+    # willow: bright yellow
+    if [ id == 'salix_alaxensis' ]
+        return vec4f [ 0.14, 1.4, 1.2, 1.0 ]
+    # birch: golden yellow
+    if [ id == 'betula_papyrifera' ]
+        return vec4f [ 0.12, 1.6, 1.3, 1.0 ]
+    # aspen: gold to orange
+    return vec4f [ 0.09, 1.7, 1.3, 1.0 ]
+
+# the grasses grown, the scene's commonest native ones by GBIF's
+# records in its square: bluejoint, foxtail barley, Altai fescue,
+# spike trisetum
+func land_grass_ids [] -> vec string
+    return vec string [] [ 'calamagrostis_canadensis',
+                           'hordeum_jubatum', 'festuca_altaica',
+                           'trisetum_spicatum' ]
+
+# the grasses' clumps a 4 m square, sparse to thick
+func land_grass_counts [] -> vec i32
+    return vec i32 [] [ 24, 56, 110, 200 ]
+
+# the canopy map's side (pixels)
+func canopy_n [] -> i32
+    return 2048
+
 # the species the trees are grown as
 func land_tree_ids [] -> vec string
     return vec string [] [ 'alnus_viridis_sinuata', 'salix_alaxensis',
-                           'betula_papyrifera', 'populus_tremuloides' ]
+                           'betula_papyrifera', 'populus_tremuloides',
+                           'picea_glauca' ]
 
-# a patch slot's species: alder (shrub), willow (woody wetland),
-# birch (forest)
+# a tree by its id: white spruce from pine, the rest from woody's
+# book (each three levels, merged)
+func land_tree [ id: string ] -> Plant
+    if [ id == 'picea_glauca' ]
+        sp : PineTree [ ground: false, levels: 3, merged: true,
+                        bark: false ]
+        sp.vary[ 3 ]
+        sp.lean = sp.lean * 14.0 / sp.tall
+        sp.tall = 14.0
+        return sp
+    return woody_plant[ id, 7, 3, true ]
+
+# a patch slot's tree (its index in land_tree_ids): alder (shrub),
+# willow (woody wetland), birch (deciduous), spruce (evergreen)
+func land_patch_tree [ slot: i32 ] -> i32
+    at : vec i32 [] [ 0, 1, 2, 4 ]
+    return at[ slot ]
+
+# a patch slot's species
 func land_patch_id [ slot: i32 ] -> string
     ids : vec string land_tree_ids[]
-    return ids[ (slot == 0) ? 0 : ((slot == 1) ? 1 : 2) ]
+    return ids[ land_patch_tree[ slot ] ]
 
 # a patch of a slot's tree, across x across, 4 m apart, each kept
 # as its cover keeps plants (not made)
-func land_patch [ trees: vec Plant, across: i32, slot: i32 ]
-    -> ClusterPlant
-    fills : vec f32 [] [ 0.7, 0.5, 0.75 ]
-    tree : Plant trees[ (slot == 0) ? 0 : ((slot == 1) ? 1 : 2) ]
+func land_patch [ trees: vec Plant, across: i32, slot: i32,
+                  variant: i32 ] -> ClusterPlant
+    fills : vec f32 [] [ 0.7, 0.5, 0.75, 0.7 ]
+    tree : Plant trees[ land_patch_tree[ slot ] ]
     return ClusterPlant [ tree: tree, across: across, spacing: 4.0,
-                          fill: fills[ slot ], seed: 11 + slot,
+                          fill: fills[ slot ],
+                          seed: 11 + slot + 101 * variant,
                           levels: 1, ground: false ]
 
-# what made a patch: its tree's Gaussians, across, spacing, fill,
-# seed and cap (a bake made otherwise is not taken)
+# each patch's bakes (its trees placed by another seed each)
+func land_patch_variants [] -> i32
+    return 3
+
+# a patch bake's name (the first variant keeps the plain one)
+func land_patch_name [ across: i32, slot: i32, variant: i32 ]
+    -> string
+    id : string land_patch_id[ slot ]
+    if [ variant == 0 ] return 'patch{across}-{id}'
+    return 'patch{across}-{id}-v{variant}'
+
+# what made a patch: how ClusterPlant makes one (its version), its
+# tree's Gaussians, across, spacing, fill, seed and cap (a bake
+# made otherwise is not taken)
 func land_patch_made [ cp: ClusterPlant ] -> vec f32
-    return vec f32 [] [ f32[ cp.tree.n ], f32[ cp.across ], cp.spacing,
-                        cp.fill, f32[ cp.seed ], f32[ cp.cap ] ]
+    return vec f32 [] [ 2.0, f32[ cp.tree.n ], f32[ cp.across ],
+                        cp.spacing, cp.fill, f32[ cp.seed ],
+                        f32[ cp.cap ] ]
 
 # the far patches baked into the share (with their bounds), each
 # only when missing or made otherwise
@@ -608,19 +1113,22 @@ export func land_patches []
     vk : vk_context []
     trees : vec Plant []
     for [ id: string ] in land_tree_ids[]
-        p : WoodyPlant woody_plant[ id, 7, 3, true ]
+        p : Plant land_tree[ id ]
         if [ !p ] return
         p.make[]
         trees.push[ p ]
     sizes : vec i32 land_patch_sizes[]
-    total : i32 [ i32[ sizes.count ] * 3 ]
+    nv : i32 land_patch_variants[]
+    total : i32 [ i32[ sizes.count ] * 4 * nv ]
     at : i32 [ 0 ]
     for [ k: i32 ] in sizes
-        for [ i: i32 0, i < 3, i += 1 ]
+        for [ q: i32 0, q < 4 * nv, q += 1 ]
+            i : i32 [ q / nv ]
+            v : i32 [ q % nv ]
             at += 1
-            cp : ClusterPlant land_patch[ trees, k, i ]
+            cp : ClusterPlant land_patch[ trees, k, i, v ]
             made : vec f32 land_patch_made[ cp ]
-            name : string 'patch{k}-{land_patch_id[ i ]}'
+            name : string land_patch_name[ k, i, v ]
             base : string '{land_dir[]}/{name}'
             fb : FieldBins []
             maps : map Au [ string ] []

@@ -487,7 +487,27 @@ func from_text [ g: GrassKind, t: string ]
         el [ book_has[ s, 'stolon' ] ] g.habit = 'runner'
     if [ used ] g.source = '{g.source} text'
 
-# the eight commonest grasses native to Alaska, read and
+# a name's USDA PLANTS record (symbol, id, common name), its
+# search kept in the cache under tag; null when USDA has none
+func usda_find [ dir: path, tag: string, name: string ] -> vec string
+    q : string book_swap[ name, " ", '%20' ]
+    find_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantSearch?searchText={q}'
+    find_file : path '{dir}/usda-s-{tag}.json'
+    us : array book_json[ book_fetch[ find_url, find_file ] ]
+    if [ !us ] return null
+    for [ r: Au ] in us
+        rm : map r
+        rp : map rm[ 'Plant' ]
+        sn : string book_swap[ book_swap[
+            book_str[ rp, 'ScientificName' ], '<i>', '' ],
+            '</i>', '' ]
+        if [ sn.starts_with[ '{name} '.chars ] || sn == name ]
+            return vec string [] [ book_str[ rp, 'Symbol' ],
+                                   book_str[ rp, 'Id' ],
+                                   book_str[ rp, 'CommonName' ] ]
+    return null
+
+# the twelve commonest grasses native to Alaska, read and
 # interpreted once: GBIF's records in Alaska name the species,
 # USDA PLANTS says which are native and gives their traits,
 # Grass Genera of the World each genus's form, Wikipedia the
@@ -537,25 +557,35 @@ export func grass_book []
         genus : string book_str[ sp, 'genus' ]
         if [ name.count == 0 || book_str[ sp, 'rank' ] != 'SPECIES' ]
             continue
-        q : string book_swap[ name, " ", '%20' ]
-        find_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantSearch?searchText={q}'
-        find_file : path '{dir}/usda-s-{key}.json'
-        us : array book_json[ book_fetch[ find_url, find_file ] ]
-        if [ !us ] continue
-        sym : string [ '' ]
-        pid : string [ '' ]
-        common : string [ '' ]
-        for [ r: Au ] in us
-            rm : map r
-            rp : map rm[ 'Plant' ]
-            sn : string book_swap[ book_swap[
-                book_str[ rp, 'ScientificName' ], '<i>', '' ],
-                '</i>', '' ]
-            if [ sn.starts_with[ '{name} '.chars ] || sn == name ]
-                sym = book_str[ rp, 'Symbol' ]
-                pid = book_str[ rp, 'Id' ]
-                common = book_str[ rp, 'CommonName' ]
-                break
+        uf : vec string usda_find[ dir, key, name ]
+        # USDA under another of its names (GBIF's Koeleria spicata
+        # is USDA's Trisetum spicatum): the species by that name
+        if [ !uf ]
+            syn_url : string 'https://api.gbif.org/v1/species/{key}/synonyms?limit=100'
+            syn_file : path '{dir}/gbif-syn-{key}.json'
+            sy : map book_json[ book_fetch[ syn_url, syn_file ] ]
+            found : array (sy) ? sy[ 'results' ] : null
+            if [ found ]
+                at : i32 [ 0 ]
+                for [ sr: Au ] in found
+                    at += 1
+                    sn : string book_str[ sr, 'canonicalName' ]
+                    if [ sn.count == 0 || sn.index_of[ " " ] < 0 ]
+                        continue
+                    # a species name alone (no subspecies)
+                    if [ book_swap[ sn, " ", '' ].count
+                         != sn.count - 1 ] continue
+                    uf = usda_find[ dir, '{key}-{at}', sn ]
+                    # an accepted species has a common name there
+                    if [ uf && uf[ 2 ].count == 0 ] uf = null
+                    if [ uf ]
+                        name = sn
+                        genus = sn.mid[ 0, sn.index_of[ " " ] ]
+                        break
+        if [ !uf ] continue
+        sym : string uf[ 0 ]
+        pid : string uf[ 1 ]
+        common : string uf[ 2 ]
         if [ sym.count == 0 ] continue
         prof_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantProfile?symbol={sym}'
         prof_file : path '{dir}/usda-p-{sym}.json'
@@ -599,7 +629,7 @@ export func grass_book []
                     if [ g.source != was_src ] n_text += 1
         if [ g.tall_hi < g.tall_lo ] g.tall_hi = g.tall_lo
         book.kinds.push[ g ]
-        # the commonest eight (GBIF's list runs commonest first)
-        if [ book.kinds.count >= 8 ] break
+        # the commonest twelve (GBIF's list runs commonest first)
+        if [ book.kinds.count >= 12 ] break
     out.save[ Au.string_agi[ book ], null ]
     log 'grass: {book.kinds.count} native grasses of {n_seen} recorded in Alaska; {n_gen} with a genus record, {n_usda} with USDA traits, {n_text} with their own text; in {(Au.epoch_micros[] - t0) / 1000000} s'
