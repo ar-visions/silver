@@ -779,6 +779,8 @@ class LandGround
                               relief_tilt ]
             sh.paint = vec4f [ paint_cell, paint_zmin, paint_zmax,
                                paint_turn ]
+            sh.trees = vec4f [ (flora && flora.shown)
+                ? f32[ flora.reach ] : 0.0, 0.0, 0.0, 0.0 ]
             g : vec f64 sl.geo
             ps : vec vec4f []
             us : vec vec4f []

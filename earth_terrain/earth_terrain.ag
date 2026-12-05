@@ -161,6 +161,8 @@ ModelViewProject LandLit
     # the cliffs' paint: a cell's side (m), the least and most of
     # the picture a cell shows (zoom), its turn either way (degrees)
     mutable paint  : vec4f
+    # x: where the plants drawn end (m from the eye)
+    mutable trees  : vec4f
 
     # each post: r its height (m), g its distance from the water (m,
     # land up), b its shelter, a its sky openness
@@ -765,9 +767,33 @@ ModelViewProject LandLit
         if (h > 0.4 && cd > 2.0) {
             float sv = clamp(dot(-dir, n), 0.02, 1.0);
             vec4  cn = canopy_at(v_tc, sv, und, ao);
+            // past the plants drawn: the trees' share cn.a scaled up
+            // and down by the ground's perlin, so none where it is
+            // none; its size grows with the distance (6 m at the
+            // plants' end) in steps of two, each step a fixed size,
+            // blended; in as the drawn plants fade out (their last
+            // 15%), out linearly to ten times as far
+            float cover = cn.a;
+            if (dl > 0.85 * ubo.trees.x) {
+                float fo = clamp((dl - ubo.trees.x)
+                                 / (9.0 * ubo.trees.x), 0.0, 1.0);
+                float ls = log2(dl / ubo.trees.x) + 2.585;
+                float l0 = floor(ls);
+                float s0 = exp2(l0);
+                float s1 = s0 * 2.0;
+                float p0 = noise2(ab / s0) * 0.7
+                         + noise2(ab / (s0 * 0.45) + 37.0) * 0.3;
+                float p1 = noise2(ab / s1) * 0.7
+                         + noise2(ab / (s1 * 0.45) + 37.0) * 0.3;
+                float pn = mix(p0, p1, ls - l0);
+                float fi = smoothstep(0.85 * ubo.trees.x, ubo.trees.x,
+                                      dl);
+                float m  = 1.0 + 1.2 * (pn - 0.5) * fi * (1.0 - fo);
+                cover = clamp(cn.a * m, 0.0, 1.0);
+            }
             if (cn.a > 0.0)
                 col = mix(col, mix(cn.rgb, ACESFilm(air),
-                                   clamp(fog, 0.0, 0.95)), cn.a);
+                                   clamp(fog, 0.0, 0.95)), cover);
         }
         fragColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
     }
