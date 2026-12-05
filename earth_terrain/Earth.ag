@@ -20,6 +20,8 @@ class LandGround
     public debug   : bool
     # its own sky behind the ground (else clear, for one behind)
     public own_sky : bool [ true ]
+    # how far the plants are drawn (m)
+    public tree_reach : f64 [ 4000.0 ]
     public render  : Render
     # the cliffs' paint: a cell (m), the least and most of the
     # picture one shows, its turn either way (degrees); how
@@ -301,7 +303,7 @@ class LandGround
         sm[ 'relief' ] = land_relief_atlas[ vk, w ]
         # the plants round the eye (flora's field, by the cover), and
         # their average on the ground everywhere (each post's)
-        flora = LandFlora [ g: a ]
+        flora = LandFlora [ g: a, reach: tree_reach ]
         flora.setup[ vk, w ]
         sm[ 'canopy_a' ] = can_a
         sm[ 'canopy_b' ] = can_b
@@ -856,6 +858,7 @@ element EarthView
     # how far into autumn the leaves are (0 summer, 1 late autumn)
     public season  : f64
     public show_trees : bool [ true ]
+    public tree_reach : f64 [ 4000.0 ]
     public debug   : bool
     mutable ground  : LandGround
     mutable h       : f64
@@ -904,7 +907,8 @@ element EarthView
         ux.will_animate = true
         cv : Canvas [ w.screen ]
         if [ !ground ]
-            ground = LandGround [ vk: cv.vk, w: w, debug: debug ]
+            ground = LandGround [ vk: cv.vk, w: w, debug: debug,
+                                  tree_reach: tree_reach ]
             ground.build[ a, i32[ bounds.w ], i32[ bounds.h ] ]
         if [ !placed ]
             e_lat = lat
@@ -1055,12 +1059,15 @@ element earth_terrain : trinity
     public [ Launch ] debug  : bool
     # the plants drawn (off: the ground alone, their average on it)
     public [ Launch, Live ] show_trees : bool [ true ]
+    # how far the plants are drawn (m)
+    public [ Launch ] tree_reach : f64 [ 4000.0 ]
 
     public func render [] -> Elements
         e : Elements [ ]
         e[ 'view' ] = EarthView [ lat: lat, lon: lon, over: over,
             yaw: yaw, pitch: pitch, sun_az: sun_az, sun_el: sun_el,
-            season: season, debug: debug, show_trees: show_trees ]
+            season: season, debug: debug, show_trees: show_trees,
+            tree_reach: tree_reach ]
         return e
 
     func on_key [ ev: Event ]

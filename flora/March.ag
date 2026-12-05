@@ -597,6 +597,8 @@ ModelViewProject FieldMarch
                       : vec4(0);
             sum = mix(sum, next, fade);
         }
+        // its colour from its own cover, before the fade thins it
+        vec3 shown_rgb = sum.rgb / max(sum.a, 1e-4);
         sum.a *= shown;
         if (sum.a < 0.004) discard;
         // the ground's log depth of where the ray enters the box:
@@ -610,7 +612,6 @@ ModelViewProject FieldMarch
             wd = log2(max(1e-6, 1.0 + cl.w)) / log2(ubo.world.w + 1.0);
         }
         gl_FragDepth = wd;
-        vec3 shown_rgb = sum.rgb / sum.a;
         // the air between, as the ground's: thinner with height
         // (1.5 km scale), its colour the sky's low, the sun's glow
         if (ubo.air_sun.w > 0.0) {

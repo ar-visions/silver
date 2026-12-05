@@ -99,6 +99,13 @@ class LandRing
     mutable next : i32
     mutable stamp : i64
 
+    # its plants placed (all species)
+    func placed [] -> i64
+        n : i64 [ 0 ]
+        for [ sp: LandSpecies ] in kinds
+            n += sp.count
+        return n
+
 # the rings, the cells and the species they take
 class LandFlora
     public g      : LandGround
@@ -1127,7 +1134,7 @@ class LandFlora
             finish[ j ]
             rg.took = f64[ epoch_micros[] - rg.began ] / 1000000.0
             if [ first ]
-                log 'earth_terrain: placed {rg.outer / 1000.0} km in {rg.spent / 1000} ms'
+                log 'earth_terrain: placed {rg.outer / 1000.0} km in {rg.spent / 1000} ms, {rg.placed[]} plants'
             rg.cost = rg.spent
             rg.spent = 0
             shown = true
