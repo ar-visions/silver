@@ -5304,6 +5304,25 @@ class Buffer
         return cast handle [ vk_buffer ]
 
 
+# a picture's every mip level made beforehand, given as a texture's
+# sampler: the first level first, each its own size in the format
+# (a compressed one, whose levels the GPU cannot make)
+class TextureLevels
+    public format : VkFormat
+    public width  : i32
+    public height : i32
+    public count  : i32
+    public data   : vec u8
+
+    # level l's bytes in the format
+    public func size_of [ l: i32 ] -> i64
+        w : i64 [ max[ i64[ width ] >> i64[ l ], 1 ] ]
+        h : i64 [ max[ i64[ height ] >> i64[ l ], 1 ] ]
+        if [ format == VK_FORMAT_BC7_UNORM_BLOCK ]
+            return ((w + 3) / 4) * ((h + 3) / 4) * 16
+        if [ format == VK_FORMAT_R8G8_UNORM ] return w * h * 2
+        return w * h * 4
+
 class Texture
     context vk              : vk_context
     context w               : Display
@@ -5700,6 +5719,7 @@ class Texture
             return
 
         img :  sampler inherits Image
+        lv : sampler inherits TextureLevels
         ansio: 4
         sampler_size: i32 [ 0 ]
         fill: local u8[256]
@@ -5710,6 +5730,12 @@ class Texture
         is_depth: vk_format == VK_FORMAT_D32_SFLOAT
         if [ vk_image ]
             expect vk_format, "expected format"
+        el [ lv ]
+            width      = lv.width
+            height     = lv.height
+            vk_format  = lv.format
+            mip_levels = lv.count
+            ansio      = (anisotropy > 0) ? anisotropy : 4
         el
             if [ width > 0 || img ]
                 pixel_format = (img) ? img.format : pixel_format
@@ -5737,6 +5763,9 @@ class Texture
                 usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
             el [ depth > 1 ]
                 usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+            el [ lv ]
+                usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                      | VK_IMAGE_USAGE_SAMPLED_BIT
             el
                 usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                         VK_IMAGE_USAGE_TRANSFER_DST_BIT     |
@@ -5851,12 +5880,49 @@ class Texture
                                 (depth > 1) ? depth : 1 ]
                     ]]
                 cmd.submit[ ]
-                # its own copy done (the staging buffer goes after)
+                # its own copy done, then the staging buffer goes
                 cmd.finish[ ]
+                staging.destroy_now[ ]
                 vk.create_mipmaps[ vk_image, width, height,
                                    (depth > 1) ? depth : 1, mip_levels,
                                    layer_count ]
                 vk_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+
+            # the levels given: each copied to its own, none made
+            if [ lv ]
+                transition[ VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ]
+                cmd: Command [ vk: vk ]
+                cmd.begin[]
+                staging: Buffer [ vk: vk, size: i64[ lv.data.count ],
+                    u_src: true, m_host_visible: true,
+                    m_host_coherent: true, data: @lv.data[ 0 ] ]
+                at : i64 [ 0 ]
+                for [ l: i32 0, l < lv.count, l += 1 ]
+                    vkCmdCopyBufferToImage[ cmd.cmd, staging.vk_buffer,
+                        vk_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                        VkBufferImageCopy [
+                            bufferOffset:      at,
+                            bufferRowLength:   0,
+                            bufferImageHeight: 0,
+                            imageSubresource:  VkImageSubresourceLayers [
+                                aspectMask:     VK_IMAGE_ASPECT_COLOR_BIT,
+                                mipLevel:       l,
+                                baseArrayLayer: 0,
+                                layerCount:     1
+                            ],
+                            imageOffset: VkOffset3D [ 0, 0, 0 ],
+                            imageExtent: VkExtent3D [
+                                max[ width >> l, 1 ],
+                                max[ height >> l, 1 ], 1 ]
+                        ]]
+                    at += lv.size_of[ l ]
+                transition_in[ cmd.cmd,
+                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ]
+                cmd.submit[ ]
+                cmd.finish[ ]
+                staging.destroy_now[ ]
+                # its bytes are the GPU's now: let go here
+                lv.data = null
 
             if [ !vk_image_view ]
                 view_type: (depth > 1)       ? VK_IMAGE_VIEW_TYPE_3D :

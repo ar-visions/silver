@@ -330,7 +330,8 @@ ModelViewProject FieldMarch
 
     func baked_view [ tile: vec2f, basis: vec4f,
                       origin: vec3f, ray: vec3f,
-                      enter: float, leave: float ] -> FragGLSL mat3f {
+                      enter: float, leave: float,
+                      bias: float ] -> FragGLSL mat3f {
         vec3 d = basis.xyz;
         vec3 right = vec3(d.z, 0, -d.x) * basis.w;
         vec3 up = cross(d, right);
@@ -347,14 +348,14 @@ ModelViewProject FieldMarch
         vec2 uv = vec2(dot(delta,right), -dot(delta,up)) / diameter;
         float pixels = textureSize(colour, 0).x / ubo.field_size.w;
         float lod = clamp(log2(t * ubo.eye.w * pixels
-                          / (abs(den)*diameter)), 0.0,
+                          / (abs(den)*diameter)) + bias, 0.0,
                           float(textureQueryLevels(colour) - 1));
         float inset = min(0.5, exp2(lod) / pixels);
         vec2 base = (tile + clamp(uv + 0.5, inset, 1.0 - inset))
                   / ubo.field_size.w;
-        vec3 mat = textureLod(extra, base, lod).rgb;
-        if (mat.z < 0.004) return mat3(0);
-        float depth = mat.y / max(mat.z, 0.004) - 0.5;
+        vec2 mat = textureLod(extra, base, lod).rg;
+        if (mat.y < 0.004) return mat3(0);
+        float depth = mat.x / max(mat.y, 0.004) - 0.5;
         float dt = (depth*diameter - dot(delta,d)) / den;
         vec2 shift = dt * vec2(dot(ray,right), -dot(ray,up)) / diameter;
         uv += shift / max(1.0, length(shift)*pixels / 1.5);
@@ -370,6 +371,14 @@ ModelViewProject FieldMarch
 
     func project_bake [ origin: vec3f, ray: vec3f, enter: float,
                         leave: float ] -> FragGLSL vec4f {
+        // each plant's own seed, from its place
+        vec3 seed = fract(place.xyx * vec3(0.1031, 0.1030, 0.0973));
+        seed += dot(seed, seed.yzx + 33.33);
+        seed = fract((seed.xxy + seed.yzz) * seed.zyx);
+        // its bake read a little shifted, sharper or softer
+        vec3 o = origin;
+        o.xz += (seed.xy - 0.5) * 0.06 * ubo.plant.w;
+        float bias = (seed.z - 0.5) * 0.6;
         mat3 material = mat3(0);
         for (int i = 0; i < 4; i++) {
             vec2 corner = vec2(i & 1, i >> 1);
@@ -379,7 +388,8 @@ ModelViewProject FieldMarch
             vec4 basis = i == 0 ? lower_left : i == 1 ? lower_right
                        : i == 2 ? upper_left : upper_right;
             material += weight * baked_view(atlas.xy + corner, basis,
-                                            origin, ray, enter, leave);
+                                            o, ray, enter, leave,
+                                            bias);
         }
         float a = material[2].x;
         if (a < 0.004) return vec4(0);
@@ -392,8 +402,11 @@ ModelViewProject FieldMarch
                       smoothstep(0.15, 0.4, abs(ray.y)));
         vec3 at = origin + ray * clamp(t, enter, leave);
         at.y = h;
-        vec3 rgb = daylight(material[0]/a, material[1],
+        // its normals a little tilted, its colour a little apart
+        vec3 tilt = vec3(seed.y - 0.5, 0, seed.x - 0.5) * 0.3 * a;
+        vec3 rgb = daylight(material[0]/a, material[1] + tilt,
                             material[2].y/a, at, light);
+        rgb *= 0.95 + 0.1 * fract(seed.z * 7.13);
         return vec4(rgb*a, a);
     }
 
@@ -576,7 +589,8 @@ ModelViewProject FieldMarch
     }
 
 # a bake's maps as the field reads them: colour and normal by
-# their cover, the leaf share and depth kept beside
+# their cover, the leaf share beside the normal, depth by its cover
+# and the cover in the extra map's first two
 func field_filter [ bake: ImpostorBake ]
     colour : @u8 [ bake.col.vdata[] ]
     normal : @u8 [ bake.nrm.vdata[] ]
@@ -589,5 +603,58 @@ func field_filter [ bake: ImpostorBake ]
             colour[k] = (i32[colour[k]]*cover + 127) / 255
             normal[k] = (i32[normal[k]]*cover + 127) / 255
         normal[i + 3] = (leaf*cover + 127) / 255
-        extra[i + 1] = (depth*cover + 127) / 255
-        extra[i + 2] = cover
+        extra[i] = (depth*cover + 127) / 255
+        extra[i + 1] = cover
+
+# a bake's maps as the field reads them, for the GPU: colour and
+# normal as BC7 blocks, depth and cover two exact bytes (its R G),
+# every mip level made here; kept as <base>-field.bc, made again
+# from the bake's pictures when they are newer
+func field_levels [ bake: ImpostorBake, base: string ]
+    -> vec TextureLevels
+    w : i32 bake.W
+    h : i32 bake.H
+    # down to a tile's one pixel, never across tiles
+    nl : i32 [ 1 ]
+    for [ t: i32 bake.res, t > 1, t = t / 2 ] nl += 1
+    bc : i64 flora_bc7_size[ w, h, nl ]
+    rg : i64 flora_rg_size[ w, h, nl ]
+    total : i64 [ bc * 2 + rg ]
+    fp : path '{base}-field.bc'
+    png : path '{base}-color.png'
+    data : vec u8 [ total ]
+    fresh : bool [ fp.exists[] && (!png.exists[]
+                   || fp.modified_time[] >= png.modified_time[]) ]
+    got : i64 [ 0 ]
+    if [ fresh ]
+        fh : handle [ fopen[ '{fp}'.chars, 'rb' ] ]
+        got = i64[ fread[ @data[ 0 ], 1, total, fh ] ]
+        fclose[ fh ]
+    if [ got != total ]
+        if [ !bake.load[ base ] ] return null
+        field_filter[ bake ]
+        flora_bc7[ bake.col.vdata[], w, h, nl, 1, @data[ 0 ] ]
+        flora_bc7[ bake.nrm.vdata[], w, h, nl, 0, @data[ bc ] ]
+        flora_rg[ bake.ext.vdata[], w, h, nl, 0, 1, @data[ bc * 2 ] ]
+        part : string '{fp}.part'
+        fh : handle [ fopen[ part.chars, 'wb' ] ]
+        fwrite[ @data[ 0 ], 1, total, fh ]
+        fclose[ fh ]
+        rename[ part.chars, '{fp}'.chars ]
+        log 'flora: {base}: packed for the GPU'
+    out : vec TextureLevels []
+    out.push[ field_part[ data, 0, bc, VK_FORMAT_BC7_UNORM_BLOCK, w, h,
+                          nl ] ]
+    out.push[ field_part[ data, bc, bc, VK_FORMAT_BC7_UNORM_BLOCK, w,
+                          h, nl ] ]
+    out.push[ field_part[ data, bc * 2, rg, VK_FORMAT_R8G8_UNORM, w, h,
+                          nl ] ]
+    return out
+
+# n bytes of data from at, as one map's levels
+func field_part [ data: vec u8, at: i64, n: i64, f: VkFormat, w: i32,
+                  h: i32, nl: i32 ] -> TextureLevels
+    v : vec u8 [ n ]
+    memcpy[ @v[ 0 ], @data[ at ], n ]
+    return TextureLevels [ format: f, width: w, height: h, count: nl,
+                           data: v ]

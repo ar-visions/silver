@@ -7,11 +7,8 @@ import img
 import gltf
 import trinity
 import clouds
-import flora
-import pine
-import grass
-import meadow
-import terrain
+import physics
+import earth_terrain
 import devices
 import tls
 # the stick: declarations only, the symbols come with the module
@@ -25,6 +22,7 @@ import <unistd.h>
 import <math.h>
 
 import Ground
+import World
 
 
 ModelViewProject PlaneLit
@@ -368,12 +366,12 @@ class FsForces
     public my : f32
     public mz : f32
 
-class Part
+class FsPart
     public name  : string
     public arm_x : f32          # position relative to the CG
     public arm_y : f32
     public arm_z : f32
-    public parts : array Part
+    public parts : array FsPart
 
     # smooth value noise: sin-hash lattice, two octaves
     func nhash [ i2: f32, seed: f32 ] -> f32
@@ -408,7 +406,7 @@ class Part
 
     func apply_all [ s2: AirState, o: FsForces ]
         a.apply*[ s2, o ]
-        for [ c: Part ] in parts
+        for [ c: FsPart ] in parts
             c.apply*[ s2, o ]
 
 # an afterburner: one engine's fire from its flame holder (local
@@ -811,7 +809,7 @@ expect func t_std_atmosphere [] -> bool
         if [ r < 0.99 || r > 1.01 ] ok = false
     return ok
 
-Part FsProp
+FsPart FsProp
     public pwr_max    : f32 [ 858000.0 ]     # Allison V-1710, W
     public thr_static : f32 [ 13500.0 ]      # N
     public prop_eff   : f32 [ 0.8 ]
@@ -844,7 +842,7 @@ func surface_cn [ alpha: f32, slope: f32 ] -> f32
     w : f32 [ b * b * (3.0 - 2.0 * b) ]
     return lin * (1.0 - w) + plate * w
 
-Part FsBody
+FsPart FsBody
     public wing_s   : f32 [ 21.9 ]
     public span     : f32 [ 11.4 ]
     public cd0      : f32 [ 0.024 ]
@@ -943,7 +941,7 @@ Part FsBody
             # the outer wing of a yaw flies faster and lifts more
             o.mz -= qs * span * clr_k * (s2.yrate * span) / (2.0 * vt)
 
-Part FsElevator
+FsPart FsElevator
     public s_t      : f32 [ 4.1 ]
     public cla_t    : f32 [ 4.0 ]
     public elev_eff : f32 [ 0.9 ]
@@ -962,7 +960,7 @@ Part FsElevator
         q : f32 [ 0.5 * s2.rho * tv2 ]
         add[ o, 0.0, q * s_t * surface_cn[ at, cla_t ], 0.0 ]
 
-Part FsRudder
+FsPart FsRudder
     public s_v      : f32 [ 2.6 ]
     public cla_v    : f32 [ 3.5 ]
     public rudd_eff : f32 [ 0.9 ]
@@ -981,7 +979,7 @@ Part FsRudder
         add[ o, q * s_v * surface_cn[ bt, cla_v ], 0.0, 0.0 ]
 
 # two F110-GE-400: military power to 0.85 throttle, then reheat
-Part FsJet
+FsPart FsJet
     public engines  : f32 [ 2.0 ]
     public thr_mil  : f32 [ 73400.0 ]        # N each, dry
     public thr_ab   : f32 [ 120100.0 ]       # N each, full reheat
@@ -1016,35 +1014,6 @@ element FlightView
     public  approach   : bool
     # at 20,000 ft, the MiG 20 nm ahead coming straight at us
     public  intercept  : bool
-    # a still camera beside the forest: no jet, no flight
-    public  tree_view  : bool
-    # with tree_view: the camera tours the coasts (shore_stops)
-    public  shore_view : bool
-    mutable shores     : vec f32
-    mutable shore_i    : i32
-    mutable shore_t    : f32
-    # with tree_view: the camera stands in the meadow's grass
-    public  meadow_view : bool
-    # with meadow_view: the camera tours the meadows (meadow_stops)
-    public  meadow_tour : bool
-    mutable meadows_at  : vec f32
-    # with tree_view: the camera tours the cliffs (cliff_stops)
-    public  cliff_tour  : bool
-    mutable cliffs_at   : vec f32
-    # with tree_view: the camera tours the grass at four heights
-    public  grass_tour  : bool
-    mutable grass_k     : i32
-    # with tree_view: the ground test (every brush on every shape
-    # at five distances, each twice: drawn the same when still)
-    public  ground_test : bool
-    mutable gt_cases    : vec f32
-    mutable gt_v        : i32
-    mutable gt_phase    : i32
-    mutable gt_t        : f32
-    mutable gt_a        : vec u8
-    mutable gt_w        : i32
-    mutable gt_h        : i32
-    mutable gt_report   : vec string
     # the clouds' clock against real time (their drift, their shadows)
     public  time_scale : f32 [ 1.0 ]
     # the day runs (hour: where it starts); a day is 40 minutes at
@@ -1062,8 +1031,6 @@ element FlightView
     mutable ready_n    : i32
     mutable load_t0    : i64
     # where the eye was last frame (a jump loads afresh)
-    mutable last_x     : f32
-    mutable last_z     : f32
     # the scenario menu is up: the flight holds still
     public  paused     : bool
     # extra thrust: 0.5 is half again (the burner's roar with it)
@@ -1138,6 +1105,20 @@ element FlightView
     public  plane_only : bool
     # the ground and its plants alone: no sky, jet or HUD
     public  ground_only : bool
+    # the frame on the Earth, the ground's picture there; the ground
+    # or the sea's surface under the jet (frame y) and which
+    mutable world      : FsWorld
+    mutable land       : LandGround
+    mutable land_y     : f32
+    mutable land_wet   : bool [ true ]
+    # the frame's anchor (radians) and its run (m) as numbers: kept by
+    # a recording and carried over a reload with the jet's place
+    mutable anc_lat    : f64
+    mutable anc_lon    : f64
+    mutable anc_rx     : f64
+    mutable anc_rz     : f64
+    # the jet's height over the ellipsoid (m)
+    public  alt_m      : f32
     public  mig_scale  : f32 [ 0.098 ]
     mutable mig_gltf   : GltfModel
     mutable mig_sh     : PlanePBR
@@ -1297,7 +1278,6 @@ element FlightView
     # the world round it: the clouds' sky and sea, the aircraft over
     public  sky        : SkyView
     # the ground's tiles and their picture, under the aircraft's
-    mutable terrain    : Terrain
     public  ground     : TerrainLayer
     public  layer      : PlaneLayer
     public  hud        : HudView
@@ -1864,7 +1844,7 @@ element FlightView
     # Mach (the F-14's own schedule: 20 deg to 0.4, 68 by 1.2)
     func pose_surfaces [ dt: f32 ]
         if [ !surf_nodes ] return
-        tk : f32 [ std_temp[ py ] ]
+        tk : f32 [ std_temp[ alt_m ] ]
         mach : f32 [ speed / (20.05 * sqrt[ tk ]) ]
         rise : f32 [ clamp[ (mach - 0.4) / 0.8, 0.0, 1.0 ] ]
         want : f32 [ 20.0 + 48.0 * rise ]
@@ -1956,7 +1936,7 @@ element FlightView
         if [ !dial_nodes ] return
         pn  : vec3f [ 0.0, -0.14, 0.99 ]
         rad : f32 [ 0.0174533 ]
-        rho : f32 [ std_density[ py ] ]
+        rho : f32 [ std_density[ alt_m ] ]
         kts : f32 [ speed * sqrt[ rho / 1.225 ] * 1.94384 ]
         fpm : f32 [ vel_y * 196.85 ]
         feet : f32 [ py * 3.28084 ]
@@ -2199,7 +2179,7 @@ element FlightView
         # the sunset preset: low sun, towering cumulus
         weather = copy_weather[ weather_states[][ 5 ] ]
         b2 : FsBody [ name: 'body' ]
-        ch : array Part [
+        ch : array FsPart [
             FsProp     [ name: 'prop', arm_z: 1.8 ],
             FsElevator [ name: 'elevator', arm_z: -4.8, arm_y: 0.3 ],
             FsRudder   [ name: 'rudder', arm_z: -5.0, arm_y: 0.9 ] ]
@@ -2209,7 +2189,7 @@ element FlightView
                 cd0: 0.021, k_ind: 0.11, cl0: 0.1, cla: 3.6,
                 cl_max: 1.6, side_s: 12.0, gear_cd: 0.02,
                 ail_pow: 0.0425, spoil_pow: 0.03, roll_damp: 0.3 ]
-            ch = array Part [
+            ch = array FsPart [
                 FsJet      [ name: 'engines', arm_z: -5.0 ],
                 FsElevator [ name: 'stabilators', arm_z: -6.5,
                              s_t: 12.0, cla_t: 3.0, trim_i: 0.0 ],
@@ -2263,9 +2243,23 @@ element FlightView
         k : f32 [ ship_scale ]
         at   : vec3f [ 0.0, ship_h, ship_z ]
         down : vec3f [ 0.0, 0.0 - ship_wl, 0.0 ]
-        return mat4f.identity[].translate[ at ].rotate[ ship_q ]
+        m : mat4f mat4f.identity[].translate[ at ].rotate[ ship_q ]
                                .scale[ vec3f [ k, k, k ] ]
                                .translate[ down ]
+        return (world) ? world.carrier[].mul[ m ] : m
+
+    # the ship's own turn in the frame (no place), and its heading
+    func ship_turn [] -> mat4f
+        if [ !world ] return mat4f.identity[]
+        m : mat4f world.carrier[]
+        m.m[12] = 0.0
+        m.m[13] = 0.0
+        m.m[14] = 0.0
+        return m
+
+    func ship_way [] -> vec3f
+        m : mat4f ship_turn[]
+        return vec3f [ m.m[8], m.m[9], m.m[10] ]
 
     # the jet on the deck at the shuttle, turned with the ship
     # a wheel's bottom from the jet's middle, world axes (metres):
@@ -2290,9 +2284,9 @@ element FlightView
     func wheel_surf [ i: i32, w: vec3f, sm: mat4f, si: mat4f ] -> f32
         if [ !cmodel ] return floor_h - ground_h
         lp : vec3f [ mpt[ si, px + w.x, py + w.y, pz + w.z ] ]
-        if [ !deck_has[ lp.x, lp.z ] ] return 0.0
+        if [ !deck_has[ lp.x, lp.z ] ] return land_y
         # gone below the deck beside it, it stays under the edge
-        if [ wheel_low && wheel_low[ i ] ] return 0.0
+        if [ wheel_low && wheel_low[ i ] ] return land_y
         return mpt[ sm, lp.x, ship_deck, lp.z ].y
 
     # below the deck's level and beside it, or still under it since
@@ -2337,7 +2331,8 @@ element FlightView
             surf : f32 [ wheel_surf[ i, w, sm, si ] ]
             pen : f32 [ surf - (py + w.y) ]
             if [ pen <= 0.0 ] continue
-            if [ cmodel && surf == 0.0 && crash_t <= 0.0 ]
+            if [ cmodel && land_wet && surf == land_y
+                 && crash_t <= 0.0 ]
                 crash_t = 2.5
                 rate_p  = 0.4
                 rate_r  = 0.6
@@ -2408,7 +2403,7 @@ element FlightView
                    + sm.m[13] ]
         dz : f32 [ sm.m[2] * cat_x + sm.m[6] * ship_deck + sm.m[10] * rz
                    + sm.m[14] ]
-        ori = mat4f.identity[].rotate[ ship_q ]
+        ori = ship_turn[].rotate[ ship_q ]
         px = dx + ori.m[4] * ground_h
         py = dy + ori.m[5] * ground_h
         pz = dz + ori.m[6] * ground_h
@@ -2428,9 +2423,10 @@ element FlightView
             px += wx - (ori.m[4] * by + ori.m[8] * bz)
             py += wy - (ori.m[5] * by + ori.m[9] * bz)
             pz += wz - (ori.m[6] * by + ori.m[10] * bz)
-        vel_x = ori.m[8] * cat_v
-        vel_y = ori.m[9] * cat_v
-        vel_z = ori.m[10] * cat_v + ship_speed
+        sw : vec3f ship_way[]
+        vel_x = ori.m[8] * cat_v + sw.x * ship_speed
+        vel_y = ori.m[9] * cat_v + sw.y * ship_speed
+        vel_z = ori.m[10] * cat_v + sw.z * ship_speed
         rate_p = 0.0
         rate_y = 0.0
         rate_r = 0.0
@@ -2459,12 +2455,15 @@ element FlightView
         q  : f32 [ 0.5 * rho * v * v ]
         cl : f32 [ mass * 9.8 / (q * body.wing_s) ]
         al : f32 [ (cl - body.cl0) / body.cla ]
-        for [ pt: Part ] in body.parts
+        for [ pt: FsPart ] in body.parts
             sv : FsElevator [ pt ]
             if [ pt inherits FsElevator ] sv.trim_i = 0.0 - al
         return al
 
     public func reset []
+        if [ world ]
+            world.home[]
+            anchor_keep[]
         px       = 0.0
         py       = ground_h
         pz       = 0.0
@@ -2498,20 +2497,8 @@ element FlightView
             aim_at.push[ vec3f [ 0.0, 0.0, 0.0 ] ]
             aim_vel.push[ vec3f [ 0.0, 0.0, 0.0 ] ]
         floor_h  = ground_h
-        if [ cam_mode == 7 ] cam_mode = 0
-        if [ tree_view ]
-            # a forest's edge, 35 m over the ground, facing north;
-            # the meadow's: standing in its grass, 40 m nearer
-            px       = 13300.0
-            py       = (meadow_view) ? 101.5 : 130.0
-            pz       = (meadow_view) ? 46440.0 : 46400.0
-            speed    = 0.0
-            cam_mode = 7
-            seat_to  = 0.5774
-            orb_yaw_to   = 0.0
-            orb_pitch_to = 0.0
         # 20,000 ft at 250 m/s, gear up, trimmed level; the MiG ahead
-        el [ intercept ]
+        if [ intercept ]
             py       = 6096.0
             vel_z    = 250.0
             throttle = 0.85
@@ -2731,9 +2718,88 @@ element FlightView
         if [ k < 0 || k * 2 + 1 >= deck_x.count ] return false
         return x >= deck_x[ k * 2 ] && x <= deck_x[ k * 2 + 1 ]
 
+    # the ground or the sea's surface under the jet, in the frame
+    # a way in the frame, in the eye's own (x east, y up, z south)
+    # at a latitude and longitude, for the ground's picture
+    func land_way [ g: Dvec, x: f32, y: f32, z: f32 ] -> vec3f
+        d : Dvec world.dir_out[ f64[ x ], f64[ y ], f64[ z ] ]
+        e : f64 dv_dot[ d, enu_east[ g.x, g.y ] ]
+        u : f64 dv_dot[ d, enu_up[ g.x, g.y ] ]
+        n : f64 dv_dot[ d, enu_north[ g.x, g.y ] ]
+        l : f64 [ max[ sqrt[ e * e + u * u + n * n ], 1e-9 ] ]
+        return vec3f [ f32[ e / l ], f32[ u / l ], f32[ 0.0 - n / l ] ]
+
+    func land_under []
+        g : Dvec world.geo[ f64[ px ], f64[ py ], f64[ pz ] ]
+        h : f64 [ (land) ? land.ground_at[ g.x, g.y ] : 0.0 ]
+        land_wet = h <= 0.0
+        p : Dvec world.at[ g.x, g.y, max[ h, 0.0 ] ]
+        # straight down from the jet in the frame (its tilt from
+        # the Earth's up is under a hundredth of a degree)
+        land_y = f32[ p.y ]
+
+    # the frame's anchor into its numbers, and back
+    func anchor_keep []
+        anc_lat = world.lat
+        anc_lon = world.lon
+        anc_rx = world.run_x
+        anc_rz = world.run_z
+
+    # the first anchor's numbers: a recording or a carry that names
+    # none was made there
+    func anchor_home []
+        if [ !world ] return
+        anc_lat = world.s_lat
+        anc_lon = world.s_lon
+        anc_rx = 0.0
+        anc_rz = 0.0
+
+    func anchor_take []
+        if [ !world || (anc_lat == 0.0 && anc_lon == 0.0) ] return
+        world.place[ anc_lat, anc_lon ]
+        world.run_x = anc_rx
+        world.run_z = anc_rz
+
+    # the anchor moved under the jet: every place and way kept in the
+    # frame turned and moved into the new one
+    func move_world []
+        m : mat4f world.move[ f64[ px ], f64[ pz ] ]
+        anchor_keep[]
+        t : mat4f m
+        t.m[12] = 0.0
+        t.m[13] = 0.0
+        t.m[14] = 0.0
+        p : vec3f mpt[ m, px, py, pz ]
+        px = p.x
+        py = p.y
+        pz = p.z
+        v : vec3f mpt[ t, vel_x, vel_y, vel_z ]
+        vel_x = v.x
+        vel_y = v.y
+        vel_z = v.z
+        ori = t.mul[ ori ]
+        mig_at  = mpt[ m, mig_at.x, mig_at.y, mig_at.z ]
+        mig_vel = mpt[ t, mig_vel.x, mig_vel.y, mig_vel.z ]
+        fly_at  = mpt[ m, fly_at.x, fly_at.y, fly_at.z ]
+        if [ aim_at ]
+            for [ i: i32 0, i < aim_at.count, i += 1 ]
+                a : vec3f aim_at[ i ]
+                b : vec3f aim_vel[ i ]
+                aim_at[ i ]  = mpt[ m, a.x, a.y, a.z ]
+                aim_vel[ i ] = mpt[ t, b.x, b.y, b.z ]
+        f : vec3f mpt[ t, cam_fx, cam_fy, cam_fz ]
+        u : vec3f mpt[ t, cam_ux, cam_uy, cam_uz ]
+        cam_fx = f.x
+        cam_fy = f.y
+        cam_fz = f.z
+        cam_ux = u.x
+        cam_uy = u.y
+        cam_uz = u.z
+        land_under[]
+
     # the sea, or the deck when the jet is over it and not below it
     func floor_under []
-        floor_h = ground_h
+        floor_h = land_y + ground_h
         on_deck = false
         if [ !cmodel ] return
         sm : mat4f [ ship_mat[] ]
@@ -2890,10 +2956,10 @@ element FlightView
         if [ now - fps_at < 1000000 ] return
         fps : f32 [ f32[ fps_n ] * 1000000.0 / f32[ now - fps_at ] ]
         jet : f32 [ vrender.gpu_us / 1000.0 ]
-        land : f32 [ (terrain) ? terrain.render.gpu_us / 1000.0 : 0.0 ]
+        lg : f32 [ (land) ? land.render.gpu_us / 1000.0 : 0.0 ]
         cl : f32 [ (sky) ? sky.gpu_ms : 0.0 ]
         sk : f32 [ (sky) ? sky.back_ms : 0.0 ]
-        log 'fps {fps}  gpu ms: jet {jet} land {land} clouds {cl} sky {sk}'
+        log 'fps {fps}  gpu ms: jet {jet} land {lg} clouds {cl} sky {sk}'
         log '  worst ms: frame {gap_max}  cpu: land {land_max} jet {jet_max} sky {sky_max}'
         log '  worst jet frame:{jet_worst}'
         gap_max  = 0.0
@@ -2930,11 +2996,7 @@ element FlightView
                 sh.proj = mp
                 sh.eye  = me
             vshader.mir_h.w = 1.0
-        if [ tree_view ]
-            vrender.update[]
-            vrender.draw_with[ vec Model [ ] ]
-        el
-            vrender.draw[]
+        vrender.draw[]
         tr[ 'jet' ]
         vrender.seal[]
         tr[ 'jet-wait' ]
@@ -3010,6 +3072,7 @@ element FlightView
             mig_at  = vec3f [ 0.0, 6096.0,
                               37040.0 - 250.0 * (sim_t - mig_t0) ]
             mig_vel = vec3f [ 0.0, 0.0, -250.0 ]
+            mig_from_ship[]
             if [ locked && !can_lock[] ]
                 locked = false
                 log 'flightsim: lock lost'
@@ -3020,9 +3083,16 @@ element FlightView
         mig_at  = vec3f [ r * sin[ an ], 3000.0,
                           12000.0 + r * cos[ an ] ]
         mig_vel = vec3f [ v * cos[ an ], 0.0, 0.0 - v * sin[ an ] ]
+        mig_from_ship[]
         if [ locked && !can_lock[] ]
             locked = false
             log 'flightsim: lock lost'
+
+    # the MiG's path is laid in the carrier's frame: into the world's
+    func mig_from_ship []
+        if [ !world ] return
+        mig_at  = mpt[ world.carrier[], mig_at.x, mig_at.y, mig_at.z ]
+        mig_vel = mpt[ ship_turn[], mig_vel.x, mig_vel.y, mig_vel.z ]
 
     func mig_lock_step []
         dx : f32 [ px - mig_at.x ]
@@ -3338,7 +3408,6 @@ element FlightView
     # chase, the arcade view (6), the seats, the flyby, then the MiG
     # and a flying Phoenix
     func next_view []
-        if [ tree_view ] return
         if [ cam_mode == 0 || cam_mode == 6 ]
             cam_mode = (cam_mode == 0) ? 6 : 1
             # arcade: 25 degrees either side of the nose fills the
@@ -3504,7 +3573,7 @@ element FlightView
         fseek[ fh, 0, 2 ]
         size : i64 [ i64[ ftell[ fh ] ] ]
         fseek[ fh, 0, 0 ]
-        pb_data = zeros_u8[ size ]
+        pb_data = land_zeros_u8[ size ]
         fread[ @pb_data[ 0 ], 1, size, fh ]
         fclose[ fh ]
         # the header: names and sizes, a line
@@ -3520,6 +3589,7 @@ element FlightView
             log 'flightsim: {replay_file[]} is not a replay'
             return
         me : @u8 [ a ]
+        anchor_home[]
         for [ k: i32 3, k < ws.count, k += 1 ]
             pr : vec string ws[ k ].split[ ':' ]
             n : i32 [ pr[ 1 ].integer_value[] ]
@@ -3529,6 +3599,7 @@ element FlightView
                  && at + i64[ n ] <= size ]
                 memcpy[ @me[ mem.offset ], @pb_data[ at ], n ]
             at += i64[ n ]
+        anchor_take[]
         pb_at = at
         pb_clock = 0.0
         pb_used = 0.0
@@ -3587,7 +3658,7 @@ element FlightView
              + 'cam_ux cam_uy cam_uz cam_init cam_mode fly_at '
              + 'seat_tan seat_to dist_to orb_yaw orb_pitch '
              + 'orb_yaw_to orb_pitch_to stick_x stick_y stick_z '
-             + 'stick_t stick_t0'
+             + 'stick_t stick_t0 anc_lat anc_lon anc_rx anc_rz'
 
     # a vec carried whole: its bytes, when the count agrees
     func carry_vec [ nm: string ] -> @u8
@@ -3614,6 +3685,7 @@ element FlightView
         if [ !carry || !carry_name || !carry_size ] return
         me : @u8 [ a ]
         at : i32 [ 0 ]
+        anchor_home[]
         for [ i: i32 0, i < carry_name.count, i += 1 ]
             nm : string carry_name[ i ]
             n  : i32 carry_size[ i ]
@@ -3626,6 +3698,7 @@ element FlightView
             el [ mem && mem.src && mem.src.typesize == n ]
                 memcpy[ @me[ mem.offset ], @carry[ at ], n ]
             at += n
+        anchor_take[]
         log 'flightsim: flight carried over the reload'
 
     # this instance's layout once, then its values every frame
@@ -3727,307 +3800,6 @@ element FlightView
     # the real time since the last frame, flown in steps of at most
     # 1/120 s: the jet keeps the camera's clock (it eases on real
     # time), a slow frame or not; a stall over 0.25 s is not caught up
-    # the still views: W S along the look, A D sideways, 4 m/s
-    # (shift 20); the meadow's camera keeps 1.7 m over the ground
-    func walk []
-        nowus : i64 [ epoch_micros[] ]
-        dt : f32 [ 0.016666 ]
-        if [ last_us > 0 ] dt = f32[ nowus - last_us ] / 1000000.0
-        last_us = nowus
-        if [ dt > 0.25 ] dt = 0.25
-        if [ shore_view ]
-            tour[ dt ]
-            return
-        if [ meadow_tour ]
-            mtour[ dt ]
-            return
-        if [ cliff_tour ]
-            ctour[ dt ]
-            return
-        if [ grass_tour ]
-            gtour[ dt ]
-            return
-        if [ ground_test ]
-            gtest[ dt ]
-            return
-        sp : f32 [ (k_fast) ? 20.0 : 4.0 ]
-        fw : f32 [ ((k_thr_up) ? 1.0 : 0.0) - ((k_thr_dn) ? 1.0 : 0.0) ]
-        rt : f32 [ ((k_yaw_r) ? 1.0 : 0.0) - ((k_yaw_l) ? 1.0 : 0.0) ]
-        if [ fw == 0.0 && rt == 0.0 && !meadow_view ] return
-        cp : f32 [ cos[ orb_pitch ] ]
-        fx : f32 [ sin[ orb_yaw ] ]
-        fz : f32 [ cos[ orb_yaw ] ]
-        # flying, along the look; walking, level
-        lk : f32 [ (meadow_view) ? 1.0 : cp ]
-        px += (fx * lk * fw - fz * rt) * sp * dt
-        pz += (fz * lk * fw + fx * rt) * sp * dt
-        if [ !meadow_view ] py += sin[ orb_pitch ] * fw * sp * dt
-        if [ meadow_view && terrain ]
-            gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
-            if [ gh > 0.0 ] py = gh + 1.7
-
-    # the coasts' tour: 450 m out to sea and 160 m up, looking back
-    # at the shore, drifting along it 10 m/s; the next every 12 s
-    func tour [ dt: f32 ]
-        if [ !shores ]
-            if [ !terrain ] return
-            shores = terrain.shore_stops[]
-            shore_i = -1
-            shore_t = 1e9
-        n : i32 [ i32[ shores.count ] / 4 ]
-        if [ n == 0 ] return
-        shore_t += dt
-        dx : f32 [ shores[ max[ shore_i, 0 ] * 4 + 2 ] ]
-        dz : f32 [ shores[ max[ shore_i, 0 ] * 4 + 3 ] ]
-        if [ shore_t > 12.0 ]
-            shore_t = 0.0
-            shore_i = (shore_i + 1) % n
-            o : i32 [ shore_i * 4 ]
-            sx : f32 [ shores[ o ] ]
-            sz : f32 [ shores[ o + 1 ] ]
-            dx = shores[ o + 2 ]
-            dz = shores[ o + 3 ]
-            px = sx + dx * 450.0
-            pz = sz + dz * 450.0
-            py = 160.0
-            orb_yaw      = atan2[ 0.0 - dx, 0.0 - dz ]
-            orb_yaw_to   = orb_yaw
-            orb_pitch    = atan2[ -150.0, 450.0 ]
-            orb_pitch_to = orb_pitch
-            log 'flightsim: shore {shore_i + 1} of {n}: {sx} {sz}'
-            return
-        px += dz * 10.0 * dt
-        pz -= dx * 10.0 * dt
-
-    # the cliffs' tour: 300 m out from each face, over the ground,
-    # looking back at it, drifting along it 3 m/s; the next every 12 s
-    func ctour [ dt: f32 ]
-        if [ !cliffs_at ]
-            if [ !terrain ] return
-            cliffs_at = terrain.cliff_stops[]
-            shore_i = -1
-            shore_t = 1e9
-        n : i32 [ i32[ cliffs_at.count ] / 4 ]
-        if [ n == 0 ] return
-        # its 12 s counted once the place is loaded and shown
-        if [ !loading ] shore_t += dt
-        dx : f32 [ cliffs_at[ max[ shore_i, 0 ] * 4 + 2 ] ]
-        dz : f32 [ cliffs_at[ max[ shore_i, 0 ] * 4 + 3 ] ]
-        if [ shore_t > 12.0 ]
-            shore_t = 0.0
-            shore_i = (shore_i + 1) % n
-            o : i32 [ shore_i * 4 ]
-            cx : f32 [ cliffs_at[ o ] ]
-            cz : f32 [ cliffs_at[ o + 1 ] ]
-            dx = cliffs_at[ o + 2 ]
-            dz = cliffs_at[ o + 3 ]
-            ch : f32 [ terrain.height_at[ f64[ cx ], f64[ cz ] ] ]
-            # standing on the land below it, facing it: the first
-            # dry ground from 300 m out toward it
-            od : f32 [ 300.0 ]
-            gh : f32 [ 0.0 ]
-            while [ od > 30.0 ]
-                gh = terrain.height_at[ f64[ cx + dx * od ],
-                                        f64[ cz + dz * od ] ]
-                if [ gh > 0.5 ] break
-                od -= 15.0
-            px = cx + dx * od
-            pz = cz + dz * od
-            py = gh + 1.8
-            orb_yaw      = atan2[ 0.0 - dx, 0.0 - dz ]
-            orb_yaw_to   = orb_yaw
-            orb_pitch    = atan2[ ch - py, od ]
-            orb_pitch_to = orb_pitch
-            log 'flightsim: cliff {shore_i + 1} of {n}: {cx} {cz}, {ch} m'
-            return
-        px += dz * 3.0 * dt
-        pz -= dx * 3.0 * dt
-        gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
-        # walking along: at eye height over the ground
-        py = max[ gh, 0.0 ] + 1.8
-
-    # the meadows' tour: standing in the grass at eye height, walking
-    # slowly on (0.6 m/s) over the ground; the next every 12 s
-    func mtour [ dt: f32 ]
-        if [ !meadows_at ]
-            if [ !terrain ] return
-            meadows_at = terrain.meadow_stops[]
-            shore_i = -1
-            shore_t = 1e9
-        n : i32 [ i32[ meadows_at.count ] / 4 ]
-        if [ n == 0 ] return
-        shore_t += dt
-        dx : f32 [ meadows_at[ max[ shore_i, 0 ] * 4 + 2 ] ]
-        dz : f32 [ meadows_at[ max[ shore_i, 0 ] * 4 + 3 ] ]
-        if [ shore_t > 12.0 ]
-            shore_t = 0.0
-            shore_i = (shore_i + 1) % n
-            o : i32 [ shore_i * 4 ]
-            px = meadows_at[ o ]
-            pz = meadows_at[ o + 1 ]
-            dx = meadows_at[ o + 2 ]
-            dz = meadows_at[ o + 3 ]
-            orb_yaw      = atan2[ dx, dz ]
-            orb_yaw_to   = orb_yaw
-            orb_pitch    = -0.12
-            orb_pitch_to = orb_pitch
-            log 'flightsim: meadow {shore_i + 1} of {n}: {px} {pz}'
-        px += dx * 0.6 * dt
-        pz += dz * 0.6 * dt
-        gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
-        if [ gh > 0.0 ] py = gh + 1.6
-
-    # the grass's tour: each meadow from 1.6, 15, 70 and 250 m over
-    # it, 8 s each: in it, then 20, 150 and 600 m back looking
-    # down at its middle, drifting 1 m/s; the next after the four
-    func gtour [ dt: f32 ]
-        if [ !meadows_at ]
-            if [ !terrain ] return
-            meadows_at = terrain.meadow_stops[]
-            shore_i = -1
-            grass_k = 3
-            shore_t = 1e9
-        n : i32 [ i32[ meadows_at.count ] / 4 ]
-        if [ n == 0 ] return
-        if [ !loading ] shore_t += dt
-        dx : f32 [ meadows_at[ max[ shore_i, 0 ] * 4 + 2 ] ]
-        dz : f32 [ meadows_at[ max[ shore_i, 0 ] * 4 + 3 ] ]
-        ups  : vec f32 [] [ 1.6, 15.0, 70.0, 250.0 ]
-        backs : vec f32 [] [ 0.0, 20.0, 150.0, 600.0 ]
-        if [ shore_t > 8.0 ]
-            shore_t = 0.0
-            grass_k = (grass_k + 1) % 4
-            if [ grass_k == 0 ] shore_i = (shore_i + 1) % n
-            o : i32 [ shore_i * 4 ]
-            mx : f32 [ meadows_at[ o ] ]
-            mz : f32 [ meadows_at[ o + 1 ] ]
-            dx = meadows_at[ o + 2 ]
-            dz = meadows_at[ o + 3 ]
-            mh : f32 [ terrain.height_at[ f64[ mx ], f64[ mz ] ] ]
-            bk : f32 [ backs[ grass_k ] ]
-            px = mx - dx * bk
-            pz = mz - dz * bk
-            gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
-            py = max[ gh, 0.0 ] + ups[ grass_k ]
-            orb_yaw      = atan2[ dx, dz ]
-            orb_yaw_to   = orb_yaw
-            orb_pitch    = atan2[ mh - py, max[ bk, 40.0 ] ]
-            orb_pitch_to = orb_pitch
-            log 'flightsim: grass {shore_i + 1} of {n} at {ups[ grass_k ]} m: {mx} {mz}'
-            return
-        px += dz * dt
-        pz -= dx * dt
-        if [ grass_k == 0 ]
-            gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
-            py = max[ gh, 0.0 ] + 1.6
-
-    # the ground test's folder
-    func gt_dir [] -> path
-        hd : string getenv[ 'HOME' ]
-        d : path '{hd}/Pictures/trinity/ground-test'
-        d.make_dir[]
-        return d
-
-    # the window's last picture
-    func gt_shot [] -> Image
-        rd : Render ux.last_render[]
-        if [ !rd || !rd.color ] return null
-        im : Image [ rd.color ]
-        return im
-
-    # the share of pixels the first picture (kept) and b differ in
-    # by over 24 levels
-    func gt_diff [ b: Image ] -> f32
-        if [ !b || b.width != gt_w || b.height != gt_h || gt_w == 0 ]
-            return 1.0
-        pa : @u8 [ @gt_a[ 0 ] ]
-        pb : @u8 [ b.vdata[] ]
-        np : i64 [ i64[ gt_w ] * i64[ gt_h ] ]
-        nd : i64 [ 0 ]
-        for [ k: i64 0, k < np, k += 1 ]
-            o : i64 [ k * 4 ]
-            dm : i32 [ 0 ]
-            for [ ch: i32 0, ch < 3, ch += 1 ]
-                dv : i32 [ abs[ i32[ pa[ o + ch ] ] - i32[ pb[ o + ch ] ] ] ]
-                dm = max[ dm, dv ]
-            if [ dm > 24 ] nd += 1
-        return f32[ nd ] / f32[ max[ np, i64[ 1 ] ] ]
-
-    # the ground test: each place from 2, 20, 100, 500 and 2000 m,
-    # still; a picture once it is loaded, another 0.3 s on; the
-    # share of pixels that changed between them (none should)
-    func gtest [ dt: f32 ]
-        if [ !gt_cases ]
-            if [ !terrain ] return
-            gt_cases = terrain.ground_cases[]
-            gt_report = vec string []
-            gt_v = 0
-            gt_phase = 0
-        nc : i32 [ i32[ gt_cases.count ] / 6 ]
-        if [ gt_v >= nc * 5 ]
-            if [ gt_phase != 9 ]
-                gt_phase = 9
-                fp : handle [ fopen[ '{gt_dir[]}/report.txt'.chars, 'w' ] ]
-                if [ fp ]
-                    for [ ln: string ] in gt_report
-                        fputs[ '{ln}\n'.chars, fp ]
-                    fclose[ fp ]
-                log 'ground test: done, {nc} places, report in {gt_dir[]}'
-            return
-        o : i32 [ (gt_v / 5) * 6 ]
-        dists : vec f32 [] [ 2.0, 20.0, 100.0, 500.0, 2000.0 ]
-        d : f32 [ dists[ gt_v % 5 ] ]
-        if [ gt_phase == 0 ]
-            mx : f32 [ gt_cases[ o ] ]
-            mz : f32 [ gt_cases[ o + 1 ] ]
-            ox : f32 [ gt_cases[ o + 2 ] ]
-            oz : f32 [ gt_cases[ o + 3 ] ]
-            mh : f32 [ terrain.height_at[ f64[ mx ], f64[ mz ] ] ]
-            px = mx + ox * d
-            pz = mz + oz * d
-            gh : f32 [ terrain.height_at[ f64[ px ], f64[ pz ] ] ]
-            py = max[ gh + 1.6, mh + d * 0.3 ]
-            orb_yaw      = atan2[ 0.0 - ox, 0.0 - oz ]
-            orb_yaw_to   = orb_yaw
-            orb_pitch    = atan2[ mh - py, max[ d, 1.0 ] ]
-            orb_pitch_to = orb_pitch
-            gt_t = 0.0
-            gt_phase = 1
-            return
-        gt_t += dt
-        if [ gt_phase == 1 ]
-            if [ (loading || !terrain.ready[] || gt_t < 2.0) && gt_t < 30.0 ]
-                return
-            a : Image gt_shot[]
-            gt_w = 0
-            gt_h = 0
-            if [ a ]
-                n : i64 [ i64[ a.width ] * i64[ a.height ] * 4 ]
-                gt_a = vec u8 [ n ]
-                pa : @u8 [ a.vdata[] ]
-                memcpy[ @gt_a[ 0 ], pa, n ]
-                gt_w = a.width
-                gt_h = a.height
-            gt_t = 0.0
-            gt_phase = 2
-            return
-        if [ gt_t < 0.3 ] return
-        b : Image gt_shot[]
-        t : vec GroundBrush ground_table[]
-        shapes : vec string [] [ 'flat', 'slope', 'steep', 'crest',
-                                 'hollow' ]
-        bn : string t[ i32[ gt_cases[ o + 4 ] ] ].name
-        sn : string shapes[ i32[ gt_cases[ o + 5 ] ] ]
-        nm : string '{bn}-{sn}-{i32[ d ]}m'
-        if [ b ] b.png[ path '{gt_dir[]}/{nm}.png' ]
-        df : f32 gt_diff[ b ]
-        ok : string (df < 0.005) ? 'ok' : 'CHANGES'
-        ln : string '{nm}: {ok}, {df * 100.0}% of pixels changed when still'
-        log 'ground test: {ln}'
-        gt_report.push[ ln ]
-        gt_v += 1
-        gt_phase = 0
-
     func step []
         dbg_n += 1
         if [ (dbg_n % 120) == 0 ]
@@ -4047,6 +3819,11 @@ element FlightView
             step_once[ dtv / f32[ n ] ]
 
     func step_once [ dt: f32 ]
+        alt_m = py
+        if [ world ]
+            land_under[]
+            alt_m = f32[ world.height[ f64[ px ], f64[ py ],
+                                       f64[ pz ] ] ]
         if [ !playing ] stick_read[ dt ]
         if [ rp_fp ] rec_step[ dt ]
         ship_step[ dt ]
@@ -4123,7 +3900,7 @@ element FlightView
         vsd : f32 [ rxx * vel_x + rxy * vel_y + rxz * vel_z ]
         vupb : f32 [ uxx * vel_x + uxy * vel_y + uxz * vel_z ]
         vt2 : f32 [ vel_x * vel_x + vel_y * vel_y + vel_z * vel_z ]
-        rho : f32 [ std_density[ py ] ]
+        rho : f32 [ std_density[ alt_m ] ]
         fsair.vfwd  = vfw
         fsair.vside = vsd
         fsair.vup   = vupb
@@ -4143,7 +3920,7 @@ element FlightView
         fsair.turb  = turb
         fsair.gear  = 1.0 - gear_pos
         fsair.thrust_bias = thrust_bias
-        fsair.mach  = sqrt[ vt2 ] / (20.05 * sqrt[ std_temp[ py ] ])
+        fsair.mach  = sqrt[ vt2 ] / (20.05 * sqrt[ std_temp[ alt_m ] ])
         fsair.brake = brake_pos
         fsair.sweep = (kind == Aircraft.f14) ? sweep : 0.0
         fsair.t     = sim_t
@@ -4162,9 +3939,15 @@ element FlightView
         fwx : f32 [ rxx * fsf.fx + uxx * fsf.fy + fx * fsf.fz ]
         fwy : f32 [ rxy * fsf.fx + uxy * fsf.fy + fy2 * fsf.fz ]
         fwz : f32 [ rxz * fsf.fx + uxz * fsf.fy + fz * fsf.fz ]
-        dvx : f32 [ fwx / mass * dt ]
-        dvy : f32 [ (fwy / mass - 9.8) * dt ]
-        dvz : f32 [ fwz / mass * dt ]
+        gr : vec3f [ 0.0, -9.8, 0.0 ]
+        if [ world ]
+            pl : Dvec world.pull[ f64[ px ], f64[ py ], f64[ pz ],
+                                  f64[ vel_x ], f64[ vel_y ],
+                                  f64[ vel_z ] ]
+            gr = vec3f [ f32[ pl.x ], f32[ pl.y ], f32[ pl.z ] ]
+        dvx : f32 [ (fwx / mass + gr.x) * dt ]
+        dvy : f32 [ (fwy / mass + gr.y) * dt ]
+        dvz : f32 [ (fwz / mass + gr.z) * dt ]
         vel_x += dvx
         vel_y += dvy
         vel_z += dvz
@@ -4175,7 +3958,10 @@ element FlightView
         hook_pos += clamp[ hk_to - hook_pos, 0.0 - dt, dt ]
         # on the deck the wheels roll on the ship, which steams on
         sv : f32 [ (on_deck) ? ship_speed : 0.0 ]
-        vel_z -= sv
+        sw : vec3f ship_way[]
+        vel_x -= sw.x * sv
+        vel_y -= sw.y * sv
+        vel_z -= sw.z * sv
         # ground contact: no sinking, rolling friction, rates damp
         on_g : bool [ (wheeled[]) ? wheel_pen[] > -0.03
                                   : py <= floor_h + 0.02 ]
@@ -4210,7 +3996,9 @@ element FlightView
                 vel_x = fd3 * hxu + svx * ts3
                 vel_z = fd3 * hzu + svz * ts3
         hook_wire[ dt ]
-        vel_z += sv
+        vel_x += sw.x * sv
+        vel_y += sw.y * sv
+        vel_z += sw.z * sv
         # moments to rates to orientation
         dp2 : f32 [ fsf.mx / i_pitch * dt ]
         dy2 : f32 [ fsf.my / i_yaw * dt ]
@@ -4245,11 +4033,13 @@ element FlightView
         rtip : f32 [ py + bank2 * body.span * 0.5 ]
         ltip : f32 [ py - bank2 * body.span * 0.5 ]
         ab2 : f32 [ (bank2 < 0.0) ? (0.0 - bank2) : bank2 ]
-        if [ ab2 > 0.25 && (rtip < 0.0 || ltip < 0.0) ]
+        if [ ab2 > 0.25 && (rtip < land_y || ltip < land_y) ]
             crash_t = 1.6
             rate_r  = 5.0
             rate_p  = 0.8
             log 'flightsim: wing strike'
+        # the frame's anchor kept under the jet
+        if [ world && px * px + pz * pz > 1.0e6 ] move_world[]
         speed = sqrt[ vt2 ]
         # hud heading from the forward vector, degrees 0..360
         # clockwise from +z, toward -x (the right wing's side)
@@ -4500,10 +4290,14 @@ element FlightView
             if [ kind == Aircraft.f14 ]
                 make_back[ cv, w ]
             lt1 = tl_log[ 'mirror', lt1 ]   # TEMPLOAD
+            world = FsWorld []
+            g0 : Dvec land_utm_geo[ 368500.0, 6630000.0 ]
+            world.start[ g0.x, g0.y ]
+            anchor_keep[]
             if [ kind == Aircraft.f14 ]
-                terrain = Terrain [ vk: cv.vk, w: w ]
-                terrain.build[ a, gw / 2, gh / 2 ]
-            lt1 = tl_log[ 'terrain', lt1 ]   # TEMPLOAD
+                land = LandGround [ vk: cv.vk, w: w, own_sky: false ]
+                land.build[ a, gw / 2, gh / 2 ]
+            lt1 = tl_log[ 'land', lt1 ]   # TEMPLOAD
             tris : i64 [ 0 ]
             npipes : i32 [ 0 ]
             for [ pp2: Pipeline ] in vmodel.pipelines
@@ -4516,8 +4310,7 @@ element FlightView
         # loading beside the live instance: the flight is not ours yet
         if [ !w.defer_swap ]
             if [ !carried ] carry_in[]
-            if [ !paused && !tree_view ] step[]
-            if [ !paused && tree_view ] walk[]
+            if [ !paused ] step[]
             carry_out[]
         tr[ 'step' ]
         gmodel.compute_worlds[]
@@ -4632,15 +4425,6 @@ element FlightView
             tgt = vec3f [ 0.0, 0.0, 0.0 ]
             up  = vec3f [ 0.0, 1.0, 0.0 ]
             nz4 = 0.5
-        if [ cam_mode == 7 ]
-            # the trees' camera: level, a drag looks round
-            cp : f32 [ cos[ orb_pitch ] ]
-            eye = vec3f [ 0.0, 0.0, 0.0 ]
-            tgt = vec3f [ sin[ orb_yaw ] * cp * 10.0,
-                          sin[ orb_pitch ] * 10.0,
-                          cos[ orb_yaw ] * cp * 10.0 ]
-            up  = vec3f [ 0.0, 1.0, 0.0 ]
-            nz4 = 0.5
         # the missile's ends (it hit, or ran out): on to the MiG
         if [ cam_mode == 5 && aim_flying[] < 0 ] cam_mode = 4
         if [ cam_mode == 4 || cam_mode == 5 ]
@@ -4706,8 +4490,7 @@ element FlightView
                           tgt.y + oy + (rs.y * na + up.y * nb) * pa,
                           tgt.z + oz + (rs.z * na + up.z * nb) * pa ]
         asp : f32 [ bounds.w / bounds.h ]
-        wide : f32 [ (cam_mode == 1 || cam_mode == 2 || cam_mode == 6
-                      || cam_mode == 7)
+        wide : f32 [ (cam_mode == 1 || cam_mode == 2 || cam_mode == 6)
                      ? seat_tan
                                                     : 0.5774 ]
         fy4 : f32 [ 2.0f * atan[ wide / asp ] ]
@@ -4804,52 +4587,34 @@ element FlightView
                         am.rebind_model[]
         tr[ 'pose' ]
         t_land : i64 [ epoch_micros[] ]
-        if [ terrain ]
-            # a jump (a tour's next stop, a reset): covered and loaded
-            # whole, as at the start; the coarse ground's posts (400 m
-            # apart) stood over the eye until the fine ones came
-            jdx : f32 [ px - last_x ]
-            jdz : f32 [ pz - last_z ]
-            last_x = px
-            last_z = pz
-            if [ !loading && jdx * jdx + jdz * jdz > 90000.0 ]
-                loading = true
-                terrain.loading = true
-                ready_n = 0
-                load_t0 = 0
-            env : Texture [ (sky) ? sky.env_map[] : null ]
-            # the clouds' shadow on the land (the sea's own)
-            if [ sky ]
-                terrain.shadow_tex  = sky.shadow_map[]
-                terrain.shadow_side = sky.shadow_side[]
-            terrain.frame[ f64[ px ], f64[ py ], f64[ pz ], eye,
-                vshader.view, fy4, asp, vshader.sun,
-                vshader.sun_col, vshader.amb_col, env ]
-            if [ load_t0 == 0 ] load_t0 = epoch_micros[]
-            # shown only once all of it is there: the land and its
-            # trees, the clouds' shadow and sky, the day's sun
+        if [ land ]
+            el3 : vec3f [ px + eye.x, py + eye.y, pz + eye.z ]
+            g : Dvec world.geo[ f64[ el3.x ], f64[ el3.y ],
+                                f64[ el3.z ] ]
+            fw : vec3f land_way[ g, tgt.x - eye.x, tgt.y - eye.y,
+                                 tgt.z - eye.z ]
+            tp : vec3f land_way[ g, up.x, up.y, up.z ]
+            sn : vec3f land_way[ g, vshader.sun.x, vshader.sun.y,
+                                 vshader.sun.z ]
+            land.frame_view[ g.x, g.y, g.z, fw, tp, fy4, asp,
+                             vec4f [ sn.x, sn.y, sn.z, 0.0 ], 2.4 ]
             if [ loading ]
-                all : bool [ terrain.ready[] && (ground_only
-                             || (sky && tod >= 0.0
-                             && sky.shadow_map[] && sky.env_map[])) ]
+                all : bool [ ground_only || (sky && tod >= 0.0
+                             && sky.shadow_map[] && sky.env_map[]) ]
                 ready_n = (all) ? ready_n + 1 : 0
                 if [ ready_n >= 3 ]
                     loading = false
-                    terrain.loading = false
-                    log 'flightsim: loaded in {(epoch_micros[] - load_t0) / 1000} ms'
-            if [ ground ] ground.tex = terrain.render.color
-            # the clouds come before the ground where they are nearer
+                    log 'flightsim: loaded'
+            if [ ground ] ground.tex = land.render.color
             if [ sky ]
-                sky.ground_depth = terrain.render.depth
-                sky.ground_cover = terrain.render.color
-                sky.ground_far   = terrain.far
+                sky.ground_depth = land.render.depth
+                sky.ground_cover = land.render.color
+                sky.ground_far   = land.far
                 if [ ground ]
-                    # read at the ground's own draw, after the sky's:
-                    # handed now it was last frame's (a frame behind)
                     ground.sky        = sky
                     ground.over_code  = sky.over_code[]
-                    ground.depth      = terrain.render.depth
-                    ground.far        = terrain.far
+                    ground.depth      = land.render.depth
+                    ground.far        = land.far
         t_jet : i64 [ epoch_micros[] ]
         land_max = max[ land_max, f32[ t_jet - t_land ] / 1000.0 ]
         tr[ 'land' ]
@@ -4871,8 +4636,10 @@ element FlightView
                 sky.sidereal = (tod - 12.0) * 0.2617994
                              + f32[ date - 80 ] * 0.0172142
                 sky.latitude = 1.065
-            sky.cam_x    = px + eye.x
-            sky.cam_z    = pz + eye.z
+            rx : f32 [ (world) ? f32[ world.run_x ] : 0.0 ]
+            rz : f32 [ (world) ? f32[ world.run_z ] : 0.0 ]
+            sky.cam_x    = px + eye.x + rx
+            sky.cam_z    = pz + eye.z + rz
             sky.cam_h    = py + eye.y
             sky.look_fwd = vec3f [ tgt.x - eye.x, tgt.y - eye.y,
                                    tgt.z - eye.z ]
@@ -4881,12 +4648,17 @@ element FlightView
             # the carrier's wake: its middle at the waterline (the
             # model's stern z -6.1, bow 5.94), heading +z; Ford's
             # waterline 317 x 41 m
-            sky.vessel_a = vec4f [ 0.0, ship_z - 0.08 * ship_scale,
-                                   0.0, 1.0 ]
+            sw : vec3f ship_way[]
+            sc : vec3f mpt[ ship_turn[], 0.0, 0.0,
+                            ship_z - 0.08 * ship_scale ]
+            so : mat4f [ (world) ? world.carrier[] : mat4f.identity[] ]
+            sky.vessel_a = vec4f [ sc.x + so.m[12] + rx,
+                                   sc.z + so.m[14] + rz,
+                                   sw.x, sw.z ]
             sky.vessel_b = vec4f [ ship_speed, 317.0, 41.0, 0.5 ]
             sky.speed    = speed
             # on the ground under 100 mph: clouds 1 frame in 8
-            low : bool [ (tree_view || on_floor) && speed < 44.7 ]
+            low : bool [ on_floor && speed < 44.7 ]
             sky.every    = (low) ? 8 : 1
             sky.seconds  = sky_secs
         if [ layer ] layer.tex = vrender.color
@@ -4900,9 +4672,9 @@ element FlightView
         h.mdl    = mdl
         h.fwd    = vec3f [ ori.m[8], ori.m[9], ori.m[10] ]
         h.vel    = vec3f [ vel_x, vel_y, vel_z ]
-        rho : f32 [ std_density[ py ] ]
+        rho : f32 [ std_density[ alt_m ] ]
         h.kts    = speed * sqrt[ rho / 1.225 ] * 1.94384
-        tk : f32 [ std_temp[ py ] ]
+        tk : f32 [ std_temp[ alt_m ] ]
         h.mach   = speed / (20.05 * sqrt[ tk ])
         h.feet   = py * 3.28084
         h.hdg    = heading
@@ -5055,16 +4827,14 @@ element FlightView
             return e
         if [ plane_only ]
             e['sky']   = SkyView [ cur: weather, quality: 1.5,
-                                   wscale: 1.0, animated: true,
-                                   overhead: tree_view ]
+                                   wscale: 1.0, animated: true ]
             e['ground'] = TerrainLayer [ animated: true ]
             e['layer'] = PlaneLayer [ animated: true ]
             e['hud']   = HudView [ animated: true ]
             e['cockpit'] = CockpitView [ animated: true ]
             return e
         e['sky']   = SkyView [ cur: weather, quality: 1.5,
-                               wscale: 1.0, animated: true,
-                               overhead: tree_view ]
+                               wscale: 1.0, animated: true ]
         e['ground'] = TerrainLayer [ animated: true ]
         e['layer'] = PlaneLayer [ animated: true ]
         e['hud']   = HudView [ animated: true ]
@@ -5926,20 +5696,6 @@ element flightsim : trinity
     public approach   : bool
     # head on with the MiG: both at 20,000 ft, 20 nm apart
     public intercept  : bool
-    # a still camera beside the forest's trees
-    public trees      : bool
-    # a still camera standing in the meadow's grass
-    public meadow     : bool
-    # a camera touring the coasts, 12 s a shore
-    public shores     : bool
-    # a camera touring the meadows' grass, 12 s a meadow
-    public meadows    : bool
-    # a camera touring the cliffs, 12 s a cliff
-    public cliffs     : bool
-    # a camera touring the grass from 1.6 m to 250 m over it
-    public grasses    : bool
-    # the ground test: every brush on every shape at five distances
-    public ground_test : bool
     # a demo: --demo_rec <name> records the flight from the start
     # (to quitting, or F5); --demo <name> plays it round and round
     # (F6 takes the controls back)
@@ -5948,7 +5704,7 @@ element flightsim : trinity
     # all but the MiG (false: all)
     public [ Launch ] plane_only : bool [ true ]
     # the ground and its plants alone, for speed: no sky or jet
-    public [ Launch ] ground_only : bool [ true ]
+    public [ Launch ] ground_only : bool [ false ]
     # each second on the console: fps, every render's GPU time and
     # its CPU wait (trinity's stats)
     public [ Launch ] profile : bool [ true ]
@@ -5988,12 +5744,6 @@ element flightsim : trinity
     # alone, our own hyperspace sends the head here
     public func on_agent [ s: string ]
         ws : vec string s.trim[].split[ ' ' ]
-        # probe x y: what drew that pixel of the ground (its log)
-        if [ ws.count == 3 && ws[ 0 ] == 'probe' && sim
-             && sim.terrain ]
-            sim.terrain.probe_x = f32[ ws[ 1 ].integer_value[] ]
-            sim.terrain.probe_y = f32[ ws[ 2 ].integer_value[] ]
-            return
         if [ ws.count < 7 || ws[ 0 ] != 'system'
              || ws[ 3 ] != 'head' ] return
         head = '{ws[ 4 ]} {ws[ 5 ]} {ws[ 6 ]}'
@@ -6044,12 +5794,9 @@ element flightsim : trinity
     # the scenarios in the menu's order
     func scenario_names [] -> vec string
         return vec string [] [ 'Catapult launch', 'Carrier approach',
-                               'Intercept', 'Air start', 'Trees',
-                               'Meadow' ]
+                               'Intercept', 'Air start' ]
 
     func scenario_now [] -> i32
-        if [ meadow ] return 5
-        if [ trees ] return 4
         if [ approach ] return 1
         if [ intercept ] return 2
         if [ air_start ] return 3
@@ -6065,11 +5812,7 @@ element flightsim : trinity
         approach  = i == 1
         intercept = i == 2
         air_start = i == 3
-        trees     = i == 4
-        meadow    = i == 5
         if [ sim ]
-            sim.tree_view   = trees || meadow
-            sim.meadow_view = meadow
             sim.approach  = approach
             sim.intercept = intercept
             sim.air_start = air_start
@@ -6117,15 +5860,6 @@ element flightsim : trinity
                                 air_start: air_start,
                                 approach: approach,
                                 intercept: intercept,
-                                tree_view: trees || meadow || shores
-                                           || meadows || cliffs
-                                           || grasses || ground_test,
-                                shore_view: shores,
-                                meadow_view: meadow || meadows,
-                                meadow_tour: meadows,
-                                cliff_tour: cliffs,
-                                grass_tour: grasses,
-                                ground_test: ground_test,
                                 plane_only: plane_only,
                                 ground_only: ground_only,
                                 thrust_bias: thrust_bias,
@@ -6136,7 +5870,7 @@ element flightsim : trinity
         rpt : string 'flightsim — W/S throttle, arrows pitch/roll, A/D rudder, space launch, E engines, R reset (or the stick)'
         if [ sim ]
             spd : i32 [ i32[ sim.speed * 3.6 ] ]
-            alt : i32 [ i32[ sim.py ] ]
+            alt : i32 [ i32[ sim.alt_m ] ]
             hdg : i32 [ i32[ sim.heading ] ]
             thr : i32 [ i32[ sim.throttle * 100.0 ] ]
             rp2 : i32 [ i32[ sim.rpm * 100.0 ] ]

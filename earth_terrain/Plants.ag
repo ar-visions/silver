@@ -5,7 +5,7 @@ extend earth_terrain
 # near, its bake farther), its roots placed on the ground in cells
 # round the eye, one plant a cell (none over another)
 
-# one species on the ground: its plant (or a patch of it), bake
+# one species on the ground: its plant's (or a patch's) bake, bins
 # and field shader, its roots in the eye's frame where they were
 # placed (20 floats: x, south, size, height scale; turn cos, sin,
 # lean east, south; the ground's height, the share of the ground's
@@ -15,7 +15,6 @@ extend earth_terrain
 # how wet and how dry it stands 0..1, 0, 0)
 class LandSpecies
     public ident  : string
-    public plant  : Plant
     public march  : FieldMarch
     public model  : Model
     public bins   : FieldBins
@@ -27,18 +26,7 @@ class LandSpecies
     # the roots a placement under way has made
     public fresh  : vec f32
     public fresh_n : i32
-    # each root's spot on the ground for the canopy map (m east,
-    # north, its crown's or patch's half width, its cover, its
-    # height), and
-    # those of the placement under way; a plant's crown (m, its
-    # size 1), a patch's half side (m) and share of plants kept
-    public spots  : vec f32
-    public fresh_spots : vec f32
-    public crown  : f32
-    public tall   : f32
-    public half   : f32
-    public fill   : f32
-    # a square of grass a cell wide: laid on the slope, no canopy
+    # a square of grass a cell wide: laid on the slope
     public tile   : bool
 
 # a ring of roots round the eye, out to outer (m), one a cell (m
@@ -65,8 +53,11 @@ class LandRing
     # a placement under way, a few rows a frame: its anchor, the
     # eye then, the cells' range and the next row
     mutable job    : bool
-    # the placement's time so far (micros)
+    # the placement's time so far (micros), when it began, and how
+    # long its last took (s)
     mutable spent  : i64
+    mutable began  : i64
+    mutable took   : f64
     mutable want_e : f64 [ -1e9 ]
     mutable want_n : f64 [ -1e9 ]
     mutable job_from : Dvec
@@ -101,6 +92,8 @@ class LandFlora
     public grass_r : f64 [ 2000.0 ]
     public grass_join : vec f64 [] [ 0.0, 300.0, 800.0 ]
     public grass_most : i32 [ 100000 ]
+    # a placement round just finished (its leftovers freed later)
+    public settled : bool
     # how much of the ground's colour and sky openness each plant
     # takes
     public soil   : f32 [ 0.5 ]
@@ -115,22 +108,17 @@ class LandFlora
     # a placement's share of a frame (micros), and what it took
     public place_us : i64 [ 3000 ]
     public most_us  : i64 [ 16000 ]
-    mutable place_spent  : i64
-    mutable place_frames : i32
+    # the eye last frame (m east, north; micros) and its speed (m a
+    # second)
+    mutable eye_e  : f64
+    mutable eye_n  : f64
+    mutable eye_us : i64
+    mutable vel_e  : f64
+    mutable vel_n  : f64
     mutable near  : vec f32
     mutable bins  : vec i32
     mutable shade : Texture
     mutable quad  : GltfModel
-    # the canopy map (the ground's shader reads it), its middle and
-    # halves (as shade_at), its sums near and far, its pixels
-    public canopy : Texture
-    public shade_at : vec4f
-    mutable next_at : vec4f
-    mutable canopy_due : bool
-    mutable cnear : vec f32
-    mutable cfar  : vec f32
-    mutable ctall : vec f32
-    mutable cbuf  : vec u8
 
     # a species' field: its plant baked once (kept in the share as
     # name), its shader and model; tile the bake's pixels a view.
@@ -146,16 +134,19 @@ class LandFlora
         grid : vec4f [ 0.0, 0.0, 0.0, -1.0 ]
         if [ made ]
             grid = fb.load[ base, made, maps, vk ]
-            if [ grid.w < 0.0 || !bake.load[ base ] ]
+            if [ grid.w < 0.0 || !bake.load_info[ base ] ]
                 log 'earth_terrain: {name} not baked: run its export'
                 return null
-        el [ !bake.load[ base ] ]
+        el [ !bake.load_info[ base ] ]
             ps : vec Plant []
             ps.push[ p ]
             bake.bake_all[ ps, 1, 12, tile ]
             bake.save[ base ]
             log 'earth_terrain: {name} baked'
-        field_filter[ bake ]
+        lvs : vec TextureLevels field_levels[ bake, base ]
+        if [ !lvs ]
+            log 'earth_terrain: {name}: its pictures did not load'
+            return null
         info : vec f32 bake.info
         fm : FieldMarch [ vk: vk, name: 'earth-{name}',
                           transparent: true ]
@@ -170,37 +161,20 @@ class LandFlora
             cp : ClusterPlant p
             fm.form = vec4f [ 1.0, cp.spacing,
                               cp.spacing * f32[ cp.across ] * 0.5, 0.0 ]
-        images : vec Image [] [ bake.col, bake.nrm, bake.ext ]
         names : vec string [] [ 'colour', 'normal', 'extra' ]
-        size : i32 [ bake.res ]
-        levels : i32 [ 1 ]
-        while [ size > 1 ]
-            size = size / 2
-            levels += 1
-        for [ i: i32 0, i < images.count, i += 1 ]
+        for [ i: i32 0, i < names.count, i += 1 ]
             maps[ names[i] ] = Texture [ vk: vk, w: w,
-                sampler: images[i], linear: true,
-                mip_levels: levels ]
+                sampler: lvs[i], linear: true ]
         if [ !made ] grid = fb.build[ p, maps, vk ]
         fm.grid = grid
         fm.low = fb.low
         fm.high = fb.high
         fm.bands = fb.bands
-        sp : LandSpecies [ ident: id, plant: p, march: fm, bins: fb,
+        sp : LandSpecies [ ident: id, march: fm, bins: fb,
                            base: vec f32 [], most: mx ]
-        sp.crown = 0.8 * max[ max[ abs[ fb.low.x ], abs[ fb.high.x ] ],
-                              max[ abs[ fb.low.z ], abs[ fb.high.z ] ] ]
-        sp.tall = fb.high.y
-        if [ made ]
-            pc : ClusterPlant p
-            sp.half = pc.spacing * f32[ pc.across ] * 0.5
-            sp.fill = pc.fill
-        sp.roots = Buffer [ vk: vk, size: i64[ mx ] * 96,
-            u_storage: true, m_host_visible: true,
-            m_host_coherent: true ]
-        sp.order = Buffer [ vk: vk, size: i64[ mx + 4 ] * 4,
-            u_storage: true, m_host_visible: true,
-            m_host_coherent: true ]
+        # room for a few roots: grown as a placement holds more
+        sp.roots = land_roots_buf[ vk, 1024 ]
+        sp.order = land_order_buf[ vk, 1024 ]
         maps[ 'roots' ] = sp.roots
         maps[ 'order' ] = sp.order
         maps[ 'shade' ] = shade
@@ -500,7 +474,6 @@ class LandFlora
         rg.job = true
         for [ sp: LandSpecies ] in rg.kinds
             sp.fresh = vec f32 []
-            sp.fresh_spots = vec f32 []
             sp.fresh_n = 0
 
     # a place (ECEF) in the eye's frame as it was when ring rg's
@@ -564,10 +537,6 @@ class LandFlora
                 if [ !patch ]
                     jx = 0.2 + 0.6 * cell_u[ cx, cy, 1 ]
                     jy = 0.2 + 0.6 * cell_u[ cx, cy, 2 ]
-                # a patch a little off its cell's middle (no rows)
-                el
-                    jx = 0.5 + 0.24 * (cell_u[ cx, cy, 1 ] - 0.5)
-                    jy = 0.5 + 0.24 * (cell_u[ cx, cy, 2 ] - 0.5)
                 pe : f64 [ (f64[ cx ] + jx) * cs ]
                 pn : f64 [ (f64[ cy ] + jy) * cs ]
                 me : f64 [ (f64[ cx ] + 0.5) * cs - e ]
@@ -702,13 +671,9 @@ class LandFlora
                     if [ sp.tile ]
                         hv : f64 smooth_u[ pe, pn, 4.0, 23 ]
                         ht *= f32[ 1.0 + 0.45 * hv ]
-                    # at any turn (no grid)
-                    an = f32[ atan2[ az, ax ]
-                              + 6.2831853 * cell_u[ cx, cy, 5 ] ]
-                    # a patch a little wider than its cell: they overlap
-                    if [ patch ]
-                        sz = 1.15
-                        ht = ht / sz
+                    # a quarter turn of four: the squares tile
+                    qt : f64 [ floor[ 4.0 * cell_u[ cx, cy, 5 ] ] ]
+                    an = f32[ atan2[ az, ax ] + 1.5707963 * qt ]
                 el
                     u4 : f32 [ f32[ cell_u[ cx, cy, 4 ] ] ]
                     sz = 0.75 + 0.45 * u4 + edge * (0.4 * u4 - 0.3)
@@ -755,13 +720,6 @@ class LandFlora
                 b.push[ 0.0 ]
                 b.push[ 0.0 ]
                 sp.fresh_n += 1
-                if [ sp.tile ] continue
-                fs : vec f32 sp.fresh_spots
-                fs.push[ f32[ pe ] ]
-                fs.push[ f32[ pn ] ]
-                fs.push[ (patch) ? sp.half : sp.crown * sz ]
-                fs.push[ (patch) ? sp.fill : 1.0 ]
-                fs.push[ sp.tall * sz * ht ]
         return true
 
     # ring j's finished placement taken in place of the last: its
@@ -776,13 +734,26 @@ class LandFlora
             if [ !sp.roots ] continue
             sp.base = sp.fresh
             sp.count = sp.fresh_n
-            sp.spots = sp.fresh_spots
             sp.fresh = null
-            sp.fresh_spots = null
+            fit_roots[ sp ]
             d : @f32 [ sp.roots.data ]
             bb : vec f32 sp.base
             for [ i: i32 0, i < sp.count * 24, i += 1 ] d[ i ] = bb[ i ]
             order_far[ sp, rg.outer, 0.0, 0.0 ]
+
+    # a species' buffers room for its roots (a quarter more), the
+    # old ones freed once the GPU is past them
+    func fit_roots [ sp: LandSpecies ]
+        if [ sp.roots.size >= i64[ sp.count ] * 96 ] return
+        vk : vk_context sp.roots.vk
+        room : i32 [ (sp.count + sp.count / 4) / 1024 * 1024 + 1024 ]
+        vk.defer_buffer[ sp.roots ]
+        vk.defer_buffer[ sp.order ]
+        sp.roots = land_roots_buf[ vk, room ]
+        sp.order = land_order_buf[ vk, room ]
+        sp.model.samplers[ 'roots' ] = sp.roots
+        sp.model.samplers[ 'order' ] = sp.order
+        sp.model.rebind_model[]
 
     # a species' order far first, by its roots' distance from the
     # eye (its shift tx, tz from where they were placed)
@@ -810,167 +781,73 @@ class LandFlora
             o[ bins[ bk ] ] = f32[ i ]
             bins[ bk ] += 1
 
-    # the plants' cover over the ground round the plants' anchor:
-    # each root's crown (or patch) stamped by its area, near (2 km
-    # each way, 2 m a pixel) into r and far (32 km, 32 m) into g
-    func paint_canopy []
-        if [ !canopy ] return
-        n : i32 canopy_n[]
-        ce : f64 [ rings[ 0 ].at_e ]
-        cn : f64 [ rings[ 0 ].at_n ]
-        hn : f64 [ 2048.0 ]
-        hf : f64 [ 32768.0 ]
-        if [ !cnear ]
-            cnear = land_full_f32[ i64[ n * n ], 0.0 ]
-            cfar = land_full_f32[ i64[ n * n ], 0.0 ]
-            ctall = land_full_f32[ i64[ n * n ], 0.0 ]
-            cbuf = vec u8 []
-            for [ i: i32 0, i < n * n * 4, i += 1 ] cbuf.push[ 0 ]
-        for [ i: i32 0, i < n * n, i += 1 ]
-            cnear[ i ] = 0.0
-            cfar[ i ] = 0.0
-            ctall[ i ] = 0.0
-        for [ rg: LandRing ] in rings
-            for [ sp: LandSpecies ] in rg.kinds
-                if [ !sp.spots ] continue
-                sv : vec f32 sp.spots
-                for [ k: i32 0, k < sp.count * 5, k += 5 ]
-                    x : f64 [ f64[ sv[ k ] ] - ce ]
-                    y : f64 [ f64[ sv[ k + 1 ] ] - cn ]
-                    r : f64 [ f64[ sv[ k + 2 ] ] ]
-                    c : f64 [ f64[ sv[ k + 3 ] ] ]
-                    sq : bool [ sp.fill > 0.0 ]
-                    stamp[ cnear, x, y, r, c, sq, hn ]
-                    stamp[ cfar, x, y, r, c, sq, hf ]
-                    # the near canopy's height: the tallest there
-                    tall_at[ x, y, r, f64[ sv[ k + 4 ] ], sq, hn ]
-        for [ i: i32 0, i < n * n, i += 1 ]
-            vn : f32 [ min[ cnear[ i ], 1.0 ] ]
-            vf : f32 [ min[ cfar[ i ], 1.0 ] ]
-            cbuf[ i * 4 ] = u8[ i32[ vn * 255.0 ] ]
-            cbuf[ i * 4 + 1 ] = u8[ i32[ vf * 255.0 ] ]
-            vt : f32 [ min[ ctall[ i ] / 64.0, 1.0 ] ]
-            cbuf[ i * 4 + 2 ] = u8[ i32[ vt * 255.0 ] ]
-        # taken at the next frame's start, map and middle together
-        # (the ground drawn this frame read the last ones)
-        next_at = vec4f [ f32[ ce ], f32[ cn ], f32[ hn ], f32[ hf ] ]
-        canopy_due = true
-
-    # a map made last frame: up to the GPU with its middle, before
-    # the ground draws
-    func apply_canopy []
-        if [ !canopy_due ] return
-        canopy_due = false
-        n : i32 canopy_n[]
-        canopy.upload_region[ 0, 0, n, n, @cbuf[ 0 ], n * n * 4 ]
-        shade_at = next_at
-
-    # one root's cover into a map of half side h (m) round its middle:
-    # a crown (r its half width) a disc over the pixels it covers (by
-    # its area at one pixel when smaller than one), a patch (r its
-    # half side) its share over its square
-    func stamp [ m: vec f32, x: f64, y: f64, r: f64, cov: f64,
-                 sq: bool, h: f64 ]
-        n : i32 canopy_n[]
-        px : f64 [ 2.0 * h / f64[ n ] ]
-        gx : f64 [ (x + h) / px ]
-        gy : f64 [ (y + h) / px ]
-        if [ gx < 0.0 || gy < 0.0 || gx >= f64[ n ] || gy >= f64[ n ] ]
-            return
-        if [ r < px * 0.5 ]
-            area : f64 [ (sq) ? 4.0 * r * r : 3.14159 * r * r ]
-            i : i32 [ i32[ gy ] * n + i32[ gx ] ]
-            m[ i ] = m[ i ] + f32[ cov * area / (px * px) ]
-            return
-        x0 : i32 [ max[ i32[ (x - r + h) / px ], 0 ] ]
-        x1 : i32 [ min[ i32[ (x + r + h) / px ], n - 1 ] ]
-        y0 : i32 [ max[ i32[ (y - r + h) / px ], 0 ] ]
-        y1 : i32 [ min[ i32[ (y + r + h) / px ], n - 1 ] ]
-        for [ yy: i32 y0, yy <= y1, yy += 1 ]
-            for [ xx: i32 x0, xx <= x1, xx += 1 ]
-                if [ !sq ]
-                    dx : f64 [ (f64[ xx ] + 0.5) * px - h - x ]
-                    dy : f64 [ (f64[ yy ] + 0.5) * px - h - y ]
-                    if [ dx * dx + dy * dy > r * r ] continue
-                m[ yy * n + xx ] = m[ yy * n + xx ] + f32[ cov ]
-
-    # a root's height (m) into the near map's tallest: its pixel, or
-    # a patch's square
-    func tall_at [ x: f64, y: f64, r: f64, t: f64, sq: bool, h: f64 ]
-        n : i32 canopy_n[]
-        px : f64 [ 2.0 * h / f64[ n ] ]
-        rr : f64 [ r ]
-        x0 : i32 [ max[ i32[ (x - rr + h) / px ], 0 ] ]
-        x1 : i32 [ min[ i32[ (x + rr + h) / px ], n - 1 ] ]
-        y0 : i32 [ max[ i32[ (y - rr + h) / px ], 0 ] ]
-        y1 : i32 [ min[ i32[ (y + rr + h) / px ], n - 1 ] ]
-        if [ x + rr + h < 0.0 || y + rr + h < 0.0 ] return
-        for [ yy: i32 y0, yy <= y1, yy += 1 ]
-            for [ xx: i32 x0, xx <= x1, xx += 1 ]
-                if [ f32[ t ] > ctall[ yy * n + xx ] ]
-                    ctall[ yy * n + xx ] = f32[ t ]
-
-    # the rings' placement this frame: with none under way, every
-    # anchor wanted now (a ring's edge reads the next one's) and
-    # the rings it moved begun; then rows of them for a few ms (all
-    # of them the first time), and all taken together once done
+    # each ring placed on its own, centred where the eye will be when
+    # it is done (the eye's speed by its last round's time); a few
+    # ms a frame (all of them the first time), shown as each is done
     func place_some [ e: f64, n: f64 ]
-        busy : bool [ false ]
-        for [ rg: LandRing ] in rings
-            if [ rg.job ] busy = true
-        # a round half the plants' reach behind the eye is dropped:
-        # one where the eye is now begins
+        # the eye's speed (m a second, east and north), eased
+        now : i64 [ epoch_micros[] ]
+        if [ eye_us > 0 && now > eye_us ]
+            dt : f64 [ f64[ now - eye_us ] / 1000000.0 ]
+            k : f64 [ min[ dt * 4.0, 1.0 ] ]
+            vel_e += ((e - eye_e) / dt - vel_e) * k
+            vel_n += ((n - eye_n) / dt - vel_n) * k
+        eye_e = e
+        eye_n = n
+        eye_us = now
+        speed : f64 [ sqrt[ vel_e * vel_e + vel_n * vel_n ] ]
         plants : LandRing rings[ 0 ]
-        we : f64 [ e - plants.want_e ]
-        wn : f64 [ n - plants.want_n ]
-        if [ busy && we * we + wn * wn > 0.25 * reach * reach ]
-            for [ rg: LandRing ] in rings
-                rg.job = false
-            busy = false
-            log 'earth_terrain: a placement left behind, begun again'
-        if [ !busy ]
-            for [ rg: LandRing ] in rings
-                rg.want_e = floor[ e / rg.step ] * rg.step
-                rg.want_n = floor[ n / rg.step ] * rg.step
-            for [ j: i32 0, j < rings.count, j += 1 ]
-                rg : LandRing rings[ j ]
-                if [ rg.want_e != rg.at_e || rg.want_n != rg.at_n ]
-                    start[ j ]
-                    busy = true
-        if [ !busy ] return
-        # a frame's share grows with how far the eye is from what is
-        # drawn: to most_us once it is a reach away (all the first
-        # time)
         first : bool [ plants.at_e < -1e8 ]
+        busy : bool [ false ]
+        for [ j: i32 0, j < rings.count, j += 1 ]
+            rg : LandRing rings[ j ]
+            # one fallen half its reach behind the eye: begun again
+            if [ rg.job ]
+                we : f64 [ e - rg.want_e ]
+                wn : f64 [ n - rg.want_n ]
+                if [ we * we + wn * wn > 0.25 * rg.outer * rg.outer ]
+                    rg.job = false
+                    log 'earth_terrain: a placement left behind, begun again'
+            # none under way: one where the eye will be (at most 0.4
+            # of its reach ahead)
+            if [ !rg.job ]
+                lead : f64 [ min[ rg.took * 1.2,
+                                  0.4 * rg.outer / max[ speed, 1.0 ] ] ]
+                ae : f64 [ floor[ (e + vel_e * lead) / rg.step ]
+                           * rg.step ]
+                an : f64 [ floor[ (n + vel_n * lead) / rg.step ]
+                           * rg.step ]
+                if [ ae != rg.at_e || an != rg.at_n ]
+                    rg.want_e = ae
+                    rg.want_n = an
+                    rg.began = now
+                    start[ j ]
+            if [ rg.job ] busy = true
+        if [ !busy ] return
+        # a frame's share grows with how far the eye is from the
+        # nearest plants drawn, and with its speed: to most_us a
+        # reach away, or at 250 m a second
         de : f64 [ e - plants.at_e ]
         dn : f64 [ n - plants.at_n ]
-        far : f64 [ min[ sqrt[ de * de + dn * dn ] / reach, 1.0 ] ]
+        far : f64 [ min[ max[ sqrt[ de * de + dn * dn ] / reach,
+                              speed / 250.0 ], 1.0 ] ]
         us : i64 [ place_us + i64[ f64[ most_us - place_us ] * far ] ]
-        t0 : i64 [ epoch_micros[] ]
-        until : i64 [ t0 + ((first) ? 1000000000 : us) ]
-        done : bool [ true ]
+        until : i64 [ now + ((first) ? 1000000000 : us) ]
+        shown : bool [ false ]
         for [ j: i32 0, j < rings.count, j += 1 ]
             rg : LandRing rings[ j ]
             if [ !rg.job ] continue
             tj : i64 [ epoch_micros[] ]
-            if [ !work[ j, until ] ] done = false
+            done : bool work[ j, until ]
             rg.spent += epoch_micros[] - tj
-        place_spent += epoch_micros[] - t0
-        place_frames += 1
-        if [ !done ] return
-        each : string ''
-        for [ j: i32 0, j < rings.count, j += 1 ]
-            rg : LandRing rings[ j ]
-            if [ !rg.job ] continue
+            if [ !done ] continue
             finish[ j ]
-            each = '{each} {rg.outer / 1000.0} km {rg.spent / 1000} ms;'
+            rg.took = f64[ epoch_micros[] - rg.began ] / 1000000.0
+            if [ first ]
+                log 'earth_terrain: placed {rg.outer / 1000.0} km in {rg.spent / 1000} ms'
             rg.spent = 0
-        paint_canopy[]
-        ms : i64 [ place_spent / 1000 ]
-        fr : i32 [ place_frames ]
-        log 'earth_terrain: placed: {ms} ms in {fr} frames:{each}'
-        place_spent = 0
-        place_frames = 0
+            shown = true
+        if [ shown ] settled = true
 
     # this frame: the rings' placement, each ring's roots moved by
     # the eye's shift in the view (the nearest sorted again), far
@@ -1044,10 +921,6 @@ func land_grass_ids [] -> vec string
 func land_grass_counts [] -> vec i32
     return vec i32 [] [ 24, 56, 110, 200 ]
 
-# the canopy map's side (pixels)
-func canopy_n [] -> i32
-    return 2048
-
 # the species the trees are grown as
 func land_tree_ids [] -> vec string
     return vec string [] [ 'alnus_viridis_sinuata', 'salix_alaxensis',
@@ -1103,9 +976,9 @@ func land_patch_name [ across: i32, slot: i32, variant: i32 ]
 # tree's Gaussians, across, spacing, fill, seed and cap (a bake
 # made otherwise is not taken)
 func land_patch_made [ cp: ClusterPlant ] -> vec f32
-    return vec f32 [] [ 2.0, f32[ cp.tree.n ], f32[ cp.across ],
+    return vec f32 [] [ 4.0, f32[ cp.tree.n ], f32[ cp.across ],
                         cp.spacing, cp.fill, f32[ cp.seed ],
-                        f32[ cp.cap ] ]
+                        f32[ cp.cap ], cp.edge ]
 
 # the far patches baked into the share (with their bounds), each
 # only when missing or made otherwise
@@ -1152,3 +1025,11 @@ export func land_patches []
             bs : i64 [ (t2 - t1) / 1000000 ]
             log 'land_patches: {at} of {total}: {name} baked in {bs} s'
 
+# room for n roots (24 floats each), and their order far first
+func land_roots_buf [ vk: vk_context, n: i32 ] -> Buffer
+    return Buffer [ vk: vk, size: i64[ n ] * 96, u_storage: true,
+                    m_host_visible: true, m_host_coherent: true ]
+
+func land_order_buf [ vk: vk_context, n: i32 ] -> Buffer
+    return Buffer [ vk: vk, size: i64[ n + 4 ] * 4, u_storage: true,
+                    m_host_visible: true, m_host_coherent: true ]

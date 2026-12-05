@@ -12,6 +12,17 @@ import <stdio.h>
     # a module that calls vulkan must name the library it links
     -lvulkan
 
+# BC7 blocks for the bakes (MIT or public domain): built here, its
+# one file a library
+import richgel999:bc7enc/f66c2e489b07138f2673a2fb3d27c1aa1d565c48
+    > {install}/bin/clang -O3 -fPIC -shared bc7enc.c -o libbc7enc.so
+    > cp libbc7enc.so {install}/lib/libbc7enc.so
+    > cp bc7enc.h {install}/include/bc7enc.h
+    -lbc7enc
+
+import <string.h>
+import <flora.h>
+
 enum PlantMap
     splats : 0
     order  : 1
@@ -1473,7 +1484,9 @@ Plant PlantFloor
 
 # a patch of one plant, across x across of it spacing (m) apart,
 # each kept by fill, jittered, turned and sized as the ground's
-# own, each its own brightness and warmth; the plant merged down
+# own, each its own brightness and warmth; with edge, a round
+# patch thinning to none over that outer share of its radius (its
+# neighbours' edges overlap to an even cover); the plant merged down
 # first to its share of cap (at least 8), so a patch holds about
 # cap Gaussians (a far patch, baked as one)
 Plant ClusterPlant
@@ -1482,6 +1495,7 @@ Plant ClusterPlant
     public spacing : f32 [ 4.0 ]
     public fill    : f32 [ 1.0 ]
     public cap     : i32 [ 300000 ]
+    public edge    : f32
 
     func build []
         rs = i64[ seed ] * 7919 + 17
@@ -1524,11 +1538,16 @@ Plant ClusterPlant
                 # or cooler (one crown apart from the next)
                 br : f32 [ 0.8 + 0.35 * rnd[] ]
                 warm : f32 [ 0.12 * (rnd[] - 0.5) ]
-                if [ u > fill ] continue
                 px : f32 [ (f32[ i ] + 0.2 + 0.6 * jx) * spacing
                            - half ]
                 pz : f32 [ (f32[ j ] + 0.2 + 0.6 * jz) * spacing
                            - half ]
+                keep : f32 [ fill ]
+                if [ edge > 0.0 ]
+                    r : f32 [ sqrt[ px * px + pz * pz ] / half ]
+                    t : f32 [ clamp[ (1.0 - r) / edge, 0.0, 1.0 ] ]
+                    keep = fill * t * t * (3.0 - 2.0 * t)
+                if [ u > keep ] continue
                 c : f32 cos[ an ]
                 sn : f32 sin[ an ]
                 for [ g: i32 0, g < per, g += 1 ]

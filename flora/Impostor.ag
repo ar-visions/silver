@@ -108,6 +108,14 @@ class ImpostorBake
 
     # a bake saved before; false when there is none
     func load [ base: string ] -> bool
+        if [ !load_info[ base ] ] return false
+        col = Image [ uri: path '{base}-color.png', linear: true ]
+        nrm = Image [ uri: path '{base}-normal.png', linear: true ]
+        ext = Image [ uri: path '{base}-extra.png', linear: true ]
+        return col.width == W && nrm.width == W && ext.width == W
+
+    # its sizes and info alone (no pictures read)
+    func load_info [ base: string ] -> bool
         bp : path '{base}.bin'
         if [ !bp.exists[] ] return false
         fh : handle [ fopen[ '{bp}'.chars, 'rb' ] ]
@@ -124,10 +132,7 @@ class ImpostorBake
             info.push[ 0.0 ]
         fread[ @info[ 0 ], 4, n, fh ]
         fclose[ fh ]
-        col = Image [ uri: path '{base}-color.png', linear: true ]
-        nrm = Image [ uri: path '{base}-normal.png', linear: true ]
-        ext = Image [ uri: path '{base}-extra.png', linear: true ]
-        return col.width == W && nrm.width == W && ext.width == W
+        return true
 
     # variant v, from its level lv (its own index)
     func bake [ p: Plant, lv: i32, v: i32 ]

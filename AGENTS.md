@@ -15460,6 +15460,8 @@ GRAD_GOLD=<dir> silver --test ai reads them).
    every full-LLM stage, run the paired causal controls for several
    authors and shuffled labels, and write the proof paper only from
    the saved measurements.
+7. OPEN (Dec 4, his) Authors at the generative stage: in
+   agi/AGENTS.md.
 
 ## Reference: Contact's wormhole look (Nov 6 2026)
 

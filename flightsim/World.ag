@@ -1,0 +1,128 @@
+# the sim's world on the Earth: the east-north-up frame at an
+# anchor on the WGS84 ellipsoid (x west, y up, z north, metres),
+# moved to stay under the jet; physics' Earth and gravity
+extend flightsim
+
+class FsWorld
+    # the anchor (radians) and its frame in ECEF
+    mutable lat : f64
+    mutable lon : f64
+    mutable org : Dvec
+    mutable ax  : Dvec
+    mutable ay  : Dvec
+    mutable az  : Dvec
+    # the carrier's frame, where the anchor first was (fixed)
+    mutable s_org : Dvec
+    mutable s_ax  : Dvec
+    mutable s_ay  : Dvec
+    mutable s_az  : Dvec
+    mutable s_lat : f64
+    mutable s_lon : f64
+    # how far the frame has moved, along its own x and z (m)
+    mutable run_x : f64
+    mutable run_z : f64
+
+    # the anchor at a latitude and longitude (radians), sea level
+    func place [ la: f64, lo: f64 ]
+        lat = la
+        lon = lo
+        org = geodetic_to_ecef[ la, lo, 0.0 ]
+        ax = dv_scale[ enu_east[ la, lo ], -1.0 ]
+        ay = enu_up[ la, lo ]
+        az = enu_north[ la, lo ]
+
+    # the first anchor: the carrier's frame too
+    func start [ la: f64, lo: f64 ]
+        place[ la, lo ]
+        s_lat = la
+        s_lon = lo
+        s_org = org
+        s_ax = ax
+        s_ay = ay
+        s_az = az
+
+    # back at the first anchor (a fresh start on the carrier)
+    func home []
+        place[ s_lat, s_lon ]
+        run_x = 0.0
+        run_z = 0.0
+
+    func to_ecef [ x: f64, y: f64, z: f64 ] -> Dvec
+        return dv_add[ org, dir_out[ x, y, z ] ]
+
+    func from_ecef [ p: Dvec ] -> Dvec
+        return dir_in[ dv_sub[ p, org ] ]
+
+    # a way in ECEF into the frame, and out of it
+    func dir_in [ v: Dvec ] -> Dvec
+        return Dvec [ dv_dot[ v, ax ], dv_dot[ v, ay ],
+                      dv_dot[ v, az ] ]
+
+    func dir_out [ x: f64, y: f64, z: f64 ] -> Dvec
+        return dv_add[ dv_scale[ ax, x ],
+                       dv_add[ dv_scale[ ay, y ], dv_scale[ az, z ] ] ]
+
+    # latitude, longitude (radians) and height (m) of a place
+    func geo [ x: f64, y: f64, z: f64 ] -> Dvec
+        return ecef_to_geodetic[ to_ecef[ x, y, z ] ]
+
+    func height [ x: f64, y: f64, z: f64 ] -> f64
+        return geo[ x, y, z ].z
+
+    # a place at a latitude, longitude and height, in the frame
+    func at [ la: f64, lo: f64, h: f64 ] -> Dvec
+        return from_ecef[ geodetic_to_ecef[ la, lo, h ] ]
+
+    # the pull felt in the turning Earth's frame at a place, moving
+    # at v (frame): J2 gravity, the centrifugal and Coriolis parts
+    func pull [ x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64 ]
+        -> Dvec
+        r : Dvec to_ecef[ x, y, z ]
+        g : Dvec gravity[ r ]
+        w : f64 [ EARTH_SPIN ]
+        v : Dvec dir_out[ vx, vy, vz ]
+        a : Dvec [ g.x + w * w * r.x + 2.0 * w * v.y,
+                   g.y + w * w * r.y - 2.0 * w * v.x, g.z ]
+        return dir_in[ a ]
+
+    # the carrier's frame in this one (its axes, its middle)
+    func carrier [] -> mat4f
+        x : Dvec dir_in[ s_ax ]
+        y : Dvec dir_in[ s_ay ]
+        z : Dvec dir_in[ s_az ]
+        o : Dvec from_ecef[ s_org ]
+        return mat_of[ x, y, z, o ]
+
+    # the anchor moved under the place (x, z): the old frame in the
+    # new one, for every place and way kept in it
+    func move [ x: f64, z: f64 ] -> mat4f
+        oo : Dvec org
+        ox : Dvec ax
+        oy : Dvec ay
+        oz : Dvec az
+        g : Dvec ecef_to_geodetic[ to_ecef[ x, 0.0, z ] ]
+        place[ g.x, g.y ]
+        run_x += x
+        run_z += z
+        a : Dvec dir_in[ ox ]
+        b : Dvec dir_in[ oy ]
+        c : Dvec dir_in[ oz ]
+        o : Dvec from_ecef[ oo ]
+        return mat_of[ a, b, c, o ]
+
+    # a frame's axes and middle as a matrix
+    func mat_of [ x: Dvec, y: Dvec, z: Dvec, o: Dvec ] -> mat4f
+        m : mat4f mat4f.identity[]
+        m.m[0]  = f32[ x.x ]
+        m.m[1]  = f32[ x.y ]
+        m.m[2]  = f32[ x.z ]
+        m.m[4]  = f32[ y.x ]
+        m.m[5]  = f32[ y.y ]
+        m.m[6]  = f32[ y.z ]
+        m.m[8]  = f32[ z.x ]
+        m.m[9]  = f32[ z.y ]
+        m.m[10] = f32[ z.z ]
+        m.m[12] = f32[ o.x ]
+        m.m[13] = f32[ o.y ]
+        m.m[14] = f32[ o.z ]
+        return m

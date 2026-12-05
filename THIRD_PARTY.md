@@ -11,6 +11,7 @@ Keep it in step with the imports.
 |---|---|---|---|---|---|
 | Node.js | 24.18.0 | featured/vscode, quark, gemini (runs its CLI), player (runs yt-dlp) | https://github.com/nodejs/node | MIT (bundled parts under their own licenses) | OpenJS Foundation and contributors |
 | Gemini CLI (its bundle) | 0.64.0 | gemini (install/bin/gemini, on our Node) | https://github.com/google-gemini/gemini-cli | Apache-2.0 | Google LLC |
+| bc7enc (its bc7enc.c, a BC7 block encoder) | f66c2e48 | flora (its bakes as BC7 for the GPU: earth_terrain) | https://github.com/richgel999/bc7enc | MIT or public domain (Unlicense), either | Richard Geldreich, Jr. |
 | Codex CLI (release package: codex, rg, bwrap) | 0.163.0 | codex (install/bin/codex) | https://github.com/openai/codex | Apache-2.0 (rg: MIT or Unlicense; bwrap: LGPL-2.0-or-later) | OpenAI |
 | GIMP (its official AppImage, unpacked; not redistributed) | 3.2.6 | featured/gimp (install/bin/gimp) | https://download.gimp.org/gimp/v3.2/linux | GPL-3.0-or-later (its bundled libraries under their own licenses) | The GIMP Team |
 | Firefox (Mozilla's release build, not redistributed) | 158.0 | featured/firefox (install/bin/firefox) | https://archive.mozilla.org/pub/firefox/releases | MPL-2.0 (the Firefox name and logo: Mozilla's trademarks) | Mozilla Foundation and contributors |

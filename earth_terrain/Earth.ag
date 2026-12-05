@@ -18,6 +18,8 @@ class LandGround
     public far     : f32 [ 1000000.0 ]
     # each level drawn its own tint
     public debug   : bool
+    # its own sky behind the ground (else clear, for one behind)
+    public own_sky : bool [ true ]
     public render  : Render
     # the cliffs' paint: a cell (m), the least and most of the
     # picture one shows, its turn either way (degrees); how
@@ -36,7 +38,6 @@ class LandGround
     mutable slots   : vec LandSlot
     mutable by_key  : map LandSlot [ string ]
     mutable atlas   : Texture
-    mutable canopy  : Texture
     mutable grid    : GltfModel
     mutable shader  : LandLit
     mutable sky     : LandSky
@@ -48,6 +49,8 @@ class LandGround
     mutable masks   : vec i32
     mutable loads   : i32
     mutable frame_n : i64
+    # the frame its freed memory goes back to the system
+    mutable trim_at : i64
     mutable hs      : vec f32
     mutable cs      : vec u8
     mutable ao      : vec u8
@@ -280,16 +283,6 @@ class LandGround
         for [ i: i32 0, i < nms.count, i += 1 ]
             sm[ keys[ i ] ] = land_normal_tex[ vk, w, nms[ i ] ]
         sm[ 'relief' ] = land_relief_atlas[ vk, w ]
-        # the plants' cover over the ground (filled by the flora)
-        cn : i32 canopy_n[]
-        cim : Image [ width: cn, height: cn, format: Pixel.rgba8,
-                      linear: true ]
-        cz : @u8 [ cim.vdata[] ]
-        for [ z: i32 0, z < cn * cn * 4, z += 1 ]
-            cz[ z ] = 0
-        canopy = Texture [ vk: vk, w: w, sampler: cim, mip_levels: 1,
-                           linear: true ]
-        sm[ 'canopy' ] = canopy
         brush_n = i32[ land_table[].count ]
         model = Model [ vk: vk, w: w, s: shader, id: grid,
                         samplers: sm, cull_none: true ]
@@ -299,12 +292,13 @@ class LandGround
         ms.push[ model ]
         ms.push[ sky_mdl ]
         # the plants round the eye (flora's field, by the cover)
-        flora = LandFlora [ g: a, canopy: canopy ]
+        flora = LandFlora [ g: a ]
         flora.setup[ vk, w ]
         for [ sp: LandSpecies ] in flora.kinds
             ms.push[ sp.model ]
         render = Render [ vk: vk, w: w, width: width, height: height,
-            use_depth: true, clear_color: vec4f [ 0.0, 0.0, 0.0, 1.0 ],
+            use_depth: true,
+            clear_color: vec4f [ 0.0, 0.0, 0.0, (own_sky) ? 1.0 : 0.0 ],
             paint_n: cols * rows + 64, models: ms,
             tag: 'earth-land' ]
         render.owner = own
@@ -677,28 +671,48 @@ class LandGround
     public func frame [ lat: f64, lon: f64, h: f64, yaw: f64,
                         pitch: f64, fov: f32, asp: f32, sun_az: f64,
                         sun_el: f64, sun_k: f32 ]
+        fw : vec3f [ f32[ sin[ yaw ] * cos[ pitch ] ],
+                     f32[ sin[ pitch ] ],
+                     f32[ 0.0 - cos[ yaw ] * cos[ pitch ] ] ]
+        sv : vec4f [ f32[ sin[ sun_az ] * cos[ sun_el ] ],
+                     f32[ sin[ sun_el ] ],
+                     f32[ 0.0 - cos[ sun_az ] * cos[ sun_el ] ], 0.0 ]
+        frame_view[ lat, lon, h, fw, vec3f [ 0.0, 1.0, 0.0 ], fov, asp,
+                    sv, sun_k ]
+
+    # this frame from a whole view: its forward and up in the eye's
+    # frame (x east, y up, z south), the sun's way in it
+    public func frame_view [ lat: f64, lon: f64, h: f64, fw: vec3f,
+                             top: vec3f, fov: f32, asp: f32, sv: vec4f,
+                             sun_k: f32 ]
         frame_n += 1
-        if [ flora ] flora.apply_canopy[]
+        # a placement round's leftovers (the first's: setup's too),
+        # freed two frames on: their memory back to the system (glibc
+        # keeps it, full of holes)
+        if [ flora && flora.settled ]
+            flora.settled = false
+            trim_at = frame_n + 1
+        ifdef [ linux ]
+            if [ frame_n == trim_at ] malloc_trim[ 0 ]
         loads = 0
         ee = geodetic_to_ecef[ lat, lon, h ]
         ex = enu_east[ lat, lon ]
         en = enu_north[ lat, lon ]
         eu = enu_up[ lat, lon ]
-        fw : vec3f [ f32[ sin[ yaw ] * cos[ pitch ] ], f32[ sin[ pitch ] ],
-                     f32[ 0.0 - cos[ yaw ] * cos[ pitch ] ] ]
-        rt : vec3f [ f32[ cos[ yaw ] ], 0.0, f32[ sin[ yaw ] ] ]
+        rt : vec3f [ fw.y * top.z - fw.z * top.y,
+                     fw.z * top.x - fw.x * top.z,
+                     fw.x * top.y - fw.y * top.x ]
+        rl : f32 [ sqrt[ rt.x * rt.x + rt.y * rt.y + rt.z * rt.z ] ]
+        rt = vec3f [ rt.x / rl, rt.y / rl, rt.z / rl ]
         uv : vec3f [ rt.y * fw.z - rt.z * fw.y,
                      rt.z * fw.x - rt.x * fw.z,
                      rt.x * fw.y - rt.y * fw.x ]
-        view : mat4f mat4f.look_at[ vec3f [ 0.0, 0.0, 0.0 ], fw,
-                                    vec3f [ 0.0, 1.0, 0.0 ] ]
-        near : f32 [ f32[ clamp[ (h - ground_at[ lat, lon ]) * 0.3,
-                                 0.2, 50.0 ] ] ]
+        view : mat4f mat4f.look_at[ vec3f [ 0.0, 0.0, 0.0 ], fw, uv ]
+        # its height over the ground, or the water's surface
+        gh : f64 [ max[ ground_at[ lat, lon ], 0.0 ] ]
+        near : f32 [ f32[ clamp[ (h - gh) * 0.3, 0.2, 50.0 ] ] ]
         prj : mat4f mat4f.perspective[ fov, asp, near, far ]
         prj.m[5] = 0.0 - prj.m[5]
-        sv : vec4f [ f32[ sin[ sun_az ] * cos[ sun_el ] ],
-                     f32[ sin[ sun_el ] ],
-                     f32[ 0.0 - cos[ sun_az ] * cos[ sun_el ] ], 0.0 ]
         sh : LandLit shader
         sh.view = view
         sh.proj = prj
@@ -719,8 +733,6 @@ class LandGround
             sh.cell = sl.cell
             sh.sun_col = vec4f [ 1.0, 0.95, 0.88,
                                  (debug) ? f32[ sl.lv + 1 ] : 0.0 ]
-            sh.shade_at = (flora) ? flora.shade_at
-                                  : vec4f [ 0.0, 0.0, 0.0, 0.0 ]
             sh.morph = vec4f [ f32[ rch * 0.75 ], f32[ rch * 0.97 ],
                                f32[ sz * 0.0004 ], far ]
             sh.tile = vec4f [ f32[ sz ], f32[ h ], sun_k, 1.0 ]
@@ -762,6 +774,13 @@ class LandGround
             render.draw_with[ one ]
         model.run_n = 0
         # the sky where no ground drew
+        if [ !own_sky ]
+            u0 : Dvec land_geo_utm[ lat, lon ]
+            flora.frame[ u0.x - east0, u0.y - north0, view, prj, sv,
+                         f32[ 2.0 * tan[ f64[ fov ] * 0.5 ] ]
+                         / f32[ render.height ] ]
+            render.seal[]
+            return
         sk : LandSky sky
         th : f32 [ f32[ tan[ f64[ fov ] * 0.5 ] ] ]
         sk.sun = sv

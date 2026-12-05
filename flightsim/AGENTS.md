@@ -2,6 +2,47 @@
 
 flightsim's own memory (root AGENTS.md's rules hold here).
 
+## The jet on the curved Earth, over earth_terrain — live list (Dec 4 2026)
+
+his: flightsim flies over earth_terrain's world (the WGS84 ground,
+its plants), with the clouds, on the correct Earth: the physics
+module's WGS84 frame and gravity, as the rocket demo flies.
+Design: the sim's world stays a Cartesian frame (x west, y up, z
+north), now the exact east-north-up frame at an anchor on the
+ellipsoid; the anchor follows the jet (moved when it is over a km
+away: every object turned and moved into the new one), so y stays
+the local up within a hundredth of a degree and the flat-floor
+code (wheels, deck, crash) holds. Gravity is physics' J2 gravity
+plus the Earth turn's centrifugal and Coriolis, turned into the
+frame; height is the geodetic height. The carrier keeps its own
+frame at the old fixed origin (368500 E, 6630000 N), turned into
+the jet's when used. In order:
+1. DONE earth_terrain LandGround.frame_view (a whole view, roll),
+   own_sky (false: cleared for the clouds behind). The sea is its
+   own (the clouds' sea read its water as the bottom: surf
+   everywhere). earth_terrain alone draws as before (shot).
+2. DONE flightsim/World.ag FsWorld: the anchor, ECEF to and from
+   the frame, J2 gravity with the spin's centrifugal and Coriolis,
+   height, the carrier's fixed frame, move (old frame in new).
+3. BUILT flightsim on it: gravity, air by geodetic height, the
+   ground (or sea) under the jet from earth_terrain's heights
+   (land_under: wheels, floor, wing strike), move_world past 1 km
+   (jet, MiG, missiles, flyby, camera), carrier through its frame
+   (deck, catapult, wake), the MiG's paths laid in it.
+4. BUILT LandGround drawn in place of Terrain, its depth to the
+   clouds' composite.
+5. BUILT the clouds' weather place continuous over moves (run_x,
+   run_z). OPEN: the haze at the horizon is earth_terrain's own
+   colour, whiter than the clouds' sky.
+7. DONE (his: no flat ground) earth is the only world: the
+   terrain module, its tours (shores, cliffs, meadows, grass, tree
+   walk, ground test), their props and scenarios (Trees, Meadow)
+   gone from flightsim; flightsim's Part is FsPart (physics has
+   Part). OPEN: replays record frame places (a move between rows
+   is not carried); the clouds' shadow and env map on the land.
+6. OPEN checked hidden: take-off from the carrier, flight inland,
+   a landing on the ground; fps.
+
 ## Grass as blades — live list (Dec 2 2026)
 
 his: the grass layer thrown away; dense blades everywhere, the

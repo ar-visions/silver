@@ -1,5 +1,5 @@
 # the ground composed with the sky's clouds and its own: the sim's
-# layer over the terrain module's picture
+# layer over the ground's picture
 extend flightsim
 
 # the ground and the clouds before it: where ground was drawn, the
@@ -198,38 +198,3 @@ element TerrainLayer
         joined.draw[]
         joined.seal[]
         cv.draw_image[ joined.color, r ]
-
-# the nearest land, checked by hand on a 7 x 5 grid: two land posts
-expect func t_seabed_nearest [] -> bool
-    b : TerrainBake []
-    b.land = zeros_u8[ 35 ]
-    b.near = zeros_i32[ 35 ]
-    b.nx = zeros_i32[ 35 ]
-    b.cv = zeros_i32[ 8 ]
-    b.cz = vec f64 []
-    b.cf = vec f64 []
-    for [ i: i32 0, i < 8, i += 1 ]
-        b.cz.push[ 0.0 ]
-        b.cf.push[ 0.0 ]
-    b.land[ 1 * 7 + 1 ] = 1
-    b.land[ 3 * 7 + 5 ] = 1
-    b.edt[ 7, 5 ]
-    ok : bool [ true ]
-    for [ y: i32 0, y < 5, y += 1 ]
-        for [ x: i32 0, x < 7, x += 1 ]
-            a : i32 [ (x - 1) * (x - 1) + (y - 1) * (y - 1) ]
-            c : i32 [ (x - 5) * (x - 5) + (y - 3) * (y - 3) ]
-            got : i32 [ b.near[ y * 7 + x ] ]
-            gx : i32 [ got % 7 ]
-            gy : i32 [ got / 7 ]
-            gd : i32 [ (x - gx) * (x - gx) + (y - gy) * (y - gy) ]
-            if [ gd != min[ a, c ] ]
-                log 'seabed nearest: {x} {y} got {gx} {gy}'
-                ok = false
-    # a cliff falls faster than a beach, both 0 at the shore
-    cliff : f32 seabed_depth[ 25.0, 1.0, 200.0 ]
-    beach : f32 seabed_depth[ 25.0, 0.03, 200.0 ]
-    log 'seabed 25 m out: cliff {cliff} m, beach {beach} m'
-    return ok && cliff > beach * 10.0
-        && seabed_depth[ 0.0, 1.0, 200.0 ] == 0.0
-
