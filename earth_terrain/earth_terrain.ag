@@ -44,6 +44,9 @@ enum LandMap
     forest  : 10
     snow    : 11
     gravel  : 12
+    canopy_a : 13
+    canopy_b : 14
+    tree_col : 15
 
 # UTM zone 6 (east, north m) to latitude and longitude (radians):
 # the transverse Mercator inverse (Snyder 1987, 8-18 to 8-25)
@@ -189,6 +192,18 @@ ModelViewProject LandLit
         id:LandMap.snow, count:1, format: typeid[ rgba8 ] ]
     attrib gravel : LayoutBinding [ type:typeid[ LandMap ],
         id:LandMap.gravel, count:1, format: typeid[ rgba8 ] ]
+    # each post's trees' average (flora's canopy_post), beside the
+    # atlas: a per m2 from above / 4, from the side / 8, alder's and
+    # willow's share; b birch's, aspen's, spruce's
+    attrib canopy_a : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.canopy_a, count:1, format: typeid[ rgba8 ] ]
+    attrib canopy_b : LayoutBinding [ type:typeid[ LandMap ],
+        id:LandMap.canopy_b, count:1, format: typeid[ rgba8 ] ]
+    # each tree's colour as it draws, as A and B of its ground's
+    # tint x (A + ground B) at sky openness 0 and 1, from above then
+    # from the side (eight vec4s a tree)
+    attrib tree_col : StorageBuffer [ type:typeid[ LandMap ],
+        id:LandMap.tree_col, count:1, format: typeid[ vec4f ] ]
 
     attrib a_pos     : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_normal  : VertexInput [ type:typeid[ vec3f ] ]
@@ -481,6 +496,69 @@ ModelViewProject LandLit
         return cv;
     }
 
+    # a canopy picture's posts round a place, blended as post's
+    func can_at [ c: vec2f, second: bool ] -> GLSL vec4f {
+        vec2  ts = vec2(textureSize(canopy_a, 0));
+        vec2  g  = clamp(c * 129.0 - 0.5, vec2(-3.0), vec2(131.0));
+        vec2  g0 = clamp(floor(g), vec2(-3.0), vec2(130.0));
+        vec2  f  = g - g0;
+        ivec2 b  = ivec2(ubo.cell.xy * ts + 0.5) + ivec2(g0) + 3;
+        vec4  t00, t10, t01, t11;
+        if (second) {
+            t00 = texelFetch(canopy_b, b, 0);
+            t10 = texelFetch(canopy_b, b + ivec2(1, 0), 0);
+            t01 = texelFetch(canopy_b, b + ivec2(0, 1), 0);
+            t11 = texelFetch(canopy_b, b + ivec2(1, 1), 0);
+        } else {
+            t00 = texelFetch(canopy_a, b, 0);
+            t10 = texelFetch(canopy_a, b + ivec2(1, 0), 0);
+            t01 = texelFetch(canopy_a, b + ivec2(0, 1), 0);
+            t11 = texelFetch(canopy_a, b + ivec2(1, 1), 0);
+        }
+        return mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y);
+    }
+
+    # a tree's colour as it draws over ground u (sky openness ao),
+    # from its measures at q (A, B at openness 0 then 1): its
+    # ground's tint times (A + u B), through the plants' tone
+    func tree_on [ q: int, u: vec3f, ao: float ] -> GLSL vec3f {
+        vec3  ref = vec3(0.055, 0.042, 0.03);
+        vec3  tn  = mix(vec3(1.0), clamp(u / ref, vec3(0.4),
+                                         vec3(2.5)), 0.6);
+        vec3  a   = mix(tree_col[q].rgb, tree_col[q + 2].rgb, ao);
+        vec3  b   = mix(tree_col[q + 1].rgb, tree_col[q + 3].rgb, ao);
+        vec3  x   = max(tn * (a + u * b), vec3(0.0));
+        return x / (vec3(1.0) + x);
+    }
+
+    # the trees' average seen s up from the ground's level, over its
+    # ground u: their colour as they draw (rgb, before the screen's
+    # gamma) and how much of the ground they hide (a: 1 - e^-their
+    # silhouettes)
+    func canopy_at [ c: vec2f, s: float, u: vec3f, ao: float ]
+        -> GLSL vec4f {
+        vec4  ka = can_at(c, false);
+        vec4  kb = can_at(c, true);
+        float kt = ka.r * 4.0;
+        float ks = ka.g * 8.0;
+        float ct = sqrt(max(1.0 - s * s, 0.0)) / s;
+        float k  = kt + ks * ct;
+        if (k < 1e-4) return vec4(0.0);
+        float w[5] = float[5](ka.b, ka.a, kb.r, kb.g, kb.b);
+        vec3  top  = vec3(0.0);
+        vec3  side = vec3(0.0);
+        float sum  = 0.0;
+        for (int i = 0; i < 5; i++) {
+            if (w[i] <= 0.0) continue;
+            top  += w[i] * tree_on(i * 8, u, ao);
+            side += w[i] * tree_on(i * 8 + 4, u, ao);
+            sum  += w[i];
+        }
+        top  /= max(sum, 1e-4);
+        side /= max(sum, 1e-4);
+        return vec4((top * kt + side * ks * ct) / k, 1.0 - exp(-k));
+    }
+
     func ACESFilm [ x: vec3f ] -> GLSL vec3f {
         float a = 2.51; float b = 0.03; float c = 2.43;
         float d = 0.59; float e = 0.14;
@@ -556,6 +634,8 @@ ModelViewProject LandLit
             if (v > w1) { b2 = b1; w2 = max(w1, 0.0); b1 = r; w1 = v; }
             else if (v > w2) { b2 = r; w2 = v; }
         }
+        // the ground's colour as the plants take it (the table's)
+        vec3  und = alb;
         // large patches less coloured, larger ones darker
         float tdp = smoothstep(0.35, 0.75, fbm2(ab / 400.0));
         float tdk = smoothstep(0.35, 0.75, fbm2(ab / 1500.0 + 31.7));
@@ -680,6 +760,15 @@ ModelViewProject LandLit
             col = mix(col, lc * 0.3, 0.6);
         }
         col = ACESFilm(col);
+        // the trees' average over the ground, everywhere on land (the
+        // trees drawn over it near): as they draw, in the same air
+        if (h > 0.4 && cd > 2.0) {
+            float sv = clamp(dot(-dir, n), 0.02, 1.0);
+            vec4  cn = canopy_at(v_tc, sv, und, ao);
+            if (cn.a > 0.0)
+                col = mix(col, mix(cn.rgb, ACESFilm(air),
+                                   clamp(fog, 0.0, 0.95)), cn.a);
+        }
         fragColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
     }
 

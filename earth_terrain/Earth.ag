@@ -38,6 +38,12 @@ class LandGround
     mutable slots   : vec LandSlot
     mutable by_key  : map LandSlot [ string ]
     mutable atlas   : Texture
+    # each post's trees' average (flora's canopy_post), two pictures
+    # beside the atlas, and a tile's worth before it goes up
+    mutable can_a   : Texture
+    mutable can_b   : Texture
+    mutable ca      : vec u8
+    mutable cb      : vec u8
     mutable grid    : GltfModel
     mutable shader  : LandLit
     mutable sky     : LandSky
@@ -93,6 +99,8 @@ class LandGround
         cs = land_zeros_u8[ i64[ 129 * 129 * 4 ] ]
         ao = land_zeros_u8[ i64[ 129 * 129 ] ]
         up = land_zeros_f32[ i64[ 135 * 135 * 4 ] ]
+        ca = land_zeros_u8[ i64[ 135 * 135 * 4 ] ]
+        cb = land_zeros_u8[ i64[ 135 * 135 * 4 ] ]
         one = land_zeros_f32[ i64[ 129 * 129 * 4 ] ]
         under = land_zeros_f32[ i64[ 129 * 129 ] ]
         under_key = ''
@@ -264,6 +272,14 @@ class LandGround
             zero[ z ] = 0.0
         atlas = Texture [ vk: vk, w: w, sampler: im, mip_levels: 1,
                           linear: true ]
+        ia : Image [ width: aw, height: ah, format: Pixel.rgba8,
+                     linear: true ]
+        ib : Image [ width: aw, height: ah, format: Pixel.rgba8,
+                     linear: true ]
+        can_a = Texture [ vk: vk, w: w, sampler: ia, mip_levels: 1,
+                          linear: true ]
+        can_b = Texture [ vk: vk, w: w, sampler: ib, mip_levels: 1,
+                          linear: true ]
         for [ k: i32 0, k < cols * rows, k += 1 ]
             sx : i32 [ (k % cols) * 135 ]
             sy : i32 [ (k / cols) * 135 ]
@@ -283,6 +299,13 @@ class LandGround
         for [ i: i32 0, i < nms.count, i += 1 ]
             sm[ keys[ i ] ] = land_normal_tex[ vk, w, nms[ i ] ]
         sm[ 'relief' ] = land_relief_atlas[ vk, w ]
+        # the plants round the eye (flora's field, by the cover), and
+        # their average on the ground everywhere (each post's)
+        flora = LandFlora [ g: a ]
+        flora.setup[ vk, w ]
+        sm[ 'canopy_a' ] = can_a
+        sm[ 'canopy_b' ] = can_b
+        sm[ 'tree_col' ] = flora.tree_col
         brush_n = i32[ land_table[].count ]
         model = Model [ vk: vk, w: w, s: shader, id: grid,
                         samplers: sm, cull_none: true ]
@@ -291,9 +314,6 @@ class LandGround
         ms : array Model [ ]
         ms.push[ model ]
         ms.push[ sky_mdl ]
-        # the plants round the eye (flora's field, by the cover)
-        flora = LandFlora [ g: a ]
-        flora.setup[ vk, w ]
         for [ sp: LandSpecies ] in flora.kinds
             ms.push[ sp.model ]
         render = Render [ vk: vk, w: w, width: width, height: height,
@@ -402,6 +422,22 @@ class LandGround
                     up[ o + b ] = up[ q + b ]
         atlas.upload_region[ best.px, best.py, 135, 135, @up[ 0 ],
                              135 * 135 * 16 ]
+        # its posts' trees' average, each across its own ground (its
+        # apron's from the tiles beside, off the square its edge's)
+        if [ flora && flora.classes ]
+            sp : f64 [ size_of[ lv ] / 128.0 ]
+            for [ y: i32 0, y < 135, y += 1 ]
+                for [ x: i32 0, x < 135, x += 1 ]
+                    gx : f64 [ f64[ c * 128 + x - 3 ] ]
+                    gy : f64 [ f64[ r * 128 + 128 - (y - 3) ] ]
+                    pe : f64 [ clamp[ gx * sp, 0.0, side - 1.0 ] ]
+                    pn : f64 [ clamp[ gy * sp, 0.0, side - 1.0 ] ]
+                    flora.canopy_post[ pe, pn, sp, @ca[ 0 ], @cb[ 0 ],
+                                       (y * 135 + x) * 4 ]
+            can_a.upload_region[ best.px, best.py, 135, 135, @ca[ 0 ],
+                                 135 * 135 * 4 ]
+            can_b.upload_region[ best.px, best.py, 135, 135, @cb[ 0 ],
+                                 135 * 135 * 4 ]
         best.key = i64[ i ]
         best.lv = lv
         best.c = c
@@ -776,6 +812,7 @@ class LandGround
         # the sky where no ground drew
         if [ !own_sky ]
             u0 : Dvec land_geo_utm[ lat, lon ]
+            flora.eye_h = h
             flora.frame[ u0.x - east0, u0.y - north0, view, prj, sv,
                          f32[ 2.0 * tan[ f64[ fov ] * 0.5 ] ]
                          / f32[ render.height ] ]
@@ -794,6 +831,7 @@ class LandGround
         render.draw_with[ sone ]
         # the plants over the ground and the sky, a pixel's angle
         u : Dvec land_geo_utm[ lat, lon ]
+        flora.eye_h = h
         flora.frame[ u.x - east0, u.y - north0, view, prj, sv,
                      f32[ 2.0 * tan[ f64[ fov ] * 0.5 ] ]
                      / f32[ render.height ] ]
@@ -817,6 +855,7 @@ element EarthView
     public sun_el  : f64 [ 25.0 ]
     # how far into autumn the leaves are (0 summer, 1 late autumn)
     public season  : f64
+    public show_trees : bool [ true ]
     public debug   : bool
     mutable ground  : LandGround
     mutable h       : f64
@@ -946,6 +985,7 @@ element EarthView
                 save-persistent[ a ]
         asp : f32 [ bounds.w / bounds.h ]
         if [ ground.flora ] ground.flora.season = f32[ season ]
+        if [ ground.flora ] ground.flora.shown = show_trees
         ground.frame[ rl, rg, h, ry, e_pitch * 0.017453292519943295,
                       1.0472, asp, sun_az * 0.017453292519943295,
                       sun_el * 0.017453292519943295, 2.4 ]
@@ -1013,12 +1053,14 @@ element earth_terrain : trinity
     public [ Launch, Live ] season : f64 [ 0.0 ]
     # each level of the ground drawn its own tint
     public [ Launch ] debug  : bool
+    # the plants drawn (off: the ground alone, their average on it)
+    public [ Launch, Live ] show_trees : bool [ true ]
 
     public func render [] -> Elements
         e : Elements [ ]
         e[ 'view' ] = EarthView [ lat: lat, lon: lon, over: over,
             yaw: yaw, pitch: pitch, sun_az: sun_az, sun_el: sun_el,
-            season: season, debug: debug ]
+            season: season, debug: debug, show_trees: show_trees ]
         return e
 
     func on_key [ ev: Event ]

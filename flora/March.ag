@@ -44,6 +44,11 @@ ModelViewProject FieldMarch
     # x 1: a patch of many plants (no trunk's shade across it), y
     # their spacing (m), z half the patch's side (m)
     mutable form : vec4f
+    # the air between, as the ground behind draws it (w 0: none):
+    # the sky's colour low (rgb) and the eye's height (w, m); the
+    # sun's glow in it (rgb, a share of the sun's light)
+    mutable air : vec4f
+    mutable air_sun : vec4f
     attrib roots : StorageBuffer [ type:typeid[ FieldMap ],
         id:FieldMap.roots, count:1, format:typeid[ vec4f ] ]
     attrib order : StorageBuffer [ type:typeid[ FieldMap ],
@@ -73,6 +78,7 @@ ModelViewProject FieldMarch
     attrib share : VertexOutput [ type:typeid[ f32 ] ]
     attrib timing : VertexOutput [ type:typeid[ f32 ] ]
     attrib water : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib shown : VertexOutput [ type:typeid[ f32 ] ]
     attrib atlas : VertexOutput [ type:typeid[ vec4f ] ]
     attrib lower_left : VertexOutput [ type:typeid[ vec4f ] ]
     attrib lower_right : VertexOutput [ type:typeid[ vec4f ] ]
@@ -101,6 +107,7 @@ ModelViewProject FieldMarch
         share = 0.0;
         timing = 0.0;
         water = vec2(0);
+        shown = 1.0;
         under = vec4(0, 0, 0, 1);
         rise = 0.0;
         slope = vec2(0);
@@ -141,6 +148,16 @@ ModelViewProject FieldMarch
         water = (st >= 6) ? roots[at + 5].xy : vec2(0);
         under = (st >= 4) ? roots[at + 3] : vec4(0, 0, 0, 1);
         place = root.xy;
+        // a new tile's plants fade in (its birth in the sixth
+        // vec4's z), and all fade out over the reach's last 15%
+        // (season: y now, z the fade's seconds, w the reach)
+        if (st >= 6 && ubo.season.z > 0.0)
+            shown = clamp((ubo.season.y - roots[at + 5].z)
+                          / ubo.season.z, 0.0, 1.0);
+        if (ubo.season.w > 0.0)
+            shown *= 1.0 - smoothstep(0.85 * ubo.season.w,
+                                      ubo.season.w,
+                                      length(place - eye.xz));
         pose = vec4(facing.xy, root.zw);
         lean = facing.zw;
         mat2 rot = mat2(pose.x, pose.y, -pose.y, pose.x);
@@ -379,11 +396,18 @@ ModelViewProject FieldMarch
         vec3 o = origin;
         o.xz += (seed.xy - 0.5) * 0.06 * ubo.plant.w;
         float bias = (seed.z - 0.5) * 0.6;
+        // under 12 pixels across, its nearest view alone (the
+        // blend between views is under a pixel there)
+        float wide = 2.0 * ubo.plant.w
+                   / max(enter * ubo.detail_pixel, 1e-6);
+        vec2 near = step(0.5, atlas.zw);
         mat3 material = mat3(0);
         for (int i = 0; i < 4; i++) {
             vec2 corner = vec2(i & 1, i >> 1);
             vec2 w = mix(1.0 - atlas.zw, atlas.zw, corner);
             float weight = w.x*w.y;
+            if (wide < 12.0)
+                weight = (corner == near) ? 1.0 : 0.0;
             if (weight == 0.0) continue;
             vec4 basis = i == 0 ? lower_left : i == 1 ? lower_right
                        : i == 2 ? upper_left : upper_right;
@@ -573,6 +597,7 @@ ModelViewProject FieldMarch
                       : vec4(0);
             sum = mix(sum, next, fade);
         }
+        sum.a *= shown;
         if (sum.a < 0.004) discard;
         // the ground's log depth of where the ray enters the box:
         // begin is in the plant's units (metres / its size), the
@@ -585,7 +610,30 @@ ModelViewProject FieldMarch
             wd = log2(max(1e-6, 1.0 + cl.w)) / log2(ubo.world.w + 1.0);
         }
         gl_FragDepth = wd;
-        fragColor = vec4(sum.rgb / sum.a, sum.a);
+        vec3 shown_rgb = sum.rgb / sum.a;
+        // the air between, as the ground's: thinner with height
+        // (1.5 km scale), its colour the sky's low, the sun's glow
+        if (ubo.air_sun.w > 0.0) {
+            vec3  ray = frame() * normalize(point);
+            float dl  = begin * pose.z;
+            float he  = ubo.air.w;
+            float hp  = max(he + ray.y * dl, 0.0);
+            float dh  = hp - he;
+            float den = (abs(dh) < 1.0) ? exp(-hp / 1500.0)
+                      : 1500.0 * (exp(-he / 1500.0) - exp(-hp / 1500.0))
+                        / dh;
+            float fog = clamp(1.0 - exp(-dl * den / 25000.0), 0.0,
+                              0.95);
+            vec3  gd  = vec3(ray.x, max(ray.y, 0.02), ray.z);
+            vec3  L   = normalize(frame() * ubo.sun.xyz);
+            vec3  air = ubo.air.rgb + ubo.air_sun.rgb
+                      * pow(max(dot(gd, L), 0.0), 6.0);
+            air = clamp((air * (2.51 * air + 0.03))
+                        / (air * (2.43 * air + 0.59) + 0.14), 0.0, 1.0);
+            vec3  lin = pow(shown_rgb, vec3(2.2));
+            shown_rgb = pow(mix(lin, air, fog), vec3(1.0 / 2.2));
+        }
+        fragColor = vec4(shown_rgb, sum.a);
     }
 
 # a bake's maps as the field reads them: colour and normal by
