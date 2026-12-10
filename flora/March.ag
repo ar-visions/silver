@@ -202,6 +202,7 @@ ModelViewProject FieldMarch
             vec2 ndc = mix(max(lo,-1.0), min(hi,1.0),
                            a_pos.xy * 0.5 + 0.5);
             gl_Position = vec4(ndc, 0.5, 1);
+            if (ubo.grid.w == 0.0 && gl_InstanceIndex < 40) { gl_Position = vec4(a_pos.xy * 0.02 + vec2(float(gl_InstanceIndex) * 0.04 - 0.8, 0.0), 0.0, 1); return; } // TEMPQUAD
             if (front < 0.02 || any(greaterThan(lo, vec2(1))) ||
                 any(lessThan(hi,vec2(-1))))
                 gl_Position = vec4(0,0,2,1);
@@ -532,6 +533,7 @@ ModelViewProject FieldMarch
             gl_FragDepth = gl_FragCoord.z;
             return;
         }
+        if (ubo.grid.w == 0.0) { fragColor = vec4(1,0,0,1); gl_FragDepth = 0.0; return; } // TEMPQUAD
         mat2 invRot = mat2(pose.x, -pose.y, pose.y, pose.x);
         vec3 origin = transpose(frame()) * ubo.eye.xyz;
         origin.y -= rise + dot(slope, origin.xz - place);

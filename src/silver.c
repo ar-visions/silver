@@ -377,6 +377,9 @@ static symbol src_file(symbol f) {
 // however we usually have the option to do both (expr-level-0)
 static array read_expression(silver a, etype *mdl_res, bool *is_const);
 static array read_enode_tokens(silver a);
+static bool  cast_redundant(silver a, token t, token o, token c, i32 n,
+                            etype mdl);
+static void  cast_fixes_apply(silver a);
 enode ternary_expr_builder(silver a, array expr_tokens, Au unused);
 
 token silver_element(silver, num);
@@ -1774,6 +1777,13 @@ void silver_parse(silver a) {
             pthread_join(ts[t], null);
             if (ws[t].err && !werr) werr = ws[t].err;
             if (ws[t].a->error) a->error = true;
+            // each worker's casts to take out, with the module's
+            array we = ws[t].a->cast_edits;
+            if (we && we != a->cast_edits) {
+                if (!a->cast_edits) a->cast_edits = hold(array(alloc, 64));
+                for (int k = 0; k < len(we); k++)
+                    push(a->cast_edits, we->origin[k]);
+            }
         }
         free(ts);
         // worker clones stay alive: dealloc would dispose shared LLVM state
@@ -1799,6 +1809,7 @@ void silver_parse(silver a) {
     a->building_initializer = true;
     build_fn(a, init, build_init_preamble, null);
     a->building_initializer = false;
+    cast_fixes_apply(a);
     progress_draw(a, 1.0);
     progress_done(a);
 }
@@ -6732,6 +6743,9 @@ enode silver_read_enode(silver a, etype mdl_expect, bool from_ref, bool load) { 
         Au_t  var       = is_alpha(peek) ?
             lexical(a->lexical, peek->chars) : null;
         bool  shadowed  = var && var->member_type == AU_MEMBER_VAR;
+        // a declaration's type follows its name's colon; else a cast
+        token before    = element(a, -1);
+        bool  declared  = before && eq(before, ":");
         etype mdl_found = shadowed ? null : read_etype(a, null);
         // we need to address definition of ordered members within collections of all sort
         validate (!type_given || !mdl_found || (mdl_found != mdl_expect),
@@ -6741,12 +6755,50 @@ enode silver_read_enode(silver a, etype mdl_expect, bool from_ref, bool load) { 
             // here we must 'peek' at a body; which if not available we go default
             array b = peek_initializer(a);
             enode res0 = null;
+            token cast_open  = null;
+            token cast_close = null;
+            i32   cast_n     = 0;
+            bool  cast_lit   = false;
             if (from_ref) mdl_found = pointer((aether)a, (Au)mdl_found);
             // T asm [ inputs ]: the asm body is the value
             if (read_if(a, "asm")) {
                 res0 = e_create(a, mdl_expect, (Au)parse_asm(a, mdl_found), false);
             } else if (b) {
+                token open0 = element(a, 0);
                 array expr = read_initializer(a);
+                token close0 = element(a, -1);
+                if (expr && !declared && !a->no_build && is_prim(mdl_found) &&
+                        open0 && close0 && eq(open0, "[") &&
+                        eq(close0, "]") && len(expr) > 2) {
+                    cast_open  = open0;
+                    cast_close = close0;
+                    cast_n     = len(expr) - 2;
+                    // the value's own type, read without building
+                    array inner = array(alloc, len(expr));
+                    for (int k = 1; k < len(expr) - 1; k++)
+                        push(inner, expr->origin[k]);
+                    // its one token, read before the tokens are let go
+                    token one = cast_n == 1 ? (token)inner->origin[0] : null;
+                    push_tokens(a, (tokens)inner, 0);
+                    bool  nb = a->no_build;
+                    token so = a->statement_origin;
+                    a->no_build = true;
+                    a->statement_origin = element(a, 0);
+                    enode nat = parse_expression(a, null, false, true);
+                    a->statement_origin = so;
+                    a->no_build = nb;
+                    bool whole = !element(a, 0);
+                    pop_tokens(a, false);
+                    // a dry read gives the value's type, not a node
+                    enode nn  = instanceof(nat, enode);
+                    bool  lit = (nn && nn->literal) ||
+                                (one && one->literal);
+                    cast_lit = lit;
+                    if (whole && nat && !lit &&
+                            canonical(nat) == canonical(mdl_found))
+                        cast_redundant(a, peek, cast_open, cast_close,
+                                       cast_n, mdl_found);
+                }
                 if (expr) {
                     push_tokens(a, (tokens)expr, 0);
                     if (next_is(a, "[") && is_rec(mdl_found))
@@ -6770,7 +6822,27 @@ enode silver_read_enode(silver a, etype mdl_expect, bool from_ref, bool load) { 
             } else {
                 res0 = e_create(a, mdl_found, null, false);
             }
+            // a declaration whose whole value is a cast to its type
+            array cm = a->cast_marks;
+            for (int k = 0; declared && res0 && cm && k + 4 < len(cm); k += 5)
+                if (cm->origin[k] == (Au)res0 &&
+                        canonical(res0) == canonical(mdl_found)) {
+                    cast_redundant(a, (token)cm->origin[k + 1],
+                        (token)cm->origin[k + 2], (token)cm->origin[k + 3],
+                        (i32)*(i64*)cm->origin[k + 4], mdl_found);
+                    break;
+                }
             enode conv = e_create(a, mdl_expect, (Au)res0, false);
+            // kept: a declaration of this type whose whole value it is
+            // finds it redundant too
+            if (cast_open && !cast_lit) {
+                if (!a->cast_marks) a->cast_marks = hold(array(alloc, 64));
+                push(a->cast_marks, (Au)conv);
+                push(a->cast_marks, (Au)peek);
+                push(a->cast_marks, (Au)cast_open);
+                push(a->cast_marks, (Au)cast_close);
+                push(a->cast_marks, (Au)_i64(cast_n));
+            }
             return conv;
         }
     }
@@ -7435,6 +7507,8 @@ static tokens map_initializer(silver a, string field, tokens def_tokens, interfa
 static void parse_extension(silver a, path module_source, bool reset_imports) {
     if (index_of(a->artifacts, (Au)module_source) < 0)
         push(a->artifacts, (Au)module_source);
+    if (a->verbose)
+        print("[%o] compiling %o", a->name, path_filename(module_source));
     array ext_toks = array(alloc, 64);
     parse_tokens(a, (Au)module_source, ext_toks);
     int   start = 0;
@@ -14621,6 +14695,113 @@ static array read_expression(silver a, etype *mdl_res, bool *is_const) {
     return exprs;
 }
 
+// a cast that changes nothing (the value already its type, or the
+// whole of a declaration of it): --fix_casts takes it out of the
+// source, else an error. a literal's cast is allowed
+static bool cast_redundant(silver a, token t, token o, token c, i32 n,
+                           etype mdl) { sequencer
+    if (!a->fix_casts)
+        return validate(false, "%o:%i:%i: cast to '%o' changes nothing",
+            t->source, t->line, t->column, mdl);
+    if (!a->cast_edits) a->cast_edits = hold(array(alloc, 64));
+    for (int k = 0; k + 3 < len(a->cast_edits); k += 4)
+        if (a->cast_edits->origin[k + 1] == (Au)o) return true;
+    push(a->cast_edits, (Au)t);
+    push(a->cast_edits, (Au)o);
+    push(a->cast_edits, (Au)c);
+    push(a->cast_edits, (Au)_i64(n));
+    return true;
+}
+
+// one change to a file: at line, column, the bytes cut out (cut)
+// and the text put in their place
+typedef struct { path src; i64 line; i64 col; i64 cut; cstr put; } cast_op;
+
+static int cast_op_cmp(const void* x, const void* y) {
+    const cast_op* p = x;
+    const cast_op* q = y;
+    int fs = strcmp(((string)p->src)->chars, ((string)q->src)->chars);
+    if (fs) return fs;
+    if (p->line != q->line) return p->line < q->line ? 1 : -1;
+    return p->col < q->col ? 1 : (p->col > q->col ? -1 : 0);
+}
+
+// the casts --fix_casts found, taken out of their files: T[ x ] is
+// x, T[ a + b ] is (a + b); each checked against the file's text
+static void cast_fixes_apply(silver a) {
+    array ed = a->cast_edits;
+    if (!a->fix_casts || !ed || !len(ed)) return;
+    i64 ne = len(ed) / 4;
+    cast_op* ops = calloc(ne * 2, sizeof(cast_op));
+    i64 no = 0;
+    for (i64 k = 0; k < ne; k++) {
+        token t = (token)ed->origin[k * 4];
+        token o = (token)ed->origin[k * 4 + 1];
+        token c = (token)ed->origin[k * 4 + 2];
+        i64   n = *(i64*)ed->origin[k * 4 + 3];
+        if (!t->source || t->source != o->source || o->source != c->source)
+            continue;
+        if (t->line != o->line) continue;
+        bool wrap = n > 1;
+        ops[no++] = (cast_op){ t->source, t->line, t->column,
+            o->column + 1 - t->column, wrap ? "(" : "" };
+        ops[no++] = (cast_op){ c->source, c->line, c->column, 1,
+            wrap ? ")" : "" };
+    }
+    qsort(ops, no, sizeof(cast_op), cast_op_cmp);
+    i64 done = 0;
+    for (i64 i = 0; i < no; ) {
+        path src = ops[i].src;
+        FILE* f = fopen(((string)src)->chars, "rb");
+        if (!f) { i++; continue; }
+        fseek(f, 0, SEEK_END);
+        i64 sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        char* buf = malloc(sz + 1);
+        sz = fread(buf, 1, sz, f);
+        buf[sz] = 0;
+        fclose(f);
+        // each line's start
+        i64 nl = 1;
+        for (i64 b = 0; b < sz; b++) if (buf[b] == '\n') nl++;
+        i64* ls = calloc(nl + 2, sizeof(i64));
+        i64 li = 1;
+        ls[1] = 0;
+        for (i64 b = 0; b < sz; b++)
+            if (buf[b] == '\n') ls[++li] = b + 1;
+        for (; i < no && !strcmp(((string)ops[i].src)->chars,
+                                  ((string)src)->chars); i++) {
+            cast_op* op = &ops[i];
+            if (op->line < 1 || op->line > nl) continue;
+            i64 at  = ls[op->line] + op->col;
+            i64 cut = op->cut;
+            if (at + cut > sz) continue;
+            bool open = cut > 1;
+            if (open) {
+                // its type's name, then [, then a space taken too
+                if (buf[at + cut - 1] != '[') continue;
+                if (at + cut < sz && buf[at + cut] == ' ') cut++;
+            } else {
+                if (buf[at] != ']') continue;
+                // the space before the ] too
+                if (at > 0 && buf[at - 1] == ' ') { at--; cut++; }
+            }
+            i64 pl = strlen(op->put);
+            memmove(buf + at + pl, buf + at + cut, sz - at - cut + 1);
+            memcpy(buf + at, op->put, pl);
+            sz += pl - cut;
+            done++;
+        }
+        free(ls);
+        f = fopen(((string)src)->chars, "wb");
+        if (f) { fwrite(buf, 1, sz, f); fclose(f); }
+        free(buf);
+    }
+    free(ops);
+    print("[%o] fix_casts: %li redundant casts taken out", a->name,
+        (long)(done / 2));
+}
+
 static array read_enode_tokens(silver a) {
     array exprs = array(32);
     int s = a->cursor;
@@ -14691,6 +14872,16 @@ enode parse_object(silver a, etype mdl, bool within_expr) { sequencer
             if (t0 == t1) {
                 if (first && !has_more) {
                     bool has_meta = mdl->autype->meta.a != null;
+                    // the whole value a cast to the declared type
+                    array cm = a->cast_marks;
+                    for (int k = 0; cm && k + 4 < len(cm); k += 5)
+                        if (cm->origin[k] == (Au)expr) {
+                            cast_redundant(a, (token)cm->origin[k + 1],
+                                (token)cm->origin[k + 2],
+                                (token)cm->origin[k + 3],
+                                (i32)*(i64*)cm->origin[k + 4], mdl);
+                            break;
+                        }
                     validate(!expr->from_call || has_meta, "type '%o' is redundant; expression already returns this type", mdl);
                     return expr;
                 }

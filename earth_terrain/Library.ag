@@ -3,6 +3,8 @@ extend earth_terrain
 # the cluster library: patches baked a region, each with its look
 # (clusters/<region>/<nn> in the share), the closest one a tile's
 LAND_LIB_N : i32 [ 32 ]
+# how many of a region's patches are baked (the rest left out)
+LAND_LIB_BAKE : i32 [ 8 ]
 
 # a number 0..1 from a seed and a draw
 func land_lib_unit [ s: i32, k: i32 ] -> f32
@@ -114,6 +116,9 @@ func land_lib_patch [ trees: vec LandPick, shrubs: vec LandPick,
         lo_n = i32[ 40.0 * d ] + 4
     el
         hi_n = i32[ 40.0 * d ] + 4
+    # a cluster is a few plants: 16 at most in all
+    hi_n = min[ hi_n, 16 ]
+    lo_n = min[ lo_n, 16 - hi_n ]
     tn.push[ hi_n ]
     if [ lo_n > 0 ] tn.push[ lo_n ]
     # a layer with no kind left (its species not grown): dropped
@@ -149,8 +154,15 @@ func land_lib_patch [ trees: vec LandPick, shrubs: vec LandPick,
                         tier: ti, tier_n: tn, tier_gap: tg,
                         spacing: top * 0.3, seed: seed, tall: tall,
                         levels: 1 ]
-    cp.save_as[ base, names, 8, 512 ]
+    cp.save_as[ base, names, 8, 256 ]
     return true
+
+# seconds as m:ss
+func land_clock [ s: i64 ] -> string
+    m : i64 [ s / 60 ]
+    r : i64 [ s % 60 ]
+    if [ r < 10 ] return '{m}:0{r}'
+    return '{m}:{r}'
 
 # a region's patches (every region's for 'na'), each baked once:
 # one already saved is kept, so a stopped run goes on
@@ -164,6 +176,21 @@ func land_library [ which: string ]
     Au.parse_agi[ null, rtx.chars, regs ]
     t0 : i64 Au.epoch_micros[]
     made : i32 [ 0 ]
+    # how many patches are left to bake, for the progress
+    todo : i32 [ 0 ]
+    for [ rg: LandRegion ] in regs.regions
+        slug : string book_swap[ rg.name.lcase[], " ", "_" ]
+        if [ which != 'na' && which != slug && which != rg.name ]
+            continue
+        if [ land_lib_growable[ rg.trees ].count == 0
+             && land_lib_growable[ rg.shrubs ].count == 0 ]
+            continue
+        for [ v: i32 0, v < LAND_LIB_BAKE, v += 1 ]
+            nn : string [ (v < 10) ? '0{v}' : '{v}' ]
+            done : path 'clusters/{slug}/{nn}.agi'
+            if [ !done.exists[] ] todo += 1
+    log 'library: {todo} to bake'
+    step : i32 [ 0 ]
     ri : i32 [ 0 ]
     for [ rg: LandRegion ] in regs.regions
         ri += 1
@@ -177,7 +204,7 @@ func land_library [ which: string ]
             continue
         dir : path 'clusters/{slug}'
         dir.make_dir[]
-        for [ v: i32 0, v < LAND_LIB_N, v += 1 ]
+        for [ v: i32 0, v < LAND_LIB_BAKE, v += 1 ]
             nn : string [ (v < 10) ? '0{v}' : '{v}' ]
             base : string 'clusters/{slug}/{nn}'
             done : path '{base}.agi'
@@ -187,8 +214,14 @@ func land_library [ which: string ]
             if [ land_lib_patch[ trees, shrubs, v, ri * 1000 + v,
                                  base ] ]
                 made += 1
-            mins : i64 [ (Au.epoch_micros[] - t0) / 60000000 ]
-            log 'earth_terrain: library: {rg.name} {v + 1} of {LAND_LIB_N} ({made} made, {mins} min)'
+            step += 1
+            secs : i64 [ (Au.epoch_micros[] - t0) / 1000000 ]
+            left : i64 [ secs * (todo - step) / step ]
+            pct : i64 [ step * 100 / max[ todo, 1 ] ]
+            log 'library {step}/{todo}  {pct}%  {land_clock[ secs ]} elapsed, {land_clock[ left ]} remaining  ({rg.name})'
             Au.auto_free_to[ mark ]
     log 'earth_terrain: library done: {made} made'
+    # new bakes: each place's closest made again against them
+    mf : path land_cluster_map_file[]
+    if [ made > 0 && mf.exists[] ] mf.remove[]
     land_library_maps[]
