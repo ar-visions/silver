@@ -71,13 +71,17 @@ func grass_book_read [] -> GrassBook
 
 # a downloaded file's text, fetched once into the user's cache
 func book_fetch [ url: string, file: path ] -> string
-    # a stalled or failed answer: twice more
+    # named as Wikipedia's policy asks (a generic one is throttled)
+    agent : string 'silver-flora/1.0 (https://github.com/ar-visions/silver)'
+    # a stalled, failed or throttled answer: again, waiting longer
     tries : i32 [ 0 ]
-    while [ !file.exists[] && tries < 3 ]
-        n : i64 [ Http.download[ url, file ] ]
+    while [ !file.exists[] && tries < 7 ]
+        n : i64 [ Http.request_as[ 'GET', url, file, null, 0, null, '',
+                                   agent ] ]
         if [ n <= 0 ]
             log 'grass: {url}: {n}'
             file.remove[]
+            if [ tries < 6 ] usleep[ u32[ 1000000 << tries ] ]
         tries += 1
     if [ !file.exists[] ] return null
     tx : string file.load[ typeid[ string ], null ]

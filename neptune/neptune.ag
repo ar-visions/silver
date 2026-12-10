@@ -18,6 +18,7 @@ ifndef [ windows ]
     import <unistd.h>
         +_DEFAULT_SOURCE
         +_XOPEN_SOURCE=500
+import Storm
 
 func neptune_bake [] -> bool
     si : Image [ uri: path '{scenes_share[]}/textures/saturn-color.png' ]
@@ -321,8 +322,17 @@ export func neptune_export []
 # shape, driven deep blue. the discharges here are WHITE cloud forming
 # along the wind, off an elongated streak basis rather than a sobel
 Backdrop Neptune
+    # the settings it uses
+    public [ Live ] vantage : OrbitView [ OrbitView.high ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
     public func bg_color [ ] -> rgba
+        if [ in_storm && storm ] return storm.bg_color[]
         return color
     frost_sharp : true
     intern e_cur  : f32
@@ -333,6 +343,9 @@ Backdrop Neptune
     intern sky    : GaiaShader
     intern models : vec Model
     intern target : Render
+    # inside the atmosphere, low over the clouds: the storm
+    intern storm  : NeptuneStorm
+    intern in_storm : bool
     intern built  : bool
     intern ready     : bool
     intern loading   : bool
@@ -397,8 +410,33 @@ Backdrop Neptune
         t.build_models[]
         t.ready = true
 
+    # in orbit at every vantage but low; low is down in the storm
+    func inside [] -> bool
+        return vantage == OrbitView.low
+
     func draw [ w: Window ]
         animated = true
+        if [ inside[] ]
+            if [ !storm ]
+                storm = NeptuneStorm [ ]
+                storm.id = id
+                storm.ux = ux
+                storm.vk = vk
+            storm.speed = speed
+            storm.draw[ w ]
+            # the storm is never mounted: the planet owns its picture
+            if [ storm.target ] storm.target.owner = a
+            # the storm's picture is this scene's while down in it
+            if [ !in_storm ]
+                in_storm = true
+                ux.element_targets[ id ] = storm.target
+            return
+        if [ in_storm ]
+            in_storm = false
+            if [ target ]
+                ux.element_targets[ id ] = target
+            el
+                ux.element_targets.rm[ id ]
         if [ !built && !loading ]
             loading = true
             w_ : vec Au []
@@ -527,6 +565,51 @@ Backdrop Neptune
         sky.proj  = _proj
         sky.gain  = 0.15
         sky.time  = ux.time * 60000.0
+
+# the scene at vantage low (down in the storm) and high (in orbit),
+# into NEPTUNE_SHOTS (a folder); nothing without it
+expect func t_neptune_vantage [] -> bool
+    dir : getenv[ 'NEPTUNE_SHOTS' ]
+    if [ !dir ] return true
+    vk : vk_context []
+    vk.hold[]
+    w  : Window [ vk: vk, format: Pixel.rgba8, backbuffer: true,
+                  width: 640, height: 360 ]
+    w.hold[]
+    if [ !w.element_targets ]
+        w.element_targets = map Render [string] []
+    st : Au.find_type[ 'Neptune'.chars, null ]
+    e : cast Neptune [ Au.new_object[ st, null, null, true,
+        __FILE__, __LINE__, __SEQUENCE__ ] ]
+    e.hold[]
+    e.id = 'Neptune'
+    e.ux = w
+    e.vk = w.vk
+    views : vec OrbitView [] [ OrbitView.low, OrbitView.high,
+                               OrbitView.low ]
+    for [ k: i32 0, k < views.count, k += 1 ]
+        e.vantage = views[ k ]
+        # the globe loads on a worker: draw until its picture is up
+        # (the storm is one model, the globe three)
+        want : i32 [ (e.vantage == OrbitView.low) ? 1 : 3 ]
+        r : Render [ null ]
+        for [ i: i32 0, i < 6000, i += 1 ]
+            e.draw*[ w ]
+            if [ w.element_targets.contains[ 'Neptune' ] ]
+                r = w.element_targets[ 'Neptune' ]
+                if [ r && r.models && r.models.count == want ] break
+                r = null
+            usleep[ 10000 ]
+        if [ !r ]
+            log 'neptune: vantage {k} never showed its picture'
+            return false
+        for [ f: i32 0, f < 30, f += 1 ]
+            e.draw*[ w ]
+            r.draw[]
+            r.sync_fence[]
+        im : Image [ r.color ]
+        im.png[ path '{string[ dir ]}/vantage{k}.png' ]
+    return true
 
 # the pictures for orbiter's scene picker; last, after the bakes
 export func neptune_thumbs []

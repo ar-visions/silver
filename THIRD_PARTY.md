@@ -76,6 +76,9 @@ Keep it in step with the imports.
 | libdrm | 2.4.134 | os-bootstrap (radv and anv need 2.4.133+), featured/wine | https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz | MIT | The DRI project |
 | libusb | 1.0.27 | fastboot (a phone's bootloader over USB) | https://github.com/libusb/libusb/releases/download/v1.0.27/libusb-1.0.27.tar.bz2 | LGPL-2.1-or-later | the libusb project (Peter Stuge, Nathan Hjelm and contributors) |
 | milos-mainline Linux | v7.2.0-milos | os-bootstrap (the Fairphone 6's kernel, built) | https://github.com/milos-mainline/linux | GPL-2.0-only | Linus Torvalds and the kernel's contributors; Milos (SM7635) work by Luca Weiss and contributors |
+| Raspberry Pi Linux | rpi-6.18.y (its newest commit at the build) | os-bootstrap (the Raspberry Pi 5's kernel and device trees, built) | https://github.com/raspberrypi/linux | GPL-2.0-only | Linus Torvalds and the kernel's contributors; Raspberry Pi Ltd |
+| usbboot (rpiboot and mass-storage-gadget64) | master (its newest commit at the build) | os-bootstrap (writes a Pi 5's SD card over USB-C; run on the PC, not shipped) | https://github.com/raspberrypi/usbboot | Apache-2.0; boot firmware under its LICENSE.firmware (Broadcom) | Raspberry Pi Ltd |
+| firmware-nonfree (Raspberry Pi's; the Pi 5's Wi-Fi: brcm/brcmfmac43455-sdio.*, cypress/cyfmac43455-sdio.*) | trixie (its newest commit at the build) | os-bootstrap (on the Pi 5's card, usr/lib/firmware) | https://github.com/RPi-Distro/firmware-nonfree | proprietary, redistributable (Cypress / Infineon firmware licence, in the repository) | Cypress Semiconductor / Infineon; packaged by Raspberry Pi Ltd |
 | postmarketOS pmaports (Fairphone 6 kernel config, deviceinfo, modules-initfs, kernel-cmdline.conf; read at build time) | main | os-bootstrap (how the Fairphone 6 kernel is configured and booted) | https://gitlab.postmarketos.org/postmarketOS/pmaports | MIT (packaging); the kernel config is part of the GPL-2.0-only kernel | the postmarketOS contributors (Luca Weiss, maintainer) |
 | FP6-firmware (Fairphone 6 firmware blobs) | cb1e77c | os-bootstrap (placed in the phone's boot image: GPU, audio, compute DSP, IPA, modem, video, Wi-Fi, Bluetooth) | https://github.com/FairBlobs/FP6-firmware | proprietary (Qualcomm / Fairphone; redistributed as postmarketOS does) | Qualcomm Technologies, Fairphone |
 | pil-squasher | 3c9f8b8 | os-bootstrap (build tool: joins split .mdt/.bNN firmware into .mbn) | https://github.com/linux-msm/pil-squasher | BSD-3-Clause | Linaro, Bjorn Andersson and contributors |
@@ -96,6 +99,7 @@ Keep it in step with the imports.
 | source | used by | what | license | authors |
 |---|---|---|---|---|
 | ares (ps1/spu) | psx (Spu.ag) | the SPU: ADPCM, ADSR, Gaussian table, noise, reverb, transfers | ISC | Near and the ares team |
+| web-ocean (js/wgsl/sim.js FOAM_TEX, ocean.js foam shading) | clouds (Ocean.ag OceanFoamTex, the sea's foam) | the foam texture (sheets with holes, Worley bubbles, streaks) and its shading | MIT | Maksymilian Dendura |
 
 ## Python packages (pip into install/pylib, for the reference tests)
 
@@ -228,6 +232,10 @@ Keep it in step with the imports.
 | USDA PLANTS Database (species profiles and characteristics) | grass/Book.ag: which grasses are native to Alaska; their height, growth form, colours, texture | https://plants.usda.gov | USDA, NRCS. The PLANTS Database | public domain (U.S. government work) |
 | GBIF occurrence records | grass/Book.ag: the grass species recorded in Alaska and how often | https://www.gbif.org | GBIF.org occurrence search (Poaceae, Alaska) | the records' own licenses (CC0, CC BY, CC BY-NC) |
 | Wikipedia species articles | grass/Book.ag: a species' own numbers (height, blades, heads, spikelets, florets, awns) | https://en.wikipedia.org | Wikipedia contributors | CC BY-SA 4.0 |
+| GBIF occurrence records (North America) | earth_terrain/Regions.ag: the seed plants recorded in a box inside each of North America's 15 regions, commonest first | https://www.gbif.org | GBIF.org occurrence search (Tracheophyta, by latitude and longitude) | the records' own licenses (CC0, CC BY, CC BY-NC) |
+| USDA PLANTS Database (North America) | earth_terrain/Regions.ag, Conifers.ag: growth habit, native status by region, conifers' crown shape, foliage colour and porosity, mature height | https://plants.usda.gov | USDA, NRCS. The PLANTS Database | public domain (U.S. government work) |
+| Wikipedia species articles (North America) | earth_terrain/Regions.ag, Conifers.ag: a species' habit where USDA has none; conifers' height, needles, crown, bark | https://en.wikipedia.org | Wikipedia contributors | CC BY-SA 4.0 |
+| CEC North American level I ecoregions (names) | earth_terrain/Regions.ag: the 15 regions the plants are picked for | https://www.cec.org/north-american-environmental-atlas/terrestrial-ecoregions-level-i/ | Commission for Environmental Cooperation | names only; the map is not used yet |
 
 ## Aircraft models (downloaded by hand, never committed)
 
@@ -286,3 +294,11 @@ changes are under the same LGPL terms as the files they change.
 | program | used as | source | license |
 |---|---|---|---|
 | Stockfish 17.1 (built from source; its NNUE nets fetched by its own build) | install/bin/stockfish: the chess app's opponent, run as a separate process and spoken to over UCI pipes, never linked | https://github.com/official-stockfish/Stockfish | GPL-3.0 |
+
+## Elevation data (fetched to the disk, never committed)
+
+| data | used as | source | license |
+|---|---|---|---|
+| USGS 3DEP Alaska 5 m DEM (IfSAR DTM, 2,544 cells) | earth_terrain's ground over Alaska (`earth_terrain --fetch alaska` downloads it into its share, land/ak5m) | https://www.usgs.gov/3d-elevation-program (The National Map, prd-tnm.s3.amazonaws.com) | public domain (U.S. Government work); credit: U.S. Geological Survey |
+| USGS 3DEP elevation service (the 204.8 km Alaska square, 6.25 m) | earth_terrain's first square (land_bake) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer | public domain; credit: U.S. Geological Survey |
+| NLCD 2016 Alaska land cover | earth_terrain's plants by cover class (land_cover) | https://www.mrlc.gov | public domain; credit: MRLC / USGS |

@@ -162,7 +162,9 @@ class shader
                 if [ val inherits LayoutBinding ]
                     lb: LayoutBinding[val]
                     is_cube: lb.id == 9
-                    stype: (lb.volume) ? "sampler3D" : (is_cube) ? "samplerCube" : "sampler2D"
+                    stype: (lb.volume) ? "sampler3D" : (lb.layered)
+                        ? "sampler2DArray" : (is_cube) ? "samplerCube"
+                        : "sampler2D"
                     if [ lb.count > 1 ]
                         result = '{result}layout(set = 1, binding = {binding}) uniform {stype} {mem.ident}[{lb.count}];\n'
                     el

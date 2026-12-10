@@ -683,6 +683,8 @@ abstract live_app media_app
     # the last frame's start and its phase totals (frame_trace)
     intern  fr_at       : i64
     intern  fr_snap     : vec i64
+    # --rec_fixed: every frame the take's next, the clock a step
+    public  rec_fixed   : bool
 
     # a frame over 20 ms, with stats on: the time of each phase in it
     # (ms), and what no phase holds (input, pacing, cleanup)
@@ -818,6 +820,9 @@ abstract live_app media_app
                 width: Au.live_record_width[],
                 height: Au.live_record_height[],
                 notes: record_notes[ rpath, fmt ] ]
+            # fixed: each frame the next, the clock 1/fps a frame
+            recorder.paced = !rec_fixed
+            wn.fixed_dt = (rec_fixed) ? 1.0 / f32[ record_fps ] : 0.0
             if [ cr[ 2 ] > 0 ]
                 recorder.crop_x = cr[ 0 ]
                 recorder.crop_y = cr[ 1 ]
@@ -884,6 +889,7 @@ abstract live_app media_app
         Au.live_record_mux_set[ 0, 0, 0 ]
         recorder = null
         wn : Window [ w ]
+        wn.fixed_dt = 0.0
         wn.rec     = null
         wn.rec_app = null
         wn.rec_mic = null
@@ -988,8 +994,16 @@ abstract live_app media_app
     # a hosted app has no display refresh to wait on: sleep until the
     # next frame is due. a frame more than an interval late starts the
     # clock over rather than racing to catch up
+    # no screen and nothing to show: a slower pace is enough
+    func text_idle [] -> bool
+        if [ !text_mode ] return false
+        tw : Window [ w ]
+        return !(tw && tw.root && tw.root.elements
+                 && tw.root.elements.count > 0)
+
     func pace_frame []
         hz   : i32 [ (frame_hz > 0) ? frame_hz : 60 ]
+        if [ text_idle[] ] hz = 20
         step : i64 [ 1000000 / i64[ hz ] ]
         now  : i64 [ epoch_micros[] ]
         if [ frame_due == 0 || now - frame_due > step ] frame_due = now
@@ -1056,7 +1070,7 @@ abstract live_app media_app
             ifdef [ unix ]
                 agent_pump[]
             Au.auto_free[]
-            usleep[ 16000 ]
+            usleep[ (text_idle[]) ? 50000 : 16000 ]
             return !Au.quit_requested[]
         platform_poll[]
         pwn : Window [ w ]
@@ -1866,6 +1880,9 @@ abstract live_app media_app
                     if [ !at || ((at.traits >> 60) & 1) == 0 ]
                         at = header.au
                     name = string [ at.ident ]
+                # hosted: the name its host finds it by
+                hn : string getenv[ 'SILVER_APP_NAME' ]
+                if [ hn && hn.count > 0 ] name = hn
                 # hosted: one socket PER INSTANCE, or the newest
                 # instance of a module would answer for every other one
                 sl : i32 [ host_slot[] ]
@@ -3972,6 +3989,7 @@ Display Window
         raw : f32 [
             (last_frame_ms > 0) ? f32[ now - last_frame_ms ] / 1000.0
             : 0.016 ]
+        if [ fixed_dt > 0.0 ] raw = fixed_dt
         frame_factor = (raw > 0.1) ? 1.0 : raw * 60.0
         # DERIVE from the wall clock, never accumulate per frame:
         # epoch_millis is whole milliseconds, so a per-frame delta
@@ -3981,6 +3999,11 @@ Display Window
             time_base       = time
             time_anchor_ms  = now
             time_scale_last = time_scale
+        # a fixed-step take: a step a frame, whatever the clock says
+        if [ fixed_dt > 0.0 ]
+            time_base      = time
+                           + f64[ fixed_dt ] / 1000.0 * f64[ time_scale ]
+            time_anchor_ms = now
         time = time_base
              + f64[ now - time_anchor_ms ] / 1000.0 / 1000.0 * f64[
                  time_scale ]
@@ -4003,7 +4026,8 @@ Display Window
         if [ list && list.count > 0 ]
             # a camera easing between orbits draws every frame or the
             # move lands in visible steps instead of a glide
-            rate : f32 [ (orbit_moving) ? 0.0 : background_hz ]
+            rate : f32 [ (orbit_moving || fixed_dt > 0.0) ? 0.0
+                         : background_hz ]
             for [ i: i32 0, i < list.count, i += 1 ]
                 render : Render list[i]
                 render.draw_hz = rate
@@ -5492,11 +5516,13 @@ Display Window
              && (ev.key.ctrl || ev.key.meta) ]
             if [ app_object ] app_object.on_key*[ ev ]
             return
-        # ctrl / cmd + shift + 1: a screenshot stamped with its frame,
-        # in ~/Pictures/trinity (the .txt beside it: what each
-        # element says of that frame)
-        if [ ev.key.unicode == 49 && ev.key.shift
-             && (ev.key.ctrl || ev.key.meta) ]
+        # ctrl / cmd + shift + 1, or alt + S: a screenshot stamped
+        # with its frame, in ~/Pictures/trinity (the .txt beside it:
+        # what each element says of that frame)
+        if [ (ev.key.unicode == 49 && ev.key.shift
+              && (ev.key.ctrl || ev.key.meta))
+             || ((ev.key.unicode == 83 || ev.key.unicode == 115)
+                 && ev.key.alt && !ev.key.ctrl && !ev.key.meta) ]
             if [ ev.key.state == 1 ] shot_key[ a ]
             return
         # ctrl / cmd + a digit: the app's first (orbiter's chords,
@@ -5577,6 +5603,10 @@ Display Window
         # app releases its side too
         if [ locked && ev.key.unicode == 256 && ev.key.state ]
             mouse_unlock[]
+        # esc puts a drag down where it began
+        if [ drag_now && ev.key.unicode == 256 && ev.key.state ]
+            drag_end[ ev, false ]
+            return
         # esc leaves full-screen: the app's display says so, and its
         # updater acts
         if [ fs_active && ev.key.unicode == 256 && ev.key.state ]
@@ -5693,6 +5723,7 @@ Display Window
         ev.mouse.delta = [ ev.mouse.pos.x - last_move.x,
                            ev.mouse.pos.y - last_move.y ]
         last_move = ev.mouse.pos
+        if [ drag_move[ ev ] ] return
         # from a side, 48 px inward and more sideways than up or down:
         # back (the left side) or forward (the right), once
         if [ edge_dir != 0 && !edge_done ]
@@ -5745,8 +5776,8 @@ Display Window
                 tsb : ScrollLayer (thumb_el.layers) ? cast ScrollLayer [
                     thumb_el.layers['scrollbar'] ] : null
                 if [ tsb ]
-                    thumb_el.scroll_to[ tsb.drag_to[
-                        thumb_el.cursor_pos.y * thumb_el.bounds.h ] ]
+                    thumb_el.scroll_to*[ tsb.drag_to[ tsb.track_y[
+                        thumb_el.cursor_pos.y * thumb_el.bounds.h ] ] ]
                 return
         orig_pos : vec2f [ ev.mouse.pos ]
         mouse.x = f64[ ev.mouse.pos.x ]
@@ -5909,6 +5940,13 @@ Display Window
             hold_at = world_m
             hold_us = epoch_micros[]
             if [ !on_peer && !thumb_el ] drag_begin[ f, world_m ]
+            drag_src = null
+            if [ !thumb_el && !on_peer ]
+                for [ c: element* f, c, c = c.parent ]
+                    if [ c.draggable ]
+                        drag_src = c
+                        break
+            drag_at = world_m
 
     # dispatch to a KNOWN target: the routing press_event does after
     # hit-test
@@ -5920,14 +5958,16 @@ Display Window
 
     func press_steps [ f: element, ev: Event ]
         release_capture[ capture ]
-        # a phone's press on a scrollbar's thumb takes the thumb, not
-        # the list: it follows the finger (find_target set cursor_pos)
+        # a press on a scrollbar is the scrollbar's, never its
+        # element's: a mark on its track goes to its owner, else the
+        # thumb follows the pointer (find_target set cursor_pos)
         thumb_el = null
         if [ ev.mouse.button == 0 ]
             for [ e: element* f, e, e = e.parent ]
-                if [ e.use_mobile && e.scroll_grab[ ev ] ]
-                    thumb_el = e
-                    set_capture[ e ]
+                if [ e.scroll_grab[ ev ] ]
+                    if [ e.sb_drag ]
+                        thumb_el = e
+                        set_capture[ e ]
                     ev.no_default = true
                     return
         ev.origin = f
@@ -6027,6 +6067,11 @@ Display Window
                 will_animate        = true
             return
         hold_el = null
+        if [ drag_now ]
+            at_r : vec2f [ ev.mouse.pos ]
+            drag_end[ ev, true ]
+            ev.mouse.pos = at_r
+        drag_src = null
         # an edge swipe's release: it was a gesture, no click
         if [ edge_done ]
             edge_done = false
@@ -6522,6 +6567,15 @@ Display Window
     public place_on             : bool
     public monitor_w            : i32
     public monitor_h            : i32
+    public arrange_on_hold      : bool [ true ]
+    # seconds a frame for a fixed-step take (0: the wall clock)
+    public fixed_dt             : f32
+    # a press on a draggable element: where it began; past 6 px a
+    # drag, its carry, and the element taking it
+    mutable drag_src            : element
+    mutable drag_at             : vec2f
+    mutable drag_now            : Drag
+    mutable drag_on             : element
 
     # the window's place on its monitor: x y its top left, w h the
     # monitor's size, in pixels (hosted: as its host shows it)
@@ -6632,13 +6686,111 @@ Display Window
 
     # each frame: a press held still a second arranges its peers
     func hold_tick []
-        if [ !hold_el ] return
+        if [ !arrange_on_hold || !hold_el ] return
         if [ epoch_micros[] - hold_us < 1000000 ]
             will_animate = true
             return
         e : element [ hold_el ]
         hold_el = null
         if [ !e.arranging ] arrange[ e, true ]
+
+    # a press on a draggable element moved: past 6 px its drag
+    # starts; the element under it that takes the drag is lit
+    func drag_move [ ev: Event ] -> bool
+        if [ !drag_src ] return false
+        if [ !drag_now ]
+            mx : f32 [ ev.mouse.pos.x - drag_at.x ]
+            my : f32 [ ev.mouse.pos.y - drag_at.y ]
+            if [ mx * mx + my * my <= 36.0 ] return false
+            if [ !drag_src.bounds ]
+                drag_src = null
+                return false
+            from : Event [ ]
+            from.mouse.pos = drag_at
+            find_target[ root, from, drag_src ]
+            d : Drag drag_src.drag_out*[ from ]
+            if [ !d ]
+                drag_src = null
+                return false
+            if [ !d.source ] d.source = drag_src
+            drag_now = d
+            # the press becomes the drag: no click, no hold, no scroll
+            if [ action_pressed ]
+                action_pressed.pressed  = false
+                action_pressed.pristine = false
+                action_pressed = null
+            hold_el     = null
+            drag_scroll = null
+        at : vec2f [ ev.mouse.pos ]
+        mouse.x = f64[ at.x ]
+        mouse.y = f64[ at.y ]
+        on : element [ null ]
+        f : find_target[ root, ev, null ]
+        for [ e: element* f, e, e = e.parent ]
+            if [ e.drag_accepts*[ drag_now, ev ] ]
+                on = e
+                break
+            ev.mouse.pos.x += e.bounds.x - e.scroll.x
+            ev.mouse.pos.y += e.bounds.y - e.scroll.y
+        if [ on != drag_on ]
+            if [ drag_on ]
+                drag_on.accepting_drag = false
+                drag_on.pristine       = false
+                drag_on.drag_leave*[ drag_now ]
+            drag_on = on
+            if [ on ]
+                on.accepting_drag = true
+                on.pristine       = false
+            restyle = true
+        if [ on ] on.drag_over*[ drag_now, ev ]
+        ev.mouse.pos = at
+        will_animate = true
+        return true
+
+    # the drag let go (drop) or put down (esc): its taker's word
+    func drag_end [ ev: Event, drop: bool ]
+        d  : Drag [ drag_now ]
+        on : element [ drag_on ]
+        drag_now = null
+        drag_on  = null
+        drag_src = null
+        taken : bool [ false ]
+        if [ on ]
+            if [ drop && on.bounds ]
+                find_target[ root, ev, on ]
+                taken = on.drag_drop*[ d, ev ]
+            on.accepting_drag = false
+            on.pristine       = false
+            on.drag_leave*[ d ]
+        if [ d.source ] d.source.drag_done*[ d, taken ]
+        restyle      = true
+        will_animate = true
+
+    # the drag's ghost at the pointer: its words in a pill
+    func drag_ghost []
+        if [ !drag_now ] return
+        lb : string [ drag_now.label ]
+        if [ !lb || lb.count == 0 ]
+            n : i32 [ (drag_now.items) ? drag_now.items.count : 0 ]
+            lb = '{n} items'
+        u  : f32 ux_unit[ a ]
+        screen.save[]
+        screen.font_size[ i32[ 15.0 * u ] ]
+        tm : TextMetrics screen.measure_text[ lb ]
+        w  : f32 [ tm.w + 24.0 * u ]
+        h  : f32 [ 28.0 * u ]
+        x  : f32 [ f32[ mouse.x ] + 14.0 * u ]
+        y  : f32 [ f32[ mouse.y ] + 10.0 * u ]
+        screen.fill_color[ (drag_on) ? '#4d3dbcdd' : '#20202ccc' ]
+        screen.rounded_rect[ x, y, w, h, h * 0.5, h * 0.5,
+                             h * 0.5, h * 0.5 ]
+        screen.paint[]
+        screen.fill_color[ '#ffffff' ]
+        screen.draw_text[ lb, rect [ x: x, y: y, w: w, h: h ],
+            vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.visible,
+            null, true ]
+        screen.paint[]
+        screen.restore[]
 
     # the nearest scrolled element at the press, if on a phone
     func drag_begin [ f: element, at: vec2f ]
@@ -6824,6 +6976,7 @@ Display Window
         overlay_start : i64 [ epoch_micros[] ]
         if [ vk.time_until > 0 ] vk.paint_who = 'overlay'
         app_object.on_overlay*[ screen ]
+        drag_ghost[]
         overlay_end : i64 [ epoch_micros[] ]
 
         if [ stdout_overlay && !text_mode && !hidden ]
@@ -7514,6 +7667,8 @@ Display Window
 
         update_all[ app_render[] ]
         animate[]
+        # output to a log, not a terminal: no one sees a screen there
+        if [ isatty[ 1 ] == 0 ] return
 
         n : i32 [ cols * rows ]
         grid : new i32 [ n ]
@@ -8127,8 +8282,10 @@ Display Window
             # loop
             if [ lkey == 'scrollbar' ]
                 continue
-            # a live layer is drawn on the screen, under the picture
-            if [ caching && layer.live*[] ]
+            # a live layer is drawn on the screen, under the picture;
+            # a lens layer's tint, border and glow stay in the picture
+            lensed : bool [ layer.background_lens != BlurStage.none ]
+            if [ caching && layer.live*[] && !lensed ]
                 continue
 
             layer.bounds = (layer.area) ? layer.area.rectangle[
@@ -8192,8 +8349,8 @@ Display Window
                     blur_redraw = true
 
             # background_lens: the backdrop's blur under the layer
-            if [ layer.background_lens != BlurStage.none
-                 && stage == CanvasType.screen && !blur_redraw ]
+            if [ lensed && stage == CanvasType.screen && !blur_redraw
+                 && !(caching && layer.live*[]) ]
                 lens_draw[ draw_cv, e, layer.background_lens, b,
                            vec4f [ r_tl, r_tr, r_br, r_bl ] ]
             if [ (!needs_blur || blur_redraw) && ((layer.fill_color
@@ -9000,6 +9157,7 @@ abstract media_app trinity
         adopt[ 'record_mic' ]
         adopt[ 'rec_qp' ]
         adopt[ 'rec_scale' ]
+        adopt[ 'rec_fixed' ]
         # the swap quad's bilinear read averages 2x2 exactly
         expect rec_scale == 1 || rec_scale == 2,
             '--rec_scale is 1 or 2, not {rec_scale}'
@@ -9069,6 +9227,9 @@ abstract media_app trinity
         if [ text_mode ]
             cwin : Window[w]
             cwin.draw_console[]
+            # no compose: the app's own step runs here
+            te : element [ cast element [ cwin.app_object ] ]
+            if [ te ] te.on_frame*[ cwin ]
             frames += 1
             return
         window : Window[w]
@@ -9498,6 +9659,13 @@ func load-persistent [ target: Au ]
 Layer Children
     public scroll : vec2f
 
+# a mark on a scrollbar's track: where in the content it sits and
+# how much of it (shares of content_h), and its colour
+class ScrollMark
+    public at    : f32
+    public span  : f32
+    public color : rgba
+
 Layer ScrollLayer
     public thumb_color  : string [ '#fff3' ]
     public thumb_w      : f32 [ 6.0 ]
@@ -9511,6 +9679,12 @@ Layer ScrollLayer
     mutable top_pad     : f32
     mutable grab_off    : f32
     public  active      : bool
+    # marks along the track (an editor's changes), under the thumb;
+    # a press on one is its owner's: on_mark with its index
+    public  marks       : vec ScrollMark
+    public  hover_mark  : i32 [ -1 ]
+    public  on_mark     : lambda none [ i32 ]
+    mutable track_top   : f32
 
     func draw [ cv: Canvas ]
         e : element [ parent ]
@@ -9552,6 +9726,31 @@ Layer ScrollLayer
         track_vis  = vis_h
         scroll_max = max_sc
         grab_w     = base_w * 2.0 + 6.0
+        track_top  = top
+        # the marks: half alpha (whole under the pointer, filling the
+        # track), fading out as the thumb nears
+        if [ marks && marks.count > 0 ]
+            thb : f32 [ thumb_y + thumb_h ]
+            cv.save[]
+            cv.stroke_width[ 0.0 ]
+            for [ i: i32 0, i < marks.count, i += 1 ]
+                mk : ScrollMark marks[ i ]
+                my : f32 [ top + mk.at * vis_h ]
+                mh : f32 [ max[ mk.span * vis_h, 6.0 ] ]
+                d  : f32 [ 0.0 ]
+                if [ my + mh <= thumb_y ] d = thumb_y - (my + mh)
+                el [ my >= thb ] d = my - thb
+                fa : f32 [ clamp[ (d - 8.0) / 8.0, 0.0, 1.0 ] ]
+                if [ fa <= 0.0 ] continue
+                hv : bool [ i == hover_mark ]
+                mw : f32 [ ((hv) ? eff_w : base_w) - 2.0 ]
+                mr : f32 [ (hv) ? 0.0 : 4.0 ]
+                cv.fill_color[ rgba[ r: mk.color.r, g: mk.color.g,
+                    b: mk.color.b, a: ((hv) ? 1.0 : 0.5) * fa ] ]
+                cv.rounded_rect[ cx - mw * 0.5, my, mw, mh,
+                                 mr, mr, mr, mr ]
+                cv.paint[]
+            cv.restore[]
         # the edges take the pointer's grey near light, as the tabs do
         wn : cast Window [ cv.w ]
         cv.save[]
@@ -9583,6 +9782,26 @@ Layer ScrollLayer
         thumb_top : f32 [ my - top_pad - grab_off ]
         return clamp[ (thumb_top / travel) * scroll_max, 0.0,
                       scroll_max ]
+
+    # a place on the element (its view, no scroll) as the track's
+    public func track_y [ ey: f32 ] -> f32
+        return ey - (track_top - top_pad)
+
+    # the mark under a place on the element (view space), off the
+    # thumb; -1 none
+    public func mark_at [ ex: f32, ey: f32 ] -> i32
+        if [ !marks || !bounds || track_vis < 32.0 ] return -1
+        cx : f32 [ bounds.x + bounds.w - thumb_w ]
+        if [ ex < cx - thumb_w || ex >= cx + thumb_w ] return -1
+        ty : f32 [ ey - track_top ]
+        if [ ty >= thumb_y_px && ty < thumb_y_px + thumb_h_px ]
+            return -1
+        for [ i: i32 0, i < marks.count, i += 1 ]
+            mk : ScrollMark marks[ i ]
+            my : f32 [ mk.at * track_vis ]
+            mh : f32 [ max[ mk.span * track_vis, 6.0 ] ]
+            if [ ty >= my && ty < my + mh ] return i
+        return -1
 
     public func grab_at [ my: f32 ]
         mt : f32 [ my - top_pad ]

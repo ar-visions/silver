@@ -1,5 +1,5 @@
-# a machine's installed software, the same here and over ssh: the
-# machine's own orbiter lists it, a Machine reads that list
+# a machine's installed software: a Machine reads it from the
+# machine itself over ssh (its records, its service command)
 extend machine
 
 # one installed app: its name, its section, what it is
@@ -12,6 +12,8 @@ class Software
     public on    : bool
     # built on that machine (its program or library is there)
     public built : bool
+    # a service running now (on is its switch)
+    public running : bool
 
 # the list as text: a line an app, its words by tab
 func software_text [ list: vec Software ] -> string
@@ -42,6 +44,8 @@ class Machine
     public host : string [ '' ]
     # the last thing that went wrong, as the user reads it
     public problem : string [ '' ]
+    # more ssh options: the host key file its install kept
+    public ssh_opts : string [ '' ]
 
     func software [] -> vec Software
         return remote_software[]
@@ -49,28 +53,116 @@ class Machine
     func set_service [ name: string, on: bool ] -> bool
         return remote_set[ name, on ]
 
-    # one line to its orbiter's socket, the answer's lines
+    # one line to its orbiter's socket, the answer's lines; python3
+    # is on every orbiter-os system, nc is not
     func ask [ line: string ] -> vec string
         sk : '${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}'
         sk = '{sk}/trinity-orbiter.sock'
-        sh : 'ssh -o BatchMode=yes -o ConnectTimeout=5 -- {host}'
-        rq : '{sh} \'printf "{line}\\n" | nc -U -q1 {sk}\' 2>&1'
-        return machine_lines[ rq ]
+        op : '-o BatchMode=yes -o ConnectTimeout=5 {ssh_opts}'
+        rq : string {
+            ssh {op} -- {host} 'python3 - {sk} "{line}"' 2>&1 <<PY
+            import socket, sys
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(5)
+            s.connect(sys.argv[1])
+            s.sendall(sys.argv[2].encode() + bytes([10]))
+            s.shutdown(socket.SHUT_WR)
+            got = bytes().join(iter(lambda: s.recv(65536), bytes()))
+            sys.stdout.write(got.decode(errors="replace"))
+            PY
+        }
+        return machine_lines[ rq.trim[] ]
 
+    # its apps from its install's records, its services from its
+    # service command: read on the device, no shell there asked
     func remote_software [] -> vec Software
         problem = ''
-        ls : vec string ask[ 'get software_list' ]
-        tx : string ''
-        for [ l: string ] in ls
-            if [ l.count > 0 ]
-                tx = (tx.count > 0) ? '{tx}\n{l}' : l
-        out : vec Software software_read[ tx ]
-        if [ out.count == 0 ]
-            problem = (tx.count > 0) ? '{host}: {tx}'
-                : 'No answer from orbiter on {host}.'
+        out : vec Software remote_apps[]
+        for [ s: Software ] in remote_services[]
+            out.push[ s ]
+        if [ out.count == 0 ] problem = 'No answer from {host}.'
         return out
 
+    # each record that says software: its name, its first section,
+    # built or source ('name section built')
+    func remote_apps [] -> vec Software
+        op : '-o BatchMode=yes -o ConnectTimeout=5 {ssh_opts}'
+        ls : string {
+            cd /src/silver/install/export || exit;
+            for f in *.agi; do
+              case $f in *.props.agi) continue;; esac;
+              g=$(grep -m1 "^software:" $f | cut -c10- | cut -d, -f1);
+              g=$(echo "$g" | tr -dc a-z);
+              [ -n "$g" ] || continue;
+              m=${{f#silver-}}; m=${{m%.agi}};
+              b=source;
+              [ -e ../build/libsilver-$m.so ] && b=built;
+              echo "$m $g $b";
+            done
+        }
+        rq : string { ssh {op} -- {host} '{ls.trim[]}' 2>&1 }
+        out : vec Software []
+        for [ l: string ] in machine_lines[ rq.trim[] ]
+            ws : vec string l.split[ ' ' ]
+            if [ ws.count != 3 ] continue
+            out.push[ Software [ name: ws[ 0 ], group: ws[ 1 ],
+                kind: 'app', built: ws[ 2 ] == 'built' ] ]
+        return out
+
+    # its services as its service command lists them: switched on,
+    # running
+    func remote_services [] -> vec Software
+        out : vec Software []
+        for [ l: string ] in run[ 'service --status-all' ]
+            # ' [ + ]  name  (enabled)'
+            if [ l.count < 8 || l[ 0 ] != 91 ] continue
+            ws : vec string l.mid[ 5, l.count - 5 ].trim[].split[ ' ' ]
+            if [ ws.count == 0 ] continue
+            out.push[ Software [ name: ws[ 0 ], kind: 'service',
+                on: l.index_of[ '(enabled)' ] >= 0, built: true,
+                running: l[ 2 ] == 43, group: 'services' ] ]
+        return out
+
+    # its status line with no orbiter there: its time up, its clock
+    # and the services running ('up 1h02 | clock s | running a b')
+    func remote_status [] -> string
+        op : '-o BatchMode=yes -o ConnectTimeout=5 {ssh_opts}'
+        rd : 'cut -d" " -f1 /proc/uptime; date +%s'
+        rq : string { ssh {op} -- {host} '{rd}' 2>&1 }
+        ls : vec string machine_lines[ rq.trim[] ]
+        if [ ls.count < 2 ] return ''
+        m : i64 [ i64[ ls[ 0 ].real_value[] ] / 60 ]
+        mm : string '{m % 60}'
+        if [ m % 60 < 10 ] mm = '0{mm}'
+        rn : string ''
+        for [ s: Software ] in remote_services[]
+            if [ s.running ]
+                rn = (rn.count > 0) ? '{rn} {s.name}' : s.name
+        out : string 'up {m / 60}h{mm} | clock {ls[ 1 ]}'
+        if [ rn.count > 0 ] out = '{out} | running {rn}'
+        return out
+
+    # restarts it or powers it off: init's own signals (SIGINT,
+    # SIGUSR2), sent by root over ssh; no shell need run there
+    func power [ again: bool ]
+        op : '-o BatchMode=yes -o ConnectTimeout=5 {ssh_opts}'
+        sg : string [ (again) ? 'INT' : 'USR2' ]
+        rq : string { ssh {op} -l root -- {host} 'kill -{sg} 1' 2>&1 }
+        for [ l: string ] in machine_lines[ rq.trim[] ]
+            if [ l.count > 0 ] problem = '{host}: {l}'
+
+    # a line of silver's on it, over ssh: its output's lines
+    func run [ line: string ] -> vec string
+        op : '-o BatchMode=yes -o ConnectTimeout=5 {ssh_opts}'
+        sv : '/src/silver/install/bin'
+        rq : string { ssh {op} -- {host} '{sv}/{line}' 2>&1 }
+        return machine_lines[ rq.trim[] ]
+
+    # its service command, over ssh: no shell need run there
     func remote_set [ name: string, on: bool ] -> bool
-        w : string [ (on) ? 'on' : 'off' ]
-        ask[ 'app service {name} {w}' ]
-        return true
+        w : string [ (on) ? 'start' : 'stop' ]
+        ls : vec string run[ 'service {name} {w}' ]
+        problem = ''
+        for [ l: string ] in ls
+            if [ l.count > 0 ] problem = '{host}: {l}'
+        return problem.count == 0

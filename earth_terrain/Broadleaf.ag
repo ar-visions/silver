@@ -1,0 +1,70 @@
+extend earth_terrain
+
+# the regions' broadleaf plants read into woody's kinds
+
+# forms woody cannot grow: cacti, ocotillo, palms, agaves
+func land_own_grower [ f: string ] -> bool
+    return f == 'Cactaceae' || f == 'Fouquieriaceae'
+        || f == 'Arecaceae' || f == 'Asparagaceae'
+        || f == 'Rhizophoraceae'
+
+# every broadleaf pick into broadleaf.agi in the share
+export func land_broadleaf []
+    dir : path.path_storage[ 'grass' ]
+    rf : path 'regions.agi'
+    rtx : string rf.load[ typeid[ string ], null ]
+    if [ !rtx ]
+        log 'earth_terrain: no regions.agi: no broadleaf plants'
+        return
+    regs : LandRegions [ regions: vec LandRegion [] ]
+    Au.parse_agi[ null, rtx.chars, regs ]
+    book : WoodyBook [ kinds: vec WoodyKind [] ]
+    seen : vec string []
+    for [ rg: LandRegion ] in regs.regions
+        for [ kind: i32 0, kind < 2, kind += 1 ]
+            picks : vec LandPick [ rg.trees ]
+            if [ kind == 1 ] picks = vec LandPick [ rg.shrubs ]
+            for [ pk: LandPick ] in picks
+                if [ land_conifer_family[ pk.family ] ] continue
+                if [ land_own_grower[ pk.family ] ] continue
+                had : bool [ false ]
+                for [ sn: string ] in seen
+                    if [ sn == pk.ident ] had = true
+                if [ had ] continue
+                seen.push[ pk.ident ]
+                book.kinds.push[ land_broad_kind[ pk, kind == 1, dir ] ]
+    out : path 'broadleaf.agi'
+    out.save[ Au.string_agi[ book ], null ]
+    log 'earth_terrain: {book.kinds.count} broadleaf trees and shrubs'
+
+# one pick: USDA's traits, its own words, a typical height
+func land_broad_kind [ pk: LandPick, shrub: bool, dir: path ]
+    -> WoodyKind
+    k : WoodyKind [ ident: pk.ident, taxon: pk.taxon,
+                    common: pk.common, sym: pk.sym,
+                    article: pk.article, source: 'defaults' ]
+    # a shrub unsaid grows several stems
+    if [ shrub ]
+        k.stems = 7
+        k.tall = 1.5
+    top : f32 [ 0.0 ]
+    if [ pk.sym.count > 0 ]
+        prof_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantProfile?symbol={pk.sym}'
+        prof_file : path '{dir}/usda-p-{pk.sym}.json'
+        pr : map book_json[ book_fetch[ prof_url, prof_file ] ]
+        pid : string book_str[ pr, 'Id' ]
+        if [ pid.count > 0 ]
+            trait_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantCharacteristics/{pid}'
+            trait_file : path '{dir}/usda-c-{pid}.json'
+            woody_usda[ k, book_json[ book_fetch[ trait_url,
+                                                   trait_file ] ] ]
+            top = f32[ land_usda_tall[ pr, dir ] ]
+    if [ top > 0.0 ] k.tall = top * 0.7
+    woody_text[ k, land_wiki[ pk.article, dir ] ]
+    # typical: 40-70% of USDA's mature height (its tallest)
+    if [ top > 0.0 ] k.tall = clamp[ k.tall, top * 0.4, top * 0.7 ]
+    # a low shrub grows as a clump, whatever its record
+    if [ shrub && k.tall < 2.0 ] k.stems = 7
+    edge : string [ (k.toothed) ? 'toothed' : 'smooth' ]
+    log 'earth_terrain: broadleaf {k.taxon}: {k.tall} m, {k.stems} stems, {k.shape}, leaf {k.outline} {k.leaf_l} x {k.leaf_w} cm {edge}, lobes {k.lobes}, leaflets {k.leaflets}, evergreen {k.evergreen}, bark {k.bark_r} {k.bark_g} {k.bark_b}; from {k.source}'
+    return k

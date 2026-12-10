@@ -1752,6 +1752,8 @@ element InstallWizard
 
     # why this page cannot go on; '' when it can
     func why [] -> string
+        bw : boot_el[]
+        if [ page == 0 && bw && !bw.usb_view ] return bw.target_why[]
         if [ page == 1 && !hw_ok[] ]
             un : 'orbiter-os does not support all of this yet.'
             return '{un} Shift+click Continue to go on anyway.'
@@ -2681,6 +2683,10 @@ element InstallWizard
             bs : boot_el[]
             over : bool [ ev.key.shift || ev.key.meta ]
             if [ bs && bs.building ] return
+            # a USB drive or a device: its own page, not this system
+            if [ bs && bs.way != 'here' ]
+                if [ bs.target_why[].count == 0 ] bs.open_target[]
+                return
             if [ bs && bs.kernels.count == 0 && !over ] return
             # the tree takes the chosen kernel first, then on; a
             # dry run writes nothing
@@ -2862,12 +2868,16 @@ element InstallWizard
         if [ page == 0 ]
             title = 'Build orbiter-os'
             note  = 'The kernel the drive takes; build a new one.'
-            # Write installer…: the stick's own heading
+            # Continue on a USB drive or device: its own heading
             ub : boot_el[]
             if [ ub && ub.usb_view && ub.on_phone[] ]
                 title = 'Install orbiter-os on the phone'
                 note  = 'Its boot and userdata are replaced; ' +
                     'Android\'s data is erased.'
+            el [ ub && ub.usb_view && ub.on_pi[] ]
+                title = 'Install orbiter-os on the Raspberry Pi'
+                note  = 'Its SD card is written over USB; ' +
+                    'everything on it is erased.'
             el [ ub && ub.usb_view ]
                 title = 'Make orbiter-os installer'
                 note  = 'Choose the USB drive; ' +
@@ -2898,21 +2908,26 @@ element InstallWizard
                 none : 'No graphics or network hardware was found.'
                 t[ 'hw_none' ] = WizText [ label: none, area: row[ y ] ]
                 y += gap
-            t[ 'role' ] = WizHead [ label: 'Role',
-                area: row[ y + 0.3 ] ]
-            ry : f32 [ y + 1.5 ]
-            t[ 'role_full' ] = WizPick [ label: 'Full',
-                selected: !embedded,
-                area: Region [ 'l1.4 t{ry} w9 h0.94' ] ]
-            t[ 'role_full_about' ] = WizAbout [
-                label: 'A screen, the desktop, every app; SSH by keys.',
-                area: Region [ 'l1.4 t{ry + 1.1} w14.3 h0.8' ] ]
-            t[ 'role_embedded' ] = WizPick [ label: 'Embedded',
-                selected: embedded,
-                area: Region [ 'l16.3 t{ry} w9 h0.94' ] ]
-            t[ 'role_embedded_about' ] = WizAbout [
-                label: 'No screen: orbiter, its services; SSH by keys.',
-                area: Region [ 'l16.3 t{ry + 1.1} r1.4 h0.8' ] ]
+            # page 0's Desktop / Embedded already chose; asked here
+            # only when the wizard starts on this page
+            if [ first_page == 1 ]
+                t[ 'role' ] = WizHead [ label: 'Role',
+                    area: row[ y + 0.3 ] ]
+                ry : f32 [ y + 1.5 ]
+                t[ 'role_full' ] = WizPick [ label: 'Desktop',
+                    selected: !embedded,
+                    area: Region [ 'l1.4 t{ry} w9 h0.94' ] ]
+                t[ 'role_full_about' ] = WizAbout [
+                    label: 'A screen, the desktop, every app; ' +
+                        'SSH by keys.',
+                    area: Region [ 'l1.4 t{ry + 1.1} w14.3 h0.8' ] ]
+                t[ 'role_embedded' ] = WizPick [ label: 'Embedded',
+                    selected: embedded,
+                    area: Region [ 'l16.3 t{ry} w9 h0.94' ] ]
+                t[ 'role_embedded_about' ] = WizAbout [
+                    label: 'No screen: orbiter, its services; ' +
+                        'SSH by keys.',
+                    area: Region [ 'l16.3 t{ry + 1.1} r1.4 h0.8' ] ]
         el [ page == 2 ]
             title = 'Choose a disk'
             note  = 'orbiter-os is installed on it.'
@@ -3066,14 +3081,14 @@ element InstallWizard
                 area: Region { l1.4 b2.05 w4.5 h1.05 } ]
         # while page 0 builds: the build can be stopped
         bs : boot_el[]
-        if [ page == 0 && bs && bs.building && bs.job != 'usb' ]
+        if [ page == 0 && bs && bs.building && !bs.writing[] ]
             t[ 'cancel_build' ] = WizButton [ label: 'Cancel Build',
                 area: Region { l1.4 b2.05 w6 h1.05 } ]
         # writing an installer: its bar between the two buttons;
         # written, it stays, green, until the drive row is left
         wrote : bool [ bs && !bs.building && !bs.failed
             && bs.usb_view && bs.progress >= 1.0 ]
-        if [ page == 0 && bs && bs.job == 'usb'
+        if [ page == 0 && bs && bs.writing[]
              && (bs.building || wrote) ]
             # centred in the dialog, clear of Continue
             side : f32 [ 7.45 ]
@@ -3118,8 +3133,8 @@ element InstallWizard
             # never settled: done or cancelled, it faces the user
             'avatar': SetupAvatar [ settled: false,
                 work_on: (bs && bs.building) || beam_test,
-                edits_in: bs && bs.building && bs.job == 'usb',
-                swap_on: (bs && bs.building && bs.job != 'usb')
+                edits_in: bs && bs.building && bs.writing[],
+                swap_on: (bs && bs.building && !bs.writing[])
                          || beam_test ],
             'panel': WizPanel [ elements: page_els[ panel ],
                 area: Region { l50%-8 t50%-10.5 w32 h21 } ] ]

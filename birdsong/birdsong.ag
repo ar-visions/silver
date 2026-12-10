@@ -26,7 +26,44 @@ import https://huggingface.co/cgeorgiaw/Perch/resolve/main/assets/perch_v2_ebird
     > cp {import_file} {install}/share/birdsong/ebird.csv
     > test -s {install}/share/birdsong/taxonomy.csv || curl -sfL -o {install}/share/birdsong/taxonomy.csv 'https://api.ebird.org/v2/ref/taxonomy/ebird?fmt=csv'
 
+import https://github.com/birdnet-team/geomodel/releases/download/v4.0/BirdNET%2B_Geomodel_V4.0_Global_17K_FP32.onnx
+    > mkdir -p {install}/share/birdsong
+    > cp {import_file} {install}/share/birdsong/geo.onnx
+
+import https://github.com/birdnet-team/geomodel/releases/download/v4.0/BirdNET%2B_Geomodel_V4.0_Global_17K_Labels.txt
+    > cp {import_file} {install}/share/birdsong/geo-labels.txt
+
+import https://github.com/birdnet-team/geomodel/releases/download/v4.0/LICENSE-MODELS.md
+    > cp {import_file} {install}/share/birdsong/geo-license.md
+
+ifdef [ linux ]
+    ifdef [ x86_64 ]
+        import https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.27.0/onnxruntime-linux-x64-glibc2_17-Release-1.27.0.zip
+            > unzip -jo {import_file} '*.h' -d {install}/include
+            > unzip -jo {import_file} '*.so' -d {install}/share/birdsong
+            > unzip -jo {import_file} '*LICENSE' -d {install}/share/ort
+            > unzip -jo {import_file} '*.txt' -d {install}/share/ort
+    ifdef [ arm64 ]
+        import https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.27.0/onnxruntime-linux-aarch64-glibc2_17-Release-1.27.0.zip
+            > unzip -jo {import_file} '*.h' -d {install}/include
+            > unzip -jo {import_file} '*.so' -d {install}/share/birdsong
+            > unzip -jo {import_file} '*LICENSE' -d {install}/share/ort
+            > unzip -jo {import_file} '*.txt' -d {install}/share/ort
+
 import Perch
+import Explore
+
+export func birdsong_catalog []
+    share : bird_share[]
+    root : path.path_install[]
+    tool : bird_quote[ '{share}/data/explore.py' ]
+    tax : bird_quote[ '{root}/share/birdsong/taxonomy.csv' ]
+    cache : path.path_cache[ 'birdsong-media' ]
+    media : bird_quote[ '{cache}' ]
+    dest : bird_quote[ share ]
+    job : command { python3 {tool} export {tax} {media} {dest} }
+    if [ job.exec[ false ] != 0 ]
+        fault 'Birdsong catalogue export failed'
 
 # birds by their song: it listens until Identify, then names them
 element birdsong : trinity
@@ -35,16 +72,64 @@ element birdsong : trinity
     public title : string [ 'birdsong' ]
     # a recording to identify, in place of the mic
     public [ Launch ] file : string
+    persist explore : bool
+    persist bird_query : string [ '' ]
+    persist bird_code : string [ '' ]
+    persist bird_filter : string [ 'All' ]
 
     func render [] -> Elements
         t : Elements []
-        t['view'] = SongView [ file: file, area: Region { l0 t0 r0 b0 } ]
+        t['view'] = SongView [ file: file, hide: explore,
+            area: Region { l0 t56px r0 b0 } ]
+        t['library'] = BirdExplore [ hide: !explore,
+            area: Region { l0 t56px r0 b0 } ]
+        t['record'] = BirdTab [ label: 'Record', selected: !explore,
+            area: Region { l12px t10px r50% h40px } ]
+        t['explore'] = BirdTab [ label: 'Explore', selected: explore,
+            area: Region { l50%+8px t10px r12px h40px } ]
         return t
 
     public func on_frame [ w: Window ]
-        if [ !elements || !elements.contains[ 'view' ] ] return
+        if [ !elements ] return
+        e : BirdExplore [ elements['library'] inherits BirdExplore ]
+        if [ explore && e ]
+            if [ !e.birds ]
+                e.init_catalog[]
+                e.typed = bird_query
+                e.search[ bird_query.trim[].lcase[] ]
+                field : element e.elements['search']
+                if [ field ] field.edit = bird_query
+                if [ bird_code.count ]
+                    for [ item: Bird ] in e.birds
+                        if [ item.code != bird_code ] continue
+                        e.select[ item ]
+                        e.tag = bird_filter
+                        break
+            e.poll[ w ]
+            bird_query = e.typed
+            bird_code = (e.bird) ? e.bird.code : ''
+            bird_filter = e.tag
         v : SongView [ elements[ 'view' ] inherits SongView ]
-        if [ v ] v.poll[ w ]
+        if [ !explore && v ] v.poll[ w ]
+
+    func on_press [ ev: Event ]
+        if [ !ev.origin || !elements ] return
+        id : ev.origin.id
+        if [ id != 'record' && id != 'explore' ] return
+        want : bool [ id == 'explore' ]
+        if [ want == explore ] return
+        v : SongView [ elements['view'] inherits SongView ]
+        e : BirdExplore [ elements['library'] inherits BirdExplore ]
+        if [ want && v ]
+            if [ v.cap ] v.cap.close[]
+            v.cap = null
+            if [ v.clip && v.player ] v.player.stop_clip[ v.clip ]
+        el
+            if [ e ] e.stop_audio[]
+            if [ v && v.listed && v.phase == 0 ] v.open_mic[]
+        explore = want
+        ev.no_default = true
+        if [ ux ] ux.restyle = true
 
 # a species named in a take, how sure
 class Heard
@@ -157,14 +242,17 @@ element SongView
         level = 0.0
         started = epoch_millis[]
         why = null
-        if [ !cap ]
-            cap = spectra [ size: 1024, sample_rate: 48000,
-                            device: 'default' ]
+        open_mic[]
+        phase = 0
+        if [ ux ] ux.restyle = true
+
+    func open_mic []
+        cap = spectra [ size: 1024, sample_rate: 48000,
+                        device: 'default' ]
         if [ !cap.open[] ]
             why = 'no microphone'
             cap = null
-        phase = 0
-        if [ ux ] ux.restyle = true
+        el why = null
 
     # each frame: the mic's blocks taken; a window identified
     func poll [ w: Window ]
@@ -328,9 +416,6 @@ element SongView
         playing = tk.stem
         if [ ux ] ux.restyle = true
 
-    func font [ cv: Canvas, weight: string, px: f32 ]
-        chart_font[ cv, weight, px ]
-
     func text [ cv: Canvas, s: string, x: f32, y: f32, w: f32, h: f32,
                 ax: f32, col: string ]
         chart_text[ cv, s, x, y, w, h, ax, col ]
@@ -354,12 +439,12 @@ element SongView
         cv.rounded_rect[ 0.0, 0.0, bw, bh, 0.0, 0.0, 0.0, 0.0 ]
         cv.paint[]
         y : f32 [ pad ]
-        font[ cv, 'SemiBold', round[ 26.0 * un ] ]
+        chart_font[ cv, 'Bold', round[ 26.0 * un ] ]
         text[ cv, 'birdsong', pad, y, bw - pad * 2.0, 30.0 * un, 0.0,
               '#ffffff' ]
         y += 34.0 * un
         st : string [ (why) ? why : status_text[] ]
-        font[ cv, 'Regular', round[ 16.0 * un ] ]
+        chart_font[ cv, 'Regular', round[ 16.0 * un ] ]
         text[ cv, st, pad, y, bw - pad * 2.0, 22.0 * un, 0.0, mute ]
         y += 34.0 * un
         # the button: red while it listens, blue once it stops
@@ -380,14 +465,14 @@ element SongView
         cv.paint[]
         lab : string [ (phase == 0) ? 'Identify'
                        : ((phase == 1) ? '…' : 'Listen') ]
-        font[ cv, 'SemiBold', round[ 22.0 * un ] ]
+        chart_font[ cv, 'Bold', round[ 22.0 * un ] ]
         text[ cv, lab, btn_x - btn_r, btn_y - btn_r, btn_r * 2.0,
               btn_r * 2.0, 0.5, '#ffffff' ]
         y = btn_y + btn_r * 1.25 + 8.0 * un
         # the take shown: its birds, how sure
         if [ shown && phase == 2 ]
             if [ shown.heard.count == 0 ]
-                font[ cv, 'Regular', round[ 18.0 * un ] ]
+                chart_font[ cv, 'Regular', round[ 18.0 * un ] ]
                 text[ cv, 'No bird recognised', pad, y, bw - pad * 2.0,
                       26.0 * un, 0.5, '#e5e7eb' ]
                 y += 34.0 * un
@@ -408,12 +493,12 @@ element SongView
                 cv.rounded_rect[ pad * 0.5, y + 2.0, bw - pad, take_h - 4.0,
                                  10.0, 10.0, 10.0, 10.0 ]
                 cv.paint[]
-            font[ cv, 'SemiBold', round[ 16.0 * un ] ]
+            chart_font[ cv, 'Bold', round[ 16.0 * un ] ]
             first : string [ (tk.heard.count > 0) ? tk.heard[ 0 ].common
                              : 'nothing recognised' ]
             text[ cv, first, pad, y + 3.0 * un, bw * 0.6, 22.0 * un, 0.0,
                   '#ffffff' ]
-            font[ cv, 'Regular', round[ 13.0 * un ] ]
+            chart_font[ cv, 'Regular', round[ 13.0 * un ] ]
             text[ cv, when_text[ tk.stem ], pad, y + 23.0 * un, bw * 0.6,
                   18.0 * un, 0.0, mute ]
             more : string [ (tk.heard.count > 1)
@@ -444,12 +529,13 @@ element SongView
     # a bird: its name, its Latin name, a bar of how sure
     func heard_row [ cv: Canvas, h: Heard, y: f32, bw: f32, pad: f32,
                      un: f32, mute: string ] -> f32
-        font[ cv, 'SemiBold', round[ 20.0 * un ] ]
-        text[ cv, h.common, pad, y, bw * 0.7, 26.0 * un, 0.0, '#ffffff' ]
+        chart_font[ cv, 'Bold', round[ 20.0 * un ] ]
+        text[ cv, h.common, pad, y, bw * 0.7, 26.0 * un, 0.0,
+              '#ffffff' ]
         pc : i32 [ i32[ round[ h.score * 100.0 ] ] ]
         text[ cv, '{pc}%', bw * 0.7, y, bw * 0.3 - pad, 26.0 * un, 1.0,
               '#93c5fd' ]
-        font[ cv, 'Regular', round[ 14.0 * un ] ]
+        chart_font[ cv, 'Regular', round[ 14.0 * un ] ]
         text[ cv, h.sci, pad, y + 24.0 * un, bw - pad * 2.0, 18.0 * un,
               0.0, mute ]
         by : f32 [ y + 45.0 * un ]

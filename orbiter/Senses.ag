@@ -1,0 +1,177 @@
+# the senses: an app says what it senses (export senses ['gaze']),
+# a module what it gives (export provides ['gaze', 'head']). While
+# a running app senses what a provider gives, that provider runs on
+# the first machine with its service switched on: this one, else
+# each device in devices.agi's order. A device's readings come back
+# over ssh: its provider joins our socket through the tunnel (no
+# shell there); the provider stops once no app senses it.
+extend orbiter
+
+# it gives something to apps that sense it
+func orbiter.gives [ ae: AppEntry ] -> bool
+    return ae && ae.provides && ae.provides.count > 0
+
+# an instance's module senses (its export's text, read once)
+func orbiter.senses_of [ src: path ] -> string
+    if [ !src ] return ''
+    if [ !sense_of ] sense_of = map string [ string ] []
+    k : string '{src}'
+    if [ !sense_of.contains[ k ] ]
+        tx : string src.load[ typeid[ string ], null ]
+        sense_of[ k ] = (tx) ? source_word[ tx, 'export senses' ] : ''
+    return sense_of[ k ]
+
+# an export's list as words: "['gaze', 'head']" is gaze, head
+func orbiter.export_words [ tx: string ] -> vec string
+    out : vec string []
+    if [ !tx ] return out
+    for [ p: string ] in tx.split[ "," ]
+        w : string p.trim[]
+        if [ w.starts_with[ "[" ] ] w = w.mid[ 1, w.count - 1 ].trim[]
+        if [ w.ends_with[ "]" ] ] w = w.mid[ 0, w.count - 1 ].trim[]
+        if [ w.count >= 2 && w.starts_with[ "'" ] ]
+            w = w.mid[ 1, w.count - 2 ]
+        if [ w.count > 0 ] out.push[ w ]
+    return out
+
+# a module's senses hold one of these words
+func orbiter.senses_any [ src: path, words: vec string ] -> bool
+    ss : vec string export_words[ senses_of[ src ] ]
+    for [ w: string ] in words
+        if [ ss.contains[ w ] ] return true
+    return false
+
+# a running app here senses something the provider gives
+func orbiter.sense_wanted [ ae: AppEntry ] -> bool
+    if [ !instances || !gives[ ae ] ] return false
+    gives : vec string export_words[ ae.provides ]
+    for [ av: AppView ] in instances
+        if [ av && !av.ended && av.src && senses_any[ av.src, gives ] ]
+            return true
+    return false
+
+# the provider's own socket: its program, run by the service
+# command
+func orbiter.provider_send [ ae: AppEntry, ln: string ]
+    agent_sock_send[ ae.name.chars, ln.chars ]
+
+# where it runs: 'here', a device's name, or '' (switched off on
+# every machine)
+func orbiter.sense_pick [ ae: AppEntry ] -> string
+    if [ service_is_on[ ae.name ] ] return 'here'
+    for [ d: string ] in device_list[]
+        sp : i32 [ d.index_of[ ' ' ] ]
+        if [ sp <= 0 ] continue
+        nm : string d.mid[ 0, sp ]
+        if [ sp >= d.count - 1 ] continue
+        m : Machine [ host: d.mid[ sp + 1, d.count - sp - 1 ],
+            ssh_opts: device_ssh[ nm ] ]
+        for [ s: Software ] in m.software[]
+            if [ s.name == ae.name && s.on && s.built ] return nm
+    return ''
+
+# the socket a device's provider sends to: ours, carried by ssh
+func orbiter.sense_far [] -> string
+    hn : path '/etc/hostname'
+    h : string hn.load[ typeid[ string ], null ]
+    if [ !h ] h = 'pc'
+    return '/tmp/orbiter-sense-{h.trim[]}.sock'
+
+# ssh to a device: its options, more of them, then the host
+func orbiter.sense_ssh_with [ dev: string, more: string ] -> string
+    op : '-o BatchMode=yes -o ConnectTimeout=5 {device_ssh[ dev ]}'
+    return 'ssh {op} {more} -- {device_host[ dev ]}'
+
+func orbiter.sense_ssh [ dev: string ] -> string
+    return sense_ssh_with[ dev, '' ]
+
+# the ssh that carries the device's readings to our socket
+func orbiter.sense_tunnel [ dev: string ] -> string
+    rt : string getenv[ 'XDG_RUNTIME_DIR' ]
+    if [ !rt ] rt = '/run/user/{getuid[]}'
+    ka : '-o ServerAliveInterval=5 -o ServerAliveCountMax=2'
+    op : '-N -o ExitOnForwardFailure=yes {ka}'
+    fw : '-R {sense_far[]}:{rt}/trinity-orbiter.sock'
+    return sense_ssh_with[ dev, '{op} {fw}' ]
+
+# the ssh itself (its line starts with ssh), not a shell naming it
+func orbiter.sense_tunnel_up [ dev: string ] -> bool
+    c : command [ 'pgrep -f -- "^ssh .*-R {sense_far[]}:" > /dev/null' ]
+    return c.exec[ false ] == 0
+
+# the provider on the device told, without waiting: our socket
+# (the tunnel's end there) takes its readings. no orbiter there:
+# its service command runs it, if switched on there
+func orbiter.sense_lease [ dev: string, ae: AppEntry ]
+    rt : '${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}'
+    sk : '{rt}/trinity-{ae.name}.sock'
+    sv : '/src/silver/install/bin/service {ae.name}'
+    up : '{sv} status | grep -q enabled'
+    up = '{up} && {{ {sv} status > /dev/null || {sv} run; }} &&'
+    ln : string 'app join 0 {sense_far[]}'
+    rq : string {
+        {sense_ssh[ dev ]} '{up} python3 - {sk} "{ln}"' \
+            > /dev/null 2>&1 <<PY &
+        import socket, sys
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(5)
+        s.connect(sys.argv[1])
+        s.sendall(sys.argv[2].encode() + bytes([10]))
+        PY
+    }
+    c : command [ rq.trim[] ]
+    c.exec[ false ]
+
+# a provider no longer sensed where it ran: ended there, its
+# switch as it was
+func orbiter.sense_end [ ae: AppEntry, wh: string ]
+    if [ wh == 'here' ]
+        service_cmd[ ae.name, 'end' ]
+    el [ wh.count > 0 ]
+        k : command [ 'pkill -f -- "^ssh .*-R {sense_far[]}:"' ]
+        k.exec[ false ]
+        sv : '/src/silver/install/bin/service {ae.name} end'
+        e : command [ '{sense_ssh[ wh ]} {sv} > /dev/null 2>&1 &' ]
+        e.exec[ false ]
+    log 'orbiter: {ae.name} ended: no app senses it'
+
+# each second: every provider where an app senses it, nowhere
+# else; it sends its readings to our socket (here, or through the
+# tunnel from a device), told 3 s apart
+func orbiter.sense_tick []
+    now : i64 epoch_millis[]
+    if [ now - sense_at < 1000 ] return
+    sense_at = now
+    if [ !sense_where ] sense_where = map string [ string ] []
+    tell : bool [ now - sense_lent > 3000 ]
+    if [ tell ] sense_lent = now
+    for [ ae: AppEntry ] in service_list[]
+        if [ !gives[ ae ] ] continue
+        wh : string [ (sense_where.contains[ ae.name ])
+                      ? sense_where[ ae.name ] : '' ]
+        if [ !sense_wanted[ ae ] ]
+            if [ wh.count > 0 && wh != 'none' ] sense_end[ ae, wh ]
+            if [ wh.count > 0 ] sense_where.rm[ '{ae.name}' ]
+            continue
+        if [ wh.count == 0 ]
+            wh = sense_pick[ ae ]
+            if [ wh.count == 0 ] wh = 'none'
+            sense_where[ '{ae.name}' ] = '{wh}'
+            log 'orbiter: {ae.name} sensed: runs on {wh}'
+        if [ wh == 'none' ] continue
+        if [ wh == 'here' ]
+            if [ !service_running[ ae ] ] service_cmd[ ae.name, 'run' ]
+            if [ tell ]
+                rt : string getenv[ 'XDG_RUNTIME_DIR' ]
+                if [ !rt ] rt = '/run/user/{getuid[]}'
+                provider_send[ ae,
+                    'app join 0 {rt}/trinity-orbiter.sock\n' ]
+            continue
+        # one start at a time: a second's rm took the first's socket
+        if [ !sense_tunnel_up[ wh ] && now - sense_dial > 10000 ]
+            sense_dial = now
+            fr : string '{sense_ssh[ wh ]} rm -f {sense_far[]}'
+            t : command [ '({fr}; exec {sense_tunnel[ wh ]}) '
+                + '> /dev/null 2>&1 &' ]
+            t.exec[ false ]
+        if [ tell ] sense_lease[ wh, ae ]

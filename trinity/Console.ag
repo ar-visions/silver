@@ -64,7 +64,6 @@ class ConsoleSession
     mutable anchor_line : i32 [ 0 ]
     mutable anchor_col  : i32 [ 0 ]
     mutable dragging        : bool
-    mutable scroll_dragging : bool
     mutable lh_cache    : f32
     mutable cw_cache    : f32
     mutable hover_link_line : i32 [ -1 ]
@@ -1028,12 +1027,12 @@ func follow_scroll [ con_el: object, s: ConsoleSession, max_s: f32,
                      vh: f32 ]
     con : cast Console [ con_el ]
     s.max_scroll = max_s
-    if [ !s.scroll_dragging && !s.user_scrolled ]
+    if [ !con.sb_drag && !s.user_scrolled ]
         s.scroll_goal = max_s
         # new output follows at once: an eased follow bounces
         s.scroll = max_s
     s.scroll_goal = clamp[ s.scroll_goal, 0.0, max_s ]
-    if [ s.scroll_dragging ] s.scroll = s.scroll_goal
+    if [ con.sb_drag ] s.scroll = s.scroll_goal
     d : f32 [ s.scroll_goal - s.scroll ]
     if [ d > 0.5 || d < -0.5 ]
         s.scroll = filter_n[ s.scroll, s.scroll_goal, 0.3,
@@ -1937,83 +1936,50 @@ element Console
         if [ !app ] return false
         return app.open_at*[ path '{fp}', lno, sc ]
 
-    # a command's mark on the scrollbar's track, as the editor's git
-    # rails: its line's place in the whole log, at least 4px tall;
-    # null when the track is not shown (the program's own screen, a
-    # filter, all of it in view)
-    func mark_box [ s: ConsoleSession, i: i32 ] -> rect
+    # each command's line as a mark on the scrollbar's track: its
+    # place in the whole log; none while the track is not the log's
+    # (the program's own screen, a filter)
+    func draw_marks [ cv: Canvas, s: ConsoleSession ]
         sb : ScrollLayer (layers) ? cast ScrollLayer [
             layers['scrollbar'] ] : null
-        cl : Layer (layers) ? layers[ 'content' ] : null
-        if [ !sb || !sb.bounds || !cl || !cl.bounds || s.in_alt
-             || content_h <= bounds.h || !s.cmd_lines ]
-            return null
+        if [ !sb ] return
+        ms : vec ScrollMark []
         flt : string filter[]
-        if [ flt && flt.count > 0 ] return null
-        lh : f32 [ (s.lh_cache > 0.0) ? s.lh_cache : 22.0 ]
-        top : f32 [ cl.bounds.y + 8.0 ]
-        vis : f32 [ sb.bounds.y + sb.bounds.h - top ]
-        if [ vis < 32.0 ] return null
-        ry : f32 [ top + f32[ s.cmd_lines[ i ] ] * lh / content_h
-                   * vis ]
-        rh : f32 [ max[ lh / content_h * vis, 4.0 ] ]
-        w : f32 [ sb.thumb_w * 2.0 ]
-        rx : f32 [ sb.bounds.x + sb.bounds.w - sb.thumb_w - w * 0.5 ]
-        return rect [ x: rx, y: ry, w: w, h: rh ]
+        if [ s.cmd_lines && !s.in_alt && content_h > bounds.h
+             && !(flt && flt.count > 0) ]
+            lh : f32 [ (s.lh_cache > 0.0) ? s.lh_cache : 22.0 ]
+            for [ ln: i32 ] in s.cmd_lines
+                ms.push[ ScrollMark [ at: f32[ ln ] * lh / content_h,
+                    span: lh / content_h,
+                    color: rgba[ r: 0.502, g: 0.42, b: 1.0, a: 1.0 ] ] ]
+        sb.marks      = ms
+        sb.hover_mark = mark_hover - 1
+        if [ !sb.on_mark ] sb.on_mark = lambda mark_go[ a ]
 
-    # the marks: the thumb's rest width, half alpha, solid and the
-    # track's width under the pointer, fading out as the thumb nears
-    # (gone 8px from its edge, full 16px away); the thumb paints over
-    func draw_marks [ cv: Canvas, s: ConsoleSession ]
-        if [ !s.cmd_lines || !mark_box[ s, 0 ] ] return
-        sb : ScrollLayer cast ScrollLayer [ layers['scrollbar'] ]
-        cl : Layer layers[ 'content' ]
-        thy : f32 [ cl.bounds.y + 8.0 + sb.thumb_y_px ]
-        thb : f32 [ thy + sb.thumb_h_px ]
-        cv.save[]
-        cv.stroke_width[ 0.0 ]
-        for [ i: i32 0, i < s.cmd_lines.count, i += 1 ]
-            b : rect mark_box[ s, i ]
-            d : f32 [ 0.0 ]
-            if [ b.y + b.h <= thy ] d = thy - (b.y + b.h)
-            el [ b.y >= thb ] d = b.y - thb
-            fa : f32 [ clamp[ (d - 8.0) / 8.0, 0.0, 1.0 ] ]
-            if [ fa <= 0.0 ] continue
-            hv : bool [ mark_hover == i + 1 ]
-            rw : f32 [ ((hv) ? b.w : sb.thumb_w) - 2.0 ]
-            rr : f32 [ (hv) ? 0.0 : 4.0 ]
-            cv.fill_color[ rgba[ r: 0.502, g: 0.42, b: 1.0,
-                                 a: ((hv) ? 1.0 : 0.5) * fa ] ]
-            cv.rounded_rect[ b.x + (b.w - rw) * 0.5, b.y, rw, b.h, rr,
-                             rr, rr, rr ]
-            cv.paint[]
-        cv.restore[]
+    # a command's mark pressed: its line shown, a line of the one
+    # before above it
+    func mark_go [ i: i32 :: c: Console ] -> none
+        cs : ConsoleSession c.session[]
+        if [ !cs || !cs.cmd_lines || i >= cs.cmd_lines.count ] return
+        lh : f32 [ (cs.lh_cache > 0.0) ? cs.lh_cache : 22.0 ]
+        cs.user_scrolled = true
+        c.set_scroll[ cs, f32[ cs.cmd_lines[ i ] - 1 ] * lh ]
 
-    # the command mark at a point (index + 1; 0 none), a few px of
-    # slack about each; y in the element's view (its scroll taken off)
+    # the mark under a place (content space), 1-based; 0 none
     func mark_at [ s: ConsoleSession, x: f32, y: f32 ] -> i32
-        if [ !s.cmd_lines ] return 0
-        for [ i: i32 0, i < s.cmd_lines.count, i += 1 ]
-            b : rect mark_box[ s, i ]
-            if [ !b ] return 0
-            if [ x >= b.x - 4.0 && x <= b.x + b.w + 4.0
-                 && y >= b.y - 3.0 && y <= b.y + b.h + 3.0 ]
-                return i + 1
-        return 0
+        sb : ScrollLayer (layers) ? cast ScrollLayer [
+            layers['scrollbar'] ] : null
+        return (sb) ? sb.mark_at[ x, y ] + 1 : 0
+
+    # the scrollbar's drag: the log's scroll, at once
+    func scroll_to [ sy: f32 ]
+        s : ConsoleSession session[]
+        if [ s && sy >= 0.0 ] set_scroll[ s, sy ]
 
     func on_press [ ev: Event ]
         s : ConsoleSession session[]
         if [ !s ] return
         set_focus[]
-        # a command's mark: its line shown, a line of the one before
-        # above it
-        mk : i32 mark_at[ s, ev.mouse.pos.x,
-                          ev.mouse.pos.y - scroll.y ]
-        if [ mk > 0 && ev.mouse.button == 0 ]
-            lh : f32 [ (s.lh_cache > 0.0) ? s.lh_cache : 22.0 ]
-            s.user_scrolled = true
-            set_scroll[ s, f32[ s.cmd_lines[ mk - 1 ] - 1 ] * lh ]
-            return
         # the right button copies the selection; the middle pastes
         if [ ev.mouse.button == 1 ]
             txt : string s.selection_text[]
@@ -2026,20 +1992,6 @@ element Console
             return
         ele : Layer (layers) ? layers[ 'content' ] : null
         if [ !ele || !ele.bounds ] return
-        rel_x : f32 [ ev.mouse.pos.x - ele.bounds.x ]
-        sb : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        grab : f32 [ (sb
-            && sb.thumb_w > 0.0) ? sb.thumb_w * 2.0 + 8.0 : 16.0 ]
-        if [ sb && sb.scroll_max > 0.0 && rel_x > ele.bounds.w - grab ]
-            my : f32 [ ev.mouse.pos.y - ele.bounds.y - scroll.y ]
-            sb.grab_at[ my ]
-            sy : f32 [ sb.drag_to[ my ] ]
-            if [ sy >= 0.0 ]
-                s.scroll_dragging = true
-                sb.active         = true
-                set_scroll[ s, sy ]
-            return
         place_cursor[ ev ]
         if [ open_link_at[ s.sel_line, s.sel_col ] ]
             s.sel_line = -1
@@ -2061,20 +2013,11 @@ element Console
         if [ mk != mark_hover ]
             mark_hover = mk
             pristine = false
-        ele : Layer (layers) ? layers[ 'content' ] : null
-        if [ s.scroll_dragging && ele && ele.bounds ]
-            sb : ScrollLayer (layers) ? cast ScrollLayer [
-                layers['scrollbar'] ] : null
-            if [ sb ]
-                sy : f32 [
-                    sb.drag_to[
-                        ev.mouse.pos.y - ele.bounds.y - scroll.y ] ]
-                if [ sy >= 0.0 ] set_scroll[ s, sy ]
-            return
         if [ s.dragging ]
             place_cursor[ ev ]
             pristine = false
             return
+        ele : Layer (layers) ? layers[ 'content' ] : null
         if [ !ele || !ele.bounds || s.line_count[] <= 0 ] return
         lh : f32 [ (s.lh_cache > 0.0) ? s.lh_cache : 22.0 ]
         cw : f32 [ (s.cw_cache > 0.0) ? s.cw_cache : 8.0 ]
@@ -2094,13 +2037,7 @@ element Console
     func on_release [ ev: Event ]
         s : ConsoleSession session[]
         if [ !s ] return
-        s.dragging        = false
-        s.scroll_dragging = false
-        sb : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        if [ sb ]
-            sb.active = false
-            ux.will_animate = true
+        s.dragging = false
 
     func on_leave [ ev: Event ]
         if [ mark_hover != 0 ]
@@ -2121,7 +2058,7 @@ element Console
         if [ ns > s.max_scroll ] ns = s.max_scroll
         s.scroll_goal = ns
         # a drag moves it at once; else it eases there as it draws
-        if [ s.scroll_dragging ] s.scroll = ns
+        if [ sb_drag ] s.scroll = ns
         scroll.y = s.scroll
         s.user_scrolled = ns < s.max_scroll - 1.0
         pristine = false

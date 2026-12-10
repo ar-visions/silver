@@ -22,6 +22,7 @@ hyperspace2/share/textures
 hyperspace2/models
 orion
 hires
+wayfarer
 *.h5
 *.ares
 *.ours
@@ -89,7 +90,7 @@ install-sh
 # planet maps: downloaded, never committed
 scenes/textures/
 earth/textures/
-enceladus/textures/
+saturn/textures/
 europa/textures/
 mars/textures/
 milkyway/textures/

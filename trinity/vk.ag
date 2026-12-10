@@ -23,6 +23,8 @@ class LayoutBinding
     public count   : u32
     public format  : Au_t
     public volume  : bool           # sampler3D: a Texture with depth > 1
+    # sampler2DArray: a Texture of TextureLevels with layers
+    public layered : bool
 
 # storage image binding for compute shaders. emits
 # layout(<glsl_format>, set=1, binding=N) writeonly uniform image2D
@@ -224,6 +226,8 @@ class Render
     # a caller's own GPU timestamps (stamp, stamps_read)
     intern  stamp_pool                     : VkQueryPool
     intern  stamp_ms                       : f32
+    # colour in half floats (light that adds past 1: a galaxy)
+    public  hdr                            : bool
 
     public func hash[] -> u64
         return u64[handle[a]]
@@ -293,7 +297,9 @@ class Render
             ctag : string [ (tag) ? tag : 'rcolor' ]
             color = Texture [ vk: vk, w: w, width: width,
                               height: height,
-                vk_format: w.surface_format.format, swap: !backbuffer,
+                vk_format: (hdr) ? VK_FORMAT_R16G16B16A16_SFLOAT
+                           : w.surface_format.format,
+                swap: !backbuffer,
                 surface: Surface.color, vk_image: vk_swap_image,
                 tag: ctag,
                 nearest: nearest, mip_levels: (mips > 1) ? mips : 1,
@@ -1141,7 +1147,8 @@ class Render
         has_depth_init : bool [ use_depth ]
         attachments : local VkAttachmentDescription [2] [
             [
-                format:         w.surface_format.format,
+                format:         (hdr) ? VK_FORMAT_R16G16B16A16_SFLOAT
+                                : w.surface_format.format,
                 samples:        VK_SAMPLE_COUNT_1_BIT,
                 loadOp:         color_load_op,
                 storeOp:        VK_ATTACHMENT_STORE_OP_STORE,
@@ -1276,7 +1283,9 @@ class Render
             ctag : string [ (tag) ? tag : 'rcolor' ]
             color = Texture [ vk: vk, w: w, width: width,
                               height: height,
-                vk_format: w.surface_format.format, swap: !backbuffer,
+                vk_format: (hdr) ? VK_FORMAT_R16G16B16A16_SFLOAT
+                           : w.surface_format.format,
+                swap: !backbuffer,
                 surface: Surface.color, vk_image: vk_swap_image,
                 tag: ctag,
                 nearest: nearest, mip_levels: (mips > 1) ? mips : 1,
@@ -5313,8 +5322,10 @@ class TextureLevels
     public height : i32
     public count  : i32
     public data   : vec u8
+    # layers of an array (each level's, one after another); 0 one
+    public layers : i32
 
-    # level l's bytes in the format
+    # level l's bytes in the format, one layer's
     public func size_of [ l: i32 ] -> i64
         w : i64 [ max[ i64[ width ] >> i64[ l ], 1 ] ]
         h : i64 [ max[ i64[ height ] >> i64[ l ], 1 ] ]
@@ -5720,6 +5731,8 @@ class Texture
 
         img :  sampler inherits Image
         lv : sampler inherits TextureLevels
+        # an array of layers, not a cube's faces
+        arr : bool [ lv && lv.layers > 1 ]
         ansio: 4
         sampler_size: i32 [ 0 ]
         fill: local u8[256]
@@ -5735,6 +5748,7 @@ class Texture
             height     = lv.height
             vk_format  = lv.format
             mip_levels = lv.count
+            layer_count = max[ lv.layers, 1 ]
             ansio      = (anisotropy > 0) ? anisotropy : 4
         el
             if [ width > 0 || img ]
@@ -5790,7 +5804,7 @@ class Texture
                 imageType:     (depth > 1) ? VK_IMAGE_TYPE_3D
                 : VK_IMAGE_TYPE_2D,
                 format:        vk_format,
-                flags:         (layer_count >= 6)
+                flags:         (layer_count >= 6 && !arr)
                 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0,
                 extent:        VkExtent3D [ width, height,
                         (depth > 1) ? depth : 1 ],
@@ -5908,14 +5922,14 @@ class Texture
                                 aspectMask:     VK_IMAGE_ASPECT_COLOR_BIT,
                                 mipLevel:       l,
                                 baseArrayLayer: 0,
-                                layerCount:     1
+                                layerCount:     layer_count
                             ],
                             imageOffset: VkOffset3D [ 0, 0, 0 ],
                             imageExtent: VkExtent3D [
                                 max[ width >> l, 1 ],
                                 max[ height >> l, 1 ], 1 ]
                         ]]
-                    at += lv.size_of[ l ]
+                    at += lv.size_of[ l ] * i64[ layer_count ]
                 transition_in[ cmd.cmd,
                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ]
                 cmd.submit[ ]
@@ -5926,6 +5940,7 @@ class Texture
 
             if [ !vk_image_view ]
                 view_type: (depth > 1)       ? VK_IMAGE_VIEW_TYPE_3D :
+                           (arr) ? VK_IMAGE_VIEW_TYPE_2D_ARRAY :
                            (layer_count >  6) ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY :
                            (layer_count == 6) ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D
                 viewInfo: VkImageViewCreateInfo [
@@ -7907,3 +7922,58 @@ func placeholder_image [ sampler: object, size: i32, fill: @u8,
         sampler_size = s * sizeof[ rgba8 ]
     el
         fault "sampler data required"
+
+# a storage map copied into dst's level 0, then dst's mip chain made,
+# all in r's open batch (for maps a compute pass writes each frame)
+func render_mips [ r: Render, src: Texture, dst: Texture ]
+    if [ !src || !dst || !src.vk_image || !dst.vk_image ] return
+    r.begin_record[]
+    if [ r.pass_open ]
+        vkCmdEndRenderPass[ r.vk_command_buffer ]
+        r.pass_open = false
+    c : VkCommandBuffer [ r.vk_command_buffer ]
+    img : VkImage [ dst.vk_image ]
+    src.transition_in[ c, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL ]
+    dst.transition_in[ c, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ]
+    mw : i32 [ dst.width ]
+    mh : i32 [ dst.height ]
+    sw : i32 [ src.width ]
+    sh : i32 [ src.height ]
+    n : i32 [ max[ dst.mip_levels, 1 ] ]
+    for [ i: i32 0, i < n, i += 1 ]
+        from : VkImage [ (i == 0) ? src.vk_image : img ]
+        if [ i > 0 ]
+            r.mip_bar[ c, img, i - 1, 1,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT ]
+        vkCmdBlitImage[ c, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+            VkImageBlit [
+                srcSubresource: VkImageSubresourceLayers [
+                    aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
+                    mipLevel: (i == 0) ? 0 : i - 1, baseArrayLayer: 0,
+                    layerCount: 1 ],
+                srcOffsets: [ VkOffset3D [ 0, 0, 0 ],
+                              VkOffset3D [ sw, sh, 1 ] ],
+                dstSubresource: VkImageSubresourceLayers [
+                    aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
+                    mipLevel: i, baseArrayLayer: 0, layerCount: 1 ],
+                dstOffsets: [ VkOffset3D [ 0, 0, 0 ],
+                              VkOffset3D [ mw, mh, 1 ] ] ],
+            VK_FILTER_LINEAR ]
+        sw = mw
+        sh = mh
+        mw = max[ 1, mw / 2 ]
+        mh = max[ 1, mh / 2 ]
+    if [ n > 1 ]
+        r.mip_bar[ c, img, 0, n - 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT ]
+    r.mip_bar[ c, img, n - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT ]
+    dst.vk_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL

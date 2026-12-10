@@ -1,7 +1,9 @@
 # earth module
-# earth and its moon: a planet module over the scenes utilities
+# earth and its moon: a planet module over the scenes utilities.
+# earth in orbit (close, far, wide), down at the sea under the
+# clouds (the clouds module's scene), or its night sky's aurora
 export 0.1.0
-export scenes ['Moon']
+export scenes ['Earth', 'Moon']
 export dependencies ['orbiter']
 import vec
 import img
@@ -9,6 +11,8 @@ import gltf
 import trinity
 import tls
 import scenes
+import clouds
+import aurora
 
 import <stdio.h>
 import <stdlib.h>
@@ -638,9 +642,27 @@ EarthShader CloudShader
     }
 
 
-Backdrop EarthPrev
+# where the Earth scene looks from
+enum EarthView
+    close  : 0
+    far    : 1
+    wide   : 2
+    sea    : 3
+    aurora : 4
+
+Backdrop Earth
+    # the settings it uses
+    public [ Live ] vantage : EarthView [ EarthView.close ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
     public func bg_color [ ] -> rgba
+        if [ shown == 1 && sea ] return sea.bg_color[]
+        if [ shown == 2 && sky ] return sky.bg_color[]
         return color
     # eased camera distance / angle; p_set marks the first frame
     intern e_cur  : f32
@@ -651,6 +673,11 @@ Backdrop EarthPrev
     intern cloud  : CloudShader
     intern models : vec Model
     intern target : Render
+    # down at the sea, under the clouds; the sky over it at night
+    intern sea    : Clouds
+    intern sky    : AuroraNight
+    # whose picture is up: 0 the orbit's, 1 the sea's, 2 the sky's
+    intern shown  : i32
     intern built  : bool
     # async load: worker decodes, draw waits on ready for vk work
     intern ready     : bool
@@ -709,7 +736,7 @@ Backdrop EarthPrev
     public func on_unload [ ]
         if [ ux && ux.element_targets ] ux.element_targets.rm[ id ]
 
-    func load_bg [ arg: object :: t: EarthPrev ]
+    func load_bg [ arg: object :: t: Earth ]
         t0 : i64 [ Au.epoch_millis[] ]
         log 'scene load_bg start at {t0}'
         t.build_models[]
@@ -717,8 +744,49 @@ Backdrop EarthPrev
         log 'scene load_bg done in {t1 - t0}ms at {t1}'
         t.ready = true
 
+    # a place's own scene: made as orbiter makes a scene (a typed
+    # construct left the models its worker made unheld: AGENTS)
+    func place_scene [ name: string ] -> Backdrop
+        st : Au.find_type[ name.chars, null ]
+        m : cast Backdrop [ Au.new_object[ st, null, null, true,
+            __FILE__, __LINE__, __SEQUENCE__ ] ]
+        m.id = id
+        m.ux = ux
+        m.vk = vk
+        return m
+
     func draw [ w: Window ]
         animated = true
+        if [ vantage == EarthView.sea ]
+            if [ !sea ] sea = cast Clouds [ place_scene[ 'Clouds' ] ]
+            # the clouds at their lowest, 400 m over the sea
+            sea.vantage = OrbitView.low
+            sea.angle   = angle
+            sea.speed   = speed
+            sea.draw[ w ]
+            # the sea's picture is this scene's while down there
+            if [ shown != 1 && sea.target ]
+                shown = 1
+                # ours: the window paces it as this scene's
+                sea.target.owner = a
+                ux.element_targets[ id ] = sea.target
+            return
+        if [ vantage == EarthView.aurora ]
+            if [ !sky ]
+                sky = cast AuroraNight [ place_scene[ 'AuroraNight' ] ]
+            sky.draw[ w ]
+            if [ shown != 2 && sky.target ]
+                shown = 2
+                # ours: the window paces it as this scene's
+                sky.target.owner = a
+                ux.element_targets[ id ] = sky.target
+            return
+        if [ shown != 0 ]
+            shown = 0
+            if [ target ]
+                ux.element_targets[ id ] = target
+            el
+                ux.element_targets.rm[ id ]
         if [ !built && !loading ]
             loading = true
             w_ : vec Au []
@@ -738,10 +806,9 @@ Backdrop EarthPrev
         if [time == 0.0]
             time = -54.0
         # a surface flyover: altitude above the ground, not eye
-        # distance. low is the original 0.063 -- the ladder only goes
-        # outward
-        a_t      : f32 [ (vantage == OrbitView.low)  ? 0.063 :
-            (vantage == OrbitView.high) ? 0.200 : 0.600 ]
+        # distance; the ladder only goes outward
+        a_t      : f32 [ (vantage == EarthView.close) ? 0.063 :
+            (vantage == EarthView.far) ? 0.200 : 0.600 ]
         if [ e_cur == 0.0 ] e_cur = a_t
         e_cur = filter_n[ e_cur, a_t, 0.08, ux.frame_factor ]
         altitude : f32 [ e_cur ]
@@ -2796,7 +2863,15 @@ MoonEarth MoonAurora
     }
 
 Backdrop Moon
+    # the settings it uses
+    public [ Live ] vantage : OrbitView [ OrbitView.high ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
     public func bg_color [ ] -> rgba
         return color
     frost_sharp : true
@@ -3553,8 +3628,60 @@ expect func t_moon_view [] -> bool
     scene_thumb[ w_, 'Moon', path '{out}' ]
     return true
 
+# the scene at the sea, close, at the aurora and wide, into
+# EARTH_SHOTS (a folder); nothing without it
+expect func t_earth_vantage [] -> bool
+    dir : getenv[ 'EARTH_SHOTS' ]
+    if [ !dir ] return true
+    vk : vk_context []
+    vk.hold[]
+    w  : Window [ vk: vk, format: Pixel.rgba8, backbuffer: true,
+                  width: 640, height: 360 ]
+    w.hold[]
+    if [ !w.element_targets ]
+        w.element_targets = map Render [string] []
+    # no frames shown: step the easing as one frame each draw
+    w.frame_factor = 1.0
+    st : Au.find_type[ 'Earth'.chars, null ]
+    e : cast Earth [ Au.new_object[ st, null, null, true,
+        __FILE__, __LINE__, __SEQUENCE__ ] ]
+    e.hold[]
+    e.id = 'Earth'
+    e.ux = w
+    e.vk = w.vk
+    last : Render [ null ]
+    views : vec EarthView [] [ EarthView.sea, EarthView.close,
+        EarthView.aurora, EarthView.wide ]
+    for [ k: i32 0, k < views.count, k += 1 ]
+        e.vantage = views[ k ]
+        # each loads on a worker: draw until its picture is up
+        # (the sea's and the sky's picture one model, earth's three)
+        want : i32 [ (e.vantage == EarthView.sea
+                      || e.vantage == EarthView.aurora) ? 1 : 3 ]
+        r : Render [ null ]
+        for [ i: i32 0, i < 6000, i += 1 ]
+            e.draw*[ w ]
+            if [ w.element_targets.contains[ 'Earth' ] ]
+                r = w.element_targets[ 'Earth' ]
+                # each its own picture, not the last vantage's
+                if [ r && r != last && r.models
+                     && r.models.count == want ] break
+                r = null
+            usleep[ 10000 ]
+        if [ !r ]
+            log 'earth: vantage {k} never showed its picture'
+            return false
+        for [ f: i32 0, f < 60, f += 1 ]
+            e.draw*[ w ]
+            r.draw[]
+            r.sync_fence[]
+        last = r
+        im : Image [ r.color ]
+        im.png[ path '{string[ dir ]}/vantage{k}.png' ]
+    return true
+
 # the pictures for orbiter's scene picker; last, after the bakes
 export func earth_thumbs []
-    names : vec string [] [ 'Moon' ]
+    names : vec string [] [ 'Earth', 'Moon' ]
     dir   : path '../{share_name}/thumbs'
     scene_thumbs_for[ names, dir ]

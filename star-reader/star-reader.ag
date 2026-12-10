@@ -1,7 +1,7 @@
 # Star Reader: a question turns into its answer
 export software ['games']
 # orbiter hands it hyperspace's gaze (set gaze x y)
-export gaze ['screen']
+export senses ['gaze']
 
 import vec
 import img
@@ -1499,12 +1499,8 @@ element reader : trinity
         if [ gaze_came || now - gaze_asked < 3000 ] return
         first : bool [ gaze_asked == 0 ]
         gaze_asked = now
-        if [ opener && opener.count > 0 ]
-            sl : i32 host_slot[]
-            ln : string 'app system star-reader {sl} service'
-            ln = '{ln} hyperspace\n'
-            agent_path_send[ opener.chars, ln.chars ]
-            return
+        # hosted, orbiter runs hyperspace for what we sense
+        if [ host_slot[] > 0 || (opener && opener.count > 0) ] return
         if [ !first || gaze_spawned ] return
         gaze_spawned = true
         rt : string getenv[ 'XDG_RUNTIME_DIR' ]
@@ -1528,7 +1524,7 @@ element reader : trinity
         if [ full_started ] return
         full_started = true
         if [ hidden ] return
-        display = DisplayMode.Screen
+        # hosted, this asks the host for the screen; display stays
         w.set_fullscreen[ true ]
 
     public func render [] -> Elements

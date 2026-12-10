@@ -30,6 +30,11 @@ int         onnx_outputs     (OnnxModel* m);
 const char* onnx_output      (OnnxModel* m, int k);
 const char* onnx_input       (OnnxModel* m, int k);
 
+int bird_place(const char* place, float* latitude, float* longitude);
+int bird_week(void);
+int bird_geo_order(const char* dir, float latitude, float longitude,
+                   int week, int* order, int count);
+
 // mono 16-bit pcm as a wave file
 int         wav_write        (const char* path, const int16_t* pcm,
                               int64_t frames, int rate);

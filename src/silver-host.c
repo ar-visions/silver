@@ -2388,6 +2388,8 @@ static void bound_lock(const char* app, int argc, char** argv) {
     // its folders on the host: home, tmp, runtime, the share point;
     // one view an app: a later instance joins the first one's
     view_app_name = app;
+    // its own name: its socket is found by it (a class name is not)
+    setenv("SILVER_APP_NAME", app, 1);
     char home[4300], tmp[4300], run[4300], sock[4300], log[4300];
     const char* rt = getenv("XDG_RUNTIME_DIR");
     char rtd[512];

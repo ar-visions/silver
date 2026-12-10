@@ -1,5 +1,4 @@
 export 0.2.0
-export scenes ['Clouds']
 export dependencies ['orbiter']
 
 import vec
@@ -7,11 +6,15 @@ import img
 import trinity
 import scenes
 import tls
+import aurora
 
 import <stdio.h>
 import <stdlib.h>
 import <string.h>
 import <math.h>
+import <vulkan/vulkan.h>
+
+import Ocean
 
 # clouds: real-time volumetric cloudscapes after Nubis (Schneider,
 # Guerrilla: SIGGRAPH 2015 / 2017 / Nubis Evolved 2022) with the
@@ -42,6 +45,13 @@ enum CloudSurface
     starcell : 11
     gcover  : 12
     tvar    : 5
+    ocd0    : 13
+    ocd1    : 14
+    ocd2    : 15
+    ocs0    : 16
+    ocs1    : 17
+    ocs2    : 18
+    ocf     : 19
 
 # ---------------------------------------------------------------
 # bake: tileable noises
@@ -628,7 +638,7 @@ export func clouds_export []
 # ---------------------------------------------------------------
 # the sky shader: atmosphere + cloud layer, one fullscreen pass
 # ---------------------------------------------------------------
-ModelViewProject NubisSky
+AuroraSky NubisSky
     mutable cam_pos   : vec4f     # xyz metres above ground, w unused
     mutable cam_right : vec4f     # w: tan(half fov) * aspect
     mutable cam_up    : vec4f     # w: tan(half fov)
@@ -678,6 +688,8 @@ ModelViewProject NubisSky
     # x: 1 draws only the clouds before a host's ground (its depth in
     # gdepth, written log2(1 + w) / y), as a layer: coverage in alpha
     mutable ground    : vec4f
+    # the FFT sea: each cascade's tile (m), w the waves' chop
+    mutable ocean     : vec4f
     mutable view_mode : i32
     mutable frame     : i32
 
@@ -708,9 +720,23 @@ ModelViewProject NubisSky
     attrib stars   : LayoutBinding [ type:typeid[ CloudSurface ],
                                      id: CloudSurface.stars,   count:1,
                                      format: typeid[ rgba8 ] ]
-    attrib waves   : StorageBuffer [ type:typeid[ CloudSurface ],
-                                     id: CloudSurface.waves,   count:1,
-                                     format: typeid[ vec4f ] ]
+    # the sea's cascades: the move with its folding (disp), the
+    # slopes with the foam that lingers (slope)
+    attrib ocd0 : LayoutBinding [ type:typeid[ CloudSurface ],
+        id: CloudSurface.ocd0, count:1, format: typeid[ rgbaf ] ]
+    attrib ocd1 : LayoutBinding [ type:typeid[ CloudSurface ],
+        id: CloudSurface.ocd1, count:1, format: typeid[ rgbaf ] ]
+    attrib ocd2 : LayoutBinding [ type:typeid[ CloudSurface ],
+        id: CloudSurface.ocd2, count:1, format: typeid[ rgbaf ] ]
+    attrib ocs0 : LayoutBinding [ type:typeid[ CloudSurface ],
+        id: CloudSurface.ocs0, count:1, format: typeid[ rgbaf ] ]
+    attrib ocs1 : LayoutBinding [ type:typeid[ CloudSurface ],
+        id: CloudSurface.ocs1, count:1, format: typeid[ rgbaf ] ]
+    attrib ocs2 : LayoutBinding [ type:typeid[ CloudSurface ],
+        id: CloudSurface.ocs2, count:1, format: typeid[ rgbaf ] ]
+    # the foam's look: sheets with holes, bubbles, streaks
+    attrib ocf : LayoutBinding [ type:typeid[ CloudSurface ],
+        id: CloudSurface.ocf, count:1, format: typeid[ rgbaf ] ]
     # a host's ground depth (log), for the clouds-over-ground pass
     attrib gdepth  : LayoutBinding [ type:typeid[ CloudSurface ],
                                      id: CloudSurface.gdepth,  count:1,
@@ -871,12 +897,28 @@ ModelViewProject NubisSky
         vec2 uv = (p.xz + ubo.world.xy + ubo.wind.xz * ubo.wind.w)
                 / ubo.scales.w + 0.5;
         vec4 w  = texture(weather, uv);
+        // past a tile from the eye the tile would show repeating (from
+        // orbit, dozens): a second read, turned and larger, mixed in
+        // by a broad field, and broad clear regions between
+        vec2  gt  = (p.xz + ubo.world.xy) / ubo.scales.w;
+        float far = smoothstep(0.6, 2.5,
+                               length(p.xz - ubo.cam_pos.xz) / ubo.scales.w);
+        float clr = 1.0;
+        if (far > 0.0) {{
+            vec2  tw = mat2(0.80, -0.60, 0.60, 0.80) * gt * 0.37
+                     + vec2(0.31, 0.17);
+            float pk = smoothstep(0.35, 0.65,
+                                  texture(tvar, gt * 0.11 + 0.23).r);
+            w   = mix(w, mix(w, texture(weather, tw), pk), far);
+            clr = mix(1.0, smoothstep(0.32, 0.62,
+                      texture(tvar, gt * 0.053 + 0.61).r), far);
+        }}
         // fields stretched to 0..1 from the bake's 10th..90th percentiles
         float fr = clamp(remap(w.r, 0.30, 0.72, 0.0, 1.0), 0.0, 1.0);
         float fg = clamp(remap(w.g, 0.0, 0.5, 0.0, 1.0), 0.0, 1.0);
         float field = mix(fr, fg, ubo.weather_a.w);
         float c   = ubo.weather_a.x;
-        float cov = clamp(remap(field, 1.0 - c, 1.0 - c + 0.35, 0.0, 1.0), 0.0, 1.0) * 0.95;
+        float cov = clamp(remap(field, 1.0 - c, 1.0 - c + 0.35, 0.0, 1.0), 0.0, 1.0) * 0.95 * clr;
         float typ = clamp(remap(w.b, 0.35, 0.72, 0.0, 1.0) * 0.5 + ubo.weather_a.y - 0.25, 0.0, 1.0);
         // a separate perlin field scales each cloud's own height
         float hsc = texture(tvar, p.xz / ubo.scales.w * 3.0 + 0.5).r;
@@ -1146,75 +1188,173 @@ ModelViewProject NubisSky
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
 
-    # the sea surface: a sum of spectral components (JONSWAP frequency
-    # spectrum, Donelan-Banner spreading) as Gerstner waves. returns the
-    # displacement: xz sideways, y up
-    func ocean_disp [ q: @vec2f, n: @f32, kmax: @f32,
-                      fa: @vec3f ] -> GLSL vec3f {
-        vec3  D = vec3(0.0);
-        float t = ubo.wind.w;
-        float Q = ubo.sea.y;
-        for (int i = 0; i < 128; i++) {{
-            if (float(i) >= n) break;
-            vec4  wv = waves[i];
-            float k  = length(wv.xy);
-            // a wave does not vanish the moment it passes under a pixel:
-            // it fades out across its own range of distances, or the
-            // levels step as the footprint grows. sorted long to short,
-            // so once one is gone across the view the rest are too
-            if (k >= kmax * 2.0) break;
-            // the pixel stretches along the view: cut by the footprint
-            // along the wave's own way
-            float uh = dot(wv.xy, fa.xy) / k;
-            float km = kmax / sqrt(1.0 + uh * uh * fa.z);
-            float wl = smoothstep(km * 2.0, km * 0.5, k);
-            if (wl <= 0.002) continue;
-            float om = sqrt(9.81 * k);
-            float a  = dot(wv.xy, q + ubo.world.xy) - om * t + wv.w;
-            float amp = wv.z * wl;
-            D.y  += amp * cos(a);
-            D.xz -= (wv.xy / k) * (amp * Q * sin(a));
+    # a cascade read over the pixel's patch of sea: fw holds the
+    # patch's two axes (m, x z each), the mips and 16x anisotropic
+    # filtering average what is under it (no aliasing)
+    func oc_d [ i: @i32, p: @vec2f, fw: @vec4f ] -> GLSL vec4f {
+        float L = (i == 0) ? ubo.ocean.x : ((i == 1) ? ubo.ocean.y
+                                                     : ubo.ocean.z);
+        vec2 u = p / L;
+        vec2 a = fw.xy / L;
+        vec2 b = fw.zw / L;
+        if (i == 0) return textureGrad(ocd0, u, a, b);
+        if (i == 1) return textureGrad(ocd1, u, a, b);
+        return textureGrad(ocd2, u, a, b);
+    }
+
+    func oc_s [ i: @i32, p: @vec2f, fw: @vec4f ] -> GLSL vec4f {
+        float L = (i == 0) ? ubo.ocean.x : ((i == 1) ? ubo.ocean.y
+                                                     : ubo.ocean.z);
+        vec2 u = p / L;
+        vec2 a = fw.xy / L;
+        vec2 b = fw.zw / L;
+        if (i == 0) return textureGrad(ocs0, u, a, b);
+        if (i == 1) return textureGrad(ocs1, u, a, b);
+        return textureGrad(ocs2, u, a, b);
+    }
+
+    # gusts: the wind roughens the sea in patches a few hundred
+    # metres across, the waves and ripples stronger in some and
+    # calmer in others (two reads that never line up). without it
+    # each cascade's tile repeats as a band; the ripples at 40%
+    func oc_k [ i: @i32, p: @vec2f ] -> GLSL f32 {
+        if (i == 0) return 1.0;
+        vec2  r = mat2(0.6, -0.8, 0.8, 0.6) * p;
+        float g = 0.5 * (textureLod(ocf, p * 0.0037 + 0.13, 0.0).b
+                       + textureLod(ocf, r * 0.0061 + 0.71, 0.0).b);
+        float k = mix(0.35, 1.45, smoothstep(0.3, 0.7, g));
+        return (i == 2) ? k * 0.4 : k;
+    }
+
+
+    # the sea surface from the FFT cascades: the move at q (x, z
+    # sideways, y up), w the folding (the Jacobian)
+    func ocean_disp [ q: @vec2f, fw: @vec4f ] -> GLSL vec4f {
+        vec2 p = q + ubo.world.xy;
+        vec4 D = vec4(0.0, 0.0, 0.0, 1.0);
+        for (int i = 0; i < 3; i++) {{
+            vec4 d = oc_d(i, p, fw);
+            D.xyz += d.xyz * oc_k(i, p);
+            D.w   += (d.w - 1.0) * oc_k(i, p);
         }}
         return D;
     }
 
-    # normal and folding of the same surface. w carries the Jacobian:
-    # below 1 the surface is compressing, and that is where foam is
-    func ocean_ndj [ q: @vec2f, n: @f32, kmax: @f32,
-                      fa: @vec3f ] -> GLSL vec4f {
-        float t = ubo.wind.w;
-        float Q = ubo.sea.y;
-        float hx = 0.0;
-        float hz = 0.0;
-        float jxx = 0.0;
-        float jzz = 0.0;
-        float jxz = 0.0;
-        for (int i = 0; i < 128; i++) {{
-            if (float(i) >= n) break;
-            vec4  wv = waves[i];
-            float k  = length(wv.xy);
-            // the same fade the displacement uses, so slope and shape
-            // stay in step as the levels blend
-            if (k >= kmax * 2.0) break;
-            float uh = dot(wv.xy, fa.xy) / k;
-            float km = kmax / sqrt(1.0 + uh * uh * fa.z);
-            float wl = smoothstep(km * 2.0, km * 0.5, k);
-            if (wl <= 0.002) continue;
-            float om = sqrt(9.81 * k);
-            float a  = dot(wv.xy, q + ubo.world.xy) - om * t + wv.w;
-            float sa = sin(a);
-            float ca = cos(a);
-            float amp = wv.z * wl;
-            hx  -= amp * wv.x * sa;
-            hz  -= amp * wv.y * sa;
-            float qa = Q * amp * ca / k;
-            jxx -= qa * wv.x * wv.x;
-            jzz -= qa * wv.y * wv.y;
-            jxz -= qa * wv.x * wv.y;
+    # the mean slope over the patch (xy), how much the slopes under
+    # it vary (z: the waves too small to show, as roughness) and the
+    # foam left behind (w)
+    func ocean_slope [ q: @vec2f, fw: @vec4f ] -> GLSL vec4f {
+        vec2  p  = q + ubo.world.xy;
+        vec2  sl = vec2(0.0);
+        float v  = 0.0;
+        float f  = 0.0;
+        for (int i = 0; i < 3; i++) {{
+            vec4  s = oc_s(i, p, fw);
+            float k = oc_k(i, p);
+            sl += s.xy * k;
+            v  += max(s.w - dot(s.xy, s.xy), 0.0) * k * k;
+            f   = max(f, s.z * k);
         }}
-        vec3 nrm = normalize(vec3(-hx, 1.0, -hz));
-        float J  = (1.0 + jxx) * (1.0 + jzz) - jxz * jxz;
-        return vec4(nrm, J);
+        return vec4(sl, v, f);
+    }
+
+    # the surface's height at q, from the swell and the waves, as
+    # a pixel fp (m) wide sees it: the point that moved to q found
+    # by stepping back
+    func ocean_h [ q: @vec2f, fp: @f32 ] -> GLSL f32 {
+        vec2  p  = q + ubo.world.xy;
+        float l0 = max(log2(fp * 256.0 / ubo.ocean.x), 0.0);
+        float l1 = max(log2(fp * 256.0 / ubo.ocean.y), 0.0);
+        float g1 = oc_k(1, p);
+        vec2  x0 = p;
+        for (int i = 0; i < 4; i++)
+            x0 = p - textureLod(ocd0, x0 / ubo.ocean.x, l0).xz
+                   - textureLod(ocd1, x0 / ubo.ocean.y, l1).xz * g1;
+        return textureLod(ocd0, x0 / ubo.ocean.x, l0).y
+             + textureLod(ocd1, x0 / ubo.ocean.y, l1).y * g1;
+    }
+
+    # near the sea the waves stand up: the ray marched to where it
+    # meets them (they hide what is behind them), -1 past them
+    # the height above the round sea near the eye: length(p - C) - R
+    # in 32 bits steps by half a metre (R is 6371 km), this does not
+    func sea_up [ p: @vec3f, R: @f32 ] -> GLSL f32 {
+        return p.y + dot(p.xz, p.xz) / (2.0 * R);
+    }
+
+    func ocean_hit [ o: @vec3f, d: @vec3f, C: @vec3f,
+                     R: @f32, amp: @f32 ] -> GLSL f32 {
+        float hm = ubo.ocean.w * amp;
+        float ch = sea_up(o, R);
+        if (hm <= 0.0 || ch > 3000.0) return -1.0;
+        vec2  tt = ray_sphere(o - C, d, R + hm);
+        float t  = (ch < hm) ? 0.0 : tt.x;
+        if (t < 0.0) return -1.0;
+        vec2  tl = ray_sphere(o - C, d, R - hm);
+        float te = (tl.x > 0.0) ? tl.x : ((tt.y > 0.0) ? tt.y : 6000.0);
+        te = min(te, 6000.0);
+        float tp = t;
+        // a ray f above the water travels f / (slope + its own fall)
+        // before a wave can reach it: storm waves are never steeper
+        // than about a half
+        float dn = max(-dot(d, normalize(o - C)), 0.0);
+        float sk = 1.0 / (0.5 + dn);
+        for (int i = 0; i < 160; i++) {{
+            vec3  p = o + d * t;
+            float f = sea_up(p, R) - amp * ocean_h(p.xz, t * ubo.sea_b.z);
+            if (f < 0.0) {{
+                float a = tp;
+                float b = t;
+                for (int j = 0; j < 6; j++) {{
+                    float m  = (a + b) * 0.5;
+                    vec3  pm = o + d * m;
+                    if (sea_up(pm, R) - amp * ocean_h(pm.xz, m * ubo.sea_b.z) < 0.0) b = m;
+                    else a = m;
+                }}
+                return b;
+            }}
+            tp = t;
+            t += max(f * sk * 0.9, 0.05 + t * 0.004);
+            if (t > te) break;
+        }}
+        return -1.0;
+    }
+
+    # the waves' share of their open-sea height over a bottom D m
+    # down: a bay's shelter calms them; in the shallows they rise as
+    # they slow, then a wave stands no taller than 0.78 of the depth
+    func wave_share [ D: @f32, shel: @f32 ] -> GLSL f32 {
+        float hs = max(ubo.ocean.w * 0.7, 0.05);
+        float up = 1.0 + 0.35 * (1.0 - smoothstep(1.3 * hs, 4.0 * hs, D));
+        return mix(1.0, 0.18, shel) * clamp(0.78 * D / hs, 0.0, up);
+    }
+
+    # the test beach (sea.x 1 open, 2 a bay; sea.y the shore's world
+    # x, z 1 the land toward -x, -1 toward +x): sand rising 6 in 100 out of the water to a 4 m dune, the
+    # bottom falling 2.5 in 100 to an 18 m floor; the ray's distance
+    func beach_hit [ o: @vec3f, d: @vec3f, C: @vec3f,
+                     R: @f32 ] -> GLSL f32 {
+        float h0 = length(o - C) - R;
+        vec3  u0 = normalize(o - C);
+        float dy = dot(d, u0);
+        float x0 = (o.x + ubo.world.x - ubo.sea.y) * ubo.sea.z;
+        float dx = d.x * ubo.sea.z;
+        float t  = 1e12;
+        // each piece of the profile b(x) = k x + c over [lo, hi]
+        vec4  ps[4] = vec4[4](vec4(-0.025, 0.0, 0.0, 720.0),
+                              vec4(0.0, -18.0, 720.0, 1e9),
+                              vec4(-0.06, 0.0, -66.7, 0.0),
+                              vec4(0.0, 4.0, -1e9, -66.7));
+        for (int i = 0; i < 4; i++) {{
+            float k  = ps[i].x;
+            float dn = dy - k * dx;
+            if (abs(dn) < 1e-7) continue;
+            float ti = (k * x0 + ps[i].y - h0) / dn;
+            float xi = x0 + dx * ti;
+            if (ti > 0.0 && xi >= ps[i].z && xi <= ps[i].w)
+                t = min(t, ti);
+        }}
+        return t;
     }
 
     # the ship's Kelvin waves: both systems (transverse and divergent)
@@ -1229,8 +1369,10 @@ ModelViewProject NubisSky
         float tp = ay / xb;
         float d2 = 1.0 - 8.0 * tp * tp;
         // past the cusp line the waves die off
-        float past = exp(min(d2, 0.0) * 6.0);
-        float dc = sqrt(max(d2, 0.0));
+        float past = exp(min(d2, 0.0) * 3.0);
+        // softened: the root's slope runs to infinity at the cusp
+        // and drew it as one fine bright line
+        float dc = sqrt(max(d2, 0.0) + 0.04);
         float t1 = 2.0 * tp / (1.0 + dc);
         float t2 = (1.0 + dc) / max(4.0 * tp, 1e-4);
         float s1 = 1.0 + t1 * t1;
@@ -1240,10 +1382,15 @@ ModelViewProject NubisSky
         // they spread as they go (one over the root of the distance)
         // and pile up along the cusp line
         float r  = sqrt(xb * xb + y * y);
-        float A  = ubo.vessel_b.w * sqrt(L / (r + 0.3 * L)) * exp(-r / (4.0 * L)) * past;
-        float cusp = 1.0 + 0.7 * exp(-dc * 3.0);
-        float a1 = A * 0.55 * cusp * smoothstep(kmax * 2.0, kmax * 0.5, k0 * s1);
-        float a2 = A * cusp * smoothstep(kmax * 2.0, kmax * 0.5, k0 * s2) * smoothstep(0.0, 0.08, tp);
+        // they die within a few lengths, the sea breaking them up
+        float A  = ubo.vessel_b.w * sqrt(L / (r + 0.3 * L)) * exp(-r / (2.0 * L)) * past;
+        float cusp = 1.0 + 0.3 * exp(-dc * 3.0);
+        // a hull this deep cancels the waves much shorter than its
+        // draft (Michell: e^(-k T)); a carrier draws about 11 m, so
+        // its wake is long waves, a few crests near the cusps
+        float T  = 0.035 * L;
+        float a1 = A * 0.55 * cusp * smoothstep(kmax * 2.0, kmax * 0.5, k0 * s1) * exp(-k0 * s1 * T);
+        float a2 = A * cusp * smoothstep(kmax * 2.0, kmax * 0.5, k0 * s2) * smoothstep(0.0, 0.08, tp) * exp(-k0 * s2 * T);
         return a1 * cos(p1) + a2 * cos(p2);
     }
 
@@ -1302,13 +1449,12 @@ ModelViewProject NubisSky
             // solid white only just astern, then it thins to patches
             float age  = 0.7 * exp(-ds / 500.0) + 0.55 * exp(-ds / 4000.0);
             trail = core * min(age, 1.0);
-            calm  = smoothstep(1.3, 0.6, u) * exp(-ds / 9000.0) * 0.75;
+            calm  = smoothstep(1.3, 0.6, u) * exp(-ds / 9000.0) * 0.3;
         }}
         float fo = max(hull, trail);
-        // fresh it is nearly all white; older only its peaks
-        float patchy = smoothstep(0.9 - fo, 1.1 - fo, n) * mix(0.6, 1.0, fo);
-        // too far to resolve the patches: their average
-        res.z = mix(patchy, fo * 0.8, smoothstep(1.0, 12.0, fp));
+        // how much white water: the sea's foam draws it as its own
+        // (dense fresh, streaked as it ages), the swirls vary it
+        res.z = clamp(fo * mix(0.75, 1.2, n), 0.0, 1.0);
         res.w = max(calm, hull * 0.8);
         return res;
     }
@@ -1368,7 +1514,9 @@ ModelViewProject NubisSky
             d = vec3(cl * sin(lon), sin(lat), cl * cos(lon));
         }}
         // the sky and sea pass: under land none of it shows
-        if (ubo.ground.z > 0.5 && ubo.ground.x > 0.5) {{
+        // (ground.x 2: our own sea under the clouds, no host land)
+        bool  host = ubo.ground.x > 0.5 && ubo.ground.x < 1.5;
+        if (ubo.ground.z > 0.5 && host) {{
             vec2  gt   = 1.5 / vec2(textureSize(gdepth, 0));
             float land = 1.0;
             vec2  ct   = 1.5 / vec2(textureSize(gcover, 0));
@@ -1390,6 +1538,41 @@ ModelViewProject NubisSky
         float R   = ubo.layer.z;
         vec3  sun = ubo.sun_dir.xyz;
         float mu  = dot(d, sun);
+        // the bottom under the sea: a host's seabed (its picture's
+        // clear pixels hold the bottom's colour, their alpha the
+        // bay's shelter, its depth the bottom's), else the test beach
+        bool  bed  = false;
+        vec3  balb = vec3(0.0);
+        float shel = 0.0;
+        float tbed = 1e12;
+        if (host && ubo.ground.z > 0.5 && ubo.env.x < 0.5) {{
+            ivec2 cz  = textureSize(gcover, 0);
+            vec4  gb  = texelFetch(gcover, clamp(ivec2(v_uv * vec2(cz)),
+                                   ivec2(0), cz - 1), 0);
+            ivec2 dz  = textureSize(gdepth, 0);
+            float gd  = texelFetch(gdepth, clamp(ivec2(v_uv * vec2(dz)),
+                                   ivec2(0), dz - 1), 0).r;
+            if (gd < 0.99999 && gb.a < 0.04) {{
+                bed  = true;
+                balb = pow(gb.rgb, vec3(2.2));
+                shel = clamp((gb.a * 255.0 - 1.0) / 6.0, 0.0, 1.0);
+                tbed = (exp2(gd * ubo.ground.y) - 1.0)
+                     / max(dot(d, ubo.cam_fwd.xyz), 1e-4);
+            }}
+        }}
+        if (!host && ubo.sea.x > 0.5 && ubo.env.x < 0.5) {{
+            tbed = beach_hit(o, d, C, R);
+            bed  = tbed < 1e11;
+            shel = (ubo.sea.x > 1.5) ? 0.85 : 0.0;
+        }}
+        // the waves' share where the ray meets the round sea
+        float wamp = 1.0;
+        if (bed) {{
+            vec2  tr0 = ray_sphere(o - C, d, R);
+            float sv0 = max(-dot(d, normalize(o - C)), 0.02);
+            float D0  = (tr0.x > 0.0) ? max(tbed - tr0.x, 0.0) * sv0 : 0.0;
+            wamp = wave_share(D0, shel);
+        }}
         // jitter: blue noise, stepped by the golden ratio a frame
         float bn = texelFetch(blue, ivec2(gl_FragCoord.xy) & 63, 0).r;
         float jit = fract(bn + float(ubo.frame % 64) * 0.618034);
@@ -1408,6 +1591,27 @@ ModelViewProject NubisSky
         // over land the march ends at the farthest land round it
         bool  over = ubo.ground.x > 0.5 && ubo.ground.z < 0.5
                      && ubo.env.x < 0.5;
+        // near, the waves have height: the sea is where the ray
+        // meets them, not the round surface under them (the clouds
+        // alone need only where the sea is)
+        if (ubo.env.x < 0.5 && !over) {{
+            float th = ocean_hit(o, d, C, R, wamp);
+            if (th > 0.0) {{
+                // mid distance the waves settle into the round sea
+                float w = smoothstep(2500.0, 6000.0, th);
+                tg.x     = (ground) ? mix(th, tg.x, w) : th;
+                ground   = true;
+                t_ground = tg.x;
+            }}
+        }}
+        // the test beach out of the water: dry sand, met first
+        bool  dry = bed && !host
+                    && tbed < ((ground) ? tg.x : 1e12);
+        if (dry) {{
+            tg.x     = tbed;
+            ground   = true;
+            t_ground = tbed;
+        }}
         // a dome holds the sky (ground.w): only land marches here
         if (over && ubo.ground.w > 0.5
             && (texture(gdepth, v_uv).r >= 0.99999
@@ -1418,7 +1622,7 @@ ModelViewProject NubisSky
         }}
         // a pixel the ground covers only in part (a plant's soft
         // edge) marches the whole sky: its clouds show beside it
-        if (over && texture(gdepth, v_uv).r < 0.99999
+        if (over && host && texture(gdepth, v_uv).r < 0.99999
             && texture(gcover, v_uv).a > 0.98) {{
             vec2  gt   = 0.5 / vec2(textureSize(gdepth, 0));
             float gfar = 0.0;
@@ -1445,7 +1649,10 @@ ModelViewProject NubisSky
         }} else if (!ground) {{
             float sd = smoothstep(0.99985, 0.99995, mu);
             bg += vec3(1.0, 0.96, 0.9) * sd * sky.a * ubo.sun_dir.w * 0.5;
-            // stars sit behind the air, so the haze thins them out
+            // the aurora and the stars sit behind the air, so the
+            // haze thins them out
+            bg += aurora_shell(o, d, ubo.layer.z, ubo.key_tint.w)
+                  * sky.a;
             bg += night_stars(d, bg) * sky.a;
         }} else if (!over) {{
             vec3  gp  = o + d * tg.x;
@@ -1462,60 +1669,124 @@ ModelViewProject NubisSky
             // the waves give way to the flat surface as soon as they
             // stop covering pixels: by a few km there is nothing left to
             // resolve, and holding onto them there is what aliases
-            float fade = clamp(1.0 - fp / 32.0, 0.0, 1.0);
+            float fade = clamp(1.0 - fp / 256.0, 0.0, 1.0);
             // the footprint stretches along the view by 1 / sin of the
             // angle down: the way along (x, z) and its stretch
             float sv   = max(abs(dot(d, up)), 0.02);
             vec3  tv   = d - up * dot(d, up);
             vec2  hv   = (length(tv.xz) > 1e-5) ? normalize(tv.xz)
                                                 : vec2(1.0, 0.0);
-            vec3  fa   = vec3(hv, 1.0 / (sv * sv) - 1.0);
-            vec3  disp = ocean_disp(gp.xz, ubo.sea.x, kmax, fa);
-            vec4  ndj  = ocean_ndj(gp.xz, ubo.sea.x, kmax, fa);
-            // close in the waves carry the reflection; far out they are
-            // under a pixel, so the flat surface normal takes over and
-            // what is left of them widens the specular lobe instead
+            // the patch of sea under the pixel: fp across the view,
+            // fp / sin(angle down) along it; the maps' mips and their
+            // anisotropic filter average the waves over it
+            vec4  fw   = vec4(-hv.y * fp, hv.x * fp, hv * (fp / sv));
+            // the surface at gp came from a point the waves moved: one
+            // step back to it, whose height and slope are gp's
+            vec2  q0   = gp.xz;
+            for (int i = 0; i < 4; i++)
+                q0 = gp.xz - ocean_disp(q0, fw).xz;
+            vec4  dj   = ocean_disp(q0, fw);
+            vec3  disp = dj.xyz;
+            vec4  sl   = ocean_slope(q0, fw);
             vec4  wk   = wake_at(gp.xz, kmax, fp);
-            vec3  n    = normalize(mix(up, ndj.xyz, fade * (1.0 - wk.w)) + vec3(-wk.x, 0.0, -wk.y));
+            // the water's depth here (m): a bay's shelter and the
+            // shallows take their share of the waves
+            float Dv   = (bed) ? max(tbed - tg.x, 0.0) * sv : 1e4;
+            float wsh  = (bed) ? wave_share(Dv, shel) : 1.0;
+            disp  *= wsh;
+            // (the wind's ripples stay on the calmest water)
+            sl.xy *= max(wsh, 0.35);
+            sl.z  *= max(wsh * wsh, 0.25);
+            sl.w  *= mix(1.0, 0.25, shel);
+            // the test beach's sand, darker wet
+            if (bed && !host) {{
+                vec2 sq = gp.xz + ubo.world.xy;
+                balb = vec3(0.52, 0.45, 0.33) * ((dry) ? 1.0 : 0.6)
+                     * (0.85 + 0.3 * textureGrad(ocf, sq * 0.3,
+                                    fw.xy * 0.3, fw.zw * 0.3).b);
+            }}
+            // the wake's slick smooths only the finest ripples (its
+            // gloss, below): the waves themselves run through it
+            vec3  n    = normalize(mix(up, normalize(vec3(-sl.x, 1.0, -sl.y)),
+                                       fade)
+                                   + vec3(-wk.x, 0.0, -wk.y));
             vec3  V    = -d;
-            // whitecaps break where the surface folds over itself, and
-            // only once the wind is strong enough to tear the crests
-            float wind_f = smoothstep(6.0, 16.0, ubo.sea_b.x);
-            float foam = clamp((ubo.sea.z - ndj.w) * 1.6, 0.0, 1.0);
-            float crest = smoothstep(0.95, 1.5, disp.y * fade / max(ubo.sea_b.x * 0.16, 0.25));
-            foam = clamp(foam + crest * 0.5, 0.0, 1.0) * wind_f;
-            // break the sheet up so it never reads as paint
-            vec3  fuv = vec3((gp.xz + ubo.world.xy) * 0.0037, ubo.wind.w * 0.006);
-            float fn  = texture(detail, fuv).r * 0.5 + texture(detail, fuv * 5.3 + 0.37).g * 0.5;
-            // foam belongs to waves we can still resolve: kept at any
-            // distance it reads as white speckle on the flat sea
-            foam = clamp(foam * (0.15 + 1.5 * fn) - 0.12, 0.0, 1.0) * fade;
-            foam = max(foam * (1.0 - wk.w), wk.z);
-            // the mirror normal settles to the water's up direction
-            // sooner than the shading one: a reflected ray swings twice
-            // as fast as the surface tilts. EVERYTHING mirror-like reads
-            // off this — the direction AND the Fresnel, which at grazing
-            // angles flips between sky and water with the least tilt and
-            // is what aliases along the ripples
-            // with a filtered environment map behind it the reflection can
-            // follow the waves again: what used to alias is now handled by
-            // the mip the roughness picks
-            vec3  nr = normalize(mix(up, ndj.xyz, fade * (1.0 - wk.w)) + vec3(-wk.x, 0.0, -wk.y));
-            // the waves we dropped still scatter: they widen the lobe
-            float e_rough = mix(0.06, 0.22, clamp(ubo.sea_b.x / 20.0, 0.0, 1.0)) + clamp(fp * 0.01, 0.0, 0.22);
+            // the white water the maps hold: where crests broke, how
+            // fresh it still is, averaged over the pixel's patch (the
+            // mips make it the share of the patch that is white); the
+            // ocean sets how much breaks by the wind (Monahan)
+            float foam = clamp(sl.w, 0.0, 1.0);
+            // a ship churns the sea's own foam up: inside its column
+            // the foam the waves make is several times more, with a
+            // dense core just astern; so it reads as the sea's foam
+            foam = clamp(foam * (1.0 + 5.0 * wk.z) + wk.z * wk.z * 0.6,
+                         0.0, 1.0);
+            // aged foam thins into streaks along the wind, fresh
+            // foam stays dense
+            vec2  fq  = q0 + ubo.world.xy;
+            vec2  wd  = vec2(0.8, 0.6);
+            vec2  ws  = vec2(dot(fq, wd), dot(fq, vec2(-wd.y, wd.x)));
+            vec2  sk  = vec2(0.017, 0.025);
+            float strk = textureGrad(ocf, ws * sk,
+                vec2(dot(fw.xy, wd), dot(fw.xy, vec2(-wd.y, wd.x))) * sk,
+                vec2(dot(fw.zw, wd), dot(fw.zw, vec2(-wd.y, wd.x))) * sk).a;
+            float fresh = smoothstep(0.6, 1.0, foam);
+            float cov = clamp(foam * 1.6, 0.0, 1.5)
+                      * mix(0.7 + 0.6 * smoothstep(0.2, 0.8, strk), 1.0, fresh);
+            // the foam as its share of the patch, near and far alike:
+            // a network drawn on top read as cracked paint up close
+            foam = clamp(cov, 0.0, 1.0) * 0.7 * fade;
+            // the surf: waves break where the depth falls under about
+            // 1.3 times their height; their white water runs in as
+            // bores, one a wave, to the swash at the water's edge
+            if (bed && !dry) {{
+                float hs   = max(ubo.ocean.w * 0.7 * mix(1.0, 0.18, shel),
+                                 0.03);
+                float brk  = smoothstep(1.6 * hs, 0.7 * hs, Dv);
+                float tp   = max(4.0, 0.52 * ubo.sea_b.x);
+                // a bore's time to the shore on a 2% slope
+                float ph   = ubo.wind.w / tp
+                           + 2.0 * sqrt(Dv / 9.81) / (0.02 * tp);
+                // each bore bent and broken along the shore: a wave
+                // breaks in pieces, not all along the beach at once
+                float n1   = textureGrad(ocf, fq * 0.004, fw.xy * 0.004,
+                                         fw.zw * 0.004).b;
+                float n2   = textureGrad(ocf, fq * 0.021 + 0.37,
+                                         fw.xy * 0.021, fw.zw * 0.021).b;
+                float bs   = fract(ph + 0.6 * n1 + 0.25 * n2);
+                float bore = smoothstep(0.0, 0.03, bs)
+                           * (1.0 - smoothstep(0.03, 0.35, bs));
+                float wav  = floor(ph + 0.6 * n1 + 0.25 * n2);
+                float gate = textureGrad(ocf, fq * 0.009
+                                 + vec2(wav * 0.173, wav * 0.291),
+                                 fw.xy * 0.009, fw.zw * 0.009).b;
+                bore *= smoothstep(0.3, 0.65, gate);
+                bore = mix(bore, 0.18, smoothstep(0.3, 2.0, fp));
+                float edge = 1.0 - smoothstep(0.0, 0.35, Dv);
+                float surf = brk * (bore * (0.3 + 0.7 * strk) + 0.05)
+                           + edge * (0.5 + 0.5 * strk);
+                foam = max(foam, clamp(surf, 0.0, 1.0) * 0.7
+                           * (1.0 - smoothstep(64.0, 400.0, fp)));
+            }}
+            // the mirror takes the mean slope over the pixel; the
+            // waves the pixel averaged away widen its lobe instead
+            // (their slope variance, as Bruneton 2010 does), with the
+            // capillaries past the spectrum underneath
+            vec3  nr = n;
+            float a2v = 0.0004 + 2.0 * sl.z;
             // the churned trail is a slick: its small waves are gone
-            e_rough *= 1.0 - 0.6 * wk.w;
-            // where the surface turns within a pixel the mirror is the
-            // mean of its ways: flatter, and rougher by their spread
-            vec3  nx = dFdx(nr);
-            vec3  ny = dFdy(nr);
-            float nv = dot(nx, nx) + dot(ny, ny);
-            nr = normalize(mix(nr, up, clamp(nv * 6.0, 0.0, 0.9)));
-            e_rough = sqrt(e_rough * e_rough + min(nv * 2.0, 0.4));
+            a2v *= 1.0 - 0.6 * wk.w;
+            float e_rough = sqrt(sqrt(a2v));
             float ndl = max(dot(n, sun), 0.0);
             float ndv = max(dot(nr, V), 0.0);
+            // the waves faded out are still there: their slopes keep
+            // the far sea from turning into a flat mirror of the sky
+            ndv = max(ndv, (1.0 - fade) * 0.25);
             float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
             vec3  Rd = reflect(d, nr);
+            // a face turned to us mirrors downward: it sees the
+            // water of the next wave, not the sky
+            float rdn = smoothstep(0.0, -0.12, dot(Rd, up));
             if (dot(Rd, up) < 0.0004) Rd = normalize(Rd + up * (0.0004 - dot(Rd, up)));
             // the sky was already drawn once into an environment map with
             // a mip chain: sampling that lets the hardware filter the
@@ -1554,6 +1825,44 @@ ModelViewProject NubisSky
             vec3  skyl = atmosphere(gp, up, 1e12).rgb + vec3(0.016, 0.020, 0.034) * ubo.key_tint.w
                        + bolt_at(gp) * 0.5;
             vec3  wat  = deep * skyl * 6.0 + sss * (sc * sh * max(sun.y, 0.0) * 0.35 + skyl * 0.6);
+            // the sun through a crest seen against it: thin water lit
+            // from behind glows green, the more the higher the wave and
+            // the more its face turns from the sun (Acerola's water)
+            float pk = clamp(disp.y * fade / max(ubo.ocean.w * 0.5, 0.5),
+                             0.0, 2.0);
+            float k1 = pk * pow(max(dot(sun, d), 0.0), 4.0)
+                          * pow(0.5 - 0.5 * dot(sun, n), 3.0);
+            float k2 = pow(max(dot(V, n), 0.0), 2.0) * 0.01;
+            wat += vec3(0.04, 0.22, 0.17) * sc * sh * (k1 * 1.5 + k2);
+            // shallow water shows its bottom: the light down to it
+            // and back up, each path taking red first and blue last
+            // (Beer-Lambert), the sun's focused by the waves above
+            if (bed && !dry) {{
+                float ct  = sqrt(max(1.0 - (1.0 - sv * sv) / 1.769, 0.05));
+                float su  = max(dot(sun, up), 0.0);
+                float cdn = sqrt(max(1.0 - (1.0 - su * su) / 1.769, 0.05));
+                vec3  sig = vec3(0.4, 0.2, 0.13);
+                vec3  tup = exp(-sig * Dv / ct);
+                vec3  tsu = exp(-sig * Dv / cdn);
+                vec3  tsk = exp(-sig * Dv * 1.2);
+                float cau = 1.0;
+                if (Dv < 15.0 && fp < 1.5) {{
+                    vec2  bp = gp.xz + hv * (Dv * sqrt(1.0 - ct * ct) / ct);
+                    float e  = 0.35;
+                    float lx = ocean_slope(bp + vec2(e, 0.0), fw).x
+                             - ocean_slope(bp - vec2(e, 0.0), fw).x;
+                    float lz = ocean_slope(bp + vec2(0.0, e), fw).y
+                             - ocean_slope(bp - vec2(0.0, e), fw).y;
+                    float lap = (lx + lz) / (2.0 * e) * wsh;
+                    cau = clamp(1.0 / max(1.0 + 0.25 * Dv * lap, 0.25),
+                                0.3, 3.0);
+                    cau = mix(cau, 1.0, smoothstep(0.5, 1.5, fp));
+                }}
+                vec3  lb  = balb * (sc * sh * su * 0.32 * tsu * cau
+                                    + skyl * 1.6 * tsk);
+                wat = mix(wat, lb, tup);
+            }}
+            rf = mix(rf, wat * 1.6, rdn);
             vec3  gc   = mix(wat, rf, F);
             // the sea has to sink into the sky just above the horizon,
             // or it ends at a hard line there. how far out the horizon
@@ -1575,13 +1884,26 @@ ModelViewProject NubisSky
             vec3  hzd  = normalize(d + up0 * (max(ev, 0.0002 - dip) - ev));
             vec3  fogc = atmosphere(o, hzd, 1e12).rgb;
             // foam sits on top: lit by sun and sky, not a mirror
-            vec3  fc   = (sc * sh * ndl * 0.30 + skyl * 0.85) * 0.55;
+            // white water: three quarters of the light back
+            vec3  fc   = 0.75 * (sc * sh * ndl * 0.32 + skyl * 1.6);
             // a ship's white water is thick and bright, not a thin cap
-            fc *= 1.0 + 1.4 * clamp(wk.z * 2.0, 0.0, 1.0);
+            fc *= 1.0 + 0.4 * clamp(wk.z * 2.0, 0.0, 1.0);
             gc = mix(gc, fc, foam);
+            if (dry)
+                gc = balb * (sc * sh * max(dot(sun, up), 0.0) * 0.32
+                             + skyl * 1.6);
             // the haze goes on AFTER the aerial perspective, or the far
             // sea ends up brighter than the sky it is dissolving into
             bg = mix(gc * sky.a + sky.rgb, fogc, wf);
+            // under a host's ground: the ground's own haze (thinner
+            // with height, 1.5 km), so the sea and the land fade alike
+            if (host) {{
+                float he  = max(ch0, 0.0);
+                float den = (he < 1.0) ? 1.0
+                          : 1500.0 * (1.0 - exp(-he / 1500.0)) / he;
+                float hf  = 1.0 - exp(-tg.x * den / 25000.0);
+                bg = mix(gc, fogc, clamp(hf, 0.0, 0.95));
+            }}
             if (ubo.view_mode == 4) bg = vec3(fade, wf, 0.0);
         }}
 
@@ -2083,6 +2405,9 @@ class CloudWorld
     public sidereal   : f32
     public latitude   : f32
     public wseed      : u32 [ 7919 ]
+    # the test beach: x 0 none, 1 open, 2 a bay; y its shore's x,
+    # z the land's side (1: toward -x)
+    public beach      : vec4f
     public sky        : NubisSky
     public vmodel     : Model
     public env_model  : Model
@@ -2094,9 +2419,8 @@ class CloudWorld
     public shadow_side   : f32 [ 80000.0 ]
     # how dark under a cloud (its footprint's optical depth times it)
     public shadow_strength : f32 [ 0.2 ]
-    public wave_buf   : Buffer
-    public wave_n     : i32
-    public wave_wind  : f32 [ -1.0 ]
+    # the sea: its FFT cascades, made again each frame
+    public ocean      : Ocean
     public bolt       : vec f32
     public bolt_t     : f32
     public bolt_dur   : f32 [ 0.55 ]
@@ -2124,6 +2448,8 @@ class CloudWorld
     # (before, its memory is blank or every cloud reads as there:
     # read as full shadow)
     public shadow_drawn : bool
+    # the aurora over this sky
+    public lights     : Aurora
 
     func sat [ v: f32 ] -> f32
         return (v < 0.0) ? 0.0 : ((v > 1.0) ? 1.0 : v)
@@ -2234,89 +2560,6 @@ class CloudWorld
     public func rnd [] -> f32
         wseed = wseed * 1664525 + 1013904223
         return f32[ wseed >> 8 ] / 16777216.0
-
-    # JONSWAP: the deep-water frequency spectrum for a wind of U over a
-    # fetch of F metres (Hasselmann 1973, as used by Arc Blanc 2025)
-    func omega_p [ wind: f32 ] -> f32
-        U : f32 [ (wind < 0.5) ? 0.5 : wind ]
-        return 22.0 * pow[ 9.81 * 9.81 / (U * 100000.0), 0.33333 ]
-
-    func jonswap [ om: f32, wind: f32 ] -> f32
-        U : f32 [ (wind < 0.5) ? 0.5 : wind ]
-        al : f32 [ 0.076 * pow[ U * U / (100000.0 * 9.81), 0.22 ] ]
-        omp : f32 [ omega_p[ wind ] ]
-        sg : f32 [ (om <= omp) ? 0.07 : 0.09 ]
-        dd : f32 [ om - omp ]
-        r : f32 [ exp[ 0.0 - dd * dd / (2.0 * sg * sg * omp * omp) ] ]
-        return al * 9.81 * 9.81 / pow[ om, 5.0 ] * exp[
-            0.0 - 1.25 * pow[ omp / om, 4.0 ] ] * pow[ 3.3, r ]
-
-    # Donelan-Banner directional spreading: how tightly the waves of a
-    # given frequency hold the wind's direction
-    func db_beta [ rw: f32 ] -> f32
-        if [ rw < 0.95 ] return 2.61 * pow[ rw, 1.3 ]
-        if [ rw < 1.6 ]  return 2.28 * pow[ rw, 0.0 - 1.3 ]
-        eps : f32 [ 0.8393 * exp[ 0.0 - 0.567 * log[ rw * rw ] ] - 0.4 ]
-        return pow[ 10.0, eps ]
-
-    func sech2 [ x: f32 ] -> f32
-        ax : f32 [ (x < 0.0) ? 0.0 - x : x ]
-        if [ ax > 12.0 ] return 0.0
-        e : f32 [ exp[ ax ] ]
-        c : f32 [ (e + 1.0 / e) * 0.5 ]
-        return 1.0 / (c * c)
-
-    func tanh_f [ x: f32 ] -> f32
-        if [ x > 12.0 ] return 1.0
-        e : f32 [ exp[ 2.0 * x ] ]
-        return (e - 1.0) / (e + 1.0)
-
-    # sample the spectrum into Gerstner components, longest wave first
-    # so a distant pixel can use a prefix of the list
-    func build_waves [ vkc: vk_context, wind: f32 ]
-        NK : i32 [ 40 ]
-        ND : i32 [ 3 ]
-        n : i32 [ NK * ND ]
-        if [ !wave_buf ]
-            wave_buf = Buffer [ vk: vkc, size: i64[ n ] * 16,
-                u_storage: true, m_host_visible: true,
-                m_host_coherent: true ]
-            wave_buf.hold[]
-        wd : @f32 [ wave_buf.data ]
-        th0 : f32 [ atan2[ 0.6, 0.8 ] ]
-        lmin : f32 [ 1.6 ]
-        lmax : f32 [ 780.0 ]
-        omp : f32 [ omega_p[ wind ] ]
-        idx : i32 [ 0 ]
-        for [ i: i32 0, i < NK, i += 1 ]
-            f0 : f32 [ f32[ i ] / f32[ NK ] ]
-            f1 : f32 [ f32[ i + 1 ] / f32[ NK ] ]
-            l0 : f32 [ lmax * pow[ lmin / lmax, f0 ] ]
-            l1 : f32 [ lmax * pow[ lmin / lmax, f1 ] ]
-            lm : f32 [ sqrt[ l0 * l1 ] ]
-            k : f32 [ 6.2831853 / lm ]
-            om : f32 [ sqrt[ 9.81 * k ] ]
-            om0 : f32 [ sqrt[ 9.81 * 6.2831853 / l0 ] ]
-            om1 : f32 [ sqrt[ 9.81 * 6.2831853 / l1 ] ]
-            dom : f32 [ om1 - om0 ]
-            S : f32 [ jonswap[ om, wind ] ]
-            bs : f32 [ db_beta[ om / omp ] ]
-            qn : f32 [ 1.0 / tanh_f[ bs * 3.14159265 ] ]
-            sp : f32 [ 3.2 / bs ]
-            if [ sp > 3.14159265 ] sp = 3.14159265
-            dth : f32 [ sp / f32[ ND ] ]
-            for [ j: i32 0, j < ND, j += 1 ]
-                u : f32 [ (f32[ j ] + rnd[]) / f32[ ND ] ]
-                th : f32 [ (u - 0.5) * sp ]
-                D : f32 [ 0.5 * bs * sech2[ bs * th ] * qn ]
-                A : f32 [ sqrt[ 2.0 * S * D * dom * dth ] ]
-                wd[ idx * 4 ]     = k * cos[ th0 + th ]
-                wd[ idx * 4 + 1 ] = k * sin[ th0 + th ]
-                wd[ idx * 4 + 2 ] = A
-                wd[ idx * 4 + 3 ] = rnd[] * 6.2831853
-                idx += 1
-        wave_n = idx
-        wave_wind = wind
 
     # a strike lives for a moment and flickers as real ones do: a first
     # stroke, then one or two return strokes down the same channel
@@ -2502,14 +2745,22 @@ class CloudWorld
         timg = Image [ uri: tops_png, linear: true ]
         timg.hold[]
         build_island[ vk, w ]
-        build_waves[ vk, cur.wind ]
+        ocean = Ocean []
+        ocean.make[ vk, w, cur.wind ]
         sky = NubisSky [ vk: vk, name: 'nubis-sky' ]
         sky.hold[]
         smp : map Au[string] [ 'shape': tx_shape,
                                'detail': tx_detail, 'curl': tx_curl,
                                'weather': tx_weather,
                                'island': tx_island, 'tvar': tx_tvar,
-                               'waves': wave_buf, 'stars': tx_stars,
+                               'stars': tx_stars,
+                               'ocd0': ocean.disp[ 0 ],
+                               'ocd1': ocean.disp[ 1 ],
+                               'ocd2': ocean.disp[ 2 ],
+                               'ocs0': ocean.slope[ 0 ],
+                               'ocs1': ocean.slope[ 1 ],
+                               'ocs2': ocean.slope[ 2 ],
+                               'ocf': ocean.foam_tex,
                                'blue': tx_blue, 'gdepth': tx_weather,
                                'gcover': tx_weather,
                                'starcell': tx_starcell ]
@@ -2549,13 +2800,6 @@ class CloudWorld
             vmodel.rebind_model[]
             isl_ms : f32 [ f32[ epoch_micros[] - t_isl ] / 1000.0 ]
             log 'island map rebuilt: {isl_ms} ms (coverage {cur.coverage})'
-        dw : f32 [ cur.wind - wave_wind ]
-        if [ dw < 0.0 ] dw = 0.0 - dw
-        if [ dw > 0.5 ]
-            t_wav : i64 [ epoch_micros[] ]
-            build_waves[ vk, cur.wind ]
-            wav_ms : f32 [ f32[ epoch_micros[] - t_wav ] / 1000.0 ]
-            log 'waves rebuilt: {wav_ms} ms (wind {cur.wind})'
 
     # what every view sets alike: the strikes, the place in the world,
     # the cloud layer, the light and the sea
@@ -2581,7 +2825,11 @@ class CloudWorld
         sky.light_a  = vec4f [ 0.6, 1.4, 0.18, 1.0 ]
         sky.light_b  = vec4f [ 0.4, 0.75, 0.5, 0.016 ]
         sky.scales   = vec4f [ 6000.0, 650.0, 3000.0, 60000.0 ]
-        sky.sea      = vec4f [ f32[ wave_n ], 1.15, 0.55, 12000.0 ]
+        sky.sea      = beach
+        sky.ocean    = vec4f [ ocean.len0, ocean.len1, ocean.len2,
+                               ocean.crest ]
+        if [ !lights ] lights = Aurora []
+        sky.aurora   = lights.uniform[ seconds ]
 
     # the sky into the environment map first, then its mip chain, so
     # the sea's reflection has something filtered to read
@@ -2644,6 +2892,12 @@ func weather_states [] -> vec WeatherState
                              island: 0.7, anvil: 0.4, skew: 600.0,
                              density: 1.0, detail: 0.3, wind: 7.0,
                              sun_el: 0.07, sun_az: 6.0 ]
+    # a gale over the open ocean: the sea fully grown, 13 m waves
+    states += WeatherState [ name: 'storm at sea',
+                             coverage: 0.95, ctype: 0.35,
+                             island: 0.1, anvil: 0.0, skew: 700.0,
+                             density: 1.5, detail: 0.26, wind: 26.0,
+                             sun_el: 0.35, sun_az: 1.0 ]
     return states
 
 func copy_weather [ s: WeatherState ] -> WeatherState
@@ -2661,6 +2915,8 @@ element SkyView
     public yaw       : f32
     public pitch     : f32
     public cam_h     : f32 [ 2.0 ]
+    # the sea's height under the eye, eased
+    mutable ride     : f32
     public cam_x     : f32
     public cam_z     : f32
     # a host's own camera: facing and up (zero: yaw and pitch), and
@@ -2671,6 +2927,8 @@ element SkyView
     # a ship under way on the sea (NubisSky's vessel_a / vessel_b)
     public vessel_a  : vec4f
     public vessel_b  : vec4f
+    # the test beach (CloudWorld's beach)
+    public beach     : vec4f
     public exposure  : f32 [ 1.0 ]
     public quality   : f32 [ 1.0 ]
     public view_mode : i32
@@ -3167,8 +3425,15 @@ element SkyView
                                 * light_scale ]
         sky.wind      = vec4f [ cur.wind * 0.8, 0.0, cur.wind * 0.6,
                                 seconds ]
-        sky.weather_a = vec4f [ cur.coverage, cur.ctype, 0.0,
-                                cur.island ]
+        world.ocean.step[ cv.vk, w, seconds, cur.wind ]
+        # the eye rides the swell, as a hull does
+        sea_h : f32 world.ocean.surface[ world.cam_x, world.cam_z,
+                                          seconds ]
+        ride = filter_n[ ride, sea_h, 0.2, ux.frame_factor ]
+        sky.cam_pos = vec4f [ 0.0, cam_h + ride, 0.0, 0.0 ]
+        # no clouds: none to shade or mirror the sea either
+        sky.weather_a = vec4f [ (no_clouds) ? 0.0 : cur.coverage,
+                                cur.ctype, 0.0, cur.island ]
         sky.weather_b = vec4f [ 0.6, cur.skew, cur.density, cur.detail ]
         sky.march     = vec4f [ quality, 1.0, 35000.0, 1.0 / 45000.0 ]
         world.bolt_dark = sat[ (0.16 - cur.sun_el) / 0.16 ]
@@ -3196,6 +3461,7 @@ element SkyView
         sky.jitter = vec4f [ jx, jy, 0.0, 0.0 ]
         sky.vessel_a = vessel_a
         sky.vessel_b = vessel_b
+        world.beach  = beach
         gd : Texture [ (ground_depth) ? ground_depth : world.tx_weather ]
         gc : Texture [ (ground_cover) ? ground_cover : world.tx_weather ]
         if [ world.vmodel.samplers[ 'gdepth' ] != gd
@@ -3224,7 +3490,11 @@ element SkyView
             tr[ 'shadow' ]
         tr[ 'setup' ]
         r : rect [ x: 0.0, y: 0.0, w: bounds.w, h: bounds.h ]
-        if [ ground_depth && !no_sky && !dome ]
+        # no host: the sky and the sea are ours, drawn whole every
+        # frame (the waves move too fast for the clouds' history)
+        own_sea : bool [ !ground_depth && !no_sky && !dome ]
+        gx : f32 [ (ground_depth) ? 1.0 : ((own_sea) ? 2.0 : 0.0) ]
+        if [ (ground_depth || own_sea) && !no_sky && !dome ]
             if [ !back ]
                 bmodel = Model [ vk: cv.vk, w: w, s: sky,
                                  samplers: world.vmodel.samplers ]
@@ -3244,7 +3514,7 @@ element SkyView
             bh : f32 [ back.height ]
             sky.sea_b  = vec4f [ cur.wind, 1.0, 2.0 * th / bh,
                                  seconds * 0.0008 ]
-            sky.ground = vec4f [ 1.0, code, 1.0,
+            sky.ground = vec4f [ gx, code, 1.0,
                                  (sea_only) ? 1.0 : 0.0 ]
             # no history here: a jitter would shake the stars
             bj : vec4f [ sky.jitter ]
@@ -3262,8 +3532,7 @@ element SkyView
                 return
         sky.sea_b  = vec4f [ cur.wind, 1.0, 2.0 * th / lh,
                              seconds * 0.0008 ]
-        sky.ground = vec4f [ (ground_depth) ? 1.0 : 0.0, code, 0.0,
-                             (dome) ? 1.0 : 0.0 ]
+        sky.ground = vec4f [ gx, code, 0.0, (dome) ? 1.0 : 0.0 ]
         if [ ground_depth && far_split > 0.0 ]
             far_draw[ cv, w, th ]
             sky.sea_b  = vec4f [ cur.wind, 1.0, 2.0 * th / lh,
@@ -3299,11 +3568,14 @@ element SkyView
         prev_right = sky.cam_right
         prev_up    = sky.cam_up
         prev_fwd   = sky.cam_fwd
-        prev_pos   = vec4f [ cam_x, cam_h, cam_z, 0.0 ]
+        prev_pos   = vec4f [ cam_x, cam_h + ride, cam_z, 0.0 ]
         hist_valid = true
         shown = out
         # over a ground the clouds go on after it (the host composes)
-        if [ !ground_depth ] cv.draw_image[ out.color, r ]
+        if [ own_sea ]
+            cv.draw_image[ back.color, r ]
+            cv.draw_image[ out.color, r ]
+        el [ !ground_depth ] cv.draw_image[ out.color, r ]
         el [ dome ]
             # the dome: filled whole once, then a face a cloud frame
             if [ !dview ] dome_build[ cv, w ]
@@ -3350,6 +3622,20 @@ element clouds : trinity
     mutable frame_ms  : f32 [ 16.0 ]
     mutable blend_t   : f32 [ 1.0 ]
     mutable prev      : WeatherState
+    mutable dragging  : bool
+    mutable lastx     : f32
+    mutable lasty     : f32
+    # w: a carrier (Ford's waterline, 317 x 41 m) at 15 m/s, to
+    # see its wake; where it is and its heading (x z)
+    mutable ship_on   : bool
+    # the test beach: 0 none, 1 open, 2 a bay; its shore's world x
+    mutable beach_on  : i32
+    mutable beach_x   : f32
+    mutable beach_s   : f32
+    mutable ship_x    : f32
+    mutable ship_z    : f32
+    mutable ship_hx   : f32
+    mutable ship_hz   : f32
 
     func set_preset [ i: i32 ]
         if [ i < 0 || i >= states.count ] return
@@ -3372,12 +3658,38 @@ element clouds : trinity
         if [ sun_az >= 0.0 ] cur.sun_az = sun_az
         prev = copy_weather[ cur ]
         prev.hold[]
-        log 'clouds: 1-6 weather  arrows look  t/g sun  e/d exposure  q quality  v view  f fly  +/- speed  pgup/pgdn height'
+        log 'clouds: 1-7 weather  drag or arrows look  wheel or pgup/pgdn height  t/g sun  e/d exposure  q quality  v view  f fly  +/- speed  w carrier  b beach'
+
+    public func on_press [ ev: Event ]
+        dragging = true
+        lastx = ev.mouse.pos.x
+        lasty = ev.mouse.pos.y
+
+    public func on_release [ ev: Event ]
+        dragging = false
+
+    # a held button looks round: right turns right, down looks down
+    public func on_move [ ev: Event ]
+        if [ !dragging ] return
+        if [ ev.mouse.state == 0 ]
+            dragging = false
+            return
+        dx : f32 [ ev.mouse.pos.x - lastx ]
+        dy : f32 [ ev.mouse.pos.y - lasty ]
+        lastx = ev.mouse.pos.x
+        lasty = ev.mouse.pos.y
+        yaw  += dx * 0.004
+        pitch = clamp[ pitch - dy * 0.004, -1.4, 1.5 ]
+
+    # the wheel takes the eye up or down by a share of its height
+    public func on_wheel [ ev: Event ]
+        zf : f32 [ 1.0 + f32[ ev.mouse.wheel_delta.y ] * 0.15 ]
+        cam_h = clamp[ cam_h * zf, 1.0, 20000.0 ]
 
     public func on_key [ ev: Event ]
         if [ !ev.key.state ] return
         k : i32 [ ev.key.unicode ]
-        if [ k >= 49 && k <= 54 ] set_preset[ k - 49 ]
+        if [ k >= 49 && k <= 55 ] set_preset[ k - 49 ]
         if [ k == 263 ] yaw -= 0.08
         if [ k == 262 ] yaw += 0.08
         if [ k == 265 ] pitch += 0.05
@@ -3392,10 +3704,23 @@ element clouds : trinity
         if [ k == 61 || k == 334 ]
             fly_speed = (fly_speed > 0.0) ? fly_speed * 1.5 : 20.0
         if [ k == 45 || k == 333 ] fly_speed = fly_speed / 1.5
+        # the carrier sails away from you, 150 m ahead
+        if [ k == 87 ]
+            ship_on = !ship_on
+            ship_hx = sin[ yaw ]
+            ship_hz = cos[ yaw ]
+            ship_x  = cam_x + ship_hx * 150.0
+            ship_z  = cam_z + ship_hz * 150.0
+        # the test beach: its shore 150 m ahead along x, the land
+        # beyond it (B)
+        if [ k == 66 ]
+            beach_on = (beach_on + 1) % 3
+            beach_s  = (sin[ yaw ] >= 0.0) ? -1.0 : 1.0
+            beach_x  = cam_x - beach_s * 150.0
         if [ k == 266 ] cam_h += 150.0
         if [ k == 267 ] cam_h = (cam_h > 152.0) ? cam_h - 150.0 : 2.0
         if [ pitch > 1.5 ] pitch = 1.5
-        if [ pitch < -0.3 ] pitch = -0.3
+        if [ pitch < -1.4 ] pitch = -1.4
         if [ cur.sun_el > 1.5 ] cur.sun_el = 1.5
         if [ cur.sun_el < -0.1 ] cur.sun_el = -0.1
         if [ k == 84 || k == 71 ]
@@ -3467,12 +3792,18 @@ element clouds : trinity
             cur.sun_el   = lerp_f[ prev.sun_el,   goal.sun_el,   t ]
             cur.sun_az   = lerp_f[ prev.sun_az,   goal.sun_az,   t ]
             cur.name     = goal.name
+        ship_x += ship_hx * 15.0 * dt
+        ship_z += ship_hz * 15.0 * dt
+        va : vec4f [ ship_x, ship_z, ship_hx, ship_hz ]
+        vb : vec4f [ (ship_on) ? 15.0 : 0.0, 317.0, 41.0, 0.5 ]
         e : Elements [ ]
         e['sky'] = SkyView [ yaw: yaw, pitch: pitch, cam_h: cam_h,
                              cam_x: cam_x, cam_z: cam_z,
                              exposure: exposure, quality: quality,
             view_mode: view_mode, wscale: wscale, seconds: seconds,
             cur: cur, night: night, bolts: bolts,
+            vessel_a: va, vessel_b: vb,
+            beach: vec4f [ f32[ beach_on ], beach_x, beach_s, 0.0 ],
             speed: fly_speed, animated: true ]
         return e
 
@@ -3489,13 +3820,23 @@ enum TimeOfDay
 # vantage picks the altitude (ground, under the base, above the
 # tops), angle swings the gaze; the weather wanders on its own
 Backdrop Clouds
+    # the settings it uses
+    public [ Live ] vantage : OrbitView [ OrbitView.high ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
     public func bg_color [ ] -> rgba
         return rgba [ r: 0.0, g: 0.0, b: 0.0, a: 1.0 ]
     frost_sharp : true
     public [ Live ] hours : TimeOfDay [ TimeOfDay.evening ]
     mutable world      : CloudWorld
     mutable lowres     : Render
+    # the sea's height under the eye, eased
+    mutable ride       : f32
     mutable comp       : TemporalCompose
     mutable comp_model : Model
     mutable target     : Render
@@ -3756,6 +4097,12 @@ Backdrop Clouds
         world.shared_uniforms[]
         sky.wind      = vec4f [ cur.wind * 0.8, 0.0, cur.wind * 0.6,
                                 wtime ]
+        world.ocean.step[ vk, ux, wtime, cur.wind ]
+        # the eye rides the swell, as a hull does
+        sea_h : f32 world.ocean.surface[ world.cam_x, world.cam_z,
+                                          wtime ]
+        ride = filter_n[ ride, sea_h, 0.2, ux.frame_factor ]
+        sky.cam_pos = vec4f [ 0.0, c_h + ride, 0.0, 0.0 ]
         sky.weather_a = vec4f [ cur.coverage, cur.ctype, 1.0,
                                 cur.island ]
         sky.weather_b = vec4f [ 0.6, cur.skew, cur.density, cur.detail ]
@@ -3822,9 +4169,3 @@ Backdrop Clouds
             '#ff5a8a80':  '#6ab4f280',   # commit tab border
             '#ff7aa480':  '#9ad0ff80'    # commit tab hover border
         ]
-
-# the picture for orbiter's scene picker; last, after the bake
-export func clouds_thumbs []
-    names : vec string [] [ 'Clouds' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]

@@ -1,0 +1,889 @@
+# galaxy: a spiral of 3D Gaussians made from a few numbers
+export 0.1.0
+export software ['simulation']
+export dependencies ['orbiter']
+import vec
+import img
+import gltf
+import trinity
+import tls
+import scenes
+import <vulkan/vulkan.h>
+
+import <stdio.h>
+import <stdlib.h>
+import <galaxy.h>
+ifdef [ windows ]
+    import <posix.h>
+ifndef [ windows ]
+    import <unistd.h>
+        +_DEFAULT_SOURCE
+        +_XOPEN_SOURCE=500
+
+enum GalaxyMap
+    splats : 0
+    order  : 1
+    color  : 2
+    place  : 3
+    noise  : 4
+
+# a stream of numbers of its own (xorshift64*), from a seed
+class GalaxyRng
+    public state : u64 [ 7 ]
+
+    func next_u [] -> u64
+        state = state ^ (state >> 12)
+        state = state ^ (state << 25)
+        state = state ^ (state >> 27)
+        return state * 2685821657736338717
+
+    # 0 up to 1
+    func u01 [] -> f32
+        return f32[ f64[ next_u[] >> 11 ] / 9007199254740992.0 ]
+
+    # a normal draw: middle 0, spread 1
+    func gauss [] -> f32
+        u : f32 [ max[ u01[], 0.0000001 ] ]
+        v : f32 [ u01[] ]
+        return sqrt[ -2.0 * log[ u ] ] * cos[ 6.2831853 * v ]
+
+# Gaussians in kpc, disk in x z: middle, 3 axes, light, dust
+class GalaxyShape
+    public seed   : u64 [ 7 ]
+    public arms   : i32 [ 4 ]
+    # how loosely the arms wind (rad off a circle)
+    public pitch  : f32 [ 0.33 ]
+    # the bar's half length and its turn (rad)
+    public bar    : f32 [ 3.0 ]
+    public bar_at : f32 [ 0.35 ]
+    # the disk's light falls by e each scale (kpc)
+    public scale  : f32 [ 3.2 ]
+    public edge   : f32 [ 16.0 ]
+    # the dust's whole mass, in optical depth x kpc squared
+    public dust   : f32 [ 170.0 ]
+    public rows   : new f32
+    public n      : i32
+    # next ones' mass (Msun), spread (kpc/Myr), kind (1 round)
+    intern each_m : f32
+    intern each_v : f32
+    intern each_k : f32
+    intern cap    : i32
+    intern rng    : GalaxyRng
+
+    func put [ c: vec3f, a1: vec3f, a2: vec3f, a3: vec3f, l: vec3f,
+               d: f32 ]
+        if [ n >= cap ] return
+        o : i64 [ i64[ n ] * 20 ]
+        rows[ o ]      = c.x
+        rows[ o + 1 ]  = c.y
+        rows[ o + 2 ]  = c.z
+        rows[ o + 3 ]  = 0.0
+        rows[ o + 4 ]  = a1.x
+        rows[ o + 5 ]  = a1.y
+        rows[ o + 6 ]  = a1.z
+        rows[ o + 7 ]  = each_m
+        rows[ o + 8 ]  = a2.x
+        rows[ o + 9 ]  = a2.y
+        rows[ o + 10 ] = a2.z
+        rows[ o + 11 ] = each_v
+        rows[ o + 12 ] = a3.x
+        rows[ o + 13 ] = a3.y
+        rows[ o + 14 ] = a3.z
+        rows[ o + 15 ] = each_k
+        rows[ o + 16 ] = l.x
+        rows[ o + 17 ] = l.y
+        rows[ o + 18 ] = l.z
+        rows[ o + 19 ] = d
+        n += 1
+
+    # a round Gaussian of spread s, flattened to h up
+    func blob [ c: vec3f, s: f32, h: f32, l: vec3f, d: f32 ]
+        put[ c, vec3f [ s, 0.0, 0.0 ], vec3f [ 0.0, h, 0.0 ],
+             vec3f [ 0.0, 0.0, s ], l, d ]
+
+    # one at c along the way (tx, tz): long along, narrow across
+    func lay [ c: vec3f, tx: f32, tz: f32, along: f32, across: f32,
+               h: f32, l: vec3f, d: f32 ]
+        put[ c, vec3f [ tx * along, 0.0, tz * along ],
+             vec3f [ 0.0, h, 0.0 ],
+             vec3f [ tz * across, 0.0, -tx * across ], l, d ]
+
+    # one along the arm at c: long along it, narrow across
+    func streak [ c: vec3f, along: f32, across: f32, h: f32,
+                  l: vec3f, d: f32 ]
+        th : f32 [ atan2[ c.z, c.x ] ]
+        sp : f32 [ sin[ pitch ] ]
+        cp : f32 [ cos[ pitch ] ]
+        lay[ c, cos[ th ] * sp - sin[ th ] * cp,
+             sin[ th ] * sp + cos[ th ] * cp, along, across, h, l, d ]
+
+    # the bar's line off its axis at u: ends bend with the arms
+    func bend [ u: f32 ] -> f32
+        b : f32 [ max[ abs[ u ] / bar - 0.15, 0.0 ] ]
+        k : f32 [ 0.9 * bar * b * b ]
+        return (u < 0.0) ? -k : k
+
+    # a gradient's share at a lattice corner: its angle hashed
+    func corner [ ix: f32, iz: f32, dx: f32, dz: f32 ] -> f32
+        h : u64 [ u64[ i64[ ix ] + 65536 ] * 374761393
+                  + u64[ i64[ iz ] + 65536 ] * 668265263
+                  + seed * 2246822519 ]
+        h = (h ^ (h >> 13)) * 1274126177
+        h = h ^ (h >> 16)
+        at : f32 [ f32[ h & 65535 ] * 0.0000958738 ]
+        return cos[ at ] * dx + sin[ at ] * dz
+
+    # Perlin's gradient noise on the disk, about -1 .. 1
+    func perlin [ x: f32, z: f32 ] -> f32
+        ix : f32 [ floor[ x ] ]
+        iz : f32 [ floor[ z ] ]
+        fx : f32 [ x - ix ]
+        fz : f32 [ z - iz ]
+        ux : f32 [ fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0) ]
+        uz : f32 [ fz * fz * fz * (fz * (fz * 6.0 - 15.0) + 10.0) ]
+        a : f32 [ corner[ ix, iz, fx, fz ] ]
+        b : f32 [ corner[ ix + 1.0, iz, fx - 1.0, fz ] ]
+        c : f32 [ corner[ ix, iz + 1.0, fx, fz - 1.0 ] ]
+        d : f32 [ corner[ ix + 1.0, iz + 1.0, fx - 1.0, fz - 1.0 ] ]
+        top : f32 [ a + (b - a) * ux ]
+        low : f32 [ c + (d - c) * ux ]
+        return (top + (low - top) * uz) * 1.4
+
+    # three octaves of it
+    func fbm [ x: f32, z: f32 ] -> f32
+        return perlin[ x, z ] * 0.6
+             + perlin[ x * 2.1 + 5.2, z * 2.1 + 1.3 ] * 0.3
+             + perlin[ x * 4.3 + 9.1, z * 4.3 + 7.7 ] * 0.1
+
+    # 0 under lo, 1 over hi, smooth between
+    func ease [ lo: f32, hi: f32, v: f32 ] -> f32
+        t : f32 [ min[ max[ (v - lo) / (hi - lo), 0.0 ], 1.0 ] ]
+        return t * t * (3.0 - 2.0 * t)
+
+    # dust cloud: 4x, 2x, 1x or half, each its own darkness
+    func cloud [ p: vec3f, along: f32, across: f32, h: f32,
+                 mass: f32, on_arm: bool ]
+        u : f32 [ rng.u01[] ]
+        s : f32 [ 0.5 ]
+        lo : f32 [ 0.8 ]
+        hi : f32 [ 2.2 ]
+        if [ u < 0.05 ]
+            s = 4.0
+            lo = 0.25
+            hi = 0.8
+        el [ u < 0.2 ]
+            s = 2.0
+            lo = 0.4
+            hi = 1.2
+        el [ u < 0.6 ]
+            s = 1.0
+            lo = 0.5
+            hi = 1.6
+        # 1.47: the mean of s squared x darkness over the four
+        d : f32 [ mass * s * s / 1.47 * (lo + (hi - lo) * rng.u01[]) ]
+        hs : f32 [ h * (0.5 + 0.5 * s) ]
+        dark : vec3f [ 0.0, 0.0, 0.0 ]
+        if [ on_arm ]
+            streak[ p, along * s, across * s, hs, dark, d ]
+        el
+            blob[ p, along * s, hs, dark, d ]
+        # its size, for its noise's scale
+        if [ n > 0 ] rows[ i64[ n - 1 ] * 20 + 3 ] = s
+
+    # nearness to an arm (1 on it): noise first, spiral a bias
+    func arm [ x: f32, z: f32, shift: f32 ] -> f32
+        r0 : f32 [ sqrt[ x * x + z * z ] ]
+        if [ r0 < 0.7 * bar ] return 0.0
+        wx : f32 [ x + 2.0 * fbm[ x * 0.2, z * 0.2 ] ]
+        wz : f32 [ z + 2.0 * fbm[ x * 0.2 + 31.0, z * 0.2 + 17.0 ] ]
+        r : f32 [ sqrt[ wx * wx + wz * wz ] ]
+        th : f32 [ atan2[ wz, wx ] ]
+        gap : f32 [ 6.2831853 / f32[ arms ] ]
+        wide : f32 [ 0.7 + 0.1 * r ]
+        # the main arms, each coming and going along its length
+        dt : f32 [ th - bar_at - log[ max[ r, bar ] / bar ]
+                   / tan[ pitch ] ]
+        k : f32 [ floor[ dt / gap + 0.5 ] ]
+        dt = dt - gap * k
+        s : f32 [ dt * r - shift ]
+        seg : f32 [ ease[ -0.45, 0.2,
+                          perlin[ r * 0.3 + k * 7.3, k * 3.1 + 0.5 ] ] ]
+        # a core and a skirt 2.5x as wide: soft far out
+        skirt : f32 [ 6.25 * wide * wide ]
+        main : f32 [ seg * (0.55 * exp[ -0.5 * s * s / (wide * wide) ]
+                            + 0.45 * exp[ -0.5 * s * s / skirt ]) ]
+        # the minor arms: looser, only in pieces
+        mt : f32 [ th - bar_at - 1.3 - log[ max[ r, bar ] / bar ]
+                   / tan[ pitch * 1.5 ] ]
+        mk : f32 [ floor[ mt / gap + 0.5 ] ]
+        mt = mt - gap * mk
+        m : f32 [ mt * r - shift ]
+        piece : f32 [ ease[ 0.05, 0.45,
+                            perlin[ r * 0.55 + mk * 5.7,
+                                    mk * 2.3 + 9.0 ] ] ]
+        late : f32 [ min[ max[ (r - 1.6 * bar) / bar, 0.0 ], 1.0 ] ]
+        minor : f32 [ 0.6 * late * piece
+                      * (0.55 * exp[ -0.5 * m * m / (wide * wide) ]
+                         + 0.45 * exp[ -0.5 * m * m / skirt ]) ]
+        rise : f32 [ min[ (r0 - 0.7 * bar) / (0.5 * bar), 1.0 ] ]
+        return rise * max[ main, minor ]
+
+    # a place in the disk, its height spread h
+    func disk_at [ h: f32 ] -> vec3f
+        r : f32 [ -scale * log[ max[ rng.u01[] * rng.u01[],
+                                     0.0000001 ] ] ]
+        th : f32 [ 6.2831853 * rng.u01[] ]
+        return vec3f [ r * cos[ th ], h * rng.gauss[],
+                       r * sin[ th ] ]
+
+    # a disk place: base kept anywhere, the rest by arm^k
+    func disk_pick [ h: f32, base: f32, k: f32, shift: f32 ] -> vec3f
+        for [ tries: i32 0, tries < 200, tries += 1 ]
+            p : vec3f [ disk_at[ h ] ]
+            r : f32 [ sqrt[ p.x * p.x + p.z * p.z ] ]
+            if [ r > edge ] continue
+            w : f32 [ arm[ p.x, p.z, shift * (0.6 + 0.1 * r) ] ]
+            keep : f32 [ base + (1.0 - base) * pow[ w, k ] ]
+            if [ rng.u01[] < keep ] return p
+        return disk_at[ h ]
+
+    # the next count Gaussians' total mass, spread and kind
+    func weigh [ total: f32, count: i32, spread: f32, round: bool ]
+        each_m = total / f32[ count ]
+        each_v = spread
+        each_k = (round) ? 1.0 : 0.0
+
+    func scaled [ c: vec3f, k: f32 ] -> vec3f
+        return vec3f [ c.x * k, c.y * k, c.z * k ]
+
+    func make []
+        cap  = 400000
+        rows = new f32 [ cap * 20 ]
+        n    = 0
+        rng  = GalaxyRng [ state: seed * 2654435761 + 1 ]
+        old  : vec3f [ 1.0, 0.78, 0.55 ]
+        warm : vec3f [ 1.0, 0.7, 0.42 ]
+        pink : vec3f [ 1.0, 0.32, 0.5 ]
+        # the old disk: everywhere, a little more on the arms
+        count : i32 [ 30000 ]
+        weigh[ 2.0e10, count, 0.03, false ]
+        for [ i: i32 0, i < count, i += 1 ]
+            p : vec3f [ disk_pick[ 0.28, 0.8, 1.0, 0.0 ] ]
+            blob[ p, 0.42, 0.26, scaled[ old, 1.0 / f32[ count ] ],
+                  0.0 ]
+        # the bar's glow, its sides bent the way the arms wind
+        ca : f32 [ cos[ bar_at ] ]
+        sa : f32 [ sin[ bar_at ] ]
+        count = 6000
+        weigh[ 0.5e10, count, 0.04, false ]
+        for [ i: i32 0, i < count, i += 1 ]
+            u : f32 [ rng.gauss[] * bar * 0.45 ]
+            if [ abs[ u ] > bar ] u = u * 0.5
+            w : f32 [ bend[ u ] + rng.gauss[] * bar * 0.13 ]
+            p : vec3f [ u * ca - w * sa, rng.gauss[] * 0.3,
+                        u * sa + w * ca ]
+            blob[ p, 0.32, 0.26, scaled[ warm, 0.4 / f32[ count ] ],
+                  0.0 ]
+        # the bulge round the middle
+        count = 6000
+        weigh[ 0.0, count, 0.1, true ]
+        for [ i: i32 0, i < count, i += 1 ]
+            p : vec3f [ rng.gauss[] * 0.7, rng.gauss[] * 0.5,
+                        rng.gauss[] * 0.7 ]
+            blob[ p, 0.32, 0.26, scaled[ warm, 0.5 / f32[ count ] ],
+                  0.0 ]
+        # dust through the bar and bulge, thin in height
+        count = 8000
+        weigh[ 0.0, count, 0.008, false ]
+        for [ i: i32 0, i < count, i += 1 ]
+            p : vec3f [ rng.gauss[] * 0.6 * bar, rng.gauss[] * 0.05,
+                        rng.gauss[] * 0.6 * bar ]
+            cloud[ p, 0.3, 0.3, 0.04, 0.08 * dust / f32[ count ],
+                   false ]
+        # star-forming centres on the arms, each its own weight
+        nest : vec f32 []
+        weight : vec f32 []
+        # each centre one of three blues
+        tone : vec f32 []
+        blues : vec f32 [] [ 0.08, 0.22, 1.0, 0.2, 0.45, 1.0,
+                             0.4, 0.72, 1.0 ]
+        for [ i: i32 0, i < 5000, i += 1 ]
+            p : vec3f [ disk_pick[ 0.07, 0.0, 2.5, 0.3 ] ]
+            nest += p.x
+            nest += p.y
+            nest += p.z
+            weight += -log[ max[ rng.u01[], 0.0001 ] ]
+            b : i32 [ i32[ rng.u01[] * 2.999 ] ]
+            tone += blues[ b * 3 ]
+            tone += blues[ b * 3 + 1 ]
+            tone += blues[ b * 3 + 2 ]
+        # young light gathered round the centres
+        count = 120000
+        weigh[ 0.0, count, 0.01, false ]
+        for [ i: i32 0, i < count, i += 1 ]
+            k : i32 [ i32[ rng.u01[] * 4999.0 ] ]
+            spread : f32 [ 0.3 + 0.4 * weight[ k ] ]
+            p : vec3f [ nest[ k * 3 ] + rng.gauss[] * spread,
+                        rng.gauss[] * 0.18,
+                        nest[ k * 3 + 2 ] + rng.gauss[] * spread ]
+            hue : vec3f [ tone[ k * 3 ], tone[ k * 3 + 1 ],
+                          tone[ k * 3 + 2 ] ]
+            # half of it even along the arms, its blue by region
+            if [ i % 2 == 0 ]
+                p = disk_pick[ 0.18, 0.0, 1.5, 0.3 ]
+                v : f32 [ perlin[ p.x * 0.5 + 3.0, p.z * 0.5 ] ]
+                b : i32 [ i32[ min[ max[ (v + 1.0) * 1.5, 0.0 ],
+                                    2.999 ] ] ]
+                hue = vec3f [ blues[ b * 3 ], blues[ b * 3 + 1 ],
+                              blues[ b * 3 + 2 ] ]
+            streak[ p, 0.6, 0.45, 0.16,
+                    scaled[ hue, 1.6 / f32[ count ] ], 0.0 ]
+            # the blue gas: marked for its own noise
+            rows[ i64[ n - 1 ] * 20 + 3 ] = -1.0
+        # clusters and glowing gas at the centres
+        count = 8000
+        weigh[ 0.0, count, 0.008, false ]
+        for [ i: i32 0, i < count, i += 1 ]
+            k : i32 [ i32[ rng.u01[] * 4999.0 ] ]
+            p : vec3f [ nest[ k * 3 ] + rng.gauss[] * 0.3,
+                        rng.gauss[] * 0.05,
+                        nest[ k * 3 + 2 ] + rng.gauss[] * 0.3 ]
+            hue : vec3f [ tone[ k * 3 ], tone[ k * 3 + 1 ],
+                          tone[ k * 3 + 2 ] ]
+            blob[ p, 0.04, 0.04,
+                  scaled[ hue, 0.1 * weight[ k ] / f32[ count ] ],
+                  0.0 ]
+        count = 2500
+        weigh[ 0.0, count, 0.008, false ]
+        for [ i: i32 0, i < count, i += 1 ]
+            k : i32 [ i32[ rng.u01[] * 4999.0 ] ]
+            p : vec3f [ nest[ k * 3 ] + rng.gauss[] * 0.15,
+                        rng.gauss[] * 0.04,
+                        nest[ k * 3 + 2 ] + rng.gauss[] * 0.15 ]
+            blob[ p, 0.08, 0.06,
+                  scaled[ pink, 0.03 * weight[ k ] / f32[ count ] ],
+                  0.0 ]
+        # dust: lanes inside the arms, clouds and haze between
+        count = 80000
+        weigh[ 0.0, count, 0.008, false ]
+        for [ i: i32 0, i < count, i += 1 ]
+            p : vec3f [ 0.0, 0.0, 0.0 ]
+            if [ i % 3 == 0 ]
+                p = disk_pick[ 0.07, 0.3, 1.0, -0.6 ]
+            el
+                p = disk_pick[ 0.05, 0.0, 2.0, -0.6 ]
+            cloud[ p, 0.45, 0.12, 0.045, dust / f32[ count ], true ]
+        # single stars, seen close
+        count = 40000
+        weigh[ 0.7e10, count, 0.03, false ]
+        for [ i: i32 0, i < count, i += 1 ]
+            p : vec3f [ disk_pick[ 0.25, 0.5, 1.0, 0.0 ] ]
+            u : f32 [ rng.u01[] ]
+            tint : vec3f [ 1.0, 0.7, 0.45 ]
+            if [ u < 0.1 ]
+                tint = vec3f [ 0.6, 0.7, 1.0 ]
+            el [ u < 0.5 ]
+                tint = vec3f [ 1.0, 0.95, 0.85 ]
+            blob[ p, 0.01, 0.01, scaled[ tint, 0.04 / f32[ count ] ],
+                  0.0 ]
+        # the halo's faint old stars, and its globular clusters
+        count = 1500
+        weigh[ 0.0, count, 0.12, true ]
+        for [ i: i32 0, i < count, i += 1 ]
+            p : vec3f [ rng.gauss[] * 6.0, rng.gauss[] * 5.0,
+                        rng.gauss[] * 6.0 ]
+            blob[ p, 0.6, 0.6, scaled[ old, 0.05 / f32[ count ] ],
+                  0.0 ]
+        count = 150
+        weigh[ 0.0, count, 0.12, true ]
+        for [ i: i32 0, i < count, i += 1 ]
+            p : vec3f [ rng.gauss[] * 5.0, rng.gauss[] * 5.0,
+                        rng.gauss[] * 5.0 ]
+            blob[ p, 0.015, 0.015,
+                  scaled[ warm, 0.008 / f32[ count ] ], 0.0 ]
+
+# a quad round each Gaussian's screen ellipse, far to near
+ModelViewProject GalaxySplat
+    # xyz the eye (kpc), w the picture's height (px)
+    mutable eye  : vec4f
+    # x exposure
+    mutable look : vec4f
+
+    attrib splats : StorageBuffer [ type:typeid[ GalaxyMap ],
+        id:GalaxyMap.splats, count:1, format: typeid[ vec4f ] ]
+    attrib order : StorageBuffer [ type:typeid[ GalaxyMap ],
+        id:GalaxyMap.order, count:1, format: typeid[ vec4f ] ]
+    # where gravity has each now (kpc), and its turn about y
+    attrib place : StorageBuffer [ type:typeid[ GalaxyMap ],
+        id:GalaxyMap.place, count:1, format: typeid[ vec4f ] ]
+    # four tiling noises, baked once (galaxy_noise3d)
+    attrib noise : LayoutBinding [ type:typeid[ GalaxyMap ],
+        id: GalaxyMap.noise, count:1, format: typeid[ rgba8 ],
+        volume: true ]
+
+    attrib pos   : VertexInput  [ type:typeid[ vec3f ] ]
+    attrib uv    : VertexInput  [ type:typeid[ vec2f ] ]
+    attrib v_g   : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib v_col : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_tau : VertexOutput [ type:typeid[ f32 ] ]
+    # the quad's point (kpc), the middle, A's inverse
+    attrib v_p   : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_c   : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_i1  : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_i2  : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_i3  : VertexOutput [ type:typeid[ vec3f ] ]
+    # a dust cloud's size (1 the common one)
+    attrib v_sc  : VertexOutput [ type:typeid[ f32 ] ]
+    # where it began, and its turn since: its noise rides with it
+    attrib v_c0  : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib v_tn  : VertexOutput [ type:typeid[ f32 ] ]
+    # the core's gold light its dust gives back
+    attrib v_ref : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init []
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+        look  = vec4f [ 1.0, 0.0, 0.0, 0.0 ]
+
+    # the baked noises at p, about -1 .. 1 (16 cells a repeat)
+    func g_tex [ p: vec3f ] -> GLSL vec4f {
+        return (texture(noise, p / 16.0) - 0.5) * 2.0;
+    }
+
+    # the dust's density at p (kpc), 0 to 1.8: clouds and holes
+    func g_dust [ p0: vec3f, sc: f32 ] -> GLSL f32 {
+        vec3  p = p0 / sc + vec3(sc * 13.0);
+        float n = g_tex(p * 2.2).r * 0.55
+                + g_tex(p * 6.0 + 17.0).g * 0.3
+                + g_tex(p * 15.0 + 41.0).b * 0.15;
+        return 1.8 * smoothstep(-0.05, 0.5, n);
+    }
+
+    # the blue gas's light at p: three scales blended, mean about 1
+    func g_gas [ p: vec3f ] -> GLSL f32 {
+        float n = g_tex(p * 1.2 + 71.0).a * 0.5
+                + g_tex(p * 3.5 + 29.0).r * 0.3
+                + g_tex(p * 9.0 + 53.0).g * 0.2;
+        return 2.0 * smoothstep(-0.3, 0.5, n);
+    }
+
+    func vertex [] -> GLSL none {
+        int   k  = gl_InstanceIndex;
+        int   gi = int(order[k >> 2][k & 3]);
+        int   i  = gi * 5;
+        vec4  pl = place[gi];
+        float cs = cos(pl.w);
+        float sn = sin(pl.w);
+        mat3  T  = mat3(cs, 0.0, sn, 0.0, 1.0, 0.0, -sn, 0.0, cs);
+        vec3  c  = pl.xyz;
+        vec3  a1 = T * splats[i + 1].xyz;
+        vec3  a2 = T * splats[i + 2].xyz;
+        vec3  a3 = T * splats[i + 3].xyz;
+        v_c0  = splats[i].xyz;
+        v_tn  = pl.w;
+        v_ref = vec3(0.0);
+        vec4  lt = splats[i + 4];
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        v_g   = vec2(0.0);
+        v_col = vec3(0.0);
+        v_tau = 0.0;
+        v_p   = c;
+        v_c   = c;
+        v_i1  = vec3(0.0);
+        v_i2  = vec3(0.0);
+        v_i3  = vec3(0.0);
+        v_sc  = splats[i].w;
+        mat4  pv = ubo.proj * ubo.view;
+        vec4  cc = pv * vec4(c, 1.0);
+        vec4  e1 = pv * vec4(c + a1, 1.0);
+        vec4  e2 = pv * vec4(c + a2, 1.0);
+        vec4  e3 = pv * vec4(c + a3, 1.0);
+        if (min(min(cc.w, e1.w), min(e2.w, e3.w)) < 0.05) return;
+        float Hp = ubo.eye.w;
+        float Wp = Hp * abs(ubo.proj[1][1] / ubo.proj[0][0]);
+        vec2  hv = 0.5 * vec2(Wp, Hp);
+        vec2  c2 = cc.xy / cc.w * hv;
+        vec2  v1 = e1.xy / e1.w * hv - c2;
+        vec2  v2 = e2.xy / e2.w * hv - c2;
+        vec2  v3 = e3.xy / e3.w * hv - c2;
+        float sxx = v1.x * v1.x + v2.x * v2.x + v3.x * v3.x;
+        float sxy = v1.x * v1.y + v2.x * v2.y + v3.x * v3.y;
+        float syy = v1.y * v1.y + v2.y * v2.y + v3.y * v3.y;
+        // a pixel's blur, its light kept (Mip-Splatting)
+        float d0 = max(sxx * syy - sxy * sxy, 1e-10);
+        sxx += 0.3;
+        syy += 0.3;
+        float d1 = sxx * syy - sxy * sxy;
+        float keep = sqrt(d0 / d1);
+        // its column along the view: |det A| |A^-1 n|
+        vec3  n  = normalize(c - ubo.eye.xyz);
+        mat3  A  = mat3(a1, a2, a3);
+        float q  = abs(determinant(A)) * length(inverse(A) * n);
+        float s  = keep / (6.2831853 * max(q, 1e-12));
+        vec3  em = lt.rgb * s * ubo.look.x;
+        float tau = lt.w * s;
+        // the core's light: gold on what is near it, half at 2.5 kpc
+        vec3  gold = vec3(1.0, 0.72, 0.42);
+        float near = 1.0 / (1.0 + dot(c, c) / 6.25);
+        float lum = dot(em, vec3(0.3, 0.5, 0.2));
+        em = mix(em, gold * lum * 1.4, 0.8 * near);
+        float most = max(max(em.r, em.g), em.b);
+        if (most < 0.00002 && tau < 0.0005) return;
+        float mid = 0.5 * (sxx + syy);
+        float rad = sqrt(max(0.25 * (sxx - syy) * (sxx - syy)
+                             + sxy * sxy, 0.0));
+        float l1 = mid + rad;
+        float l2 = max(mid - rad, 0.01);
+        if (l1 > 4.0 * Hp * Hp) return;
+        vec2  q1 = (abs(sxy) > 1e-6)
+                 ? normalize(vec2(sxy, l1 - sxx))
+                 : ((sxx >= syy) ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+        vec2  q2 = vec2(-q1.y, q1.x);
+        vec2  of = (q1 * sqrt(l1) * pos.x + q2 * sqrt(l2) * pos.y)
+                 * 2.5;
+        v_g   = pos.xy * 2.5;
+        v_col = em;
+        v_tau = tau;
+        v_ref = gold * near * 0.5;
+        // the corner along the view's right and up, at c's depth
+        vec2  dv = of / hv * cc.w
+                 / vec2(ubo.proj[0][0], ubo.proj[1][1]);
+        vec3  vr = vec3(ubo.view[0][0], ubo.view[1][0],
+                        ubo.view[2][0]);
+        vec3  vu = vec3(ubo.view[0][1], ubo.view[1][1],
+                        ubo.view[2][1]);
+        v_p   = c + vr * dv.x + vu * dv.y;
+        mat3  Ai = inverse(A);
+        v_i1  = Ai[0];
+        v_i2  = Ai[1];
+        v_i3  = Ai[2];
+        gl_Position = vec4(cc.xy + of / hv * cc.w, 0.5 * cc.w, cc.w);
+    }
+
+    func fragment [] -> GLSL none {
+        float g = exp(-0.5 * dot(v_g, v_g));
+        if (g < 0.044) discard;
+        float x = v_tau * g;
+        // noise along the eye's ray, 3 steps: dust's, or gas's
+        bool  gas = v_sc < 0.0;
+        float lit = 1.0;
+        if (x > 0.0 || gas) {
+            vec3  ro = ubo.eye.xyz;
+            vec3  rd = normalize(v_p - ro);
+            mat3  Ai = mat3(v_i1, v_i2, v_i3);
+            vec3  x0 = Ai * (ro - v_c);
+            vec3  xd = Ai * rd;
+            float dd = max(dot(xd, xd), 1e-12);
+            float tm = -dot(x0, xd) / dd;
+            float st = 1.0 / sqrt(dd);
+            float sum = 0.0;
+            float wt = 0.0;
+            float cs = cos(v_tn);
+            float sn = sin(v_tn);
+            for (int k = -1; k <= 1; k++) {
+                float o = float(k) * 1.1;
+                float w = exp(-0.5 * o * o);
+                vec3  q  = ro + rd * (tm + o * st) - v_c;
+                vec3  at = v_c0 + vec3(cs * q.x + sn * q.z, q.y,
+                                       cs * q.z - sn * q.x);
+                if (x > 0.0) sum += w * g_dust(at, max(v_sc, 0.25));
+                // gas only shines: its middle step is enough
+                if (gas && k == 0) lit = g_gas(at);
+                wt += w;
+            }
+            if (x > 0.0) x *= sum / wt;
+        }
+        float a = 1.0 - exp(-x);
+        // light inside dims with the dust it shares
+        float f = (x > 0.0001) ? a / x : 1.0 - 0.5 * x;
+        fragColor = vec4(v_col * g * f * lit + v_ref * a, a);
+    }
+
+# the field's light through a film curve
+ModelViewProject GalaxyTone
+    attrib color : LayoutBinding [ type:typeid[ GalaxyMap ],
+                                   id: GalaxyMap.color, count:1,
+                                   format: typeid[ rgba8 ] ]
+    attrib pos       : VertexInput    [ type:typeid[ vec3f ] ]
+    attrib uv        : VertexInput    [ type:typeid[ vec2f ] ]
+    attrib v_uv      : VertexOutput   [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init []
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    func vertex [] -> GLSL none {
+        v_uv        = uv;
+        gl_Position = vec4(pos.x, pos.y, 0.0, 1.0);
+    }
+
+    func tone_hash [ p: vec2f ] -> GLSL f32 {
+        vec3 q = fract(vec3(p.xyx) * 0.1031);
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3  c  = texture(color, v_uv).rgb;
+        c = clamp((c * (2.51 * c + 0.03))
+                / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+        c = pow(c, vec3(1.0 / 2.2));
+        // grain under a level: faint light never bands
+        c += (tone_hash(v_uv * 4096.0) - 0.5) / 255.0;
+        fragColor = vec4(c, 1.0);
+    }
+
+Backdrop Galaxy
+    # the settings it uses
+    public [ Live ] vantage : OrbitView [ OrbitView.high ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
+    frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
+    public func bg_color [ ] -> rgba
+        return rgba [ r: 0.0, g: 0.0, b: 0.004, a: 1.0 ]
+    frost_sharp : true
+    mutable shape    : GalaxyShape
+    mutable splat    : GalaxySplat
+    mutable splat_m  : Model
+    mutable tone     : GalaxyTone
+    mutable tone_m   : Model
+    mutable sbuf     : Buffer
+    mutable pbuf     : Buffer
+    mutable nimg     : Image
+    mutable ntex     : Texture
+    # gravity's galaxy (galaxy.c), the clock it last ran to
+    mutable sim      : handle
+    mutable sim_at   : f32
+    mutable timed    : bool
+    mutable obuf     : Buffer
+    mutable field    : Render
+    mutable target   : Render
+    mutable last_w   : i32
+    mutable last_h   : i32
+    # the eye's eased distance (kpc) and height off the disk (rad)
+    mutable dist     : f32
+    mutable tilt     : f32
+    mutable yaw      : f32
+    # the app's own: a drag turns it, the wheel comes nearer
+    public  steer    : bool
+    mutable yaw_to   : f32
+    mutable tilt_to  : f32
+    mutable dist_to  : f32
+    mutable dragging : bool
+    mutable lastx    : f32
+    mutable lasty    : f32
+
+    public func on_press [ ev: Event ]
+        if [ !steer ] return
+        dragging = true
+        lastx = ev.mouse.pos.x
+        lasty = ev.mouse.pos.y
+
+    public func on_release [ ev: Event ]
+        dragging = false
+
+    public func on_move [ ev: Event ]
+        if [ !steer || !dragging ] return
+        if [ ev.mouse.state == 0 ]
+            dragging = false
+            return
+        dx : f32 [ ev.mouse.pos.x - lastx ]
+        dy : f32 [ ev.mouse.pos.y - lasty ]
+        lastx = ev.mouse.pos.x
+        lasty = ev.mouse.pos.y
+        yaw_to += dx * 0.006
+        tilt_to = clamp[ tilt_to + dy * 0.006, -1.5, 1.5 ]
+
+    public func on_wheel [ ev: Event ]
+        if [ !steer ] return
+        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.08 ]
+        dist_to = clamp[ dist_to * zf, 3.0, 120.0 ]
+
+    # numbers into a GPU-only buffer by a staging copy
+    func gpu_floats [ d: @f32, n: i64 ] -> Buffer
+        sz : i64 [ max[ n, i64[ 1 ] ] * 4 ]
+        buf : Buffer [ vk: vk, size: sz, u_storage: true, u_dst: true,
+                       m_device_local: true ]
+        stage : Buffer [ vk: vk, size: sz, u_src: true,
+                         m_host_visible: true, m_host_coherent: true ]
+        sp : @f32 [ stage.data ]
+        for [ i: i64 0, i < n, i += 1 ]
+            sp[ i ] = d[ i ]
+        cmd : Command [ vk: vk ]
+        cmd.begin
+        rec : cmd.buffer[]
+        region : VkBufferCopy [ srcOffset: 0, dstOffset: 0, size: sz ]
+        vkCmdCopyBuffer[ rec, stage.buffer_handle[],
+                         buf.buffer_handle[], 1, @region ]
+        cmd.submit
+        cmd.finish[]
+        vk.defer_buffer[ stage ]
+        return buf
+
+    func create_target []
+        if [ target ] return
+        began : i64 [ Au.epoch_millis[] ]
+        shape = GalaxyShape [ ]
+        shape.make[]
+        sbuf = gpu_floats[ shape.rows, i64[ shape.n ] * 20 ]
+        sim = handle[ galaxy_sim_new[ shape.rows, shape.n ] ]
+        pbuf = Buffer [ vk: vk, size: i64[ shape.n + 8 ] * 16,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        obuf = Buffer [ vk: vk, size: i64[ shape.n + 8 ] * 4,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        nimg = Image [ width: 128, height: 128 * 128,
+            format: Pixel.rgba8, linear: true, wrap_u: true,
+            wrap_v: true ]
+        np : @u8 [ nimg.vdata[] ]
+        galaxy_noise3d[ np, 128, 16 ]
+        ntex = Texture [ vk: vk, w: ux, sampler: nimg, depth: 128,
+            mip_levels: 1, linear: true, wrap_u: true, wrap_v: true ]
+        splat = GalaxySplat [ vk: vk, name: 'galaxy' ]
+        over : BlendState [
+            dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            dst_a: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA ]
+        splat_m = Model [ vk: vk, w: ux, s: splat, cull_none: true,
+            blend: over,
+            samplers: map Au[string] [ 'splats': sbuf,
+                                       'order': obuf,
+                                       'place': pbuf,
+                                       'noise': ntex ] ]
+        field = Render [ vk: vk, w: ux, wscale: 0.5, hdr: true,
+            tag: 'galaxy-field',
+            clear_color: vec4f [ 0.0, 0.0, 0.0, 0.0 ],
+            models: [ splat_m ] ]
+        tone = GalaxyTone [ vk: vk, name: 'galaxy-tone' ]
+        tone_m = Model [ vk: vk, w: ux, s: tone,
+                         samplers: map Au[string] [
+                             'color': field.color ] ]
+        target = Render [ vk: vk, w: ux, wscale: 1.0, tag: 'galaxy',
+            clear_color: vec4f [ 0.0, 0.0, 0.0, 1.0 ],
+            models: [ tone_m ] ]
+        target.owner = a
+        ux.element_targets[ id ] = target
+        log 'galaxy: {shape.n} Gaussians in {Au.epoch_millis[] - began} ms'
+
+    public func on_unload [ ]
+        if [ ux && ux.element_targets ] ux.element_targets.rm[ id ]
+
+    func draw [ w: Window ]
+        animated = true
+        create_target[]
+        aspect : f32 [ (ux.height > 0)
+                       ? f32[ ux.width ] / f32[ ux.height ] : 1.7778 ]
+        far : f32 [ (vantage == OrbitView.low)  ? 14.0
+                  : (vantage == OrbitView.high) ? 26.0
+                  : (vantage == OrbitView.far)  ? 40.0 : 55.0 ]
+        up_t : f32 [ (angle == ViewAngle.flat)   ? 0.12
+                   : (angle == ViewAngle.angled) ? 0.55 : 1.25 ]
+        if [ dist == 0.0 ] dist = far
+        if [ tilt == 0.0 ] tilt = up_t
+        if [ steer ]
+            if [ dist_to == 0.0 ]
+                dist_to = far
+                tilt_to = up_t
+            far  = dist_to
+            up_t = tilt_to
+        dist = filter_n[ dist, far, 0.05, ux.frame_factor ]
+        tilt = filter_n[ tilt, up_t, 0.05, ux.frame_factor ]
+        ux.orbit_moving = abs[ dist - far ] > 0.05
+                          || abs[ tilt - up_t ] > 0.002
+        yaw = filter_n[ yaw, yaw_to, 0.2, ux.frame_factor ]
+        turn : f32 [ yaw ]
+        eye : vec3f [ dist * cos[ tilt ] * cos[ turn ],
+                      dist * sin[ tilt ],
+                      dist * cos[ tilt ] * sin[ turn ] ]
+        at  : vec3f [ 0.0, 0.0, 0.0 ]
+        upv : vec3f [ 0.0, -1.0, 0.0 ]
+        fov : f32 [ 40.0 ]
+        exposure : f32 [ 18.0 ]
+        splat.proj = mat4f.perspective[ radians[ fov ], aspect, 0.02,
+                                        500.0 ]
+        splat.view = mat4f.look_at[ eye, at, upv ]
+        field.update[]
+        splat.eye  = vec4f [ eye.x, eye.y, eye.z, f32[ field.height ] ]
+        splat.look = vec4f [ exposure, 0.0, 0.0, 0.0 ]
+        if [ ux.width != last_w || ux.height != last_h ]
+            last_w = ux.width
+            last_h = ux.height
+            tone_m.samplers[ 'color' ] = field.color
+            tone_m.rebind_model[]
+        # 60 Myr a (scaled) second, 4 Myr a frame at most
+        if [ timed && ux.time > sim_at ]
+            galaxy_sim_run[ sim, min[ (ux.time - sim_at) * 60000.0,
+                                      4.0 ] ]
+        sim_at = ux.time
+        timed = true
+        at_now : @f32 [ pbuf.data ]
+        galaxy_sim_put[ sim, at_now ]
+        put : @f32 [ obuf.data ]
+        galaxy_sim_sort[ sim, eye.x, eye.y, eye.z, put ]
+        for [ pp: Pipeline ] in splat_m.pipelines
+            pp.instances = shape.n
+        field.draw[]
+        field.sync_fence[]
+
+# the app: the galaxy alone, sharp, in its own window
+element galaxy : trinity
+    width  : i32 [ 1280 ]
+    height : i32 [ 800 ]
+    public title : string [ 'galaxy' ]
+
+    public func render [] -> Elements
+        e : Elements [ ]
+        e['Galaxy'] = Galaxy [ stage: FrostStage.clear,
+            vantage: OrbitView.far, angle: ViewAngle.angled,
+            steer: true ]
+        return e
+
+# frames from each vantage into the folder GALAXY_SHOTS
+expect func t_galaxy_frames [] -> bool
+    dir : getenv[ 'GALAXY_SHOTS' ]
+    if [ !dir ] return true
+    vk : vk_context []
+    wide : getenv[ 'GALAXY_W' ]
+    tall : getenv[ 'GALAXY_H' ]
+    w  : Window [ vk: vk, format: Pixel.rgba8, backbuffer: true,
+        width: (wide) ? atoi[ wide ] : 1280,
+        height: (tall) ? atoi[ tall ] : 720 ]
+    if [ !w.element_targets ]
+        w.element_targets = map Render [string] []
+    e : Galaxy [ ]
+    e.id = 'Galaxy'
+    e.ux = w
+    e.vk = w.vk
+    views : vec OrbitView [] [ OrbitView.wide, OrbitView.far,
+        OrbitView.high, OrbitView.low, OrbitView.low, OrbitView.low ]
+    tilts : vec ViewAngle [] [ ViewAngle.angled, ViewAngle.angled,
+        ViewAngle.steep, ViewAngle.angled, ViewAngle.flat,
+        ViewAngle.steep ]
+    # GALAXY_EVOLVE: one view, gravity on that many Myr a frame
+    evolve : getenv[ 'GALAXY_EVOLVE' ]
+    for [ k: i32 0, k < views.count, k += 1 ]
+        e.vantage = views[ k ]
+        e.angle   = tilts[ k ]
+        if [ evolve ]
+            e.vantage = OrbitView.high
+            e.angle   = ViewAngle.steep
+            if [ k > 0 ] galaxy_sim_run[ e.sim, f32[ atoi[ evolve ] ] ]
+        e.dist = 0.0
+        e.tilt = 0.0
+        began : i64 [ Au.epoch_millis[] ]
+        e.draw[ w ]
+        r : w.element_targets[ 'Galaxy' ]
+        r.draw[]
+        r.sync_fence[]
+        log 'galaxy: frame {k} {Au.epoch_millis[] - began} ms'
+        im : Image [ r.color ]
+        im.png[ path '{string[ dir ]}/frame{k}.png' ]
+    return true

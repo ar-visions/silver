@@ -655,6 +655,8 @@ element PlatformView
     func draw [ w: Window ]
         orb : cast orbiter [ (ux) ? ux.app_object : null ]
         if [ !orb || !bounds || bounds.w < 2.0 ] return
+        # faded out: nothing drawn, no frame asked
+        if [ !shown && opacity <= 0.001 ] return
         now : vec string orb.plat_names[]
         # the agents changed: their opens kept by name
         same : bool [ names && names.count == now.count ]

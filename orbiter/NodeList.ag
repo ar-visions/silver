@@ -692,6 +692,23 @@ element SidePanel
 
 # the scene cards as a grid in the side panel: a click loads
 # that scene; the cards are the nav view's (draw_card)
+# the solid ground's picker: each change goes to orbiter, kept
+# once the hand lets go
+ColorPick SolidPick
+    mutable told : string
+    # held when last told: a let go keeps the value
+    mutable was  : i32
+
+    public func render [] -> Elements
+        out : Elements super.render[]
+        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        moved : bool [ edit && (!told || told != edit) ]
+        if [ orb && edit && (moved || (was != 0 && held == 0)) ]
+            told = '{edit}'
+            orb.solid_take[ edit, held == 0 ]
+        was = held
+        return out
+
 Control SceneGrid
     style : CSS {
         area: l0 t0 r0 b0
@@ -730,9 +747,6 @@ Control SceneGrid
         return (i < cards.count) ? i : -1
 
     func on_move [ ev: Event ]
-        # the scrollbar's drag is trinity's
-        super.on_move[ ev ]
-        if [ sb_drag ] return
         h_ : i32 [ card_at[ ev.mouse.pos.x, ev.mouse.pos.y ] ]
         if [ h_ != hov ]
             hov      = h_
@@ -744,10 +758,6 @@ Control SceneGrid
             pristine = false
 
     func on_press [ ev: Event ]
-        # a press on the scrollbar drags it
-        if [ scroll_grab[ ev ] ]
-            ev.no_default = true
-            return
         orb : cast orbiter [ ux.app_object ]
         i : i32 [ card_at[ ev.mouse.pos.x, ev.mouse.pos.y ] ]
         if [ orb && i >= 0 ]
@@ -784,6 +794,53 @@ Control SceneGrid
             draw_card[ cv, orb.nav, cards[ i ], cx, ry, cell_w[], cell_h[],
                        i == hov ]
 
+func dash_point [ box: rect, r: f32, at: f32 ] -> vec2f
+    x : box.x
+    y : box.y
+    right : f32 [ x + box.w ]
+    bottom : f32 [ y + box.h ]
+    arc : f32 [ r * 1.5707963 ]
+    d : at
+    for [ k: i32 0, k < 4, k += 1 ]
+        run : f32 [ ((k % 2 == 0) ? box.w : box.h) - 2.0 * r ]
+        if [ d <= run ]
+            if [ k == 0 ] return vec2f [ x + r + d, y ]
+            if [ k == 1 ] return vec2f [ right, y + r + d ]
+            if [ k == 2 ] return vec2f [ right - r - d, bottom ]
+            return vec2f [ x, bottom - r - d ]
+        d -= run
+        if [ d <= arc ]
+            angle : f32 [ (f32[ k ] - 1.0) * 1.5707963 + d / r ]
+            cx : f32 [ (k == 0 || k == 1) ? right - r : x + r ]
+            cy : f32 [ (k == 1 || k == 2) ? bottom - r : y + r ]
+            return vec2f [ cx + r * cos[ angle ],
+                           cy + r * sin[ angle ] ]
+        d -= arc
+    return vec2f [ x + r, y ]
+
+# Fit whole dashes around the outline.
+func dash_round [ cv: Canvas, box: rect, radius: f32, svc: bool ]
+    r : f32 [ min[ radius, min[ box.w, box.h ] * 0.5 ] ]
+    if [ r <= 0.0 ] return
+    per : f32 [ 2.0 * (box.w + box.h - 4.0 * r) + 6.2831853 * r ]
+    n : i32 [ max[ 4, i32[ round[ per / 10.0 ] ] ] ]
+    step : f32 [ per / f32[ n ] ]
+    dash : f32 [ step * 0.6 ]
+    cv.save[]
+    cv.fill_color[ rgba [ '#0000' ] ]
+    cv.stroke_color[ rgba [ (svc) ? '#4fd8c8cc' : '#b47cffcc' ] ]
+    cv.stroke_width[ 1.5 ]
+    cv.stroke_offset[ 0.0 ]
+    for [ i: i32 0, i < n, i += 1 ]
+        start : f32 [ f32[ i ] * step ]
+        p : dash_point[ box, r, start ]
+        cv.move_to[ p.x, p.y ]
+        for [ j: i32 1, j <= 3, j += 1 ]
+            q : dash_point[ box, r, start + dash * f32[ j ] / 3.0 ]
+            cv.line_to[ q.x, q.y ]
+    cv.paint[]
+    cv.restore[]
+
 # the empty pane's apps: glass cards over the clear space, our app
 # modules by section; trinity scrolls it
 Control AppsGrid
@@ -791,7 +848,6 @@ Control AppsGrid
         area: l0 t0 r0 b0
     }
     public pane : i32
-    # the orbiter menu's copy: no widgets, and it follows the mode
     public menu : bool
     # the orbiter menu's dashed outline, drawn once a size
     intern dash_pic : Canvas
@@ -809,17 +865,16 @@ Control AppsGrid
             if [ e.bounds ] gy += e.bounds.y
         return vec2f [ gy + band_y - scroll.y, band_h ]
 
-    # the desktop's widgets are its children: they scroll with it,
-    # and a wheel or press one leaves is the desktop's
+    # The grid keeps the scrollbar beside its widget column.
     func render [] -> Elements
         orb : cast orbiter [ (ux) ? ux.app_object : null ]
         if [ !orb || !bounds ] return Elements []
         # the icons go or come back with an agent's pane
-        off : bool orb.desk_agent_on[]
+        off : bool [ !menu && orb.desk_agent_on[] ]
         if [ off != cards_off ]
             cards_off = off
             pristine = false
-        t : Elements (menu) ? Elements [] : orb.widget_els[ bounds.w ]
+        t : orb.widget_els[ bounds.w, menu ]
         # the open drawer's settings, over its band
         if [ shown && band_at >= 0 && band_at < shown.count
              && shown[ band_at ].form && band_h > 0.0 ]
@@ -830,10 +885,12 @@ Control AppsGrid
             if [ i32[ orb.cfg_h ] != form_n ]
                 form_n   = i32[ orb.cfg_h ]
                 pristine = false
-            # edge to edge across the grid, flush with its top; flowed
-            # (+): trinity scrolls it with the cards, the same frame
+            # The bottom anchor avoids following the widget rows.
+            side : (menu) ? orb.desk_side[ bounds.w, menu ] : 0.0
+            offset : bounds.h - band_y
             t['cfg_form'] = element [ elements: ch,
-                area: Region [ 'l0 t{band_y}px+ r0 h{band_h}px' ] ]
+                area: Region [
+                    'l0 b{offset}px+ r{side}px h{band_h}px' ] ]
         return t
     mutable hov   : i32 [ -1 ]
     # an agent's pane is over the desktop: no icons
@@ -906,8 +963,7 @@ Control AppsGrid
     # the window's stamp of that press: a launch needs the same
     mutable press_click : i64
     mutable press_at : vec2f
-    # held a second, then moved: 1 a card, 2 a section, by name; the
-    # pointer, and where on the thing it was taken
+    # In the menu, 1 drags a card and 2 drags a section.
     mutable drag_kind : i32
     mutable drag_name : string
     mutable drag_pt   : vec2f
@@ -1196,7 +1252,7 @@ Control AppsGrid
                 if [ g == gn || (gn == 'other' && !known) ]
                     shown.push[ ae ]
                     # the orbiter menu up: an app's settings form
-                    if [ open == ae.name && orb.orb_mode[]
+                    if [ menu && open == ae.name && orb.orb_mode[]
                          && ae.module && ae.file ]
                         band_of = shown.count - 1
                         band_at = shown.count
@@ -1393,8 +1449,6 @@ Control AppsGrid
             && x >= rx[ i ] && x < rx[ i ] + cw_
 
     func on_move [ ev: Event ]
-        super.on_move[ ev ]
-        if [ sb_drag ] return
         mx : f32 [ ev.mouse.pos.x ]
         my : f32 [ ev.mouse.pos.y ]
         orb : cast orbiter [ ux.app_object ]
@@ -1404,7 +1458,7 @@ Control AppsGrid
             ev.no_default = true
             ux.will_animate = true
             return
-        if [ orb && drag_kind == 0 && press_i >= 0 && !arranging
+        if [ orb && !menu && press_i >= 0
              && epoch_micros[] - press_us < 1000000 ]
             fe : AppEntry entry[ press_i ]
             ddx : f32 [ mx - press_at.x ]
@@ -1419,12 +1473,11 @@ Control AppsGrid
                 ev.no_default = true
                 ux.restyle = true
                 return
-        # a press held a second, or any while arranging, then moved
-        # past 6 px (less is a click): it reorders
+        # A menu press moves a card after 6 px.
         lx : f32 [ mx - press_at.x ]
         ly : f32 [ my - press_at.y ]
-        if [ orb && drag_kind == 0 && (press_i >= 0 || press_h >= 0)
-             && (arranging || epoch_micros[] - press_us >= 1000000)
+        if [ orb && orb_on && drag_kind == 0
+             && (press_i >= 0 || press_h >= 0)
              && lx * lx + ly * ly > 36.0 ]
             lift[ orb ]
         if [ orb && drag_kind != 0 ]
@@ -1454,6 +1507,17 @@ Control AppsGrid
             on_edit  = false
             pristine = false
 
+    func on_wheel [ ev: Event ]
+        if [ menu && ux.wheel_spent ] return
+        if [ menu && ev.origin && ev.origin inherits DeskWidget ]
+            orb : cast orbiter [ ux.app_object ]
+            if [ orb && orb.desk_beside[ bounds.w ]
+                 && orb.desk_col_scroll[ ev.mouse.wheel_delta.y,
+                                         bounds.h ] ]
+                ev.no_default = true
+                return
+        super.on_wheel[ ev ]
+
     # a press runs what is here; on one not installed the first
     # press shows Download, a press on Download installs it
     # a press marks the card; the release over the same card acts
@@ -1463,10 +1527,6 @@ Control AppsGrid
         if [ ev.origin && ev.origin != a ]
             press_i = -1
             press_h = -1
-            return
-        if [ scroll_grab[ ev ] ]
-            ev.no_default = true
-            press_i = -1
             return
         ev.no_default = true
         # a right press on a card: its info menu
@@ -1489,9 +1549,6 @@ Control AppsGrid
         press_us = epoch_micros[]
         press_click = ux.last_click_us
         press_at = ev.mouse.pos
-        # arranging: a press on no card or heading ends it
-        if [ arranging && press_i < 0 && press_h < 0 ]
-            ux.arrange[ null, false ]
 
     func on_release [ ev: Event ]
         was : i32 [ press_i ]
@@ -1528,26 +1585,6 @@ Control AppsGrid
             pristine = false
             ux.will_animate = true
             return
-        # a scrollbar drag ends in trinity's own release
-        if [ sb_drag ]
-            super.on_release[ ev ]
-            return
-        # arranging: the pill under a card is its dock button (the
-        # module pinned, or let go); nothing else opens
-        if [ arranging && was >= 0 ]
-            dorb_ : cast orbiter [ ux.app_object ]
-            if [ dorb_ && in_edit[ was, ev.mouse.pos.x, ev.mouse.pos.y ] ]
-                dorb_.pin_dock[ entry[ was ] ]
-                pristine = false
-            # the orbiter menu up: a press opens its settings
-            # (nothing to set: no drawer; it still shuffles)
-            el [ dorb_ && dorb_.orb_mode[] && entry[ was ]
-                 && entry[ was ].module && !entry[ was ].form
-                 && dorb_.cfg_any[ entry[ was ] ] ]
-                toggle_drawer[ entry[ was ] ]
-            return
-        # a press held to start arranging: no app opens
-        if [ arranging || epoch_micros[] - press_us >= 1000000 ] return
         # a launch is a press and its release here: another press
         # since (a control's, over the grid) opens nothing
         if [ press_click != ux.last_click_us ] return
@@ -1562,6 +1599,13 @@ Control AppsGrid
         if [ !orb || !ae ]
             sel = -1
             return
+        if [ menu ]
+            if [ !orb_on ] return
+            if [ in_edit[ i, mx, my ] ] orb.pin_dock[ ae ]
+            el [ ae.module && !ae.form && orb.cfg_any[ ae ] ]
+                toggle_drawer[ ae ]
+            return
+        if [ epoch_micros[] - press_us >= 1000000 ] return
         here : bool [ ae.module && orb.built_now[ ae ] ]
         iw : string orb.install_word[ ae ]
         busy : bool [ iw == 'starting' || iw == 'building' ]
@@ -1650,8 +1694,7 @@ Control AppsGrid
 
     # an open store's band, cut across the view: a tint, 6 px of
     # shade inside its top and bottom, a faint line above and below
-    func draw_band [ cv: Canvas, y: f32, h: f32 ]
-        bw : f32 [ bounds.w ]
+    func draw_band [ cv: Canvas, y: f32, h: f32, bw: f32 ]
         cv.save[]
         # the orbiter menu's drawer: purple, half through
         cv.fill_color[ rgba [ (orb_on) ? '#4a248c40' : '#0008' ] ]
@@ -1703,26 +1746,20 @@ Control AppsGrid
             fly_key = null
             fly_ae  = null
             shown   = null
-        # the orbiter menu up: the cards arrange; down, as they were
         om : bool [ menu && orb.orb_mode[] ]
         if [ om != orb_on ]
             orb_on = om
-            ux.arrange[ (om) ? a : null, om ]
             open  = ''
             shown = null
             if [ !om ]
                 orb.info_ae = null
                 orb.cfg_menu_of = ''
-        # a press off the cards ends arranging: taken again, the
-        # drawer kept
-        el [ om && !arranging ]
-            ux.arrange[ a, true ]
         if [ !shown || gathered != orb.apps_filter
              || gen_seen != orb.apps_gen ]
             gather[ orb ]
             hov = -1
             sel = -1
-        if [ orb.desk_agent_on[] ]
+        if [ !menu && orb.desk_agent_on[] ]
             rx = vec f32 []
             ry = vec f32 []
             head_ys = vec f32 []
@@ -1748,8 +1785,8 @@ Control AppsGrid
         hh  : f32 [ round[ 30.0 * un ] ]
         # the rows end where the widget side begins (30% of a wide
         # desktop while it has widgets): no icon behind one
-        room : f32 [ bounds.w
-            - ((menu) ? 0.0 : orb.desk_side[ bounds.w ]) ]
+        side : orb.desk_side[ bounds.w, menu ]
+        room : f32 [ bounds.w - side ]
         pr : i32 [ i32[ (room - pad * 2.0 + gap) / (cw_ + gap) ] ]
         # a phone's row holds five icons, close, the width filled;
         # wider, one more each time a card would grow by half
@@ -1774,6 +1811,11 @@ Control AppsGrid
         hh_ = hh
         # a narrow desktop's widgets sit above the apps
         y : f32 [ pad + ((menu) ? 0.0 : orb.desk_top) ]
+        if [ menu && side == 0.0 ]
+            for [ child: element, id: string ] in elements
+                if [ child inherits DeskWidget && child.bounds ]
+                    y = child.bounds.y + child.bounds.h
+                    break
         for [ h: i32 0, h < heads.count, h += 1 ]
             if [ h > 0 ] y += gap
             head_ys.push[ y ]
@@ -1821,7 +1863,9 @@ Control AppsGrid
             scroll_goal = mx
         sy : f32 [ scroll.y ]
         side_frost[ cv, w, sy ]
-        if [ band_h > 0.0 ] draw_band[ cv, band_y - sy, band_h ]
+        if [ band_h > 0.0 ]
+            draw_band[ cv, band_y - sy, band_h,
+                       (menu) ? room : bounds.w ]
 
         n : i32 [ rx.count ]
         # each card and heading eases to its place; a dragged card
@@ -1897,7 +1941,7 @@ Control AppsGrid
                 (use_mobile) ? x0 : x0 + 4.0, eh - sy ]
         # easing, or the glow breathing: drawn again next frame, and
         # each cached parent with it
-        if [ moving || (arranging && !orb_on) ]
+        if [ moving ]
             repaint_held[ a, true ]
             ux.will_animate = true
         # the dragged card last: over the others
@@ -2032,9 +2076,8 @@ Control AppsGrid
         fl : f32 [ (edit_lab && edit_lab.contains[ ky ])
             ? edit_lab[ ky ] : 0.0 ]
         if [ fa > 0.0 && edit_h > 0.0 && !busy && !pulling && !ae.sub
-             && (arranging || orb.code_of[ ae ]) ]
-            # arranging: the pill docks the module, or undocks it
-            wd : string [ (!arranging) ? 'edit'
+             && (orb_on || orb.code_of[ ae ]) ]
+            wd : string [ (!orb_on) ? 'edit'
                 : ((orb.nav.is_pinned[ ae.file ]) ? 'undock' : 'dock') ]
             draw_edit[ cv, w, fp, x, ny + nh, edit_h, fa, fl, wd ]
 
@@ -2103,10 +2146,9 @@ Control AppsGrid
             # widgets over the blur, as the cards; the agents frost
             st : BlurStage [ BlurStage.frost ]
             if [ ee inherits DeskWidget ]
-                dw : cast DeskWidget [ ee ]
+                if [ menu ] continue
                 cr = 14.0
                 st = BlurStage.blur
-                if [ dw.drag ] dy -= dw.went.y
             el [ !(ee inherits AgentKinds) && !(ee inherits AgentHead) ]
                 continue
             cv.save[]
@@ -2159,14 +2201,6 @@ Control AppsGrid
             cv.fill_color[ rgba [ (i == hov) ? '#1c103650'
                 : '#140a2a3c' ] ]
             cv.stroke_color[ rgba [ '#0000' ] ]
-        # arranging: a brighter purple inner glow, breathing (not in
-        # the orbiter menu: its blue icons say it)
-        if [ arranging && !orb_on ]
-            ph : f32 [ f32[ epoch_millis[] % 1200 ] / 1200.0 ]
-            k  : f32 [ 0.5 + 0.5 * sin[ ph * 6.2831853 ] ]
-            ga : f32 [ 0.35 + 0.5 * k ]
-            cv.box_shadow[ rgba [ r: 0.72, g: 0.5, b: 1.0, a: ga ],
-                           0.0, 0.0, 10.0 + 8.0 * k, 0.0, true ]
         # the orbiter menu's: no glow, a dashed outline
         if [ orb_on ] cv.no_shadows[]
         cv.rect_to[ x, y, tile, tile ]
@@ -2187,30 +2221,6 @@ Control AppsGrid
             dp : Canvas dash_picture[ cv, tile - 1.5, cr, sva ]
             ds : f32 [ ceil[ tile - 1.5 ] + 4.0 ]
             cv.draw_canvas[ dp, x + 0.75 - 2.0, y + 0.75 - 2.0, ds, ds ]
-
-    # a point d along a rounded square's edge, clockwise from the
-    # top's start
-    func round_at [ x: f32, y: f32, sd: f32, r: f32, at: f32 ]
-            -> vec2f
-        ln : f32 [ sd - 2.0 * r ]
-        q  : f32 [ r * 1.5707963 ]
-        d  : f32 [ at ]
-        for [ k: i32 0, k < 4, k += 1 ]
-            # each side: its straight run, then its corner's arc
-            if [ d <= ln ]
-                if [ k == 0 ] return vec2f [ x + r + d, y ]
-                if [ k == 1 ] return vec2f [ x + sd, y + r + d ]
-                if [ k == 2 ] return vec2f [ x + sd - r - d, y + sd ]
-                return vec2f [ x, y + sd - r - d ]
-            d -= ln
-            if [ d <= q ]
-                an : f32 [ (f32[ k ] - 1.0) * 1.5707963 + d / max[ r,
-                    0.001 ] ]
-                cx : f32 [ (k == 0 || k == 1) ? x + sd - r : x + r ]
-                cy : f32 [ (k == 1 || k == 2) ? y + sd - r : y + r ]
-                return vec2f [ cx + r * cos[ an ], cy + r * sin[ an ] ]
-            d -= q
-        return vec2f [ x + r, y ]
 
     # the dashed outline as a picture, 2 px of room round it, made
     # again only for a new size
@@ -2235,34 +2245,9 @@ Control AppsGrid
                 dc.resize[ sz, sz ]
                 dc.fresh_state[]
                 dc.clear_recorded[ vec4f [ 0.0, 0.0, 0.0, 0.0 ] ]
-                dash_round[ dc, 2.0, 2.0, sd, r, 6.0, 4.0, k == 1 ]
+                edge : rect [ x: 2.0, y: 2.0, w: sd, h: sd ]
+                dash_round[ dc, edge, r, k == 1 ]
         return (svc) ? dash_svc : dash_pic
-
-    # a dashed outline round a rounded square: dash, gap, as lines
-    func dash_round [ cv: Canvas, x: f32, y: f32, sd: f32, r: f32,
-                      dash: f32, gap: f32, svc: bool ]
-        per : f32 [ 4.0 * (sd - 2.0 * r) + 6.2831853 * r ]
-        # whole dashes round it: the step made to fit
-        n  : i32 [ max[ 4, i32[ round[ per / (dash + gap) ] ] ] ]
-        st : f32 [ per / f32[ n ] ]
-        dl : f32 [ st * dash / (dash + gap) ]
-        cv.save[]
-        cv.fill_color[ rgba [ '#0000' ] ]
-        # a service teal, the rest purple
-        cv.stroke_color[ rgba [ (svc) ? '#4fd8c8cc' : '#b47cffcc' ] ]
-        cv.stroke_width[ 1.5 ]
-        cv.stroke_offset[ 0.0 ]
-        for [ i: i32 0, i < n, i += 1 ]
-            d0 : f32 [ f32[ i ] * st ]
-            p0 : vec2f round_at[ x, y, sd, r, d0 ]
-            cv.move_to[ p0.x, p0.y ]
-            # a dash over a corner bends with it
-            for [ j: i32 1, j <= 3, j += 1 ]
-                pj : vec2f round_at[ x, y, sd, r,
-                    d0 + dl * f32[ j ] / 3.0 ]
-                cv.line_to[ pj.x, pj.y ]
-        cv.paint[]
-        cv.restore[]
 
     # the name's place as a button: Download (Retry after a
     # failure); a name with no module yet cannot be imported

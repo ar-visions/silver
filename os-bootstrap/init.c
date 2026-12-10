@@ -21,6 +21,13 @@
 #include <linux/loop.h>
 
 #ifdef NOLIBC
+// a 6.x nolibc names its raw calls my_syscallN
+#if !defined(__nolibc_syscall0) && defined(my_syscall0)
+#define __nolibc_syscall0 my_syscall0
+#define __nolibc_syscall2 my_syscall2
+#define __nolibc_syscall3 my_syscall3
+#define __nolibc_syscall4 my_syscall4
+#endif
 // the kernel's nolibc (arm64 sticks) lacks these few
 static void pause(void) { for (;;) sleep(3600); }
 
@@ -431,6 +438,37 @@ static void phone_ramdisk(void) {
     fprintf(stderr, "orbiter-os init: %d boot modules, %d failed\n", n, bad);
 }
 
+// a board with no screen: the kernel's log, from the start, into
+// kmsg.txt on the card's boot partition, flushed every line
+static void boot_log(void) {
+    if (fork() != 0) return;
+    static const char* parts[] = { "/dev/mmcblk0p1", "/dev/mmcblk1p1",
+                                   "/dev/sda1" };
+    mkdir("/bootlog", 0755);
+    int ok = 0;
+    for (int t = 0; t < 100 && !ok; t++) {
+        for (int i = 0; i < 3 && !ok; i++)
+            ok = mount(parts[i], "/bootlog", "vfat", 0, NULL) == 0;
+        if (!ok) usleep(100000);
+    }
+    if (!ok) _exit(1);
+    int out = open("/bootlog/kmsg.txt", O_WRONLY | O_CREAT | O_TRUNC,
+                   0644);
+    int in = open("/dev/kmsg", O_RDONLY);
+    if (out < 0 || in < 0) _exit(1);
+    char line[8192];
+    for (;;) {
+        ssize_t n = read(in, line, sizeof line - 1);
+        if (n <= 0) continue;
+        // a record: its text after the header's ';'
+        line[n] = 0;
+        char* t = strchr(line, ';');
+        t = t ? t + 1 : line;
+        write(out, t, strlen(t));
+        fsync(out);
+    }
+}
+
 // a USB serial port on the phone (the PC's ttyACM): the kernel's
 // log copied to it, init's own lines in that log
 static void phone_gadget(const char* product) {
@@ -620,7 +658,8 @@ static void hotplug(int fd) {
             } else if (!strncmp(f, "DEVNAME=", 8) && g_uid
                        && (!strncmp(f + 8, "input/", 6)
                            || !strncmp(f + 8, "dri/", 4)
-                           || !strncmp(f + 8, "snd/", 4))) {
+                           || !strncmp(f + 8, "snd/", 4)
+                           || !strncmp(f + 8, "video", 5))) {
                 char at[300];
                 snprintf(at, sizeof at, "/dev/%s", f + 8);
                 chown(at, g_uid, g_uid);
@@ -964,6 +1003,11 @@ static void sshd_start(void) {
     mkdir("/run/sshd", 0755);
     char* keys[] = { "/usr/bin/ssh-keygen", "-A", NULL };
     run(keys);
+    // sshd takes root's keys only from a folder root owns (the card
+    // is made by the PC's user, so its files are that user's)
+    chown("/root", 0, 0);
+    chown("/root/.ssh", 0, 0);
+    chown("/root/.ssh/authorized_keys", 0, 0);
     if (access("/etc/ssh/sshd_config", F_OK)) {
         append_line("/etc/ssh/sshd_config",
             "PasswordAuthentication no\n"
@@ -985,11 +1029,11 @@ static void sshd_start(void) {
 // Wi-Fi: the system bus, then iwd on it (orbiter drives it);
 // install is the folder orbiter.init's binary is under
 // the loopback interface, else nothing binds 127.0.0.1
-static void lo_up(void) {
+static void if_up(const char* name) {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0) return;
     struct ifreq r = { 0 };
-    strcpy(r.ifr_name, "lo");
+    snprintf(r.ifr_name, sizeof r.ifr_name, "%s", name);
     if (ioctl(s, SIOCGIFFLAGS, &r) == 0) {
         r.ifr_flags |= IFF_UP | IFF_RUNNING;
         ioctl(s, SIOCSIFFLAGS, &r);
@@ -997,8 +1041,22 @@ static void lo_up(void) {
     close(s);
 }
 
+static void lo_up(void) { if_up("lo"); }
+
+// wired up: link-local IPv6 reaches ssh with no DHCP
+static void wired_up(void) {
+    DIR* d = opendir("/sys/class/net");
+    struct dirent* e;
+    while (d && (e = readdir(d))) {
+        const char* n = e->d_name;
+        if (!strncmp(n, "eth", 3) || !strncmp(n, "en", 2)) if_up(n);
+    }
+    if (d) closedir(d);
+}
+
 static void net_start(const char* init) {
     lo_up();
+    wired_up();
     const char* b = strstr(init, "/build/");
     char iwd[600], lib[600], state[640];
     if (!b) return;
@@ -1009,9 +1067,6 @@ static void net_start(const char* init) {
                        "cmac", "md4", "pkcs8_key_parser", NULL };
     run(crypto);
     bus_start();
-    char* env[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
-                    "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket",
-                    NULL };
     // remembered networks: <install>/var/lib/iwd
     snprintf(lib, sizeof lib, "%.*s/var", (int)(b - init), init);
     mkdir(lib, 0755);
@@ -1019,6 +1074,13 @@ static void net_start(const char* init) {
     mkdir(state, 0755);
     snprintf(state, sizeof state, "%s/lib/iwd", lib);
     mkdir(state, 0700);
+    // iwd reads them there, not where it was built (another
+    // machine's folder: a device's iwd was built on the PC)
+    static char sd[680];
+    snprintf(sd, sizeof sd, "STATE_DIRECTORY=%s", state);
+    char* env[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+                    "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket",
+                    sd, NULL };
     char* w[] = { iwd, NULL };
     spawn(w, env);
     fprintf(stderr, "orbiter-os init: started the system bus and iwd\n");
@@ -1220,8 +1282,9 @@ static void user_make(void) {
                       0640);
         if (fd >= 0) {
             long day = (long)(time(NULL) / 86400);
+            // no password: '*', since sshd takes '!' as locked
             snprintf(line, sizeof line, "%s:%s:%ld:0:99999:7:::\n",
-                     g_user, g_hash[0] ? g_hash : "!", day);
+                     g_user, g_hash[0] ? g_hash : "*", day);
             write(fd, line, strlen(line));
             close(fd);
         }
@@ -1269,7 +1332,9 @@ static void user_devices(void) {
     struct dirent* e;
     char at[300];
     while (d && (e = readdir(d))) {
+        // cameras (hyperspace reads them as the user) too
         if (strncmp(e->d_name, "nvidia", 6)
+            && strncmp(e->d_name, "video", 5)
             && strncmp(e->d_name, "fb", 2) && strcmp(e->d_name, "kfd")
             && strcmp(e->d_name, "uinput"))
             continue;
@@ -1331,7 +1396,23 @@ static void run_shell(const char* init, char* const argv[]) {
         sleep(2);
     }
 }
+
+// no shell (orbiter.shell=none, an embedded board): pid 1 reaps
+// what the services leave and keeps the power signals
+static void run_none(void) {
+    struct sigaction sa = { .sa_handler = on_power };
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGUSR2, &sa, NULL);
+    for (;;) {
+        if (g_asked) {
+            sync();
+            reboot(g_asked == SIGINT ? RB_AUTOBOOT : RB_POWER_OFF);
+        }
+        if (waitpid(-1, NULL, 0) < 0 && errno == ECHILD) pause();
+    }
+}
 #else
+static void run_none(void) { for (;;) pause(); }
 static void user_read(void) {}
 static void user_make(void) {}
 static void user_devices(void) {}
@@ -1341,6 +1422,25 @@ static void run_shell(const char* init, char* const argv[]) {
     die("cannot run", init);
 }
 #endif
+
+// the services left enabled, started by the service command as
+// the user (it keeps and runs them; the shell only reads them)
+static void services_start(const char* init) {
+    char sv[600];
+    const char* b = strstr(init, "/build/");
+    if (!b || (size_t)(b - init) + 13 > sizeof sv) return;
+    memcpy(sv, init, (size_t)(b - init));
+    strcpy(sv + (b - init), "/bin/service");
+    if (access(sv, X_OK)) return;
+    pid_t p = fork();
+    if (p == 0) {
+        setsid();
+        if (drop_root()) _exit(126);
+        char* argv[] = { sv, (char*)"--start-enabled", NULL };
+        execve(sv, argv, environ);
+        _exit(127);
+    }
+}
 
 int main(void) {
     mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
@@ -1356,8 +1456,14 @@ int main(void) {
         cmdline[n > 0 ? n : 0] = 0;
         close(cf);
     }
-    // a phone: its boot modules, then the USB log port
+    // no screen: the log goes to the card, init's lines in it
     char phone[64];
+    if (arg("orbiter.gadget", phone, sizeof phone)) {
+        boot_log();
+        int km = open("/dev/kmsg", O_WRONLY);
+        if (km >= 0) { dup2(km, 1); dup2(km, 2); close(km); }
+    }
+    // a phone: its boot modules, then the USB log port
     if (arg("orbiter.phone", phone, sizeof phone)) {
         static char mobile[96];
         snprintf(mobile, sizeof mobile, "SILVER_MOBILE=%s", phone);
@@ -1365,6 +1471,9 @@ int main(void) {
         phone_ramdisk();
         phone_gadget(phone);
     }
+    // a board with a USB device port (a Pi 5): the same two ports
+    else if (arg("orbiter.gadget", phone, sizeof phone))
+        phone_gadget(phone);
     char uuid_s[64], dir[256], init[512], image[512];
     // in a Windows partition: the system is an ext4 image in it
     int in_ntfs = arg("orbiter.image", image, sizeof image) != NULL;
@@ -1500,6 +1609,7 @@ int main(void) {
     bt_start();
     session_start();
     phone_shell();
+    services_start(init);
 
     // orbiter.args=--install,true: init's arguments, by comma
     char args[1024];
@@ -1510,6 +1620,9 @@ int main(void) {
             argv[argc++] = w;
     argv[argc] = NULL;
     work_folder(init);
+    char shell[16];
+    if (arg("orbiter.shell", shell, sizeof shell)
+        && strcmp(shell, "none") == 0) run_none();
     run_shell(init, argv);
     return 1;
 }

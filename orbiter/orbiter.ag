@@ -185,20 +185,24 @@ element orbiter : trinity # implements compiler
     # devices.agi entry's name or a host, '' Local; kept across a
     # reload, never a start (a start is Local)
     persist device_on : string
-    # this machine's software as text, for another orbiter's `get`
-    public software_list : string [ '' ]
-    intern soft_at : i64
+    # the picked device's state as it last said; a button pressed
+    # once, waiting
+    intern dev_status : string
+    intern dev_confirm : string
+    intern dev_confirm_ms : i64
+    # the bar's search field shown
+    intern bar_find : bool
     # the picked device and its software as it last said
     intern dev_machine : Machine
     intern dev_soft : vec Software
-    # the ones running, by module
-    intern svc_views : map AppView [ string ]
-    # services started for apps, not the user: 'name module slot'
-    # each; one ends once every app that asked for it has
-    intern svc_asks : vec string
-    intern svc_seen : i64
-    # each instance's module file: whether it takes the gaze (y, n)
-    intern gaze_wants : map string [ string ]
+    # the senses: each module file's export senses, read once; each
+    # provider's machine ('here', a device, 'none'); the leases other
+    # orbiters hold here ('provider socket ms'); when each was seen
+    intern sense_of : map string [ string ]
+    intern sense_where : map string [ string ]
+    intern sense_at : i64
+    intern sense_lent : i64
+    intern sense_dial : i64
     mutable home_back  : bool
     # what each agent says it is doing (research, writing, build,
     # testing, done) and its few words
@@ -562,10 +566,12 @@ element orbiter : trinity # implements compiler
     # (never in a search's results); shift's + and − on an entry manage
     # it
     public [ StatePersist ] pins : vec string
+    # the navigator's favorites (its side column)
+    public [ StatePersist ] favorites : vec string
     # the apps screen's order, as the user dragged it: app names,
     # and its sections (each held a second, then moved)
     public [ StatePersist ] app_order   : vec string
-    # the desktop's widgets, each 'module x y w h' in desktop cells
+    # One 'module id' line per widget, in desktop order.
     public [ StatePersist ] desk_widgets : vec string
     # the bar's panel toggle put them away (still running)
     public [ StatePersist ] desk_hide : bool
@@ -578,10 +584,11 @@ element orbiter : trinity # implements compiler
     # the height the widgets take above the apps (a narrow desktop)
     intern desk_top   : f32
     # the side column scrolled (px), and its whole height
-    intern desk_col_y : f32
+    persist desk_col_y : f32
     intern desk_col_h : f32
     # the widget a narrow desktop's tab bar shows
-    intern desk_tab   : i32
+    persist desk_tab  : i32
+    persist widget_catalog_y : f32
     # the chooser's icons, by module
     intern desk_icons : map AppIcon [string]
     public [ StatePersist ] group_order : vec string
@@ -836,6 +843,8 @@ element orbiter : trinity # implements compiler
     # window's editor is up (launch_tab its pane)
     intern carry_ae        : AppEntry
     intern carry_file      : path
+    # a pane's navigator pick held for its new window (launch_tab)
+    intern nav_wait        : string
     # the apps whose contained files show all (else one row)
     mutable shots_all     : vec string
     # the grid's cards a row, as last laid out
@@ -946,8 +955,6 @@ element orbiter : trinity # implements compiler
     intern sys_view      : string [ '' ]
     # the bar's mobile network: the width its draw asked for
     public sig_w         : f32
-    # the scene setting whose choices are open under its chip
-    intern scene_open    : string [ '' ]
     # chip_grid's height, as it last laid them out
     intern chips_h       : f32
     # the system menu's settings panels: the chip open
@@ -1090,6 +1097,13 @@ element orbiter : trinity # implements compiler
     intern scene_el_nm   : string
     # the scene last found missing: said once, tried again each frame
     intern scene_miss    : string
+    # the solid background's colour, by name, and the one painted
+    intern solid_pick    : string
+    intern solid_shown   : string
+    # the solid ground's kind (0 one colour, 1 linear, 2 radial)
+    # and its stops: an offset and sRGB r g b a each
+    intern solid_kind    : i32
+    intern solid_stops   : vec f32
     # built scenes kept between switches (the agent view's Milky Way
     # and the chosen one), with their pictures while off the window
     intern scene_kept    : map element [ string ]
@@ -1471,7 +1485,7 @@ element orbiter : trinity # implements compiler
 
     func desk_beside [ w: f32 ] -> bool
 
-    func desk_side [ w: f32 ] -> f32
+    func desk_side [ w: f32, menu: bool ] -> f32
 
     func desk_any [] -> bool
 
@@ -1503,7 +1517,7 @@ element orbiter : trinity # implements compiler
 
     func mark_tabs [ e: element ] -> bool
 
-    func mark_widget [ e: element, i: i32 ] -> bool
+    func mark_widget [ e: element, i: i32 ]
 
     func widget_view [ i: i32 ] -> AppView
 
@@ -1513,11 +1527,11 @@ element orbiter : trinity # implements compiler
 
     func widget_shown [ i: i32 ] -> bool
 
-    func widget_els [ gw: f32 ] -> Elements
+    func widget_els [ gw: f32, menu: bool ] -> Elements
 
     func desk_wheel [ dy: f32 ]
 
-    func desk_col_scroll [ dy: f32 ] -> bool
+    func desk_col_scroll [ dy: f32, room: f32 ] -> bool
 
     func own_entry [ label: string, act: string, depth: i32 ]
                      -> TrayEntry
@@ -1659,6 +1673,12 @@ element orbiter : trinity # implements compiler
 
     func nav_app_line [ line: string ]
 
+    func nav_in_pane [ pi: i32 ] -> bool
+
+    func nav_target [] -> i32
+
+    func nav_wait_frame []
+
     func bar_piece [ e: element ] -> bool
 
     func bar_open_piece [ e: element ] -> element
@@ -1727,22 +1747,55 @@ element orbiter : trinity # implements compiler
     func is_startup [ ae: AppEntry ] -> bool
     func is_daemon [ ae: AppEntry ] -> bool
     func is_service [ ae: AppEntry ] -> bool
-    func headless_services []
-    func headless_start [ ae: AppEntry ]
-    func software_here [] -> vec Software
-    func software_sync []
+    func device_ssh [ nm: string ] -> string
     func device_host [ nm: string ] -> string
     func device_read []
     func device_entries [] -> vec AppEntry
     func device_service [ nm: string ]
+    func device_status_lines [] -> vec string
+    func device_press [ id: string ]
+    func device_add []
+    func device_remove [ nm: string ]
+    func device_logs []
+    func devices_file [] -> path
+    func device_blocks [] -> vec string
+    func device_blocks_in [ f: path, out: vec string ]
+    func device_block [ nm: string ] -> string
+    func device_key [ nm: string ] -> string
+    func device_info_lines [] -> vec string
+    func dev_button [ id: string, ar: string ] -> RoundTab
+    func bar_find_el [ t: Elements, xr: f32 ] -> f32
+    func bar_find_toggle []
+    func bar_find_end []
+    func bar_find_changed [ tx: string ]
 
     func service_start [ ae: AppEntry ]
 
     func service_stop [ nm: string ]
 
-    func service_asks_tick []
+    func gives [ ae: AppEntry ] -> bool
+    func senses_of [ src: path ] -> string
+    func export_words [ tx: string ] -> vec string
+    func senses_any [ src: path, words: vec string ] -> bool
+    func sense_wanted [ ae: AppEntry ] -> bool
+    func provider_send [ ae: AppEntry, ln: string ]
+    func sense_pick [ ae: AppEntry ] -> string
+    func sense_far [] -> string
+    func sense_ssh [ dev: string ] -> string
+    func sense_ssh_with [ dev: string, more: string ] -> string
+    func sense_tunnel [ dev: string ] -> string
+    func sense_tunnel_up [ dev: string ] -> bool
+    func sense_lease [ dev: string, ae: AppEntry ]
+    func sense_end [ ae: AppEntry, wh: string ]
+    func sense_tick []
 
     func service_toggle [ nm: string ]
+
+    func service_running [ ae: AppEntry ] -> bool
+
+    func service_cmd [ nm: string, verb: string ]
+
+    func services_adopt []
 
     func startup_of [ module: string ] -> string
 
@@ -1854,6 +1907,14 @@ element orbiter : trinity # implements compiler
     public func scene_choose [ nm: string ]
 
     public func scene_spec [] -> string
+
+    func solid_paint []
+
+    func solid_srgb [ c: f32 ] -> f32
+
+    func solid_ground [ cv: Canvas ]
+
+    public func solid_take [ v: string, keep: bool ]
 
     func scene_prop_apply [ e: element, nm: string, v: string ]
 
@@ -2209,6 +2270,12 @@ element orbiter : trinity # implements compiler
 
     func card_pop_do []
 
+    func scene_menu []
+
+    func scene_menu_pick [ i: i32 ]
+
+    func scene_marks [] -> vec string
+
     func app_step [ src: path ] -> bool
 
     func launch_pane [ src: path ] -> i32
@@ -2243,7 +2310,6 @@ element orbiter : trinity # implements compiler
 
     func pane_browsing [ pi: i32 ] -> bool
 
-    func pane_views_el [ t: Elements, pi: i32, xr: f32 ] -> f32
 
     func crumbs_el [ t: Elements, full: string, pre: string, pane: i32,
                      code: bool, x0: f32, xr: f32, uu: f32 ] -> f32
@@ -2319,8 +2385,8 @@ element orbiter : trinity # implements compiler
 
     func bar_title_el [ t: Elements, tt: string, x: f32, xr: f32 ]
 
-    func bar_load_el [ t: Elements, x: f32, xr: f32, key: string,
-                       pi: i32 ]
+    func win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
+                         pre: string, navc: bool ] -> f32
 
     func bar_app_on [] -> bool
 
@@ -2603,8 +2669,6 @@ element orbiter : trinity # implements compiler
 
     func services_body [] -> Elements
 
-    func widgets_body [] -> Elements
-
     func keyboard_body [] -> Elements
 
     func text_settings [] -> vec Prop
@@ -2782,6 +2846,7 @@ element orbiter : trinity # implements compiler
     public func on_canvas [ cv: Canvas ]
     	i2 : int [ 1 ]
         super.on_canvas[ cv ]
+        solid_ground[ cv ]
         # disk watch runs here: layer draws skip pristine editors
         for [ i_: i32 0, i_ < editor_slots.count, i_ += 1 ]
             e_ : Editor pane_at[ i_ ]
@@ -2904,6 +2969,7 @@ import Input
 import Frame
 import Settings
 import Machines
+import Senses
 import Find
 import Dock
 import Nav

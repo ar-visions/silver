@@ -84,15 +84,15 @@ func orbiter.init []
     # the phone's keyboard tables, at startup (never on a key)
     if [ mobile_on[] ] keyboard_load[]
     adopt_live_slots[]
-    # no screen (a headless machine): its services as plain programs
-    if [ text_mode ] headless_services[]
+    # the services this shell once ran, to the service command
+    services_adopt[]
     # the navigator's model: its lists are the session's
     if [ !pins ] pins = vec string []
     if [ !repo_users ] repo_users = vec string []
     if [ !docked_repos ] docked_repos = vec string []
     nav = Navigator [ host: OrbNavHost [ orb: a ], ux: ux,
         project: project_root[], storage: 'orbiter',
-        pins: pins, repo_users: repo_users,
+        pins: pins, favorites: favorites, repo_users: repo_users,
         docked_repos: docked_repos, self_user: self_user,
         test_propose: test_propose ]
     nav.nav_root = project_root[]
@@ -788,8 +788,7 @@ func orbiter.tick [ w: Window ]
         # a scene whose module is missing never draws: no wait
         gone : bool [ scene_miss && sl_
                       && scene_miss.compare[ sl_ ] == 0 ]
-        ux.expect_backdrop = sl_ && sl_.count > 0 && sl_.compare[
-            'none' ] != 0 && !gone
+        ux.expect_backdrop = sl_ && sl_.count > 0 && !gone
     if [ ux ] ux.stats = stats
     if [ ux ] ux.show_fps = show_fps
     if [ benchmark ] force_animate = true
@@ -978,6 +977,8 @@ func orbiter.render [] -> Elements
     if [ ux && install ]
         return Elements [ 'scene': scene_element[],
             'wizard': InstallWizard [ dry_run: dry_run ] ]
+    # no screen: nothing to show, so no tree is made each frame
+    if [ text_mode ] return null
     if [ ux && login_wait[] ]
         return Elements [ 'scene': scene_element[],
             'login': Login [], 'login_av': LoginAvatar [] ]

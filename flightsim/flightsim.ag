@@ -1,6 +1,6 @@
 export icon ['rocket']
 # orbiter hands it hyperspace's head (set head x y gap)
-export head ['top']
+export senses ['head']
 
 import vec
 import img
@@ -21,7 +21,6 @@ import <stdlib.h>
 import <unistd.h>
 import <math.h>
 
-import Ground
 import World
 
 
@@ -5757,12 +5756,8 @@ element flightsim : trinity
         if [ head_came || now - head_asked < 3000 ] return
         first : bool [ head_asked == 0 ]
         head_asked = now
-        if [ opener && opener.count > 0 ]
-            sl : i32 host_slot[]
-            ln : string 'app system flightsim {sl} service'
-            ln = '{ln} hyperspace\n'
-            agent_path_send[ opener.chars, ln.chars ]
-            return
+        # hosted, orbiter runs hyperspace for what we sense
+        if [ host_slot[] > 0 || (opener && opener.count > 0) ] return
         if [ !first || head_spawned ] return
         head_spawned = true
         rt : string getenv[ 'XDG_RUNTIME_DIR' ]

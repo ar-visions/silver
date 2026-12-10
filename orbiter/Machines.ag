@@ -1,27 +1,7 @@
 # the software of the machine the menu shows: this one, from its
-# own lists, or the picked device's, which its own orbiter lists
-# with these same functions (asked by `get software_list`)
+# own lists, or the picked device's, read from the device itself
+# over ssh (its records and its service command; no shell there)
 extend orbiter
-
-# this machine's software, as any orbiter lists it
-func orbiter.software_here [] -> vec Software
-    out : vec Software []
-    for [ ae: AppEntry ] in app_entries[]
-        # installed: built here, not a module's source alone
-        if [ ae.remote || !built_now[ ae ] ] continue
-        kd : string [ (is_service[ ae ]) ? 'service' : 'app' ]
-        out.push[ Software [ name: ae.name, group: ae.group,
-            kind: kd, on: is_service[ ae ] && service_is_on[ ae.name ],
-            built: built_now[ ae ] ] ]
-    return out
-
-# the list a remote asker reads, kept current a second apart
-func orbiter.software_sync []
-    now : i64 epoch_millis[]
-    if [ now - soft_at < 1000 ] return
-    soft_at = now
-    if [ device_on && device_on.count > 0 ] return
-    software_list = software_text[ software_here[] ]
 
 # the picked device's host, from devices.agi (else as typed)
 func orbiter.device_host [ nm: string ] -> string
@@ -36,7 +16,10 @@ func orbiter.device_read []
     dev_soft = null
     dev_machine = null
     if [ !device_on || device_on.count == 0 ] return
-    dev_machine = Machine [ host: device_host[ device_on ] ]
+    # a phone: silver reaches it by its run line, not ssh
+    if [ device_host[ device_on ].count == 0 ] return
+    dev_machine = Machine [ host: device_host[ device_on ],
+        ssh_opts: device_ssh[ device_on ] ]
     dev_soft = dev_machine.software[]
     if [ dev_machine.problem.count > 0 ]
         dev_problem = dev_machine.problem
@@ -59,8 +42,8 @@ func orbiter.device_entries [] -> vec AppEntry
         out.push[ ae ]
     return out
 
-# a switch on the picked device: its orbiter sets it, then the
-# list is read again
+# a switch on the picked device: its service command sets it,
+# then the list is read again
 func orbiter.device_service [ nm: string ]
     if [ !dev_machine ] return
     on : bool [ false ]
@@ -72,3 +55,212 @@ func orbiter.device_service [ nm: string ]
     app_list = null
     apps_gen += 1
     if [ ux ] ux.restyle = true
+
+# the picked device's status as two lines for the panel; its clock
+# said as how far it is from ours
+func orbiter.device_status_lines [] -> vec string
+    out : vec string []
+    if [ !dev_status || dev_status.count == 0 ] return out
+    a : string ''
+    b : string ''
+    for [ p: string ] in dev_status.split[ ' | ' ]
+        q : string p
+        if [ p.starts_with[ 'root ' ] ] continue
+        if [ p.starts_with[ 'clock ' ] ]
+            off : i64 [ p.mid[ 6, p.count - 6 ].integer_value[]
+                        - epoch_millis[] / 1000 ]
+            if [ off < 0 ] off = 0 - off
+            q = 'clock {off / 60} min off'
+            if [ off < 60 ] q = 'clock right'
+        if [ p.starts_with[ 'up ' ] || p.starts_with[ 'cpu ' ]
+             || p.ends_with[ ' C' ] || p.starts_with[ 'mem ' ] ]
+            a = (a.count > 0) ? '{a} · {q}' : q
+        el b = (b.count > 0) ? '{b} · {q}' : q
+    out.push[ a ]
+    out.push[ b ]
+    return out
+
+# devices.agi, where silver -d and this menu read the devices
+func orbiter.devices_file [] -> path
+    return path '{path.path_startup[]}/devices.agi'
+
+# a device's button: restart, power off and remove are pressed
+# twice (4 s apart at most); orbiter's restart and logs at once
+func orbiter.device_press [ id: string ]
+    if [ !device_on || device_on.count == 0 ] return
+    if [ !dev_machine && id != 'dev_remove' ] return
+    now : i64 epoch_millis[]
+    twice : bool [ id == 'dev_restart' || id == 'dev_off'
+                   || id == 'dev_remove' ]
+    if [ twice && (dev_confirm != id || now - dev_confirm_ms > 4000) ]
+        dev_confirm = id
+        dev_confirm_ms = now
+        if [ ux ] ux.restyle = true
+        return
+    dev_confirm = ''
+    nm : string device_on
+    if [ id == 'dev_restart' ]
+        dev_machine.power[ true ]
+        dev_problem = '{nm} is restarting.'
+    el [ id == 'dev_off' ]
+        dev_machine.power[ false ]
+        dev_problem = '{nm} is powering off.'
+    el [ id == 'dev_orbiter' ]
+        # init starts orbiter again once it ends
+        dev_machine.ask[ 'quit' ]
+        dev_problem = 'orbiter on {nm} is restarting.'
+    el [ id == 'dev_log' ]
+        device_logs[]
+        drawer_shut[]
+    el [ id == 'dev_remove' ]
+        device_remove[ nm ]
+    if [ ux ] ux.restyle = true
+
+# the device's logs, followed in a console in the active pane
+func orbiter.device_logs []
+    root : string '/src/silver/install'
+    for [ p: string ] in dev_status.split[ ' | ' ]
+        if [ p.starts_with[ 'root ' ] ]
+            root = p.mid[ 5, p.count - 5 ]
+    ks : string device_ssh[ device_on ]
+    op : '-o BatchMode=yes -o ConnectTimeout=5 {ks}'
+    tl : 'tail -n 200 -F {root}/tmp/*.log'
+    run_line[ 'ssh {op} -- {device_host[ device_on ]} {tl}',
+              active_pane ]
+
+# a device added: the host is its name; its host key kept under it,
+# our key let in, its platform read, then a block of its own in
+# devices.agi (the name quoted when a plain key cannot hold it: an
+# IPv6 address's colons)
+func orbiter.device_add []
+    hf : element find_el[ a, 'dev_addr' ]
+    ad : string [ (hf && hf.edit) ? hf.edit.trim[] : '' ]
+    nm : string ad
+    dev_problem = ''
+    if [ ad.count == 0 ]
+        dev_problem = 'Type its host: a name, IPv4 or IPv6.'
+    el [ ad.index_of[ ' ' ] >= 0 || ad.index_of[ "'" ] >= 0 ]
+        dev_problem = 'A host has no spaces or quotes.'
+    if [ dev_problem.count > 0 ]
+        if [ ux ] ux.restyle = true
+        return
+    for [ d: string ] in device_list[]
+        if [ d.starts_with[ '{nm} ' ] ]
+            dev_problem = '{nm} is already a device.'
+            if [ ux ] ux.restyle = true
+            return
+    # its host key, as the name (its address may change)
+    kd : path '{install_root[]}/var/ssh'
+    mk : command [ 'mkdir -p {kd}' ]
+    mk.exec[ false ]
+    keys : string ''
+    scan : 'ssh-keyscan -T 5 {ad} 2>/dev/null'
+    for [ l: string ] in machine_lines[ scan ]
+        sp : i32 [ l.index_of[ ' ' ] ]
+        if [ l.starts_with[ '#' ] || sp <= 0 ] continue
+        keys = '{keys}{device_key[ nm ]}{l.mid[ sp, l.count - sp ]}\n'
+    if [ keys.count == 0 ]
+        dev_problem = 'No answer from ssh on {ad}.'
+        if [ ux ] ux.restyle = true
+        return
+    kf : path '{kd}/{device_key[ nm ]}.known'
+    kf.save[ keys, null ]
+    op : '-o BatchMode=yes -o ConnectTimeout=5 {device_ssh[ nm ]}'
+    last : string ''
+    un : 'ssh {op} -- {ad} uname -m 2>&1'
+    for [ l: string ] in machine_lines[ un ]
+        if [ l.count > 0 ] last = l
+    pf : string ''
+    if [ last == 'aarch64' ] pf = 'linux-arm64'
+    el [ last == 'x86_64' ] pf = 'linux-x64'
+    if [ pf.count == 0 ]
+        dev_problem = device_why[ ad, last ]
+        unlink[ kf.chars ]
+        if [ ux ] ux.restyle = true
+        return
+    df : path devices_file[]
+    tx : string df.load[ typeid[ string ], null ]
+    if [ !tx ] tx = ''
+    if [ tx.count > 0 && !tx.ends_with[ '\n' ] ] tx = '{tx}\n'
+    plain : bool [ true ]
+    for [ i: i32 0, i < nm.count, i += 1 ]
+        c : i32 [ i32[ nm.chars[ i ] ] ]
+        ok : bool [ (c >= 48 && c <= 57) || (c >= 65 && c <= 90)
+                    || (c >= 97 && c <= 122) || c == 45 || c == 95 ]
+        if [ !ok ] plain = false
+    q : string "'"
+    key : string [ (plain) ? nm : '{q}{nm}{q}' ]
+    blk : '{key}: Device\n\tplatform: {pf}\n\thost:     {ad}\n'
+    df.save[ '{tx}\n{blk}', null ]
+    log 'orbiter: device {nm} added ({ad}, {pf})'
+    dev_problem = '{nm} added.'
+    if [ hf ] hf.edit = ''
+    drawer_shut[]
+
+# a device taken out: its block in devices.agi (no other line) and
+# its kept host key; the menu back to this machine if it showed it
+func orbiter.device_remove [ nm: string ]
+    df : path devices_file[]
+    tx : string df.load[ typeid[ string ], null ]
+    if [ !tx ] return
+    out : string ''
+    skip : bool [ false ]
+    for [ ln: string ] in tx.split[ '\n' ]
+        top : bool [ ln.count > 0 && !ln.starts_with[ '\t' ]
+                     && !ln.starts_with[ ' ' ] ]
+        q : string "'"
+        mine : bool [ ln.starts_with[ '{nm}: Device' ]
+                      || ln.starts_with[ '{q}{nm}{q}: Device' ] ]
+        if [ top ] skip = mine
+        if [ !skip ] out = '{out}{ln}\n'
+    df.save[ '{out.trim[]}\n', null ]
+    kf : path '{install_root[]}/var/ssh/{device_key[ nm ]}.known'
+    if [ kf.exists[] ] unlink[ kf.chars ]
+    log 'orbiter: device {nm} removed'
+    if [ device_on == nm ]
+        device_on = ''
+        save_session[]
+        device_read[]
+        app_list = null
+        apps_gen += 1
+    dev_problem = '{nm} removed.'
+    drawer_shut[]
+
+# a devices menu button: its words, a second press asked for
+func orbiter.dev_button [ id: string, ar: string ] -> RoundTab
+    un : f32 unit_px[]
+    ch : f32 [ round[ 1.1 * un ] ]
+    words : map string [ string ] []
+    words[ 'dev_connect' ] = 'Connect'
+    words[ 'dev_add' ]     = 'Add'
+    words[ 'dev_restart' ] = 'Restart'
+    words[ 'dev_off' ]     = 'Power off'
+    words[ 'dev_orbiter' ] = 'Restart orbiter'
+    words[ 'dev_log' ]     = 'Logs'
+    words[ 'dev_remove' ]  = 'Remove'
+    lb : string words[ id ]
+    if [ dev_confirm == id ] lb = '{lb}? again'
+    return RoundTab [ buttons: vec string [] [ id ],
+        icon_ids: vec string [] [ '_text' ],
+        labels: vec string [] [ lb ],
+        label_font: 'fonts/BarlowCondensed-Regular.ttf',
+        label_px: 0.5 * ch, manual: true,
+        seg_radius: ch * 0.5, use_spacing: false,
+        rest_fill: rgba [ (dev_confirm == id) ? '#4d3dbcaa'
+                                              : '#00000026' ],
+        area: Region [ ar ] ]
+
+# a phone (no host): its platform, what silver runs it with, and
+# the file that defines it
+func orbiter.device_info_lines [] -> vec string
+    out : vec string []
+    ws : vec string device_block[ device_on ].split[ '\t' ]
+    if [ ws.count < 5 ] return out
+    out.push[ '{ws[ 1 ]} · no host: silver -d {ws[ 0 ]} reaches it' ]
+    if [ ws[ 3 ].count > 0 ] out.push[ 'runs by: {ws[ 3 ]}' ]
+    rt : string '{path.path_startup[]}/'
+    fl : string ws[ 4 ]
+    if [ fl.starts_with[ rt ] ]
+        fl = fl.mid[ rt.count, fl.count - rt.count ]
+    out.push[ 'from {fl}' ]
+    return out

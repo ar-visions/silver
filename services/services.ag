@@ -1,0 +1,36 @@
+# services: silver's services, run and kept apart from any shell.
+# the service command (service.c) starts, stops and keeps them;
+# orbiter and the rest only read their state
+export 0.1.0
+
+import <stdlib.h>
+
+# at the build: install/bin/service, made again when its source is
+# newer; on a desktop, a login starts the enabled ones
+export func services_install []
+    inst : string '{path.path_install[]}'
+    srcs : path '{inst}/build/silver-services.source'
+    if [ !srcs.exists[] ] return
+    txt : string [ srcs.load[ typeid[string], null ] ]
+    if [ !txt ] return
+    lines : txt.split[ '\n' ]
+    first : path [ lines[ 0 ] ]
+    src : path '{first.parent_dir[]}/service.c'
+    bin : path '{inst}/bin/service'
+    if [ src.exists[] && (!bin.exists[]
+         || bin.modified_time[] < src.modified_time[]) ]
+        cc : command { {inst}/bin/clang -Os -o {bin} {src} }
+        if [ cc.exec[ false ] != 0 ] log 'services: service did not build'
+    hm : cstr getenv[ 'HOME' ]
+    if [ !hm ] return
+    au : path '{string [ hm ]}/.config/autostart'
+    if [ !au.exists[] ] return
+    entry : string {
+        [Desktop Entry]
+        Type=Application
+        Name=silver services
+        Exec={inst}/bin/service --start-enabled
+        NoDisplay=true
+    }
+    de : path '{au}/silver-services.desktop'
+    de.save[ '{entry.trim[]}\n', null ]

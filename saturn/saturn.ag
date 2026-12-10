@@ -1,0 +1,303 @@
+# saturn: a planet module over the scenes utilities: saturn in
+# orbit, or the view from its moons enceladus and titan
+export 0.1.0
+export scenes ['Saturn']
+export dependencies ['orbiter']
+import vec
+import img
+import gltf
+import trinity
+import tls
+import scenes
+
+import <stdio.h>
+import <stdlib.h>
+# posix.h carries unistd where the header does not exist
+ifdef [ windows ]
+    import <posix.h>
+ifndef [ windows ]
+    import <unistd.h>
+        +_DEFAULT_SOURCE
+        +_XOPEN_SOURCE=500
+import Enceladus
+import Titan
+
+# where the Saturn scene looks from
+enum SaturnView
+    close     : 0
+    far       : 1
+    wide      : 2
+    enceladus : 3
+    titan     : 4
+
+# saturn and its rings in orbit, the galaxy behind
+Backdrop Saturn
+    # the settings it uses
+    public [ Live ] vantage : SaturnView [ SaturnView.close ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
+    frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
+    public func bg_color [ ] -> rgba
+        if [ on_moon && moon ] return moon.bg_color[]
+        if [ on_titan && titan ] return titan.bg_color[]
+        return color
+    frost_sharp : true
+    intern e_cur  : f32
+    intern p_cur  : f32
+    intern p_set  : bool
+    intern saturn : SaturnShader
+    intern rings  : RingShader
+    intern sky    : GaiaShader
+    intern models : vec Model
+    intern target : Render
+    # at low: the view from enceladus
+    intern moon    : Enceladus
+    intern on_moon : bool
+    # at titan: the view from titan
+    intern titan    : Titan
+    intern on_titan : bool
+    intern built  : bool
+    intern ready     : bool
+    intern loading   : bool
+    intern load_task : async
+    public color  : rgba [ r:0.002, g:0.003, b:0.005, a:1.0 ]
+
+    func build_models[]
+        built     = true
+        gltf      : build_globe[]
+        saturn    = SaturnShader [ vk: vk ]
+        s_samplers : map Image [string] [
+            'color': Image [
+                uri: path '{scenes_share[]}/textures/saturn-color.png',
+                surface: TitanSurface.color, wrap_u: true ],
+            'height': Image [
+                uri: path '{scenes_share[]}/textures/saturn-ring-alpha.png',
+                surface: TitanSurface.height ]
+        ]
+        saturn_model : Model [ vk: vk, w: ux, id: gltf, s: saturn,
+                               samplers: s_samplers,
+                               straight_alpha: true ]
+        rings     = RingShader [ vk: vk ]
+        r_samplers : map Image [string] [
+            'color': Image [
+                uri: path '{scenes_share[]}/textures/saturn-ring-alpha.png',
+                surface: TitanSurface.color ]
+        ]
+        ring_model : Model [ vk: vk, w: ux, id: gltf, s: rings,
+                             samplers: r_samplers,
+            straight_alpha: true ]
+        sky       = GaiaShader [ vk: vk ]
+        sky_samplers : map Image [string] [
+            'color': Image [
+                uri: path '{scenes_share[]}/textures/gaia.png',
+                surface: GaiaSurface.color ]
+        ]
+        sky_model : Model [ vk: vk, w: ux, id: gltf, s: sky,
+                            samplers: sky_samplers,
+            straight_alpha: true, cull_none: true ]
+        models = vec Model [] [ sky_model, saturn_model, ring_model ]
+
+    func create_target[]
+        if [ target || !models || models.count == 0 ] return
+        # the backdrop sits under frost or blur: one pixel per point
+        target = Render [
+            vk:          vk,
+            w:           ux,
+            wscale:      (ux.scale > 1.0) ? 1.0 / ux.scale : 1.0,
+            use_depth:   true,
+            clear_color: vec4f [ color.r, color.g, color.b, 1.0 ],
+            models:      models ]
+        target.owner  = a
+        ux.element_targets[ id ] = target
+
+    public func on_unload [ ]
+        if [ ux && ux.element_targets ] ux.element_targets.rm[ id ]
+
+    func load_bg [ arg: object :: t: Saturn ]
+        t.build_models[]
+        t.ready = true
+
+    # a moon's own scene: made as orbiter makes a scene (a typed
+    # construct left the models its worker made unheld: AGENTS)
+    func moon_scene [ name: string ] -> Backdrop
+        st : Au.find_type[ name.chars, null ]
+        m : cast Backdrop [ Au.new_object[ st, null, null, true,
+            __FILE__, __LINE__, __SEQUENCE__ ] ]
+        m.id = id
+        m.ux = ux
+        m.vk = vk
+        return m
+
+    func draw [ w: Window ]
+        animated = true
+        if [ vantage == SaturnView.titan ]
+            if [ !titan ] titan = cast Titan [ moon_scene[ 'Titan' ] ]
+            on_moon = false
+            titan.vantage = OrbitView.high
+            titan.angle   = angle
+            titan.speed   = speed
+            titan.draw[ w ]
+            if [ !on_titan && titan.target ]
+                on_titan = true
+                ux.element_targets[ id ] = titan.target
+            return
+        on_titan = false
+        if [ vantage == SaturnView.enceladus ]
+            if [ !moon ]
+                moon = cast Enceladus [ moon_scene[ 'Enceladus' ] ]
+            # enceladus at its own middle height, saturn's tilt and
+            # pace
+            moon.vantage = OrbitView.high
+            moon.angle   = angle
+            moon.speed   = speed
+            moon.draw[ w ]
+            # the moon's picture is this scene's while there
+            if [ !on_moon && moon.target ]
+                on_moon = true
+                ux.element_targets[ id ] = moon.target
+            return
+        # back in orbit: the globe's picture again
+        shown : bool [ ux.element_targets.contains[ id ]
+                       && ux.element_targets[ id ] == target ]
+        if [ !shown ]
+            on_moon = false
+            if [ target ]
+                ux.element_targets[ id ] = target
+            el
+                ux.element_targets.rm[ id ]
+        if [ !built && !loading ]
+            loading = true
+            w_ : vec Au []
+            w_.push[ a ]
+            load_task = async [ target: a, work_fn: lambda load_bg[ a ],
+                                work: w_ ]
+        if [ !ready ] return
+        # the done job held this element: let it go
+        if [ load_task ] load_task = null
+        create_target[]
+        orbit[]
+
+    func orbit[]
+        aspect : f32 [
+            (ux.height > 0) ? f32[ ux.width ] / f32[ ux.height ]
+            : 1.7778 ]
+        # the eye's distance in saturn radii; the rings reach 2.33
+        e_t    : f32 [ (vantage == SaturnView.close) ? 5.5 :
+                       (vantage == SaturnView.far)   ? 8.5 : 13.0 ]
+        if [ e_cur == 0.0 ] e_cur = e_t
+        e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
+        # above the ring plane: never edge on, where they vanish
+        p_t    : f32 [ (angle == ViewAngle.flat)   ? 0.30 :
+            (angle == ViewAngle.angled) ? 0.55 : 0.95 ]
+        if [ !p_set ]
+            p_cur = p_t
+            p_set = true
+        p_cur  = filter_n[ p_cur, p_t, 0.08, ux.frame_factor ]
+        ux.orbit_moving = abs[ e_cur - e_t ] > 0.002 || abs[
+            p_cur - p_t ] > 0.001
+        _eye   : vec3f [ 0.0, e_cur * sin[ p_cur ],
+                         e_cur * cos[ p_cur ] ]
+        _tgt   : vec3f [ 0.0, 0.0, 0.0 ]
+        _up    : vec3f [ 0.0, 1.0, 0.0 ]
+        _proj  : mat4f.perspective[ radians[ 55.0 ], aspect, 0.01,
+                                    90.0 ]
+        _view  : mat4f.look_at    [ _eye, _tgt, _up ]
+
+        # the axis 26.7 degrees off upright, rings with it; a day of
+        # 10.7 hours
+        tilt   : quatf [ vec4f [ 0.0, 0.0, 1.0, radians[ 26.7 ] ] ]
+        spin   : quatf [ vec4f [ 0.0, 1.0, 0.0,
+                                 radians[ ux.time * 9000.0 ] ] ]
+        sm : mat4f.identity[]
+        sm = sm.rotate[ tilt ]
+        sm = sm.rotate[ spin ]
+        saturn.model    = sm
+        saturn.view     = _view
+        saturn.proj     = _proj
+        saturn.gain     = 1.5
+        saturn.cam_pos  = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
+        saturn.time     = ux.time * 60000.0
+
+        # the F ring's outer edge over the ball's radius: 2.33
+        rm : mat4f.identity[]
+        rm = rm.rotate[ tilt ]
+        rm = rm.scale [ vec3f [ 2.33, 0.002, 2.33 ] ]
+        rings.model   = rm
+        rings.view    = _view
+        rings.proj    = _proj
+        rings.gain    = 0.8
+        rings.cam_pos = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
+        # D-ring inner 74500 over F-ring outer 140220, and the ball's
+        # 60268 over that same outer
+        rings.rgeo    = vec4f [ 0.531, 0.430, 0.0, 0.0 ]
+
+        skq  : quatf [ vec4f [ 1.0, 0.0, 0.0, radians[ 45.0 ] ] ]
+        skm : mat4f.identity[]
+        skm = skm.rotate[ skq ]
+        skm = skm.scale [ vec3f [ 30.0, 30.0, 30.0 ] ]
+        sky.model = skm
+        sky.view  = _view
+        sky.proj  = _proj
+        sky.gain  = 0.45
+        sky.time  = ux.time * 60000.0
+
+# the scene from enceladus, close, from titan and wide, into
+# SATURN_SHOTS (a folder); nothing without it
+expect func t_saturn_vantage [] -> bool
+    dir : getenv[ 'SATURN_SHOTS' ]
+    if [ !dir ] return true
+    vk : vk_context []
+    vk.hold[]
+    w  : Window [ vk: vk, format: Pixel.rgba8, backbuffer: true,
+                  width: 640, height: 360 ]
+    w.hold[]
+    if [ !w.element_targets ]
+        w.element_targets = map Render [string] []
+    # no frames shown: step the easing as one frame each draw
+    w.frame_factor = 1.0
+    st : Au.find_type[ 'Saturn'.chars, null ]
+    e : cast Saturn [ Au.new_object[ st, null, null, true,
+        __FILE__, __LINE__, __SEQUENCE__ ] ]
+    e.hold[]
+    e.id = 'Saturn'
+    e.ux = w
+    e.vk = w.vk
+    last : Render [ null ]
+    views : vec SaturnView [] [ SaturnView.enceladus,
+        SaturnView.close, SaturnView.titan, SaturnView.wide ]
+    for [ k: i32 0, k < views.count, k += 1 ]
+        e.vantage = views[ k ]
+        # each loads on a worker: draw until its picture is up
+        # (enceladus is five models, saturn and titan three)
+        want : i32 [ (e.vantage == SaturnView.enceladus) ? 5 : 3 ]
+        r : Render [ null ]
+        for [ i: i32 0, i < 6000, i += 1 ]
+            e.draw*[ w ]
+            if [ w.element_targets.contains[ 'Saturn' ] ]
+                r = w.element_targets[ 'Saturn' ]
+                # a new vantage's own picture, not the last one's
+                if [ r && r != last && r.models
+                     && r.models.count == want ] break
+                r = null
+            usleep[ 10000 ]
+        if [ !r ]
+            log 'saturn: vantage {k} never showed its picture'
+            return false
+        for [ f: i32 0, f < 60, f += 1 ]
+            e.draw*[ w ]
+            r.draw[]
+            r.sync_fence[]
+        last = r
+        im : Image [ r.color ]
+        im.png[ path '{string[ dir ]}/vantage{k}.png' ]
+    return true
+
+# the picture for orbiter's scene picker; last
+export func saturn_thumbs []
+    names : vec string [] [ 'Saturn' ]
+    dir   : path '../{share_name}/thumbs'
+    scene_thumbs_for[ names, dir ]

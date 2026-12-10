@@ -1,0 +1,543 @@
+extend earth_terrain
+
+# the CEC's level I ecoregions of North America (its shapefile,
+# Lambert azimuthal equal area on a sphere), drawn onto a grid of
+# 0.05 degree cells (land/ecoregions.u8: our region's number + 1
+# a cell, 0 none; row 0 at 85 N, column 0 at 190 W); then each
+# cell's closest cluster of its region (land/clusters.u16: its
+# slot + 1, the region's 32 one after another)
+LAND_ECO_URL  : string [ 'https://dmap-prod-oms-edc.s3.us-east-1.amazonaws.com/ORD/Ecoregions/cec_na/na_cec_eco_l1.zip' ]
+LAND_ECO_STEP : f64 [ 0.05 ]
+LAND_ECO_W    : i32 [ 2800 ]
+LAND_ECO_H    : i32 [ 1600 ]
+LAND_ECO_LON0 : f64 [ -190.0 ]
+LAND_ECO_LAT0 : f64 [ 85.0 ]
+# a cluster's top picture (px a side) in the clusters' atlas, and
+# the atlas's tiles a row
+LAND_TOP_PX   : i32 [ 128 ]
+LAND_TOP_COLS : i32 [ 32 ]
+
+func land_file_bytes [ f: path ] -> vec u8
+    fp : handle [ fopen[ '{f}'.chars, 'rb' ] ]
+    if [ !fp ] return vec u8 []
+    fseek[ fp, 0, 2 ]
+    size : i64 [ ftell[ fp ] ]
+    fseek[ fp, 0, 0 ]
+    out : vec u8 [ size ]
+    if [ size > 0 ] fread[ @out[ 0 ], 1, size, fp ]
+    fclose[ fp ]
+    return out
+
+func land_zeros_i64 [ n: i64 ] -> vec i64
+    v : vec i64 []
+    for [ i: i64 0, i < n, i += 1 ] v.push[ 0 ]
+    return v
+
+func land_save_bytes [ f: path, b: @u8, n: i64 ]
+    part : string '{f}.part'
+    fp : handle [ fopen[ part.chars, 'wb' ] ]
+    fwrite[ b, 1, n, fp ]
+    fclose[ fp ]
+    rename[ part.chars, '{f}'.chars ]
+
+# a little-endian double at o
+func land_le64f [ b: @u8, o: i64 ] -> f64
+    d : vec f64 [] [ 0.0 ]
+    memcpy[ @d[ 0 ], @b[ o ], 8 ]
+    return d[ 0 ]
+
+# a zip's member by its name, read whole (stored or deflated)
+func land_zip_member [ raw: vec u8, nm: string ] -> vec u8
+    b : @u8 [ @raw[ 0 ] ]
+    end : i64 [ -1 ]
+    for [ at: i64 raw.count - 22, at >= 0 && end < 0, at -= 1 ]
+        if [ land_u32[ b, at ] == 101010256 ] end = at
+    if [ end < 0 ] return vec u8 []
+    many : i64 land_u16[ b, end + 10 ]
+    at : i64 land_u32[ b, end + 16 ]
+    for [ k: i64 0, k < many, k += 1 ]
+        name_n : i64 land_u16[ b, at + 28 ]
+        nb : vec u8 [ name_n + 1 ]
+        memcpy[ @nb[ 0 ], @b[ at + 46 ], name_n ]
+        name : string [ cast cstr [ @nb[ 0 ] ] ]
+        if [ name == nm ]
+            method : i64 land_u16[ b, at + 10 ]
+            packed : i64 land_u32[ b, at + 20 ]
+            size : i64 land_u32[ b, at + 24 ]
+            h : i64 land_u32[ b, at + 42 ]
+            from : i64 [ h + 30 + land_u16[ b, h + 26 ]
+                         + land_u16[ b, h + 28 ] ]
+            out : vec u8 [ size ]
+            if [ method == 0 ]
+                memcpy[ @out[ 0 ], @b[ from ], size ]
+                return out
+            zs : z_stream []
+            zs.next_in = @b[ from ]
+            zs.avail_in = packed
+            zs.next_out = @out[ 0 ]
+            zs.avail_out = size
+            zn : i32 [ i32[ sizeof[ z_stream ] ] ]
+            inflateInit2_[ @zs, -15, ZLIB_VERSION, zn ]
+            inflate[ @zs, Z_FINISH ]
+            inflateEnd[ @zs ]
+            return out
+        at += 46 + name_n + land_u16[ b, at + 30 ]
+              + land_u16[ b, at + 32 ]
+    return vec u8 []
+
+# the shapefile's place (m) to latitude and longitude (degrees): the
+# Lambert azimuthal equal area inverse on its sphere (Snyder 1987,
+# 24-16, 20-14, 20-15), 45 N and 100 W its middle
+func land_laea_geo [ x: f64, y: f64 ] -> Dvec
+    rr : f64 [ 6370997.0 ]
+    p0 : f64 [ 0.7853981633974483 ]
+    l0 : f64 [ -1.7453292519943295 ]
+    rho : f64 [ sqrt[ x * x + y * y ] ]
+    if [ rho < 1e-6 ] return Dvec [ 45.0, -100.0, 0.0 ]
+    c : f64 [ 2.0 * asin[ min[ rho / (2.0 * rr), 1.0 ] ] ]
+    la : f64 [ asin[ cos[ c ] * sin[ p0 ]
+                     + y * sin[ c ] * cos[ p0 ] / rho ] ]
+    lo : f64 [ l0 + atan2[ x * sin[ c ],
+                           rho * cos[ p0 ] * cos[ c ]
+                           - y * sin[ p0 ] * sin[ c ] ] ]
+    return Dvec [ la * 57.29577951308232, lo * 57.29577951308232,
+                  0.0 ]
+
+func land_eco_file [] -> path
+    return path '{land_dir[]}/ecoregions.u8'
+
+func land_cluster_map_file [] -> path
+    return path '{land_dir[]}/clusters.u16'
+
+# our region's number (by its name, any case) for a CEC name; -1
+func land_region_by_name [ regs: LandRegions, nm: string ] -> i32
+    want : string nm.trim[].lcase[]
+    for [ i: i32 0, i < regs.regions.count, i += 1 ]
+        if [ regs.regions[ i ].name.lcase[] == want ] return i
+    return -1
+
+# the regions read from regions.agi; null when not made
+func land_regions_read [] -> LandRegions
+    rf : path 'regions.agi'
+    rtx : string rf.load[ typeid[ string ], null ]
+    if [ !rtx ] return null
+    regs : LandRegions [ regions: vec LandRegion [] ]
+    Au.parse_agi[ null, rtx.chars, regs ]
+    return regs
+
+# the ecoregions drawn onto the grid (once: the file kept)
+func land_ecomap [ regs: LandRegions ]
+    if [ land_eco_file[].exists[] ] return
+    zf : path '{land_dir[]}/ecoregions.zip'
+    if [ !zf.exists[] ]
+        got : i64 [ Http.download[ LAND_ECO_URL, zf ] ]
+        if [ got <= 0 ]
+            log 'earth_terrain: the ecoregions did not download'
+            return
+    raw : vec u8 land_file_bytes[ zf ]
+    shp : vec u8 land_zip_member[ raw, 'NA_CEC_Eco_Level1.shp' ]
+    dbf : vec u8 land_zip_member[ raw, 'NA_CEC_Eco_Level1.dbf' ]
+    if [ shp.count < 100 || dbf.count < 32 ]
+        log 'earth_terrain: the ecoregions zip holds no shapefile'
+        return
+    db : @u8 [ @dbf[ 0 ] ]
+    nrec : i64 land_u32[ db, 4 ]
+    hl : i64 land_u16[ db, 8 ]
+    rl : i64 land_u16[ db, 10 ]
+    # each record's region: its name (the second field, 100 bytes
+    # after the 20 of its code and the delete mark)
+    codes : vec i32 []
+    nmb : vec u8 [ 101 ]
+    for [ r: i64 0, r < nrec, r += 1 ]
+        memcpy[ @nmb[ 0 ], @db[ hl + r * rl + 21 ], 100 ]
+        nmb[ 100 ] = 0
+        nm : string [ cast cstr [ @nmb[ 0 ] ] ]
+        codes.push[ land_region_by_name[ regs, nm ] ]
+    grid : vec u8 land_zeros_u8[ i64[ LAND_ECO_W ]
+                                 * i64[ LAND_ECO_H ] ]
+    sb : @u8 [ @shp[ 0 ] ]
+    at : i64 [ 100 ]
+    rec : i64 [ 0 ]
+    filled : i64 [ 0 ]
+    while [ at + 8 <= shp.count ]
+        len : i64 [ land_be32[ sb, at + 4 ] * 2 ]
+        o : i64 [ at + 8 ]
+        rg : i32 [ (rec < codes.count) ? codes[ rec ] : -1 ]
+        at = o + len
+        rec += 1
+        if [ rg < 0 || land_u32[ sb, o ] != 5 ] continue
+        parts : i64 land_u32[ sb, o + 36 ]
+        pts : i64 land_u32[ sb, o + 40 ]
+        p0 : i64 [ o + 44 ]
+        q0 : i64 [ p0 + parts * 4 ]
+        # each point on the grid (columns, rows as floats)
+        gx : vec f64 []
+        gy : vec f64 []
+        lo_r : f64 [ 1e9 ]
+        hi_r : f64 [ -1e9 ]
+        for [ k: i64 0, k < pts, k += 1 ]
+            g : Dvec land_laea_geo[ land_le64f[ sb, q0 + k * 16 ],
+                                    land_le64f[ sb, q0 + k * 16 + 8 ] ]
+            lon : f64 [ g.y ]
+            if [ lon > 0.0 ] lon -= 360.0
+            fx : f64 [ (lon - LAND_ECO_LON0) / LAND_ECO_STEP ]
+            fy : f64 [ (LAND_ECO_LAT0 - g.x) / LAND_ECO_STEP ]
+            gx.push[ fx ]
+            gy.push[ fy ]
+            lo_r = min[ lo_r, fy ]
+            hi_r = max[ hi_r, fy ]
+        r0 : i32 [ max[ i32[ floor[ lo_r ] ], 0 ] ]
+        r1 : i32 [ min[ i32[ ceil[ hi_r ] ], LAND_ECO_H - 1 ] ]
+        if [ r1 < r0 ] continue
+        xs : vec f64 []
+        fill : vec i64 []
+        # each row's crossings by its middle, even-odd over the
+        # rings: counted a row, then placed by the counts
+        nrow : i32 [ r1 - r0 + 1 ]
+        starts : vec i64 land_zeros_i64[ i64[ nrow + 1 ] ]
+        for [ pass: i32 0, pass < 2, pass += 1 ]
+            if [ pass == 1 ]
+                for [ y: i32 1, y <= nrow, y += 1 ]
+                    starts[ y ] = starts[ y ] + starts[ y - 1 ]
+                xs = land_zeros_f64[ starts[ nrow ] ]
+                fill = land_zeros_i64[ i64[ nrow ] ]
+            for [ pi: i64 0, pi < parts, pi += 1 ]
+                s : i64 land_u32[ sb, p0 + pi * 4 ]
+                e : i64 [ (pi + 1 < parts)
+                          ? land_u32[ sb, p0 + pi * 4 + 4 ] : pts ]
+                for [ k: i64 s, k + 1 < e, k += 1 ]
+                    ay : f64 gy[ k ]
+                    by : f64 gy[ k + 1 ]
+                    if [ ay == by ] continue
+                    ra : i32 [ max[ i32[ ceil[ min[ ay, by ] - 0.5 ] ],
+                                    r0 ] ]
+                    rb : i32 [ min[ i32[ ceil[ max[ ay, by ] - 0.5 ] ]
+                                    - 1, r1 ] ]
+                    for [ y: i32 ra, y <= rb, y += 1 ]
+                        if [ pass == 0 ]
+                            starts[ y - r0 + 1 ] =
+                                starts[ y - r0 + 1 ] + 1
+                            continue
+                        t : f64 [ (f64[ y ] + 0.5 - ay) / (by - ay) ]
+                        at_x : i64 [ starts[ y - r0 ] + fill[ y - r0 ] ]
+                        xs[ at_x ] = gx[ k ]
+                                     + t * (gx[ k + 1 ] - gx[ k ])
+                        fill[ y - r0 ] = fill[ y - r0 ] + 1
+        for [ y: i32 r0, y <= r1, y += 1 ]
+            a0 : i64 starts[ y - r0 ]
+            a1 : i64 starts[ y - r0 + 1 ]
+            # a row's few crossings in order
+            for [ i: i64 a0 + 1, i < a1, i += 1 ]
+                v : f64 xs[ i ]
+                j : i64 [ i - 1 ]
+                while [ j >= a0 && xs[ j ] > v ]
+                    xs[ j + 1 ] = xs[ j ]
+                    j -= 1
+                xs[ j + 1 ] = v
+            for [ k: i64 a0, k + 1 < a1, k += 2 ]
+                c0 : i32 [ max[ i32[ ceil[ xs[ k ] - 0.5 ] ], 0 ] ]
+                c1 : i32 [ min[ i32[ ceil[ xs[ k + 1 ] - 0.5 ] ] - 1,
+                                LAND_ECO_W - 1 ] ]
+                for [ x: i32 c0, x <= c1, x += 1 ]
+                    grid[ i64[ y ] * i64[ LAND_ECO_W ] + x ] = rg + 1
+                    filled += 1
+    land_save_bytes[ land_eco_file[], @grid[ 0 ], grid.count ]
+    log 'earth_terrain: ecoregions: {rec} shapes, {filled} cells drawn'
+
+# a region's cluster looks (null where none was baked)
+func land_cluster_looks [ slug: string ] -> vec ClusterLook
+    out : vec ClusterLook []
+    for [ v: i32 0, v < LAND_LIB_N, v += 1 ]
+        nn : string [ (v < 10) ? '0{v}' : '{v}' ]
+        f : path 'clusters/{slug}/{nn}.agi'
+        tx : string f.load[ typeid[ string ], null ]
+        if [ !tx ]
+            out.push[ null ]
+            continue
+        lk : ClusterLook []
+        Au.parse_agi[ null, tx.chars, lk ]
+        out.push[ lk ]
+    return out
+
+# a look's whole cover (layers over each other) and its leaves'
+# colour, by each layer's cover
+func land_look_cover [ lk: ClusterLook ] -> f64
+    open : f64 [ 1.0 ]
+    for [ c: f32 ] in lk.cover
+        open *= 1.0 - f64[ c ]
+    return 1.0 - open
+
+func land_look_green [ lk: ClusterLook ] -> f64
+    r : f64 [ 0.0 ]
+    g : f64 [ 0.0 ]
+    b : f64 [ 0.0 ]
+    for [ ly: i32 0, ly < lk.cover.count, ly += 1 ]
+        w : f64 [ f64[ lk.cover[ ly ] ] ]
+        r += w * f64[ lk.color[ ly * 3 ] ]
+        g += w * f64[ lk.color[ ly * 3 + 1 ] ]
+        b += w * f64[ lk.color[ ly * 3 + 2 ] ]
+    return g / max[ r + g + b, 1e-9 ]
+
+func land_srgb_lin [ v: u8 ] -> f64
+    return pow[ f64[ v ] / 255.0, 2.2 ]
+
+# each cell's closest cluster of its region (once: the file kept):
+# the Earth's colour there (Blue Marble) read as how much of it
+# plants cover (dark is dense, the bare ground's bright) and how
+# green; the cluster whose cover and leaf green are nearest, a
+# cell's own pick among those within a little of the best
+func land_cluster_map [ regs: LandRegions ]
+    if [ land_cluster_map_file[].exists[] ] return
+    eco : vec u8 land_file_bytes[ land_eco_file[] ]
+    if [ eco.count != i64[ LAND_ECO_W ] * i64[ LAND_ECO_H ] ]
+        log 'earth_terrain: no ecoregions grid: no cluster map'
+        return
+    bm : Image [ uri: path '../silver-earth/textures/earth-color-8192x4096.png',
+                 linear: true ]
+    if [ bm.width <= 0 ]
+        log 'earth_terrain: no Blue Marble: no cluster map'
+        return
+    px : @u8 [ bm.vdata[] ]
+    covers : vec f64 []
+    greens : vec f64 []
+    for [ rg: LandRegion ] in regs.regions
+        slug : string book_swap[ rg.name.lcase[], " ", "_" ]
+        for [ lk: ClusterLook ] in land_cluster_looks[ slug ]
+            if [ lk ]
+                covers.push[ land_look_cover[ lk ] ]
+                greens.push[ land_look_green[ lk ] ]
+            el
+                covers.push[ -1.0 ]
+                greens.push[ 0.0 ]
+    out : vec u16 land_zeros_u16[ i64[ LAND_ECO_W ]
+                                  * i64[ LAND_ECO_H ] ]
+    got : i64 [ 0 ]
+    for [ y: i32 0, y < LAND_ECO_H, y += 1 ]
+        la : f64 [ LAND_ECO_LAT0 - (f64[ y ] + 0.5) * LAND_ECO_STEP ]
+        by : i64 [ clamp[ i64[ (90.0 - la) / 180.0
+                               * f64[ bm.height ] ], 0,
+                          i64[ bm.height ] - 1 ] ]
+        for [ x: i32 0, x < LAND_ECO_W, x += 1 ]
+            o : i64 [ i64[ y ] * i64[ LAND_ECO_W ] + x ]
+            rg : i32 [ i32[ eco[ o ] ] - 1 ]
+            if [ rg < 0 ] continue
+            lo : f64 [ LAND_ECO_LON0
+                       + (f64[ x ] + 0.5) * LAND_ECO_STEP ]
+            if [ lo < -180.0 ] lo += 360.0
+            bx : i64 [ clamp[ i64[ (lo + 180.0) / 360.0
+                                   * f64[ bm.width ] ], 0,
+                              i64[ bm.width ] - 1 ] ]
+            q : i64 [ (by * i64[ bm.width ] + bx) * 4 ]
+            r : f64 land_srgb_lin[ px[ q ] ]
+            g : f64 land_srgb_lin[ px[ q + 1 ] ]
+            b : f64 land_srgb_lin[ px[ q + 2 ] ]
+            lum : f64 [ 0.2126 * r + 0.7152 * g + 0.0722 * b ]
+            want : f64 [ clamp[ (0.22 - lum) / 0.19, 0.0, 1.0 ] ]
+            green : f64 [ g / max[ r + g + b, 1e-9 ] ]
+            best : f64 [ 1e9 ]
+            for [ k: i32 0, k < LAND_LIB_N, k += 1 ]
+                c : f64 covers[ rg * LAND_LIB_N + k ]
+                if [ c < 0.0 ] continue
+                dc : f64 [ c - want ]
+                dg : f64 [ greens[ rg * LAND_LIB_N + k ] - green ]
+                best = min[ best, dc * dc + 0.25 * dg * dg ]
+            if [ best > 1e8 ] continue
+            # those within a little of the best, one by the cell
+            n : i32 [ 0 ]
+            for [ k: i32 0, k < LAND_LIB_N, k += 1 ]
+                c : f64 covers[ rg * LAND_LIB_N + k ]
+                if [ c < 0.0 ] continue
+                dc : f64 [ c - want ]
+                dg : f64 [ greens[ rg * LAND_LIB_N + k ] - green ]
+                if [ dc * dc + 0.25 * dg * dg <= best + 0.004 ] n += 1
+            pick : i32 [ i32[ land_lib_unit[ x, y ] * f32[ n ] ] ]
+            for [ k: i32 0, k < LAND_LIB_N, k += 1 ]
+                c : f64 covers[ rg * LAND_LIB_N + k ]
+                if [ c < 0.0 ] continue
+                dc : f64 [ c - want ]
+                dg : f64 [ greens[ rg * LAND_LIB_N + k ] - green ]
+                if [ dc * dc + 0.25 * dg * dg > best + 0.004 ] continue
+                if [ pick == 0 ]
+                    out[ o ] = rg * LAND_LIB_N + k + 1
+                    break
+                pick -= 1
+            got += 1
+    land_save_bytes[ land_cluster_map_file[], cast @u8 [ @out[ 0 ] ],
+                     out.count * 2 ]
+    log 'earth_terrain: cluster map: {got} cells matched'
+
+# a cluster's look from above: its bake's straight-down view (the
+# tile nearest it), the patch's square cut out and averaged to
+# LAND_TOP_PX a side, its colour times its cover (rgb as baked: the
+# colour's square root) into out at o (rows of LAND_TOP_PX x 4)
+func land_cluster_top [ base: string, square: f32, out: @u8,
+                        stride: i64, o: i64 ] -> bool
+    ib : ImpostorBake []
+    if [ !ib.load_info[ base ] ] return false
+    col : Image [ uri: path '{base}-color.png', linear: true ]
+    if [ col.width != ib.W ] return false
+    cp : @u8 [ col.vdata[] ]
+    res : i32 ib.res
+    # the view at (views / 2, views / 2): a few degrees off straight
+    # down
+    t0x : i32 [ (ib.views / 2) * res ]
+    t0y : i32 [ (ib.views / 2) * res ]
+    reach : f32 [ max[ ib.info[ 3 ], 0.01 ] ]
+    side : f32 [ clamp[ square / (2.0 * reach), 0.05, 1.0 ]
+                 * f32[ res ] ]
+    from : f32 [ (f32[ res ] - side) * 0.5 ]
+    cell : f32 [ side / f32[ LAND_TOP_PX ] ]
+    for [ y: i32 0, y < LAND_TOP_PX, y += 1 ]
+        sy0 : i32 [ i32[ from + f32[ y ] * cell ] ]
+        sy1 : i32 [ max[ i32[ from + f32[ y + 1 ] * cell ], sy0 + 1 ] ]
+        for [ x: i32 0, x < LAND_TOP_PX, x += 1 ]
+            sx0 : i32 [ i32[ from + f32[ x ] * cell ] ]
+            sx1 : i32 [ max[ i32[ from + f32[ x + 1 ] * cell ],
+                             sx0 + 1 ] ]
+            sr : f64 [ 0.0 ]
+            sg : f64 [ 0.0 ]
+            sbl : f64 [ 0.0 ]
+            sa : f64 [ 0.0 ]
+            n : f64 [ 0.0 ]
+            for [ yy: i32 sy0, yy < sy1, yy += 1 ]
+                for [ xx: i32 sx0, xx < sx1, xx += 1 ]
+                    q : i64 [ (i64[ t0y + yy ] * i64[ ib.W ]
+                               + i64[ t0x + xx ]) * 4 ]
+                    a : f64 [ f64[ cp[ q + 3 ] ] / 255.0 ]
+                    sr += f64[ cp[ q ] ] * a
+                    sg += f64[ cp[ q + 1 ] ] * a
+                    sbl += f64[ cp[ q + 2 ] ] * a
+                    sa += a
+                    n += 1.0
+            d : i64 [ o + i64[ y ] * stride + i64[ x ] * 4 ]
+            out[ d ] = u8[ sr / n + 0.5 ]
+            out[ d + 1 ] = u8[ sg / n + 0.5 ]
+            out[ d + 2 ] = u8[ sbl / n + 0.5 ]
+            out[ d + 3 ] = u8[ sa / n * 255.0 + 0.5 ]
+    return true
+
+# every region's clusters from above, side by side (LAND_TOP_COLS a
+# row, a region a row: slot s at column s % cols): land/tops.rgba,
+# then each one's square (m) in land/tops.sq (once: the files kept)
+func land_cluster_tops [ regs: LandRegions ]
+    tf : path '{land_dir[]}/tops.rgba'
+    sf : path '{land_dir[]}/tops.sq'
+    if [ tf.exists[] && sf.exists[] ] return
+    nr : i32 [ i32[ regs.regions.count ] ]
+    w : i64 [ i64[ LAND_TOP_COLS * LAND_TOP_PX ] ]
+    h : i64 [ i64[ nr * LAND_TOP_PX ] ]
+    pix : vec u8 land_zeros_u8[ w * h * 4 ]
+    sq : vec f32 land_zeros_f32[ i64[ nr * LAND_LIB_N ] ]
+    made : i32 [ 0 ]
+    for [ ri: i32 0, ri < nr, ri += 1 ]
+        rg : LandRegion regs.regions[ ri ]
+        slug : string book_swap[ rg.name.lcase[], " ", "_" ]
+        looks : vec ClusterLook land_cluster_looks[ slug ]
+        for [ v: i32 0, v < LAND_LIB_N, v += 1 ]
+            lk : ClusterLook looks[ v ]
+            if [ !lk ] continue
+            mark : i32 [ Au.auto_mark[] ]
+            nn : string [ (v < 10) ? '0{v}' : '{v}' ]
+            o : i64 [ (i64[ ri * LAND_TOP_PX ] * w
+                       + i64[ v * LAND_TOP_PX ]) * 4 ]
+            if [ land_cluster_top[ 'clusters/{slug}/{nn}', lk.square,
+                                   @pix[ 0 ], w * 4, o ] ]
+                sq[ ri * LAND_LIB_N + v ] = lk.square
+                made += 1
+            Au.auto_free_to[ mark ]
+        log 'earth_terrain: tops: {rg.name} ({made} so far)'
+    land_save_bytes[ tf, @pix[ 0 ], pix.count ]
+    land_save_bytes[ sf, cast @u8 [ @sq[ 0 ] ], sq.count * 4 ]
+    log 'earth_terrain: tops: {made} clusters from above'
+
+# what the ground needs of the library: the regions' grid, the
+# clusters from above, each cell's closest
+func land_library_maps []
+    regs : LandRegions land_regions_read[]
+    if [ !regs ] return
+    land_ecomap[ regs ]
+    land_cluster_tops[ regs ]
+    land_cluster_map[ regs ]
+
+# the clusters as the ground reads them: each cell's slot, each
+# slot's square (m), and every cluster from above in one picture
+# (each tile's own levels, down to its one pixel)
+class LandClusters
+    public slots : vec u16
+    public sq    : vec f32
+    public tex   : Texture
+    public rows  : i32
+
+    # false when the library's maps are not made
+    func load [ vk: vk_context, w: Window ] -> bool
+        m : vec u8 land_file_bytes[ land_cluster_map_file[] ]
+        s : vec u8 land_file_bytes[ path '{land_dir[]}/tops.sq' ]
+        t : vec u8 land_file_bytes[ path '{land_dir[]}/tops.rgba' ]
+        cw : i64 [ i64[ LAND_TOP_COLS * LAND_TOP_PX ] ]
+        if [ m.count != i64[ LAND_ECO_W ] * i64[ LAND_ECO_H ] * 2
+             || s.count < 4 || t.count < cw * 4 ]
+            log 'earth_terrain: no cluster maps: run --library na'
+            return false
+        slots = land_zeros_u16[ m.count / 2 ]
+        memcpy[ @slots[ 0 ], @m[ 0 ], m.count ]
+        sq = land_zeros_f32[ s.count / 4 ]
+        memcpy[ @sq[ 0 ], @s[ 0 ], s.count ]
+        ch : i64 [ t.count / (cw * 4) ]
+        rows = i32[ ch / i64[ LAND_TOP_PX ] ]
+        # the levels one after another, each the last's 2 x 2
+        nl : i32 [ 1 ]
+        for [ p: i32 LAND_TOP_PX, p > 1, p = p / 2 ] nl += 1
+        total : i64 [ 0 ]
+        for [ l: i32 0, l < nl, l += 1 ]
+            total += (cw >> i64[ l ]) * (ch >> i64[ l ]) * 4
+        data : vec u8 land_zeros_u8[ total ]
+        memcpy[ @data[ 0 ], @t[ 0 ], t.count ]
+        at : i64 [ 0 ]
+        for [ l: i32 1, l < nl, l += 1 ]
+            pw : i64 [ cw >> i64[ l - 1 ] ]
+            ph : i64 [ ch >> i64[ l - 1 ] ]
+            nw : i64 [ pw / 2 ]
+            nh : i64 [ ph / 2 ]
+            to : i64 [ at + pw * ph * 4 ]
+            for [ y: i64 0, y < nh, y += 1 ]
+                for [ x: i64 0, x < nw, x += 1 ]
+                    a : i64 [ at + ((y * 2) * pw + x * 2) * 4 ]
+                    b : i64 [ a + pw * 4 ]
+                    for [ c: i64 0, c < 4, c += 1 ]
+                        v : i64 [ i64[ data[ a + c ] ]
+                                  + i64[ data[ a + 4 + c ] ]
+                                  + i64[ data[ b + c ] ]
+                                  + i64[ data[ b + 4 + c ] ] + 2 ]
+                        data[ to + (y * nw + x) * 4 + c ] = v / 4
+            at = to
+        lv : TextureLevels [ format: VK_FORMAT_R8G8B8A8_UNORM,
+                             width: i32[ cw ], height: i32[ ch ],
+                             count: nl, data: data ]
+        tex = Texture [ vk: vk, w: w, sampler: lv, linear: true ]
+        log 'earth_terrain: clusters: {rows} regions from above'
+        return true
+
+    # the slot at a place (degrees), a cell's neighbour at times
+    # (by its own number), so neighbours' edges mix; 0 none
+    func slot_at [ lat: f64, lon: f64, salt: i64 ] -> i32
+        if [ !slots ] return 0
+        lo : f64 [ (lon > 0.0) ? lon - 360.0 : lon ]
+        fx : f64 [ (lo - LAND_ECO_LON0) / LAND_ECO_STEP ]
+        fy : f64 [ (LAND_ECO_LAT0 - lat) / LAND_ECO_STEP ]
+        h : i64 [ salt ^ (salt >> 29) ]
+        h = (h * 6364136223846793005 + 1442695040888963407) ^ (h >> 31)
+        h = h ^ (h >> 23)
+        hv : i64 [ (h >> 17) & 1048575 ]
+        fx += f64[ hv & 1023 ] / 1023.0 - 0.5
+        fy += f64[ hv >> 10 ] / 1023.0 - 0.5
+        x : i64 [ i64[ floor[ fx ] ] ]
+        y : i64 [ i64[ floor[ fy ] ] ]
+        if [ x < 0 || y < 0 || x >= i64[ LAND_ECO_W ]
+             || y >= i64[ LAND_ECO_H ] ]
+            return 0
+        return i32[ slots[ y * i64[ LAND_ECO_W ] + x ] ]
+
+    # a slot's square (m)
+    func square_of [ s: i32 ] -> f32
+        if [ s <= 0 || s > sq.count ] return 0.0
+        return sq[ s - 1 ]

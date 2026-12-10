@@ -15,6 +15,7 @@ ifndef [ windows ]
 ifdef [ linux ]
     import <sys/reboot.h>
     import <signal.h>
+    import <sys/statvfs.h>
 
 # a command's output, a trimmed line each
 func machine_lines [ c: string ] -> vec string
@@ -237,6 +238,85 @@ func machine_power [ again: bool ]
             kill[ 1, (again) ? SIGINT : SIGUSR2 ]
             return
         reboot[ (again) ? RB_AUTOBOOT : RB_POWER_OFF ]
+
+# a file's line: the first, or the first starting with key
+func file_line [ f: string, key: string ] -> string
+    fh : handle fopen[ f.chars, "r" ]
+    if [ !fh ] return ''
+    b : local i8 [ 512 ]
+    out : string ''
+    while [ fgets[ @b[0], 512, fh ] ]
+        ln : string [ @b[0] ]
+        if [ key.count == 0 || ln.starts_with[ key ] ]
+            out = ln.trim[]
+            break
+    fclose[ fh ]
+    return out
+
+# a line's numbers, the words between spaces that are numbers
+func line_numbers [ ln: string ] -> vec i64
+    out : vec i64 []
+    for [ w: string ] in ln.split[ ' ' ]
+        c : i32 [ (w.count > 0) ? i32[ w.chars[ 0 ] ] : 0 ]
+        if [ c >= 48 && c <= 57 ] out.push[ w.integer_value[] ]
+    return out
+
+# this machine's state as one line, for another orbiter's panel:
+# 'up 2h05 | cpu 31% | mem 1.3 of 7.9 GB | 57 C | disk 12.4 GB free
+# | clock <epoch s> | running a b | root <install>'
+class HostStatus
+    # the cpu's counters at the last look: its use since then
+    intern tot  : i64
+    intern idle : i64
+
+    func line [ running: string, root: string ] -> string
+        out : vec string []
+        ut : vec string file_line[ '/proc/uptime', '' ].split[ ' ' ]
+        if [ ut.count > 0 ]
+            m : i64 [ i64[ ut[ 0 ].real_value[] ] / 60 ]
+            mm : string '{m % 60}'
+            if [ m % 60 < 10 ] mm = '0{mm}'
+            out.push[ 'up {m / 60}h{mm}' ]
+        cv : vec i64 line_numbers[ file_line[ '/proc/stat', 'cpu ' ] ]
+        if [ cv.count >= 5 ]
+            t : i64 [ 0 ]
+            for [ v: i64 ] in cv
+                t += v
+            id : i64 [ cv[ 3 ] + cv[ 4 ] ]
+            if [ tot > 0 && t > tot ]
+                busy : i64 [ 100 - (id - idle) * 100 / (t - tot) ]
+                out.push[ 'cpu {busy}%' ]
+            tot = t
+            idle = id
+        mt : vec i64 line_numbers[ file_line[ '/proc/meminfo',
+                                              'MemTotal:' ] ]
+        ma : vec i64 line_numbers[ file_line[ '/proc/meminfo',
+                                              'MemAvailable:' ] ]
+        if [ mt.count > 0 && ma.count > 0 ]
+            used : f64 [ f64[ mt[ 0 ] - ma[ 0 ] ] / 1048576.0 ]
+            all : f64 [ f64[ mt[ 0 ] ] / 1048576.0 ]
+            out.push[ 'mem {tenths[ used ]} of {tenths[ all ]} GB' ]
+        tf : '/sys/class/thermal/thermal_zone0/temp'
+        tz : string file_line[ tf, '' ]
+        if [ tz.count > 0 ] out.push[ '{tz.integer_value[] / 1000} C' ]
+        ifdef [ linux ]
+            st : struct statvfs
+            if [ statvfs[ "/", @st ] == 0 ]
+                fr : i64 [ i64[ st.f_bavail ] * i64[ st.f_frsize ] ]
+                fb : f64 [ f64[ fr ] / 1073741824.0 ]
+                out.push[ 'disk {tenths[ fb ]} GB free' ]
+        out.push[ 'clock {epoch_millis[] / 1000}' ]
+        if [ running.count > 0 ] out.push[ 'running {running}' ]
+        out.push[ 'root {root}' ]
+        ln : string ''
+        for [ p: string ] in out
+            ln = (ln.count > 0) ? '{ln} | {p}' : p
+        return ln
+
+# a number with one decimal: 1.3
+func tenths [ v: f64 ] -> string
+    t : i64 [ i64[ v * 10.0 + 0.5 ] ]
+    return '{t / 10}.{t % 10}'
 
 # the battery, read every 10 s at most
 class Battery

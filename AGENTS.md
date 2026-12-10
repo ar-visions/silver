@@ -523,6 +523,39 @@ Perch, no area filter, takes kept with their results.
    short at rest. It asks on any change now: 0-1 px behind.
    NOT seen on his screen.
 
+8. BUILT (Dec 6) Explore searches all 11,201 species in the
+   bundled eBird taxonomy by common or scientific name. It caches
+   photos and playable calls on demand. Only source-labelled male
+   and female calls appear. GBIF works with no key. The optional
+   XENO_CANTO_API_KEY adds Xeno-canto results. Media import uses
+   python3 and ffmpeg. Seen hidden with fresh Northern Cardinal
+   data: a photo, five male calls, and one female call.
+9. DONE (Dec 6) build export prepares the 11,201-species list
+   and bundles attributed starter photos and photos already in
+   the build user's cache. Checked with 16 exported photos,
+   including the first eight rows. Explore's first screenshot
+   in the same socket test fell from 4.00 s to 0.40 s.
+10. DONE (Dec 6) Record, Explore, search, filters, and drawn
+    text use the tool font's regular and bold faces. The native
+    build and fresh-cache search, playback, and tab test pass.
+11. BUILT (Dec 6) build export looks for a photo for every
+    catalogue species and writes photos, sources, and credits to
+    silver-birdsong/bird-photos in the installed share. A repeat
+    export reuses saved photos and retries failed downloads.
+    The GBIF run stopped at 1,811 photos when it was throttled.
+12. BUILT (Dec 6) photo export now gets species images from
+    Wikipedia in batches and downloads credited Wikimedia
+    Commons files. Existing photos remain in the shared folder.
+    GBIF is only used for call recordings. The batch and repeat
+    tests passed, and the new live export is writing Commons
+    photos to the installed share.
+13. DONE (Dec 6) Explore ranks likely birds first after the
+    user saves latitude and longitude in degrees. BirdNET Geo
+    runs locally using the current week. The full list remains
+    searchable. Native build and socket tests passed. Phoenix
+    summer and winter differed, and London had a different list.
+    A second build does not start a duplicate photo export.
+
 ## orbiter-os — live list (Sep 3 2026)
 
 Goal: orbiter-os (Linux + orbiter as init) running inside the `qemu`
@@ -3445,6 +3478,79 @@ smoothstep(0.08, 0.24, deck tone), the deck's tone running 0.12-0.34.
 OPEN: not seen moving or in orbiter; the maps are soft at 2560 wide.
 neptune_sky/ (GPT's, uncommitted) stays until he says.
 
+## Scenes: one per world, places as vantages — live list (Dec 8 2026)
+
+his: a world is one scene; a place on or near it is a vantage of it.
+1. DONE Backdrop keeps only stage; each scene class declares the
+   vantage, angle and speed it reads (pace[] gives the window its
+   speed). orbiter's scene_spec lists the class's own (Clouds' hours
+   too).
+2. DONE deleted: TerraMars (mars.ag 3,400 -> 1,536 lines; its river
+   and cloud maps, veg textures) and Neptune_sky.
+3. DONE UranusStorm and NeptuneStorm moved into their planets
+   (uranus/Storm.ag, neptune/Storm.ag, images beside): vantage low
+   is down in the storm, high / far / wide in orbit. The planet owns
+   the storm element and hands its picture to the window under its
+   own id. t_uranus_vantage, t_neptune_vantage (URANUS_SHOTS,
+   NEPTUNE_SHOTS): low, high, low each drawn.
+   Found: a scene built as `Uranus [ ]` read its models as garbage
+   in create_target; built by new_object (as scene_thumb) it draws.
+   OPEN, silver: a typed construct leaves members that its async
+   worker sets unheld (freed with the worker's pool); new_object is
+   alloc + Au_initialize and holds them.
+4. DONE Saturn: saturn/ (scene Saturn: high, far, wide in orbit,
+   rings 2.33 radii, the axis 26.7 degrees; low is from Enceladus,
+   saturn/Enceladus.ag, its textures beside, made by new_object for
+   the bug above). The enceladus module is gone. Its shader never
+   compiled here (a variable named gl_, reserved): now vglow.
+   t_saturn_vantage (SATURN_SHOTS): low, high, wide drawn.
+5. DONE Earth: the earth module's EarthPrev is the scene Earth
+   (high 0.063, far 0.2, wide 0.6 radii up, the old ladder moved
+   out one); low is down at the sea, the clouds module's Clouds
+   scene at its own low (400 m), owned by Earth (new_object). The
+   clouds module stays (flightsim, earth_terrain and its app use
+   it) but is no scene of its own. Moon stays a scene.
+   t_earth_vantage (EARTH_SHOTS): low, high, wide drawn.
+6. DONE Jupiter: jupiter/ (scene Jupiter: close, far, wide in
+   orbit, 2.6 to 9 radii; europa the view from Europa). Europa came
+   back from scenes/europa.ag as last committed (6ebe843a^) into
+   jupiter/Europa.ag: its shaders, bake (europa_maps, its plates
+   from the scenes share) and scene; the storm map and the storm
+   palette are jupiter_storms and jupiter_look, shared by both. The
+   old europa records and products removed. t_jupiter_vantage
+   (JUPITER_SHOTS): europa, close, wide drawn.
+7. DONE Titan into Saturn: saturn/Titan.ag (its map bake too);
+   SaturnView close far wide enceladus titan. The titan module is
+   gone. t_saturn_vantage: enceladus, close, titan, wide drawn.
+8. DONE AuroraNight a vantage of Earth: EarthView close far wide sea
+   aurora; the aurora module keeps its app (simulation), no scene.
+   t_earth_vantage: sea, close, aurora, wide drawn.
+9. DONE Galaxy is a simulation app only: no scene, no thumbnail.
+10. DONE, seen hidden (Dec 8, his: aeon's gradient control) the
+   scene list's first entry is 'solid' (was 'none'; an old
+   session's 'none' reads as it). Its colour is properties'
+   ColorPick under the cards (orbiter SolidPick): one colour,
+   linear (top to bottom) or radial (from the middle), kept in
+   scene_props['solid'] once let go; a gradient is painted over
+   black on the ground (solid_ground, in on_canvas). Seen: a
+   blue-to-clear linear kept across a restart.
+11. DONE (Dec 8, his: the previews black for months) the scene
+   cards' pictures: orbiter made its Navigator in init, before
+   it had a window, so nav.ux was null and scene_tex returned
+   nothing; on_frame hands it the window. Seen: every card's
+   picture. The solid card stays black (it has none).
+12. DONE (Dec 8, his: no solid stage, the colour does that) the
+   scenes' stage setting has no `solid` now (frost, blur, clear);
+   a solid ground is the solid entry's colour. A saved stage
+   'solid' is skipped when its scene loads (not in the enum).
+13. BUILT, not seen (Dec 8, his: one menu for the scene's
+   settings, not chips; then: the system menu's slideout, not a
+   popup) the chips are one button (schip_menu, its values
+   joined); it opens the popup drawer (orbiter.popup, setting
+   'scene'): a heading a setting, its choices under it, the current
+   checked. A pick sets it and the drawer stays out, its checks
+   moved (scene_menu_pick); a press away shuts it as any drawer.
+
 ## orbiter desktop: agents and clock (Nov 6 2026)
 
 1. BUILT, seen in an isolated test copy: the clock is off the system
@@ -3475,6 +3581,29 @@ neptune_sky/ (GPT's, uncommitted) stays until he says.
    EN key at the window's foot (already noted under orbiter's docs).
 Test copy over his run: fp6-box -r -m binds a scratch folder on
 platform/native/tmp, then fp6-box --map-user=1000 --map-group=1000 -U.
+
+## Orbiter menu editing — live list (Dec 5 2026)
+
+1. DONE checked through the socket: holding on the desktop no longer
+   lets a widget move or be removed.
+2. DONE the Orbiter menu shows the widgets,
+   even with their desktop panel hidden. Drag to reorder, use × to
+   remove, and use Widgets to add. App settings still open there.
+   Checked through the socket, including the live Console preview.
+3. DONE Navigator is under Everyday in the installed export, the
+   running app list, and the Orbiter menu.
+4. DONE the menu scrollbar stays at the far right with widgets
+   visible, like the desktop. Checked through the socket: dragging
+   the scrollbar moves the apps and leaves the widgets in place.
+5. DONE the menu uses the desktop's widget layout and dimensions.
+   Checked with live Stocks and with the narrow desktop's tabs.
+6. DONE widgets and app cards share the dashed border drawing.
+   Checked the dashes and gaps in the Orbiter screenshot.
+7. DONE removed the blue panel fill and the extra Widgets heading.
+
+Trinity, Navigator and Orbiter build. The window test passes at 461
+fps on the desktop and 299, 240 and 180 fps with a free window still,
+moving and resizing.
 
 ## Status everywhere — live list (Nov 1 2026)
 
@@ -15602,6 +15731,9 @@ atmosphere, matching the dramatic reference rather than strict colour.
    separate scene. Its 320 x 200 panel thumbnail is exported.
    `t_scene_exports_refresh` covers an export added after the first
    scan. Verified in Orbiter through its Trinity socket.
+9. DELETED (Dec 8, his word) the `neptune_sky` module, its
+   textures, build, record and share. Neptune and NeptuneStorm
+   stay.
 
 ## commune: the group's own chat, calls and workspaces (Nov 14 2026)
 
@@ -16837,6 +16969,39 @@ mark on a module's row; simple explorer-like behaviour.
     and a folder copied, a cut file moved into a folder, a folder into
     itself refused. Big copies run on the main thread (OPEN).
 4c. OPEN Delete and rename from the keys (never F keys: his rule).
+4d. DONE, seen hidden (Dec 8, his: drag and drop as a general
+    trinity feature; accepting a drag a style state) trinity: class
+    Drag (kind, items, label, source); element `draggable` and
+    `accepting_drag` (last members: every trinity app builds again),
+    hooks drag_out, drag_accepts, drag_over, drag_drop, drag_leave,
+    drag_done. Window: a press on a draggable element past 6 px is a
+    drag (no click); the element under it that accepts is
+    :accepting_drag; a pill with the label follows the pointer; Esc
+    puts it down. navigator: an entry (or the chosen ones) drags as
+    files; a folder row, else the folder shown, takes them (lit);
+    let go moves them, ctrl / cmd copies (put_into, shared with
+    paste). Seen on a scratch folder: one.txt into target, two.txt
+    into box, Esc left it.
+    OPEN: drags between windows (navigator to a console pane, a
+    hosted app's drag to orbiter); the side column's pins and
+    drives as targets; the icon view; a drag over the system's
+    file drops (on_drop) as one path.
+4f. DONE, seen hidden (Dec 8, his: a favorites area in the side,
+    as other systems have; files too, not just folders) the side
+    column's last section is favorites (it was pinned folders; a
+    first run starts from those): files and folders in his order,
+    'drag files here' when empty. A drag of entries onto it puts
+    them where the line shows; a favorite dragged moves within it;
+    a click goes into a folder or opens a file; shift's - takes one
+    out. Kept as favorites (StatePersist) by the navigator app and
+    by orbiter, apart (OPEN: one list for both). Seen: a file and a
+    folder added, reordered, a file opened, the list saved.
+4e. BUILT, not seen (Dec 8, his: the navigator does not go away
+    when it opens code, when he ran it) a pick from a navigator
+    shown in a window opens in another window: an empty docked
+    one, else one showing code, else a new one docked to its right
+    (orbiter nav_target, nav_wait); the bar's navigator (the
+    overlay) still hides after a pick.
 5. OPEN the icon view (phone): right-click and the choice there.
 
 ## Window drag speed — CRITICAL, live list (Nov 19 2026)
@@ -17180,6 +17345,317 @@ where it grows (gone through one by one with him).
 6. OPEN far plants: the bake's mips averaging, no cubes, out to
    where a plant is under a pixel.
 
+## Procedural galaxy scene — live list (Dec 6 2026)
+
+his: a galaxy scene drawn wholly as 3D Gaussians, made from a
+few numbers (Gaia data was talked over and put aside).
+1. DONE galaxy/ (scene Galaxy): GalaxyShape makes 234,150
+   Gaussians in kpc from its numbers (arms, pitch, bar, scale,
+   edge, dust): old disk, bar and bulge, young light round 3,000
+   star-forming centres, star clusters, pink gas, dust lanes on
+   the arms' inner edges, single stars, halo, globular clusters.
+   galaxy.c sorts them far to near each frame (radix, 2 ms);
+   GalaxySplat draws each over the last (light adds, dust dims
+   what is behind it) into a half-float field; GalaxyTone adds
+   far stars behind it and a film curve. Vantage sets the
+   distance (14 to 55 kpc), angle the tilt; it turns with time.
+   trinity Render gained `hdr` (last member): half-float colour.
+   Measured at 2560 x 1440 (field at half): 4 to 41 ms a frame
+   on the GPU. GALAXY_SHOTS=<dir> silver --test galaxy writes
+   six frames. NOT seen in orbiter yet.
+2. DONE (Dec 6, his: an app too, moved by hand) one module, both
+   exports: `export software ['simulation']` beside its scene;
+   the app `galaxy` shows the same element sharp (stage clear)
+   with steer on: a drag turns and tilts it, the wheel zooms
+   (3 to 120 kpc); as a scene it never takes input. Checked
+   hidden: a drag turned it. The wheel not driven (no socket
+   word for it). Icon: a frame of its own (images/icon.png).
+3. DONE (Dec 6, his) the far stars gone (only the galaxy); the
+   bar's glow bent at its sides the way the arms wind.
+4. BUILT (Dec 6, his: a perlin volume in the dust) each dust
+   Gaussian's opacity is its column times a 3D Perlin density
+   (scene space; three octaves, 2.2, 6 and 15 per kpc) averaged
+   along the eye's ray through it (3 steps by its density).
+   Then (his: weak in the bar's core) 8,000 dust Gaussians
+   through the bar and bulge (0.18 of the dust), the large
+   octave added: clouds and gaps over the core. Then (his: too
+   dark, too dense, too much in the core) peak density 2.4 ->
+   1.8 with wider gaps, dust 220 -> 170, the core's share 0.18
+   -> 0.08. Cost at 2560 x
+   1440: 46 to 300 ms a frame (was 4 to 41). OPEN: a baked 3D
+   noise texture.
+5. BUILT (Dec 6, his: arms not white but ~3 blues; twice the
+   arms and minor disconnected ones; the spiral dictated by
+   perlin, only biased by the math) 4 main arms; the disk bent
+   by 2D Perlin (2 kpc) before the spiral is read; each arm
+   comes and goes by noise along it; minor arms (looser pitch)
+   only in noise-gated pieces. Each of 5,000 star-forming
+   centres takes one of three blues; pink gas cut to 40%; the
+   old disk spread more evenly. Generation 0.5 s.
+   Then (his: bands 2x thicker, far more diffuse outward) arm
+   width 0.7 + 0.1 r kpc (was 0.35 + 0.05 r); each band a core
+   and a skirt 2.5x as wide (0.55 / 0.45); young light spread
+   0.3 + 0.4 x weight round its centre, its Gaussians 0.6 x 0.45.
+   Then (his: more density of the blues) 120,000 young
+   Gaussians (half round the centres, half even along the arms,
+   their blue by a noise region), light 1.6, twice as thick;
+   clusters and pink gas dimmer. Found: GalaxySplat skipped any
+   Gaussian under 0.0002 of light a pixel, so faint face-on
+   arms were dropped (every earlier blue change looked weak);
+   the cut is 0.00002 now. Cost at 2560 x 1440: 66 to 528 ms a
+   frame. OPEN: the cost (baked noise texture, a cheaper fill).
+6. BUILT (Dec 6, his: four scales of dust cloud, 4x to half,
+   each its own brightness variance) GalaxyShape.cloud: 5% at
+   4x (darkness 0.25..0.8), 15% 2x (0.4..1.2), 40% 1x
+   (0.5..1.6), 40% half (0.8..2.2); the total dust the same on
+   average (1.47). Each cloud's size in its row's slot 3; the
+   shader reads the noise at that scale (p / size), each size
+   its own noise. Lighter overall than before.
+7. BUILT (Dec 6, his: real self-gravity, option 2) galaxy.c
+   runs it on the CPU, 16 threads: the disk's mass on a 256 x
+   256 grid over 48 kpc (padded 512, isolated), its potential by
+   FFT with a softened kernel (0.3 kpc), CIC pull; a Hernquist
+   bulge (1e10 Msun) and a log halo (0.17 kpc/Myr) by formula;
+   leapfrog, 1 Myr steps, the rest owed and drawn by velocity.
+   Each Gaussian a particle: its mass (5e10 Msun of disk in all)
+   and speed spread by population in its row (slots 7, 11, 15);
+   bulge, halo and globulars tracers. They start on circle speed
+   turning the way the arms trail. The shader reads each one's
+   place and turn (binding place), turns its axes, its dust
+   noise riding with it. 60 Myr a scaled second; the camera no
+   longer turns by itself. Step 6.5 ms. Over 500 Myr: the arms
+   wind, a bar holds, arms form and break (GALAXY_EVOLVE=100).
+   The live app: 15 fps at 1280 x 800 (sim 0-5, sort 8, draw 30
+   ms). Found: sorting from the mapped GPU buffer cost 630 ms.
+   Then (his: it scrambles; dark matter?) three changes: an NFW
+   halo (6.4e11 Msun scale, 12 kpc) for a flat 250 km/s curve,
+   the halo 61% of the pull at 7 kpc; gas, dust and young stars
+   massless tracers (disk 3.2e10); the heavy disk started at
+   Toomre Q 1.5 by ring (its sigma from the ring's mass and
+   kappa), with asymmetric drift. 500 Myr: no scramble, a calm
+   many-armed spiral winding tighter; the bar dissolves into a
+   round bulge; the blue arms wind up (no star forming anew).
+8. BUILT (Dec 6, his: the core lighting the blue parts, his
+   pick 1 of 4) GalaxySplat: each Gaussian's light shifts toward
+   the core's gold (1, 0.72, 0.42), brightness kept, by 0.8 x
+   1 / (1 + r^2 / 6.25) (half at 2.5 kpc); dust gives back that
+   gold x 0.5 x its opacity (v_ref). Inner arms gold to blue.
+9. BUILT (Dec 6, his: the blue gas its own blend of three
+   perlin scales) young blue Gaussians marked (size slot -1);
+   their light x g_gas: 1.2, 3.5, 9 cycles per kpc at 0.5, 0.3,
+   0.2, read at the middle of the eye's ray through each. All
+   noise now one baked 128^3 rgba8 volume (galaxy_noise3d: four
+   tiling Perlin noises, 16 cells a repeat, 16 threads, at
+   start), one texture read a layer; Gaussians drawn to 2.5
+   sigma. 2560 x 1440: 154 to 378 ms a frame (1.9 s before the
+   bake); the app at 1280 x 800: 11 fps. OPEN: the cost.
+10. DONE (Dec 6, his: render a fixed step, record a smooth
+   60 fps video) trinity --rec_fixed true (element's and
+   media_app's last member; adopted): the Recorder unpaced (each
+   frame the next), Window.fixed_dt (its last member) = 1/fps,
+   animate[] steps `time` and frame_factor by it, a paced
+   backdrop draws every frame. `silver galaxy --record take
+   --rec_fixed true --rec_qp high` (no extension: take/take.mp4
+   where silver ran), ended by `quit` (a kill leaves the mp4
+   unfinished). Checked: 117 frames at 60 fps from
+   12 s of drawing, frame-to-frame change 0.10 to 0.13 (even).
+   test-windows.py passes (327 / 334 / 291 / 223 fps).
+
+## Raspberry Pi 5 over USB-C — live list (Dec 6 2026)
+
+his: the Pi 5 on USB-C, its SD card written from the PC through
+the Pi (rpiboot), then a shell from the PC over the same cable.
+1. DONE (6.18.66-pi5) os-bootstrap hardware line 'Raspberry Pi 5'
+   (build_pi5): Raspberry Pi's tree (default branch rpi-6.18.y,
+   6.18.66) at its newest commit, bcm2712_defconfig, the USB-C
+   gadget (dwc2) and configfs ACM / NCM built in, modules plain;
+   Image, modules, bcm2712 device trees, overlays, our /init.
+   `os-bootstrap --hidden true --kernel_for 'Raspberry Pi 5'`.
+2. BUILT, not run: pi_card, `os-bootstrap --card <img>`: first
+   `silver -d fp6` builds orbiter and the arm64 apps (phone_shell),
+   then MBR, a 256 MB FAT boot part (kernel_2712.img, initramfs =
+   our /init, dtbs, overlays, config.txt with dwc2 peripheral,
+   cmdline.txt: os_words, VK_DRIVER_FILES on v3dv), an ext4 root
+   from arm_tree (the root the phone's rootfs shares now).
+   install.agi names $USER: init runs orbiter as that user and
+   starts it again when it ends; the shell stays root's.
+   Mesa's arm64 import builds broadcom (v3dv) beside freedreno.
+3. DONE init.c: `orbiter.gadget=<name>` sets up the two USB
+   serial ports as on the phone (log, bash). Compiled for the PC.
+4. DONE pi_rpiboot: raspberrypi/usbboot (2a2d584) built on our
+   clang and libusb; it knows the Pi 5's boot ROM (0a5c:2712).
+6. BUILT, not run: the wizard's Pi page (on_pi, pi_view,
+   pi_install). Light the Pi 5 kernel, Write installer…, Install:
+   the card is built, the page waits for a Pi in USB boot mode,
+   then one password; as root rpiboot shows the card as a new
+   USB disk and dd writes it (Cancel stops dd, as the stick's).
+   init.c builds on a 6.x nolibc too (my_syscallN names).
+   The arm64 build runs without the app's LD_LIBRARY_PATH (our
+   expat broke the system python in Mesa's generators).
+7. DONE the arm64 app build missed a module whose export is its
+   file's first line (hyperspace): a newline is put first.
+8. OPEN (his) hyperspace and its models on the Pi, two USB cameras
+   (v4l2; uvcvideo is in the Pi kernel as a module, loaded by
+   init's passes). Its models on the Pi's CPU are slower: GPU later.
+9. NOTED (his) embedded needs no login: the USB tty is root's bash,
+   the cable is the key; ssh by his public key later.
+10. FOUND (his) USB boot mode: release the button as soon as the
+   light turns green; held longer, the Pi powers off (red) right
+   after rpiboot's mcb.bin. The page asks the password first now
+   (the Pi waits about 5 s for rpiboot).
+13. DONE (Dec 6 21:56) THE PI BOOTS orbiter-os: USB 1d6b:0104
+   "orbiter-os pi5", log and bash ports (his PC: ttyACM1 log,
+   ttyACM2 shell, the keyboard holds ttyACM0); root bash answered;
+   orbiter, dbus-daemon, bluetoothd up. The cause of every hang:
+   the Pi's ramdisk held /init alone; no /proc, so init never read
+   its boot line (no gadget, no log) and stopped at "no
+   orbiter.uuid". pi_card makes dev proc sys mnt newroot bootlog.
+   OPEN next card: orbiter is pid 1 as root (init.c's user and
+   restart loop are left out of the nolibc build: a crash panics);
+   the lean screenless card; hostname unset; Wi-Fi (brcmfmac
+   firmware, libexec/iwd not copied, his network's name/password).
+14. BUILT, seen in a box (his: a pink button names the step to do
+   now; pressed, more on that step) PiStepButton on the Pi page:
+   pi_step build password plug release write boot shell (the root
+   script's lines and the USB scan move it; release when the PC
+   sees 0a5c:2712), pi_step_text (one { } block a step) and
+   pi_diagram (board, port, cable in or out, button with a pink
+   ring held, light off / green) in place of the log; at shell the
+   Pi's port (phone_shell_port: 1d6b:0104 interface 2) opens in a
+   trinity Console running install/bin/orbiter-serial (os-bootstrap/
+   serial.c, built on first use: both sides raw, bytes both ways).
+   Seen: the label read "Open the Pi's shell", the console opened
+   (busy: his screen held the port). NOT seen: the plug diagrams.
+15. BUILT, card checked, not booted (Dec 6) the lean screenless
+   card with Wi-Fi: init on the arm64 base's glibc (static; the
+   user account and orbiter's restarts, the hostname), arm_tree
+   lean: no source tree or .git, no build trees, headers or
+   compilers, shares as files without textures / reference / docs
+   / tests / staged / core, the shares of screen apps and of
+   scenes keyboard speech avatar wizard bootcube left off; iwd
+   (libexec), wifi/root/etc and resolvconf; Raspberry Pi's
+   firmware-nonfree (trixie): brcm + cypress, cyfmac43455-sdio.bin
+   linked to -standard as Raspberry Pi OS does; the Pi page's Wi-Fi
+   row (name from nmcli, password) written as iwd's .psk (a name
+   that is not plain: '=' and hex). 3.8 GB image (was 14 GB).
+   LLVM stays: orbiter links libaether through `import silver`.
+16. BUILT, seen in a box (his: services enabled in the install
+   panel start by default; icons, a highlight) the Pi page's
+   Services row: every module whose export serves and that has an
+   arm64 product (hyperspace, commune), a PiService chip (its
+   AppIcon, pink when lit); lit ones go on the card as
+   home/<user>/.local/state/orbiter/persist.agi services_on. init
+   hands /dev/video* to the user (boot and hotplug). Wi-Fi: the
+   card has wireless-regdb (master-2026-09-03, signed) and
+   cfg80211.ieee80211_regdom=<locale's country> (his first boot
+   joined nothing: no country). The udev rule makes orbiter-os
+   ports raw -echo at once (an echo looped the Pi's prompt back
+   as typing: bash sat at '>'), written in the install's root step.
+   OPEN (offered): network time; the root grown to the card.
+17. FIXED (Dec 6, mine) the Pi page's service chips were named
+   svc_<module>, which orbiter's Input.ag takes as its own Services
+   switch: his press started hyperspace's service on his PC. They
+   are pi_on_<module> now.
+19. BUILT, not run (his: the Pi will not know the cameras' dev
+   names; a BRIO has a node per colour / IR stream) hyperspace
+   already finds a camera by serial and stream (hs_camera_node on
+   /sys/class/video4linux: mounts.agi camera=9468CBE3/2); the card
+   lacked mounts.agi and the trained nets. A module says what a
+   device running its service needs: `export carry ['models',
+   'mounts.agi']` (hyperspace); the Pi card copies those from
+   install/home/<m>/.local/state/<m> for each service lit.
+20. BUILT, seen in a box (his: a hostname when installing; its
+   name on the network) the Pi page's Name row (orbiter-pi at
+   first; pi_host keeps letters, digits, '-', a space or '_' a
+   '-'), /etc/hostname on the card; wifi/root/etc/iwd/main.conf
+   SendHostname=true (the router learns it; the drive tree too).
+   No mDNS on the card.
+21. BUILT, test card checked, not booted (his: after install it
+   runs on its own power, no cable: Wi-Fi only) fp6.agi gains
+   openssh-server (the arm64 base fetched again: sshd, ssh-keygen);
+   init's sshd_start (keys only) now runs; root's .ssh is made
+   root's at boot (StrictModes). The card: ~/.ssh/*.pub as kalen's
+   and root's authorized_keys; its ed25519 host key made at the
+   build, a copy at install/var/ssh/<name>.known. The pink button
+   with no USB port: when the name resolves, "Open the Pi's shell
+   (Wi-Fi)" runs ssh with that known_hosts, strict, as the user.
+22. FIXED, not booted (Dec 7) two causes of no Wi-Fi: the arm64
+   iwd reads its networks from the folder it was built in
+   (/src/silver/platform/fp6/var/lib/iwd), not the card's
+   install/var/lib/iwd: init gives it STATE_DIRECTORY (PC too).
+   And the Pi never saw his 5 GHz network (channel 157, country
+   US set): he uses SETUP-5602-4G. Then a card that did not boot
+   (the Pi fell to USB boot mode): dd's conv=sparse left the old
+   card's bytes where the image has zeros, which breaks the FAT
+   boot part; the whole image is written again (no sparse).
+23. FOUND (Dec 7) on any PC USB port the Pi undervolts (its log:
+   "Undervoltage detected!" over and over, hub or board USB-C);
+   Wi-Fi measured there read -85..-90 dBm (the PC -63): those
+   readings mean nothing. Tests run on its own supply.
+24. DONE (Dec 7: power on the USB-C, a cable to the PC for
+   diagnostics; his: we talk to it over Ethernet) init brings
+   every eth* / en* port up (wired_up): IPv6 link-local with no
+   DHCP; ssh root@fe80::2ecf:67ff:fea5:157a%enp8s0 logs in by
+   his key. On the PC, NetworkManager's "Wired connection 1" is
+   set ipv4 disabled, ipv6 link-local (it dropped its address
+   waiting for a router). On its own supply: no undervoltage.
+25. OPEN Wi-Fi reception on the Pi: it hears 2 of the 14 networks
+   the PC hears, each ~25 dB weaker (router -83 dBm), so joins
+   time out (status 16). Firmware and board file are Raspberry Pi
+   OS's own, country US. Antenna or placement; not chased (his:
+   Ethernet is fine).
+26. BUILT, device side checked (Dec 7, his: hyperspace a simple
+   interface for the app; the service switch picks the machine,
+   this one first, then devices.agi's order) the senses: an app
+   says `export senses ['gaze']`, hyperspace `export provides
+   ['gaze', 'head']`; orbiter/Senses.ag sense_tick: while a running
+   app senses what a provider gives, it runs on the first machine
+   with its switch on; a device's runs by a lease ('app sense
+   hyperspace <socket>' every 3 s, 10 s life) and an ssh -R of our
+   orbiter's socket to /tmp/orbiter-sense-<host>.sock there, which
+   hyperspace joins (pid 0: kept while it takes lines); readings go
+   to apps by their senses (set gaze / set head). The apps' own
+   'service hyperspace' asks, svc_asks and on_ask are gone.
+   SEEN (Dec 7, his: "it works"): star-reader in his orbiter, full
+   screen, follows the gaze from the Pi's BRIOs. Fixed on the way:
+   trinity runs the app's on_frame with no screen (hyperspace sent
+   nothing); hyperspace sends to joined sockets with no opener;
+   the sense check runs while an app holds the screen (AppPane);
+   export words kept whole ('gaze' had become 'az'); the tunnel's
+   options before the host (ssh took them as a remote command) and
+   found by '^ssh' (a shell naming the path fooled pgrep), started
+   at most every 10 s; a hosted app's socket named by the host
+   (SILVER_APP_NAME: star-reader's was 'reader'); star-reader asks
+   the host for the screen without setting display (orbiter took
+   Screen as its own window and closed it); AppPane leaves the
+   screen after 5 s with no picture. OPEN: the pick asks each
+   device over ssh on the main thread (5 s a dead one); standalone
+   apps still start hyperspace themselves.
+18. DONE (Dec 7, his: in the Continue path, not the USB writer
+   dialog; the Full / Embedded switch opens devices) page 0's row
+   under the kernels: Full / Embedded (Bootstrap.way). Full offers
+   This computer (as before) or USB drive; Embedded is the Pi or
+   phone on USB. Continue takes the chosen way (open_target: the
+   drive page, the Pi page or the phone page by the lit kernel);
+   a lit kernel that does not fit says why (target_why) and blocks
+   it. Write installer… is gone. Seen hidden (orbiter --install
+   --dry_run): Embedded with x64 lit blocked with its line, the Pi
+   row then Continue opened 'Install orbiter-os on the Raspberry
+   Pi'. wizard tests exit 0; test-windows.py passes. The page-1
+   Role switch for this computer stays as it was.
+11. FIXED (see 13) the written card's normal boot: the Pi's USB port
+   comes up ~12 s in and never answers (descriptor -110, address
+   -62); no boot.log, so init stopped before its root's passes.
+   init.c boot_log (orbiter.gadget boards): kmsg.txt on the card's
+   boot partition from the first second, fsync each line; put on
+   the card by hand (its initramfs) with console=tty1 loglevel=7.
+12. BUILT, not run: the lean screenless card (orbiter.args text_mode,
+   arm_tree lean, screen_apps skipped, dd conv=sparse). OPEN (his):
+   no silver repo and no LLVM on it; orbiter links libaether (via
+   `import silver`) and dbg links lldb, so LLVM is needed to load.
+5. OPEN orbiter with no screen on the Pi: with no HDMI display it
+   ends and init starts it again every 2 s (headless list item 8).
+
 ## Wheat field (Dec 3 2026)
 
 1. DONE `silver wheat` draws 186,624 bread wheat plants in a
@@ -17199,3 +17675,130 @@ where it grows (gone through one by one with him).
    class at 100 m; grassland and sedge under half a percent). Its
    place to be found; then a second square baked there, or the
    look as the target for plants and ground.
+
+## Services apart from the shell (Dec 8 2026)
+
+his: a service command with service(8)'s words; services are
+not the shell's: it only knows their status.
+1. DONE `services/` (service.c, built into install/bin/service by
+   its export): `service --status-all`, `service <name>
+   start|stop|restart|status` (status's code 0 running, 3 not, 4
+   none), `service --start-enabled`. A service is an export's
+   daemon: line, or serves: (the app's launcher in text mode).
+   start / stop keep it (~/.local/state/services/enabled); pids in
+   $XDG_RUNTIME_DIR/services; output in install/tmp/<name>.log;
+   each in its own session, stop takes its group (TERM, KILL at
+   5 s). Checked in a scratch home: apache started, served 8080,
+   status, --status-all, stopped.
+2. BUILT, not run: orbiter reads a service's state from those
+   files and asks the command to start or stop it; its own hosted
+   service instances, headless runs and services_on are gone
+   (services_on handed to the command once). Startup programs
+   (Steam's) stay the session's.
+3. BUILT, not booted: init runs `service --start-enabled` as the
+   user; a desktop login does by ~/.config/autostart/silver-
+   services.desktop (the export writes it); the drive tree's
+   /usr/sbin/service is ours.
+   OPEN: no restart when a service dies; services no longer run in
+   a view (they ran bound in silver-host's before).
+4. BUILT, not booted (Dec 8, his: embedded devices need no
+   orbiter; it costs 1-2% idle) the Pi image's boot line says
+   orbiter.shell=none: init starts the enabled services and stays
+   pid 1 (reaping, its power signals), no orbiter. The image carries
+   service for arm64. The PC reads such a board over ssh, never its
+   orbiter: services by `service --status-all` (Machine
+   remote_services), switches by `service <name> start|stop`, its
+   status (up, clock, running) by remote_status, a sense by
+   starting the provider if enabled there and sending it `app join`
+   on its socket, power by root's `kill -INT 1` / `-USR2 1`.
+   Checked: init and service build for arm64; orbiter and machine
+   build. Needs a new Pi image.
+5. BUILT, not run (Dec 8, his: never have orbiter be central to
+   that; not unixy) no machine goes through another's orbiter: a
+   device's apps come from its install's records over ssh (Machine
+   remote_apps), its services, status and power as in 4, for every
+   device. orbiter no longer takes 'service', 'sense' or 'power'
+   lines, nor serves software_list / device_status; a provider here
+   is started by the service command and told to join our socket
+   (sense_tick), leases from other orbiters gone.
+
+## Plants for all of North America — live list (Dec 5 2026)
+
+his: vegetation and trees across North America, every step done by
+building the app alone (no command run by hand). His picks: NALCMS
+2020 land cover (30 m, Canada, the US, Mexico); species per region
+from data, grown as woody grows them; species first, placement after.
+1. DONE the regions (the CEC's 15 level I ecoregions) and their
+   plants: earth_terrain/Regions.ag, export func land_regions. A box
+   inside each region; its seed plant records commonest first (GBIF;
+   one under 1/500 of the commonest's count ends the list); each kept
+   by growth habit (USDA PLANTS: tree and shrub both a tree from 8 m
+   mature height; a shrub never also a herb or vine; else the first
+   sentence of its Wikipedia article) and native status (USDA, where
+   the box lies: L48, CAN, AK; never also introduced there; Mexico's
+   boxes from GBIF alone); 4 trees, 3 shrubs, 4 grasses a region,
+   600 species looked at most; regions.agi. First run 108 min, the
+   cached rerun about 12. Arctic Cordillera has no tree (right).
+   silver: an export's once-stamp hashes the file it is written in
+   (aether export_source_hash), not the module's main file: an edit
+   of Regions.ag reran it. Every module's exports run once more.
+2. DONE (Dec 6) conifers from data: earth_terrain/Conifers.ag,
+   export func land_conifers (also run at the end of land_regions):
+   each region pick of Pinaceae, Cupressaceae or Taxaceae (21) into
+   pine's ConiferKind (pine/Book.ag), conifers.agi in earth_terrain's
+   share. Its genus's habits where its data are silent (Pinus:
+   bundles, rounded crown, bare trunk by its height; Larix: spur
+   tufts, shed; Juniperus, Thuja and the cypresses: scales); USDA's
+   traits (crown shape, foliage colour and porosity, mature height:
+   typical is 40-70% of it); then its article's first sentence of
+   each (height, needle length and arrangement, bundle count, scales
+   (an adult's), deciduous said of itself, crown words, drooping or
+   upturned branches, bark colour). pine's PineTree gained form
+   (single, bundles, spur tufts, scale sprays), needle, clear, dome
+   (a round crown as wide as it is deep), bark colour; a spruce with
+   none set is drawn as before. `silver pine --species <ident>`
+   shows one. Seen alone: ponderosa, Douglas fir, white and red
+   cedar, tamarack, Utah and alligator juniper, black spruce,
+   pinyon, white and Arizona pine, redwood. grass book_fetch waits
+   and backs off (Wikipedia's 429), with a named User-Agent.
+   OPEN flora: PlantView drops the right half of the picture (tree
+   and ground) for a tree of 3.6 M soft Gaussians (a 48 m ponderosa
+   at level 0); 3.1 M draws whole. Not found.
+3. DONE (Dec 6) broadleaf trees and shrubs: earth_terrain/Broadleaf.ag,
+   export func land_broadleaf (also run by land_regions): the 55
+   broadleaf picks (cacti, ocotillo, palms, agaves and red mangrove
+   left to item 5) read by woody's own readers into broadleaf.agi
+   (WoodyKind); typical height 40-70% of USDA's; a shrub under 2 m a
+   clump. woody's text reader gained: compound leaves (leaflet count,
+   bipinnate as 9), lobes (palmate fanned, else along the midrib),
+   evergreen, scale leaves, leaves from 2 mm, crown words, red bark,
+   and the first bark colour said wins (by its place in the
+   sentence; inner bark, teas and dyes skipped). woody's grower:
+   compound and lobed leaves, a small plant's steps, gaps, branch
+   lengths and thinnest wood scale with it (under 6 m), rounded
+   crowns wider (0.4 of the height: Alaska's aspen too).
+   `silver woody --species <ident>` finds broadleaf.agi's. Seen
+   alone: red maple, bur oak, gumbo limbo, madrone, creosote, big
+   sagebrush, bog blueberry, salal. Mexico's eight with no USDA
+   record and little text keep woody's defaults (5 m tree, 1.5 m
+   shrub). The Alaska four read as before.
+   OPEN, his call: an export re-runs only when its own file changes;
+   a change in an imported reader (woody's) does not re-run the book
+   (forced here by `silver --export --build earth_terrain`).
+4. OPEN grasses: the grass book per region.
+5. OPEN desert and tropical forms woody and pine cannot grow (cacti,
+   yuccas and agaves, palms): growers of their own.
+6. OPEN each species seen alone in flora's viewer.
+7. OPEN placement: NALCMS fetched and baked at the build, the
+   regions' map, every region's plants by its cover classes.
+8. BUILT, seen hidden (Dec 9: each tile picks its closest baked
+   cluster, loaded by region) earth_terrain/Eco.ag, run at the end
+   of `--library`: the CEC level I ecoregions (EPA's shapefile,
+   drawn at 0.05 degrees: land/ecoregions.u8), every cluster's top
+   view cut to its square at 128 px (land/tops.rgba, tops.sq), and
+   each cell's closest cluster of its region by Blue Marble's cover
+   and green (land/clusters.u16). The ground reads a post's slot
+   (canopy_c) and tiles that cluster's picture at its square,
+   filtered inside its tile. Seen from 600 km and 3 km over Oregon.
+   OPEN: the near Gaussians of a cluster (only its picture now);
+   the posts' mixing reads as a fine mottle.

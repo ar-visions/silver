@@ -1482,6 +1482,17 @@ Plant PlantFloor
         rs = i64[ seed ] * 7919 + 17
         ground_disc[ reach ]
 
+# a baked super cluster, as a tile's ground is matched against it:
+# each layer's cover (share of the square under crowns), mean top
+# (m), leaf colour (r g b a layer); each kind's name and share
+class ClusterLook
+    public names  : vec string
+    public kinds  : vec f32
+    public cover  : vec f32
+    public height : vec f32
+    public color  : vec f32
+    public square : f32
+
 # a patch of one plant, across x across of it spacing (m) apart,
 # each kept by fill, jittered, turned and sized as the ground's
 # own, each its own brightness and warmth; with edge, a round
@@ -1491,89 +1502,348 @@ Plant PlantFloor
 # cap Gaussians (a far patch, baked as one)
 Plant ClusterPlant
     public tree    : Plant
+    # several species mixed (a jungle's): each spot one at random,
+    # by its share (none: all alike)
+    public trees   : vec Plant
+    public shares  : vec f32
     public across  : i32 [ 4 ]
     public spacing : f32 [ 4.0 ]
     public fill    : f32 [ 1.0 ]
     public cap     : i32 [ 300000 ]
     public edge    : f32
+    # scattered, not a grid: up to this many, thick and thin by a
+    # broad noise, none nearer than half the spacing (0: the grid)
+    public up_to   : i32
+    # in layers (canopy, understory, ground): each kind's layer, and
+    # each layer's most spots and room (m); later layers fill round
+    # the earlier ones (none: one layer of up_to)
+    public tier     : vec i32
+    public tier_n   : vec i32
+    public tier_gap : vec f32
+    # each kind's Gaussians merged down, one after another, and
+    # where each starts and how many
+    mutable pool   : vec f32
+    mutable p_at   : vec i32
+    mutable p_n    : vec i32
+    # each kind's crown middle: its leaves' mean height
+    mutable p_hc   : vec f32
+    # each kind's reach (m), top (m), its leaves' mean colour
+    mutable p_r    : vec f32
+    mutable p_top  : vec f32
+    mutable p_col  : vec f32
+    # what the patch looks like from above, once built
+    public look    : ClusterLook
 
-    func build []
-        rs = i64[ seed ] * 7919 + 17
-        nt : i32 [ across * across ]
-        share : i32 [ max[ cap / nt, 8 ] ]
-        # the plant's finest level within four of its share, then
-        # merged a quarter at a time to within twice it
-        nl : i32 [ i32[ tree.level_at.count ] - 1 ]
+    # one kind merged down to share, onto the pool
+    func take [ t: Plant, share: i32 ]
+        # grown first, when no one has made it yet
+        if [ !t.level_at || t.level_at.count < 2 ] t.make[]
+        nl : i32 [ i32[ t.level_at.count ] - 1 ]
         lv : i32 [ 0 ]
-        while [ lv < nl - 1 && (tree.level_at[ lv + 1 ]
-                - tree.level_at[ lv ]) > share * 4 ]
+        while [ lv < nl - 1 && (t.level_at[ lv + 1 ]
+                - t.level_at[ lv ]) > share * 4 ]
             lv += 1
-        ts : vec f32 tree.src
-        for [ k: i32 tree.level_at[ lv ] * 24,
-              k < tree.level_at[ lv + 1 ] * 24, k += 1 ]
+        src = vec f32 []
+        ts : vec f32 t.src
+        for [ k: i32 t.level_at[ lv ] * 24,
+              k < t.level_at[ lv + 1 ] * 24, k += 1 ]
             src.push[ ts[ k ] ]
-        n = tree.level_at[ lv + 1 ] - tree.level_at[ lv ]
+        n = t.level_at[ lv + 1 ] - t.level_at[ lv ]
         start : i32 [ 0 ]
         while [ n - start > share * 2 ]
             e : i32 [ n ]
             merge_level[ start, e ]
             start = e
-        one : vec f32 []
+        p_at.push[ i32[ pool.count / 24 ] ]
+        p_n.push[ n - start ]
+        hs : f32 [ 0.0 ]
+        hn : f32 [ 0.0 ]
+        rr : f32 [ 0.0 ]
+        top : f32 [ 0.0 ]
+        cr : f32 [ 0.0 ]
+        cg : f32 [ 0.0 ]
+        cb : f32 [ 0.0 ]
+        for [ g: i32 start, g < n, g += 1 ]
+            o : i32 [ g * 24 ]
+            kd : f32 [ src[ o + 19 ] ]
+            top = max[ top, src[ o + 1 ] ]
+            if [ kd > 0.2 && kd < 0.5 ]
+                hs += src[ o + 1 ]
+                hn += 1.0
+                rr = max[ rr, sqrt[ src[ o ] * src[ o ]
+                                    + src[ o + 2 ] * src[ o + 2 ] ] ]
+                cr += src[ o + 16 ]
+                cg += src[ o + 17 ]
+                cb += src[ o + 18 ]
+        p_hc.push[ (hn > 0.0) ? hs / hn : t.tall * 0.6 ]
+        p_r.push[ (rr > 0.0) ? rr : t.tall * 0.2 ]
+        p_top.push[ max[ top, t.tall * 0.5 ] ]
+        hd : f32 [ max[ hn, 1.0 ] ]
+        p_col.push[ cr / hd ]
+        p_col.push[ cg / hd ]
+        p_col.push[ cb / hd ]
         for [ k: i32 start * 24, k < n * 24, k += 1 ]
-            one.push[ src[ k ] ]
-        per : i32 [ n - start ]
-        log 'patch: {across} x {across}: {per} Gaussians a plant'
+            pool.push[ src[ k ] ]
+
+    # the last leaf put faces out from its crown's middle (cx, cy,
+    # cz): seen from far a crown lit on its sun's side, dark on the
+    # other, as one rounded mass (a crown wider than tall)
+    func crown_turn [ cx: f32, cy: f32, cz: f32 ]
+        b : i32 [ i32[ src.count ] - 24 ]
+        kd : f32 [ src[ b + 19 ] ]
+        if [ kd <= 0.2 || kd >= 0.5 ] return
+        ox : f32 [ src[ b ] - cx ]
+        oy : f32 [ (src[ b + 1 ] - cy) * 1.5 ]
+        oz : f32 [ src[ b + 2 ] - cz ]
+        ol : f32 [ sqrt[ ox * ox + oy * oy + oz * oz ] ]
+        if [ ol < 1e-4 ] return
+        ax : f32 [ src[ b + 12 ] ]
+        ay : f32 [ src[ b + 13 ] ]
+        az : f32 [ src[ b + 14 ] ]
+        al : f32 [ sqrt[ ax * ax + ay * ay + az * az ] ]
+        if [ al < 1e-9 ] return
+        # its own face kept a fifth: the crown's lumps still read
+        if [ ax * ox + ay * oy + az * oz < 0.0 ] al = 0.0 - al
+        nx : f32 [ ax / al * 0.2 + ox / ol * 0.8 ]
+        ny : f32 [ ay / al * 0.2 + oy / ol * 0.8 ]
+        nz : f32 [ az / al * 0.2 + oz / ol * 0.8 ]
+        nl : f32 [ max[ sqrt[ nx * nx + ny * ny + nz * nz ], 1e-6 ] ]
+        sl : f32 [ abs[ al ] / nl ]
+        src[ b + 12 ] = nx * sl
+        src[ b + 13 ] = ny * sl
+        src[ b + 14 ] = nz * sl
+        # one mass from far: no light through it (a thin blade's), so
+        # its shade side stays dark
+        src[ b + 19 ] = 0.0
+
+    # a kind for a spot of layer t (-1: any), by the kinds' shares
+    func pick_kind [ t: i32, nk: i32 ] -> i32
+        st : f32 [ 0.0 ]
+        for [ q: i32 0, q < nk, q += 1 ]
+            if [ t >= 0 && tier[ q ] != t ] continue
+            st += (shares && shares.count == nk) ? shares[ q ] : 1.0
+        pick : f32 [ rnd[] * st ]
+        last : i32 [ nk - 1 ]
+        for [ q: i32 0, q < nk, q += 1 ]
+            if [ t >= 0 && tier[ q ] != t ] continue
+            w : f32 [ (shares && shares.count == nk) ? shares[ q ]
+                      : 1.0 ]
+            last = q
+            if [ pick < w ] return q
+            pick -= w
+        return last
+
+    func build []
+        rs = i64[ seed ] * 7919 + 17
+        kinds : vec Plant []
+        if [ trees && trees.count > 0 ]
+            for [ t: Plant ] in trees
+                kinds.push[ t ]
+        el
+            kinds.push[ tree ]
+        nk : i32 [ i32[ kinds.count ] ]
+        layered : bool [ tier && tier.count == nk && tier_n
+                         && tier_n.count > 0 ]
+        nt : i32 [ (up_to > 0) ? up_to : across * across ]
+        if [ layered ]
+            nt = 0
+            for [ q: i32 ] in tier_n
+                nt += q
+        share : i32 [ max[ cap / nt, 8 ] ]
+        pool = vec f32 []
+        p_at = vec i32 []
+        p_n  = vec i32 []
+        p_hc = vec f32 []
+        p_r = vec f32 []
+        p_top = vec f32 []
+        p_col = vec f32 []
+        for [ t: Plant ] in kinds
+            take[ t, share ]
+        log 'patch: {across} x {across}: {p_n[ 0 ]} Gaussians a plant'
         src = vec f32 []
         n = 0
         half : f32 [ f32[ across ] * spacing * 0.5 ]
-        for [ j: i32 0, j < across, j += 1 ]
-            for [ i: i32 0, i < across, i += 1 ]
-                u  : f32 rnd[]
-                jx : f32 rnd[]
-                jz : f32 rnd[]
-                an : f32 [ rnd[] * 6.2831853 ]
-                sz : f32 [ 0.75 + 0.45 * rnd[] ]
-                ht : f32 [ sz * (0.9 + 0.2 * rnd[]) ]
-                # its own colour: brighter or darker, a little warmer
-                # or cooler (one crown apart from the next)
-                br : f32 [ 0.8 + 0.35 * rnd[] ]
-                warm : f32 [ 0.12 * (rnd[] - 0.5) ]
-                px : f32 [ (f32[ i ] + 0.2 + 0.6 * jx) * spacing
-                           - half ]
-                pz : f32 [ (f32[ j ] + 0.2 + 0.6 * jz) * spacing
-                           - half ]
-                keep : f32 [ fill ]
-                if [ edge > 0.0 ]
-                    r : f32 [ sqrt[ px * px + pz * pz ] / half ]
-                    t : f32 [ clamp[ (1.0 - r) / edge, 0.0, 1.0 ] ]
-                    keep = fill * t * t * (3.0 - 2.0 * t)
-                if [ u > keep ] continue
-                c : f32 cos[ an ]
-                sn : f32 sin[ an ]
-                for [ g: i32 0, g < per, g += 1 ]
-                    o : i32 [ g * 24 ]
-                    for [ k: i32 0, k < 24, k += 1 ]
-                        v : f32 [ one[ o + k ] ]
-                        m : i32 [ k & 3 ]
-                        if [ k < 16 && m == 0 ]
-                            v = (c * one[ o + k ]
-                                 - sn * one[ o + k + 2 ]) * sz
-                              + ((k == 0) ? px : 0.0)
-                        el [ k < 16 && m == 2 ]
-                            v = (sn * one[ o + k - 2 ]
-                                 + c * one[ o + k ]) * sz
-                              + ((k == 2) ? pz : 0.0)
-                        el [ k < 16 && m == 1 ]
-                            v = v * ht
-                        el [ k == 16 ]
-                            v = v * br * (1.0 + warm)
-                        el [ k == 17 ]
-                            v = v * br
-                        el [ k == 18 ]
-                            v = v * br * (1.0 - warm)
-                        src.push[ v ]
-                    n += 1
+        spots : vec f32 []
+        # each spot's layer (-1: any kind) and its room
+        sl : vec i32 []
+        sg : vec f32 []
+        # each plant put: its kind, size and height
+        put_k : vec i32 []
+        put_s : vec f32 []
+        put_h : vec f32 []
+        if [ up_to > 0 || layered ]
+            nl : i32 [ (layered) ? i32[ tier_n.count ] : 1 ]
+            for [ ly: i32 0, ly < nl, ly += 1 ]
+                want : i32 [ (layered) ? tier_n[ ly ] : up_to ]
+                gap : f32 [ spacing * 0.5 ]
+                if [ layered && tier_gap && tier_gap.count > ly ]
+                    gap = tier_gap[ ly ] * 0.5
+                got : i32 [ 0 ]
+                # dart throwing: a spot kept by its layer's noise
+                # there and by its room from those kept (the nearer
+                # of the two rooms: under a crown, not on its trunk)
+                for [ t: i32 0, t < want * 40 && got < want, t += 1 ]
+                    sx : f32 [ (rnd[] * 2.0 - 1.0) * half ]
+                    sz2 : f32 [ (rnd[] * 2.0 - 1.0) * half ]
+                    th : f32 [ noise2o[ sx / (half * 0.6),
+                        sz2 / (half * 0.6), 4.1 + f32[ ly ] * 1.7 ] ]
+                    if [ rnd[] > clamp[ 0.55 + th * 1.2, 0.05, 1.0 ] ]
+                        continue
+                    room : bool [ true ]
+                    for [ q: i32 0, q < i32[ sg.count ], q += 1 ]
+                        dx : f32 [ spots[ q * 2 ] - sx ]
+                        dz : f32 [ spots[ q * 2 + 1 ] - sz2 ]
+                        r : f32 [ min[ gap, sg[ q ] ] ]
+                        if [ dx * dx + dz * dz < r * r ]
+                            room = false
+                            break
+                    if [ !room ] continue
+                    spots.push[ sx ]
+                    spots.push[ sz2 ]
+                    sl.push[ (layered) ? ly : -1 ]
+                    sg.push[ gap ]
+                    got += 1
+                log 'patch: layer {ly}: {got} of {want}'
+        el
+            for [ j: i32 0, j < across, j += 1 ]
+                for [ i: i32 0, i < across, i += 1 ]
+                    jx : f32 rnd[]
+                    jz : f32 rnd[]
+                    gx : f32 [ (f32[ i ] + 0.2 + 0.6 * jx) * spacing
+                               - half ]
+                    gz : f32 [ (f32[ j ] + 0.2 + 0.6 * jz) * spacing
+                               - half ]
+                    keep : f32 [ fill ]
+                    if [ edge > 0.0 ]
+                        r : f32 [ sqrt[ gx * gx + gz * gz ] / half ]
+                        t : f32 [ clamp[ (1.0 - r) / edge, 0.0, 1.0 ] ]
+                        keep = fill * t * t * (3.0 - 2.0 * t)
+                    if [ rnd[] > keep ] continue
+                    spots.push[ gx ]
+                    spots.push[ gz ]
+                    sl.push[ -1 ]
+        for [ sp: i32 0, sp < i32[ spots.count ], sp += 2 ]
+            px : f32 [ spots[ sp ] ]
+            pz : f32 [ spots[ sp + 1 ] ]
+            an : f32 [ rnd[] * 6.2831853 ]
+            sz : f32 [ 0.7 + 0.6 * rnd[] ]
+            ht : f32 [ sz * (0.9 + 0.2 * rnd[]) ]
+            # its own colour: brighter or darker, a little warmer
+            # or cooler (one crown apart from the next)
+            br : f32 [ 0.65 + 0.6 * rnd[] ]
+            warm : f32 [ 0.3 * (rnd[] - 0.5) ]
+            ki : i32 pick_kind[ sl[ sp / 2 ], nk ]
+            put_k.push[ ki ]
+            put_s.push[ sz ]
+            put_h.push[ ht ]
+            c : f32 cos[ an ]
+            sn : f32 sin[ an ]
+            b0 : i32 [ p_at[ ki ] * 24 ]
+            for [ g: i32 0, g < p_n[ ki ], g += 1 ]
+                o : i32 [ b0 + g * 24 ]
+                for [ k: i32 0, k < 24, k += 1 ]
+                    v : f32 [ pool[ o + k ] ]
+                    m : i32 [ k & 3 ]
+                    if [ k < 16 && m == 0 ]
+                        v = (c * pool[ o + k ]
+                             - sn * pool[ o + k + 2 ]) * sz
+                          + ((k == 0) ? px : 0.0)
+                    el [ k < 16 && m == 2 ]
+                        v = (sn * pool[ o + k - 2 ]
+                             + c * pool[ o + k ]) * sz
+                          + ((k == 2) ? pz : 0.0)
+                    el [ k < 16 && m == 1 ]
+                        v = v * ht
+                    el [ k == 16 ]
+                        v = v * br * (1.0 + warm)
+                    el [ k == 17 ]
+                        v = v * br
+                    el [ k == 18 ]
+                        v = v * br * (1.0 - warm)
+                    src.push[ v ]
+                crown_turn[ px, p_hc[ ki ] * ht, pz ]
+                n += 1
+        pool = vec f32 []
         log 'patch: {across} x {across}: {n} Gaussians'
+        look = look_of[ spots, sl, put_k, put_s, put_h, half, nk ]
+
+    # each layer's cover (the square's share under its crowns, from
+    # above, on a 128 cell grid), mean top and crown-weighted leaf
+    # colour; each kind's share of the plants put
+    func look_of [ spots: vec f32, sl: vec i32, put_k: vec i32,
+                   put_s: vec f32, put_h: vec f32, half: f32,
+                   nk: i32 ] -> ClusterLook
+        nl : i32 [ 1 ]
+        if [ tier_n && tier_n.count > 0 && tier && tier.count == nk ]
+            nl = i32[ tier_n.count ]
+        lk : ClusterLook [ square: half * 2.0, kinds: vec f32 [],
+            cover: vec f32 [], height: vec f32 [], color: vec f32 [] ]
+        g : i32 [ 128 ]
+        cell : f32 [ half * 2.0 / f32[ g ] ]
+        hit : vec bool []
+        for [ i: i32 0, i < g * g * nl, i += 1 ]
+            hit.push[ false ]
+        hs : vec f32 []
+        ws : vec f32 []
+        cs : vec f32 []
+        for [ ly: i32 0, ly < nl, ly += 1 ]
+            hs.push[ 0.0 ]
+            ws.push[ 0.0 ]
+            cs.push[ 0.0 ]
+            cs.push[ 0.0 ]
+            cs.push[ 0.0 ]
+        for [ k: i32 0, k < nk, k += 1 ]
+            lk.kinds.push[ 0.0 ]
+        np : i32 [ i32[ put_k.count ] ]
+        for [ q: i32 0, q < np, q += 1 ]
+            ki : i32 [ put_k[ q ] ]
+            ly : i32 [ clamp[ sl[ q ], 0, nl - 1 ] ]
+            lk.kinds[ ki ] = lk.kinds[ ki ] + 1.0 / f32[ np ]
+            r : f32 [ p_r[ ki ] * put_s[ q ] ]
+            w : f32 [ r * r ]
+            hs[ ly ] = hs[ ly ] + p_top[ ki ] * put_h[ q ] * w
+            ws[ ly ] = ws[ ly ] + w
+            for [ c: i32 0, c < 3, c += 1 ]
+                cs[ ly * 3 + c ] = cs[ ly * 3 + c ]
+                                   + p_col[ ki * 3 + c ] * w
+            px : f32 [ spots[ q * 2 ] ]
+            pz : f32 [ spots[ q * 2 + 1 ] ]
+            x0 : i32 [ max[ i32[ (px - r + half) / cell ], 0 ] ]
+            x1 : i32 [ min[ i32[ (px + r + half) / cell ], g - 1 ] ]
+            z0 : i32 [ max[ i32[ (pz - r + half) / cell ], 0 ] ]
+            z1 : i32 [ min[ i32[ (pz + r + half) / cell ], g - 1 ] ]
+            for [ z: i32 z0, z <= z1, z += 1 ]
+                for [ x: i32 x0, x <= x1, x += 1 ]
+                    dx : f32 [ (f32[ x ] + 0.5) * cell - half - px ]
+                    dz : f32 [ (f32[ z ] + 0.5) * cell - half - pz ]
+                    if [ dx * dx + dz * dz <= r * r ]
+                        hit[ (ly * g + z) * g + x ] = true
+        for [ ly: i32 0, ly < nl, ly += 1 ]
+            on : i32 [ 0 ]
+            for [ i: i32 0, i < g * g, i += 1 ]
+                if [ hit[ ly * g * g + i ] ] on += 1
+            lk.cover.push[ f32[ on ] / f32[ g * g ] ]
+            wl : f32 [ max[ ws[ ly ], 1e-6 ] ]
+            lk.height.push[ hs[ ly ] / wl ]
+            for [ c: i32 0, c < 3, c += 1 ]
+                lk.color.push[ cs[ ly * 3 + c ] / wl ]
+        return lk
+
+    # baked from above (views x views ways, tile px each) to
+    # <base>-color/-normal/-extra.png and <base>.bin, and its look
+    # with the kinds' names to <base>.agi: one super cluster
+    func save_as [ base: string, names: vec string, views: i32,
+                   tile: i32 ]
+        if [ !level_at || level_at.count < 2 ] make[]
+        ib : ImpostorBake []
+        ps : vec Plant []
+        ps.push[ a ]
+        ib.bake_all[ ps, 1, views, tile ]
+        ib.save[ base ]
+        look.names = names
+        out : path '{base}.agi'
+        out.save[ Au.string_agi[ look ], null ]
+        log 'patch: saved {base}: cover {look.cover}, height {look.height}'
 
 # a plant drawn as a stand of trees: its Gaussians on the GPU, each
 # level's tufts (its soft Gaussians binned by a grid in the tree's
@@ -3664,6 +3934,8 @@ element PlantView
     public lev_far : vec f32
     # the camera's distance at the start (m; 0: framed to the stand)
     public look    : f32
+    # its look down at the start (radians; 1.57 straight down)
+    public tilt    : f32 [ 0.3 ]
     # the trees drawn from their voxels, not their Gaussians
     public voxels  : bool [ false ]
     # the views baked a side for the impostors
@@ -3674,6 +3946,8 @@ element PlantView
     # space brings back; the sun's turn about up (degrees), and
     # turning by itself. The keys set them (on_key)
     mutable impostor : i32 [ 0 ]
+    # the mode it opens in (as impostor; space still switches)
+    public bakes : i32 [ 0 ]
     mutable imp_last : i32 [ 1 ]
     mutable sun_turn : f32 [ 0.0 ]
     mutable sun_spin : bool [ false ]
@@ -3697,6 +3971,9 @@ element PlantView
 
     func init []
         animated = true
+        if [ bakes > 0 ] impostor = bakes
+        pitch = tilt
+        pitch_to = tilt
 
     public func on_press [ ev: Event ]
         dragging = true

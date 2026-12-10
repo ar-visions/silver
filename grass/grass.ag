@@ -9,6 +9,8 @@ import gltf
 import trinity
 import tls
 import flora
+import <unistd.h>
+    +_DEFAULT_SOURCE +_XOPEN_SOURCE=500
 
 # a field of grasses grown from the book: one species, or the
 # commonest few mixed by their records; each plant a tuft, a sod's

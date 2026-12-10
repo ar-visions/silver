@@ -1,23 +1,7 @@
+extend neptune
+
 # neptune's storm from a still orbit: three repeating maps on shells
 # under the limb, each carried along its hand drawn currents
-export 0.1.0
-export scenes ['NeptuneStorm']
-export dependencies ['orbiter']
-import vec
-import img
-import gltf
-import trinity
-import tls
-import scenes
-
-import <stdio.h>
-import <stdlib.h>
-ifdef [ windows ]
-    import <posix.h>
-ifndef [ windows ]
-    import <unistd.h>
-        +_DEFAULT_SOURCE
-        +_XOPEN_SOURCE=500
 
 enum StormSurface
     swirls : 0
@@ -486,7 +470,13 @@ ModelViewProject StormShader
     }
 
 Backdrop NeptuneStorm
+    # the settings it uses
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
     public func bg_color [ ] -> rgba
         return rgba [ r: 0.002, g: 0.004, b: 0.016, a: 1.0 ]
     frost_sharp : true
@@ -587,7 +577,7 @@ expect func t_storm_frames [] -> bool
         im.png[ path '{string[ dir ]}/frame{k}.png' ]
     return true
 
-# the maps and currents; the picker's picture last
+# the maps and currents
 export func storm_export []
     bd : path '../{share_name}/baked'
     bd.make_dir[]
@@ -601,6 +591,3 @@ export func storm_export []
     bake_blur[ tile, path '../{share_name}/baked/storm-wisps.png', 5 ]
     fp : path '../{share_name}/baked/storm-flow.png'
     bake_flow[ 1672, 941, fp ]
-    names : vec string [] [ 'NeptuneStorm' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]

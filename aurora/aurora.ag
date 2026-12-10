@@ -1,0 +1,461 @@
+export 0.1.0
+export software ['simulation']
+export dependencies ['orbiter']
+import vec
+import img
+import gltf
+import trinity
+import tls
+import scenes
+
+# the aurora as a shader any sky inherits: one 4D Perlin noise
+# field (x, y, z, time) in transformed axes, marched as a volume.
+# its uniform: x seconds, y strength, z its oval's middle north of
+# us (m), w how far it folds
+ModelViewProject AuroraSky
+    mutable aurora    : vec4f
+
+    # 4D Perlin noise: a gradient at each corner of the cell (pcg
+    # hashed), blended on the quintic curve, -1..1
+    func perlin4 [ p: @vec4f ] -> GLSL f32 {
+        vec4  i = floor(p);
+        vec4  f = p - i;
+        vec4  u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        ivec4 b = ivec4(i);
+        float n = 0.0;
+        for (int c = 0; c < 16; c++) {{
+            vec4  o = vec4(float(c & 1), float((c >> 1) & 1),
+                           float((c >> 2) & 1), float((c >> 3) & 1));
+            uvec4 v = uvec4(b + ivec4(o)) * 1664525u + 1013904223u;
+            v.x += v.y * v.w; v.y += v.z * v.x;
+            v.z += v.x * v.y; v.w += v.y * v.z;
+            v ^= v >> 16u;
+            v.x += v.y * v.w; v.y += v.z * v.x;
+            v.z += v.x * v.y; v.w += v.y * v.z;
+            vec4  g = vec4(v & 0xffffu) / 32767.5 - 1.0;
+            vec4  w = mix(1.0 - u, u, o);
+            n += dot(g, f - o) * w.x * w.y * w.z * w.w;
+        }}
+        return n * 1.4;
+    }
+
+    # how wide the curtains are in a stretch: 0 drapes, 1 swaths
+    func au_wide [ x: @f32, zf: @f32, t: @f32 ] -> GLSL f32 {
+        return smoothstep(0.05, 0.6, perlin4(vec4(x / 450.0 - 11.0,
+                              zf / 220.0, 0.0, t * 0.003 + 4.0)));
+    }
+
+    # the amount of the axes' stretch and fold here, -1..1: its own
+    # 4D field, broad and slow
+    func au_axes [ x: @f32, zf: @f32, t: @f32 ] -> GLSL f32 {
+        return perlin4(vec4(x / 900.0 + 21.0, zf / 500.0, 0.0,
+                            t * 0.0015));
+    }
+
+    # the curtain field at a point (km: x east, z north, h up): one
+    # 4D Perlin field in transformed axes. stretched up the field
+    # lines (leaning 13 degrees south), long east to west, bent by
+    # a slower field of itself: its zero crossings are the curtains.
+    # x the field, y how thick the curtain is in it
+    func au_field [ x: @f32, z: @f32, h: @f32 ] -> GLSL vec2f {
+        float t  = ubo.aurora.x;
+        float zf = z + h * 0.23;
+        // how much the axes are stretched and folded rolls through
+        // its own slow 4D field
+        float ax = au_axes(x, zf, t);
+        // the axes: up the field lines very long, east to west very
+        // long, across short; time the fourth. the curtains run east
+        // to west, as the oval does, drifting along it
+        vec4  q  = vec4(x / (600.0 * exp2(ax * 0.8)) + t * 0.004,
+                        zf / (45.0 * exp2(-ax * 0.4)),
+                        h / (400.0 * exp2(ax * 0.5)), t * 0.012);
+        // folds: only the across axis bends (by the same field,
+        // slower), so the curtains wave and fold but keep their way
+        float w  = perlin4(vec4(x / 250.0, zf / 300.0, h / 900.0,
+                                t * 0.02 + 3.1));
+        q.y += w * ubo.aurora.w * 1.5 * (1.0 + 0.8 * ax);
+        // soft about the zero crossing: thin drapes in some
+        // stretches, wide swaths in others
+        float th = (0.07 + 0.05 * perlin4(q * 0.7 + vec4(5.0, 1.0,
+                                                          0.0, 0.0)))
+                 * (1.0 + 5.0 * au_wide(x, zf, t));
+        return vec2(perlin4(q), th);
+    }
+
+
+    # erf, to a few parts in ten thousand (Winitzki)
+    func au_erf [ x: @f32 ] -> GLSL f32 {
+        float x2 = x * x;
+        float ax = 0.147 * x2;
+        return sign(x) * sqrt(1.0 - exp(-x2 * (1.2732395 + ax)
+                                        / (1.0 + ax)));
+    }
+
+    # the curtain's mean over a step whose field runs from a to b
+    # (straight between): exact, however long the step, so a thin
+    # curtain is never stepped over and never bands
+    func au_cross [ a: @vec2f, b: @vec2f ] -> GLSL f32 {
+        float th = 0.5 * (a.y + b.y);
+        float dn = b.x - a.x;
+        if (abs(dn) < th * 0.05)
+            return exp(-pow(0.5 * (a.x + b.x) / th, 2.0));
+        return 0.8862269 * th * (au_erf(b.x / th) - au_erf(a.x / th))
+             / dn;
+    }
+
+    # the light at a point for a curtain of strength cu there: its
+    # oval, lower border, brighter and fainter stretches, colour
+    func au_light [ x: @f32, z: @f32, h: @f32,
+                    cu: @f32 ] -> GLSL vec3f {
+        float t  = ubo.aurora.x;
+        float zf = z + h * 0.23;
+        // the oval: the curtains live within a few hundred km of it
+        float oz = (zf - ubo.aurora.z * 0.001) / 180.0;
+        float ov = exp(-oz * oz);
+        if (ov < 0.02 || cu < 1e-4) return vec3(0.0);
+        // its lower border, near 100 km, and how it fades up
+        float hb = 100.0 + 8.0 * perlin4(vec4(x / 90.0, zf / 90.0,
+                                              0.0, t * 0.01));
+        float hr = h - hb;
+        if (hr < -6.0) return vec3(0.0);
+        float pr = smoothstep(-4.0, 3.0, hr)
+                 * exp(-max(hr, 0.0) / 55.0);
+        // brighter and fainter stretches, and soft streaks up it
+        float br = smoothstep(-0.2, 0.7, perlin4(vec4(x / 300.0,
+                       zf / 120.0, 0.0, t * 0.006 + 11.0)));
+        float st = 0.7 + 0.3 * perlin4(vec4(x / 20.0, zf / 9.0,
+                       h / 150.0, t * 0.04));
+        // how active each stretch is: bright and coloured where it
+        // is high, a faint green veil where it is low
+        float ac = smoothstep(-0.35, 0.65, perlin4(vec4(x / 400.0,
+                       zf / 200.0, 0.0, t * 0.004 + 5.0)));
+        // a swath glows less a km than a drape: diffuse, not bright
+        float sw = au_wide(x, zf, t);
+        float e  = cu * br * st * ov * (0.25 + 1.75 * ac)
+                 * (1.0 - 0.6 * sw);
+        // the green line from the foot up: yellow green in some
+        // stretches, cyan green in others, teal as it thins
+        float hu = 0.5 + 0.5 * perlin4(vec4(x / 220.0 + 9.0,
+                       zf / 160.0, 0.0, t * 0.003));
+        vec3  gc = mix(vec3(0.32, 1.0, 0.30), vec3(0.08, 0.95, 0.62),
+                       hu);
+        vec3  gr = mix(gc, vec3(0.08, 0.72, 0.78),
+                       smoothstep(20.0, 120.0, hr)) * pr;
+        // the red line, 630 nm, high: its own height, strong only
+        // where it is active and the red field is high
+        float rf = smoothstep(-0.1, 0.6, perlin4(vec4(x / 320.0 + 7.0,
+                       zf / 180.0, 0.0, t * 0.003 + 2.0)));
+        float rp = smoothstep(110.0, 200.0, hr)
+                 * exp(-max(hr - 220.0, 0.0) / 140.0);
+        vec3  rd = vec3(1.0, 0.10, 0.30) * rp * rf * (0.15 + 0.9 * ac);
+        // the pink lower edge of the most active stretches
+        float pk = exp(-pow((hr + 1.5) / 2.5, 2.0)) * ac * ac;
+        vec3  pn = vec3(1.0, 0.28, 0.62) * pk * 1.2;
+        // violet in some of the tops (blue in the sunlit high air)
+        float vf = smoothstep(0.2, 0.8, perlin4(vec4(x / 500.0 - 3.0,
+                       zf / 250.0, 0.0, t * 0.002 + 8.0)));
+        float vp = smoothstep(60.0, 150.0, hr)
+                 * exp(-max(hr - 150.0, 0.0) / 120.0);
+        vec3  vt = vec3(0.45, 0.25, 1.0) * vp * vf * 0.5;
+        return (gr + rd + pn + vt) * e;
+    }
+
+    # where a ray from o meets a sphere of radius r round c: the far
+    # side's distance, or -1
+    func au_far [ o: @vec3f, d: @vec3f, c: @vec3f,
+                  r: @f32 ] -> GLSL f32 {
+        vec3  oc = o - c;
+        float b  = dot(oc, d);
+        float k  = b * b - (dot(oc, oc) - r * r);
+        return (k < 0.0) ? -1.0 : -b + sqrt(k);
+    }
+
+    # the aurora along a ray from o (m, the ground's middle R under
+    # it), marched through its shell 85 to 330 km up, the light
+    # summed as it goes (it hides nothing); night: 0 day, 1 dark
+    func aurora_shell [ o: @vec3f, d: @vec3f, R: @f32,
+                        night: @f32 ] -> GLSL vec3f {
+        if (night <= 0.001 || ubo.aurora.y <= 0.0) return vec3(0.0);
+        vec3  C  = vec3(0.0, -R, 0.0);
+        if (au_far(o, d, C, R + 330000.0) <= 0.0) return vec3(0.0);
+        // steps by height, not by distance: every pixel samples the
+        // same heights, so the light is smooth from pixel to pixel
+        // (no random offset, no grain); closest at the bright foot,
+        // h = 85 + 245 s^2 km
+        const int N = 64;
+        vec3  sum = vec3(0.0);
+        // the field at each step's ends; the curtain's mean between
+        // them is exact, the rest of the light read at the middle
+        float ta  = au_far(o, d, C, R + 85000.0);
+        vec3  pa  = o + d * ta;
+        vec2  fa  = au_field(pa.x * 0.001, pa.z * 0.001, 85.0);
+        for (int i = 0; i < N; i++) {{
+            // past 1500 km it is under the horizon's air: none
+            if (ta > 1500000.0) break;
+            float s1 = (float(i) + 1.0) / float(N);
+            float sm = (float(i) + 0.5) / float(N);
+            float hb = 85.0 + 245.0 * s1 * s1;
+            float tb = au_far(o, d, C, R + hb * 1000.0);
+            vec3  pb = o + d * tb;
+            vec2  fb = au_field(pb.x * 0.001, pb.z * 0.001, hb);
+            float hm = 85.0 + 245.0 * sm * sm;
+            vec3  pm = o + d * au_far(o, d, C, R + hm * 1000.0);
+            // the far ones dimmer: more haze and air between, half
+            // the light by 550 km
+            float tm = length(pm - o);
+            sum += au_light(pm.x * 0.001, pm.z * 0.001, hm,
+                            au_cross(fa, fb)) * (tb - ta)
+                 * exp(-tm / 800000.0);
+            ta = tb;
+            fa = fb;
+        }}
+        return sum * 0.001 * ubo.aurora.y * night * 0.08;
+    }
+
+# the aurora's settings: how bright, where its oval lies, its folds
+class Aurora
+    public strength : f32 [ 1.0 ]
+    public north    : f32 [ 60000.0 ]
+    public fold     : f32 [ 1.2 ]
+    # how fast it moves, times real time
+    public speed    : f32 [ 4.0 ]
+
+    # the shader's uniform at this many seconds
+    func uniform [ seconds: f32 ] -> vec4f
+        return vec4f [ seconds * speed, strength, north, fold ]
+
+# the slots the sky reads: the aurora's own picture
+enum AuroraMap
+    glow : 2
+
+# the view from 400 m up: way, right and up, and a pixel's ray
+AuroraSky AuroraView
+    # the view: way and right and up, w their extent (tan of half
+    # the field across, up); cam_fwd.w the exposure
+    mutable cam_fwd   : vec4f
+    mutable cam_right : vec4f
+    mutable cam_up    : vec4f
+    # x, y the picture's size in pixels
+    mutable res       : vec4f
+
+    attrib pos       : VertexInput    [ type:typeid[ vec3f ] ]
+    attrib uv        : VertexInput    [ type:typeid[ vec2f ] ]
+    attrib v_uv      : VertexOutput   [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func init []
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    func vertex [] -> GLSL none {
+        v_uv        = uv;
+        gl_Position = vec4(pos.x, pos.y, 0.0, 1.0);
+    }
+
+    func au_look [ t: @vec2f ] -> GLSL vec3f {
+        vec2  ndc = vec2(t.x * 2.0 - 1.0, 1.0 - t.y * 2.0);
+        return normalize(ubo.cam_fwd.xyz
+             + ubo.cam_right.xyz * (ndc.x * ubo.cam_right.w)
+             + ubo.cam_up.xyz * (ndc.y * ubo.cam_up.w));
+    }
+
+    # the air thins what is low in the sky: a quarter of a
+    # magnitude a depth of air, near forty depths at the horizon
+    func au_air [ d: @vec3f ] -> GLSL f32 {
+        float hd = degrees(asin(clamp(d.y, 0.0, 1.0)));
+        float am = 1.0 / (d.y + 0.50572 * pow(hd + 6.07995,
+                                              -1.6364));
+        return exp(-0.23 * am);
+    }
+
+# the aurora's light alone, at a quarter of the screen's points
+AuroraView AuroraGlow
+    func fragment [] -> GLSL none {
+        vec3 d = au_look(v_uv);
+        vec3 col = vec3(0.0);
+        if (d.y >= 0.0)
+            col = aurora_shell(vec3(0.0, 400.0, 0.0), d, 6371000.0,
+                               1.0) * au_air(d);
+        fragColor = vec4(col, 1.0);
+    }
+
+# the sky: a dark sky over dark land, its stars sharp, the
+# aurora's picture over them
+AuroraView AuroraNightShader
+    attrib glow : LayoutBinding [ type:typeid[ AuroraMap ],
+                                  id: AuroraMap.glow, count:1,
+                                  format: typeid[ rgba8 ] ]
+
+    func an_aces [ x: @vec3f ] -> GLSL vec3f {
+        return clamp((x * (2.51 * x + 0.03))
+                     / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    }
+
+    # a star in this cell of the sky (a grid in its two angles),
+    # drawn as a small round spot of about a pixel
+    func an_stars [ d: @vec3f ] -> GLSL vec3f {
+        float px = 2.0 * ubo.cam_up.w / max(ubo.res.y, 1.0);
+        vec2  a  = vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0)));
+        vec2  g  = a * 260.0;
+        vec2  c  = floor(g);
+        uvec2 v  = uvec2(ivec2(c) + 100000) * 1664525u + 1013904223u;
+        v.x += v.y * 1664525u; v.y += v.x * 1013904223u;
+        v ^= v >> 16u;
+        vec2  h  = vec2(v & 0xffffu) / 65535.0;
+        float on = step(0.975, fract(h.x * 7.31 + h.y * 3.17));
+        vec2  sp = (c + 0.2 + 0.6 * h) / 260.0;
+        vec2  dv = (a - sp) * vec2(cos(a.y), 1.0);
+        float r  = length(dv) / px;
+        float mg = pow(h.y, 10.0) * 1.5 + 0.02;
+        vec3  tn = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.9, 0.75),
+                       h.x);
+        return tn * on * mg * exp(-r * r * 1.5);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3  d   = au_look(v_uv);
+        vec3  col;
+        if (d.y < 0.0) {{
+            // the land: dark, the aurora faint on it
+            col = vec3(0.0015, 0.002, 0.0025);
+        }} else {{
+            // the night sky's own glow, brighter low down
+            col = mix(vec3(0.012, 0.018, 0.024),
+                      vec3(0.002, 0.004, 0.010),
+                      smoothstep(0.0, 0.5, d.y));
+            col += an_stars(d) * au_air(d);
+            col += texture(glow, v_uv).rgb;
+        }}
+        vec3 tm = an_aces(col * ubo.cam_fwd.w);
+        fragColor = vec4(pow(tm, vec3(1.0 / 2.2)), 1.0);
+    }
+
+# the aurora's scene: as a backdrop it turns slowly; as the app a
+# drag looks round and the wheel widens or narrows the view
+Backdrop AuroraNight
+    frost : true
+    public func bg_color [ ] -> rgba
+        return rgba [ r: 0.0, g: 0.0, b: 0.0, a: 1.0 ]
+    frost_sharp : true
+    public  steer    : bool
+    public  lights   : Aurora
+    mutable shader   : AuroraNightShader
+    mutable target   : Render
+    mutable glow     : AuroraGlow
+    mutable field    : Render
+    mutable sky_m    : Model
+    mutable last_w   : i32
+    mutable last_h   : i32
+    mutable last_us  : i64
+    mutable seconds  : f32
+    mutable yaw      : f32
+    mutable pitch    : f32 [ 0.6 ]
+    mutable fov      : f32 [ 1.3 ]
+    mutable dragging : bool
+    mutable lastx    : f32
+    mutable lasty    : f32
+
+    public func on_press [ ev: Event ]
+        if [ !steer ] return
+        dragging = true
+        lastx = ev.mouse.pos.x
+        lasty = ev.mouse.pos.y
+
+    public func on_release [ ev: Event ]
+        dragging = false
+
+    public func on_move [ ev: Event ]
+        if [ !steer || !dragging ] return
+        if [ ev.mouse.state == 0 ]
+            dragging = false
+            return
+        yaw  -= (ev.mouse.pos.x - lastx) * 0.003
+        pitch = clamp[ pitch + (ev.mouse.pos.y - lasty) * 0.003,
+                       -0.3, 1.55 ]
+        lastx = ev.mouse.pos.x
+        lasty = ev.mouse.pos.y
+
+    public func on_wheel [ ev: Event ]
+        if [ !steer ] return
+        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.08 ]
+        fov = clamp[ fov * zf, 0.3, 2.4 ]
+
+    func create_target []
+        if [ target ] return
+        if [ !lights ] lights = Aurora []
+        # the aurora at a quarter of the screen's points
+        glow = AuroraGlow [ vk: vk, name: 'aurora-glow' ]
+        gm : Model [ vk: vk, w: ux, s: glow ]
+        field = Render [ vk: vk, w: ux, wscale: 0.5, hdr: true,
+            tag: 'aurora-glow',
+            clear_color: vec4f [ 0.0, 0.0, 0.0, 0.0 ],
+            models: [ gm ] ]
+        shader = AuroraNightShader [ vk: vk, name: 'aurora-night' ]
+        sky_m = Model [ vk: vk, w: ux, s: shader,
+            samplers: map Au[string] [ 'glow': field.color ] ]
+        target = Render [ vk: vk, w: ux, wscale: 1.0, tag: 'aurora',
+            clear_color: vec4f [ 0.0, 0.0, 0.0, 1.0 ],
+            models: [ sky_m ] ]
+        target.owner = a
+        ux.element_targets[ id ] = target
+
+    public func on_unload [ ]
+        if [ ux && ux.element_targets ] ux.element_targets.rm[ id ]
+
+    func draw [ w: Window ]
+        animated = true
+        create_target[]
+        now : i64 [ epoch_micros[] ]
+        dt : f32 [ 0.0 ]
+        if [ last_us > 0 ] dt = f32[ now - last_us ] / 1000000.0
+        if [ dt > 0.1 ] dt = 0.1
+        last_us = now
+        seconds += dt
+        if [ !steer ] yaw += dt * 0.01
+        aspect : f32 [ (ux.height > 0)
+                       ? f32[ ux.width ] / f32[ ux.height ] : 1.7778 ]
+        th : f32 [ tan[ fov * 0.5 ] ]
+        cp : f32 [ cos[ pitch ] ]
+        fx : f32 [ cp * sin[ yaw ] ]
+        fy : f32 [ sin[ pitch ] ]
+        fz : f32 [ cp * cos[ yaw ] ]
+        rl : f32 [ sqrt[ fx * fx + fz * fz ] ]
+        if [ rl < 0.0001 ] rl = 0.0001
+        rx : f32 [ 0.0 - fz / rl ]
+        rz : f32 [ fx / rl ]
+        shader.cam_fwd   = vec4f [ fx, fy, fz, 1.0 ]
+        shader.cam_right = vec4f [ rx, 0.0, rz, th * aspect ]
+        shader.cam_up    = vec4f [ 0.0 - rz * fy, rz * fx - rx * fz,
+                                   rx * fy, th ]
+        shader.res       = vec4f [ f32[ ux.width ], f32[ ux.height ],
+                                   0.0, 0.0 ]
+        shader.aurora    = lights.uniform[ seconds ]
+        glow.cam_fwd     = shader.cam_fwd
+        glow.cam_right   = shader.cam_right
+        glow.cam_up      = shader.cam_up
+        glow.res         = shader.res
+        glow.aurora      = shader.aurora
+        field.update[]
+        field.draw[]
+        field.sync_fence[]
+        # a new size makes a new picture: the sky reads it again
+        if [ ux.width != last_w || ux.height != last_h ]
+            last_w = ux.width
+            last_h = ux.height
+            sky_m.samplers[ 'glow' ] = field.color
+            sky_m.rebind_model[]
+        target.update[]
+
+# the app: the aurora alone in its own window
+element aurora : trinity
+    width  : i32 [ 1280 ]
+    height : i32 [ 720 ]
+    public title : string [ 'aurora' ]
+
+    public func render [] -> Elements
+        e : Elements [ ]
+        e['AuroraNight'] = AuroraNight [ stage: FrostStage.clear,
+                                         steer: true ]
+        return e
+

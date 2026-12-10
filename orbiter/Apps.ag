@@ -1223,12 +1223,6 @@ func orbiter.run_startup []
             run_host[ hs ]
             at : i32 svc_of_agi[ e ]
             if [ at >= 0 ] svc_ms[ at ] = epoch_millis[]
-    # the services as the user last left them
-    if [ services_on ]
-        for [ ae: AppEntry ] in app_entries[]
-            if [ ((ae.serves && ae.serves.count > 0)
-                  || is_daemon[ ae ])
-                 && service_is_on[ ae.name ] ] service_start[ ae ]
 
 # a startup program turned off, by its module or its export's
 # stem (silver-steam)
@@ -1242,7 +1236,7 @@ func orbiter.startup_is_off [ nm: string ] -> bool
 
 # a startup program's background instance, running
 func orbiter.startup_view [ ae: AppEntry ] -> AppView
-    ln : string [ (is_daemon[ ae ]) ? ae.daemon : ae.startup ]
+    ln : string [ ae.startup ]
     if [ !instances || !ln || ln.count == 0 ] return null
     for [ v: AppView ] in instances
         if [ v.background && !v.ended && v.module_args
@@ -1264,23 +1258,6 @@ func orbiter.service_of [ nm: string ] -> AppEntry
         if [ ae.name == nm ] return ae
     return null
 
-# a machine with no screen draws nothing, so nothing hosts a
-# console: each daemon switched on runs as a child of orbiter,
-# its output into install/tmp/<name>.log
-func orbiter.headless_services []
-    for [ ae: AppEntry ] in service_list[]
-        if [ is_daemon[ ae ] && service_is_on[ ae.name ] ]
-            headless_start[ ae ]
-    software_sync[]
-
-func orbiter.headless_start [ ae: AppEntry ]
-    bin : string '{install_root[]}/bin'
-    lg : string '{install_root[]}/tmp/{ae.name}.log'
-    ln : string ae.daemon
-    c : command [ 'PATH={bin}:$PATH {ln} > {lg} 2>&1 &' ]
-    c.exec[ false ]
-    log 'orbiter: started {ae.name} ({ln})'
-
 # a program run as a service, off until switched on
 func orbiter.is_daemon [ ae: AppEntry ] -> bool
     return ae && (!ae.serves || ae.serves.count == 0)
@@ -1291,72 +1268,73 @@ func orbiter.is_startup [ ae: AppEntry ] -> bool
     return ae && (!ae.serves || ae.serves.count == 0)
         && ae.startup && ae.startup.count > 0
 
-# the user left it on; a startup program is on until turned off
+# the user left it on; a startup program is on until turned off;
+# a service as the service command keeps it (its enabled list)
 func orbiter.service_is_on [ nm: string ] -> bool
     rs : AppEntry service_of[ nm ]
     if [ rs && rs.remote ] return rs.remote_on
-    if [ is_startup[ service_of[ nm ] ] ] return !startup_is_off[ nm ]
-    if [ !services_on ] return false
-    for [ s_: string ] in services_on
-        if [ s_ == nm ] return true
+    if [ is_startup[ rs ] ] return !startup_is_off[ nm ]
+    hm : cstr getenv[ 'HOME' ]
+    xs : cstr getenv[ 'XDG_STATE_HOME' ]
+    sd : string [ (xs) ? '{string [ xs ]}/services'
+        : '{string [ hm ]}/.local/state/services' ]
+    ef : path '{sd}/enabled'
+    tx : string ef.load[ typeid[ string ], null ]
+    if [ !tx ] return false
+    for [ l: string ] in tx.split[ '\n' ]
+        if [ l == nm ] return true
     return false
 
-# its instance running in no pane, with its service's args
+# a service's program: the service command runs it, by its name
+func orbiter.service_cmd [ nm: string, verb: string ]
+    c : command [ '{install_root[]}/bin/service {nm} {verb} > /dev/null 2>&1 &' ]
+    c.exec[ false ]
+    log 'orbiter: service {nm} {verb}'
+
+# a startup program in no pane; a service by the service command
 func orbiter.service_start [ ae: AppEntry ]
-    if [ text_mode && is_daemon[ ae ] ]
-        headless_start[ ae ]
-        return
-    if [ is_startup[ ae ] || is_daemon[ ae ] ]
-        ln : string [ (is_daemon[ ae ]) ? ae.daemon : ae.startup ]
+    if [ !ae ] return
+    if [ is_startup[ ae ] ]
         if [ !startup_view[ ae ] ]
-            run_background[ ln, path '{ae.file}/{ae.name}.ag' ]
+            run_background[ ae.startup, path '{ae.file}/{ae.name}.ag' ]
         return
-    if [ !svc_views ] svc_views = map AppView [ string ] []
-    if [ svc_views.contains[ ae.name ] ]
-        was : AppView svc_views[ ae.name ]
-        if [ was && !was.ended ] return
-    nv : AppView [ ]
-    nv.src = path '{ae.file}/{ae.name}.ag'
-    nv.viewer = true
-    nv.background = true
-    nv.module_args = ae.serves
-    # its purpose: a plain launch of the app never finds it
-    nv.what = 'serve {ae.serves}'
-    nv.host_hz = (ux) ? ux.refresh_hz[] : 60
-    nv.start[]
-    add_instance[ nv ]
-    svc_views[ ae.name ] = nv
-    log 'orbiter: service {ae.name} started ({ae.serves})'
+    service_cmd[ ae.name, 'start' ]
 
 func orbiter.service_stop [ nm: string ]
     sa : AppEntry service_of[ nm ]
-    # no screen: the program itself, by its name
-    if [ text_mode && is_daemon[ sa ] ]
-        pn : string sa.daemon.split[ ' ' ][ 0 ]
-        k : command [ 'pkill -x {pn}' ]
-        k.exec[ false ]
-        log 'orbiter: {nm} stopped'
-        return
-    if [ is_startup[ sa ] || is_daemon[ sa ] ]
+    if [ is_startup[ sa ] ]
         sv : AppView startup_view[ sa ]
         if [ sv ] close_task[ sv ]
         log 'orbiter: {nm} stopped'
         return
-    if [ !svc_views || !svc_views.contains[ nm ] ] return
-    av : AppView svc_views[ nm ]
-    # closed while the map still holds it
-    if [ av ] close_task[ av ]
-    svc_views.rm[ nm ]
-    log 'orbiter: service {nm} stopped'
+    service_cmd[ nm, 'stop' ]
 
-# a switch pressed: on or off, kept as the user leaves it
+# its program is running now: a service's pid, as the service
+# command wrote it, alive
+func orbiter.service_running [ ae: AppEntry ] -> bool
+    if [ !ae ] return false
+    if [ ae.remote ] return ae.remote_on
+    if [ is_startup[ ae ] ] return startup_view[ ae ] != null
+    rt : cstr getenv[ 'XDG_RUNTIME_DIR' ]
+    rd : string [ (rt) ? '{string [ rt ]}/services'
+        : '/tmp/services-{getuid[]}' ]
+    pf : path '{rd}/{ae.name}.pid'
+    tx : string pf.load[ typeid[ string ], null ]
+    if [ !tx ] return false
+    pid : string tx.trim[]
+    if [ pid.count == 0 ] return false
+    pp : path '/proc/{pid}'
+    return pp.exists[]
+
+# a switch pressed: on or off. a startup program is kept here; a
+# service by the service command, which keeps it
 func orbiter.service_toggle [ nm: string ]
     if [ device_on && device_on.count > 0 ]
         device_service[ nm ]
         return
-    keep : vec string []
     on : bool service_is_on[ nm ]
     if [ is_startup[ service_of[ nm ] ] ]
+        keep : vec string []
         if [ startup_off ]
             for [ s_: string ] in startup_off
                 if [ s_ != nm ] keep.push[ s_ ]
@@ -1366,18 +1344,17 @@ func orbiter.service_toggle [ nm: string ]
         if [ on ] service_stop[ nm ]
         el service_start[ service_of[ nm ] ]
         return
-    if [ services_on ]
-        for [ s_: string ] in services_on
-            if [ s_ != nm ] keep.push[ s_ ]
-    if [ !on ] keep.push[ nm ]
-    services_on = keep
-    save_session[]
-    if [ on ]
-        service_stop[ nm ]
-    el
-        for [ ae: AppEntry ] in service_list[]
-            if [ ae.name == nm ] service_start[ ae ]
+    service_cmd[ nm, (on) ? 'stop' : 'start' ]
     if [ ux ] ux.restyle = true
+
+# the services this shell once ran itself, handed to the service
+# command once (it keeps them from then on)
+func orbiter.services_adopt []
+    if [ !services_on || services_on.count == 0 ] return
+    for [ nm: string ] in services_on
+        if [ !service_is_on[ nm ] ] service_cmd[ nm, 'start' ]
+    services_on = vec string []
+    save_session[]
 
 # a module's startup line, '' when it has none
 # the module whose startup line a console runs (its line's end)
@@ -1555,9 +1532,9 @@ func orbiter.ensure_scenes []
     scene_revision += 1
     scene_names = vec string []
     scene_mods  = map string [string] []
-    # first entry is always 'none' -- with no scenes exported the
-    # selector drew an empty label, which reads as a broken widget
-    scene_names.push[ string 'none' ]
+    # first entry is always 'solid', a flat colour of the user's:
+    # with no scenes exported the selector still has a choice
+    scene_names.push[ string 'solid' ]
     for [ e: path ] in entries
         ax : e.ext[]
         if [ !ax || !(ax == 'agi') ] continue
@@ -1758,6 +1735,8 @@ func orbiter.open_in_pane [ p: path, pi: i32 ]
     # a file in the pane: its window steps back (the dock has it)
     if [ pane_win && pi >= 0 && pi < pane_win.count ]
         pane_win[ pi ] = u64[ 0 ]
+    # and its app: the file is what shows (the app runs on, docked)
+    if [ pi >= 0 ] pane_drop_app[ pi ]
     if [
         pi >= 0 && pi < editor_slots.count && pi < nav_panes.count ]
         cur : Editor pane_at[ pi ]
@@ -1923,6 +1902,8 @@ func orbiter.exit_finder []
     if [ win.focus && win.focus.id == 'title' ]
         win.focus.edit = ''
         win.release_focus[ win.focus ]
+    # the bar's search ends with the list it held
+    if [ bar_find ] bar_find_end[]
 
 func orbiter.any_docked [] -> bool
     for [ i: i32 0, i < editor_slots.count, i += 1 ]
@@ -2066,6 +2047,8 @@ func orbiter.app_entries [] -> vec AppEntry
     app_list = vec AppEntry []
     root : path path.path_startup[]
     ex : path '{install_root[]}/export'
+    own : path '{root}/orbiter/orbiter.ag'
+    lean_here : bool [ !own.exists[] ]
     for [ f: path ] in ex.ls[ null, false ]
         if [ f.ext[] != 'agi' || f.stem[].ends_with[ '.props' ] ]
             continue
@@ -2102,7 +2085,14 @@ func orbiter.app_entries [] -> vec AppEntry
                     md = path '{base}/{cn}'
                     mf = tf
                     mn = cn
-        if [ !md ] continue
+        # a machine with no source (a lean card): built ones alone
+        if [ !md && !lean_here ] continue
+        if [ !md ]
+            lb : path '{install_root[]}/build/lib{f.stem[]}.so'
+            if [ !lb.exists[] ] continue
+            if [ mn.count == 0 ] mn = cands[ cands.count - 1 ]
+            md = path '{root}/{mn}'
+            mf = path '{md}/{mn}.ag'
         if [ !runs_here[ mf ] ] continue
         ae : AppEntry [ name: mn, file: md, module: true, agi: f,
             group: gr ]
@@ -2126,6 +2116,7 @@ func orbiter.app_entries [] -> vec AppEntry
             : ''
         ae.widget = agi_word[ tx, 'widget' ]
         ae.serves = agi_word[ tx, 'serves' ]
+        ae.provides = agi_word[ tx, 'provides' ]
         ae.startup = source_word[ tx, 'startup:' ]
         ae.daemon = source_word[ tx, 'daemon:' ]
         ae.service = agi_word[ tx, 'service' ]
@@ -2153,6 +2144,7 @@ func orbiter.app_entries [] -> vec AppEntry
         oe.store = store_has[ n ]
         oe.widget = source_word[ src, 'export widget' ]
         oe.serves = source_word[ src, 'export serves' ]
+        oe.provides = source_word[ src, 'export provides' ]
         oe.startup = source_word[ src, 'export startup' ]
         oe.daemon = source_word[ src, 'export daemon' ]
         oe.panel = source_word[ src, 'export panels' ]
@@ -2186,6 +2178,7 @@ func orbiter.app_entries [] -> vec AppEntry
         fe.panel = source_word[ src, 'export panels' ]
         fe.widget = source_word[ src, 'export widget' ]
         fe.serves = source_word[ src, 'export serves' ]
+        fe.provides = source_word[ src, 'export provides' ]
         fe.startup = source_word[ src, 'export startup' ]
         fe.daemon = source_word[ src, 'export daemon' ]
         fe.host = source_word[ src, 'export host' ]
@@ -2700,6 +2693,17 @@ func orbiter.build_state [ f: path, nm: string ] -> f32
     nl : i32 [ tx.index_of[ '\n' ] ]
     pid : i64 tx.mid[ 6, nl - 6 ].integer_value[]
     if [ pid <= 0 || kill[ i32[ pid ], 0 ] != 0 ] return -2.0
+    # a build killed outright writes no end, and its number goes to
+    # another program in time: the process must be silver's
+    cf : '/proc/{pid}/cmdline'
+    fh : handle fopen[ cf.chars, 'r' ]
+    if [ !fh ] return -2.0
+    b : local i8 [ 512 ]
+    av : ''
+    # its first word: the program (the rest after a 0 byte)
+    if [ fgets[ @b[0], 512, fh ] ] av = string [ @b[0] ]
+    fclose[ fh ]
+    if [ av != 'silver' && !av.ends_with[ '/silver' ] ] return -2.0
     return events_frac[ tx, nm ]
 
 # how far a build's events have come, 0..1, -1 not yet known:
@@ -2757,31 +2761,72 @@ func orbiter.import_count_of [ nm: string ] -> i32
             n += 1
     return n
 
-# the devices orbiter connects to: devices.agi's entries, by name
-# then its ssh host ('name host' each), as silver -d reads them
-func orbiter.device_list [] -> vec string
+# every Device silver knows (its model): devices.agi's, then those
+# a module ships (<module>/<alias>.agi, as os-bootstrap's fp6); each
+# 'name TAB platform TAB host TAB run TAB file' (a phone has no host:
+# silver reaches it by its run line)
+func orbiter.device_blocks [] -> vec string
     out : vec string []
-    f : path '{path.path_startup[]}/devices.agi'
+    root : path path.path_startup[]
+    device_blocks_in[ path '{root}/devices.agi', out ]
+    for [ d: path ] in root.ls[ null, false ]
+        if [ !d.is_dir[] || d.filename[].starts_with[ '.' ] ] continue
+        for [ f: path ] in d.ls[ '.agi', false ]
+            device_blocks_in[ f, out ]
+    return out
+
+# a file's Device blocks into out, a name once (the first wins)
+func orbiter.device_blocks_in [ f: path, out: vec string ]
     tx : string f.load[ typeid[ string ], null ]
-    if [ !tx ] return out
+    if [ !tx || tx.index_of[ 'Device' ] < 0 ] return
     nm : string ''
+    pf : string ''
     host : string ''
-    for [ ln: string ] in tx.split[ '\n' ]
+    run : string ''
+    for [ ln: string ] in '{tx}\nend:'.split[ '\n' ]
         if [ ln.count == 0 || ln.starts_with[ '#' ] ] continue
         # an entry starts at the margin: 'vm: Device'
         if [ !ln.starts_with[ '\t' ] && !ln.starts_with[ ' ' ] ]
-            if [ nm.count > 0 ] out.push[ '{nm} {host}' ]
+            if [ nm.count > 0 ]
+                seen : bool [ false ]
+                for [ o: string ] in out
+                    if [ o.starts_with[ '{nm}\t' ] ] seen = true
+                row : '{nm}\t{pf}\t{host}\t{run}\t{f}'
+                if [ !seen ] out.push[ row ]
             nm = ''
+            pf = ''
             host = ''
-            c : i32 [ ln.index_of[ ':' ] ]
+            run = ''
+            # a quoted name holds colons ('fe80::1%eth0': Device)
+            q : i32 [ -1 ]
+            if [ ln.starts_with[ "'" ] ]
+                q2 : i32 ln.mid[ 1, ln.count - 1 ].index_of[ "'" ]
+                if [ q2 >= 0 ] q = q2 + 1
+            c : i32 [ (q > 0) ? q + 1 : ln.index_of[ ':' ] ]
             if [ c > 0 && ln.index_of[ 'Device' ] > c ]
-                nm = ln.mid[ 0, c ].trim[]
+                nm = (q > 0) ? ln.mid[ 1, q - 1 ] : ln.mid[ 0, c ].trim[]
             continue
         t : string ln.trim[]
         if [ t.starts_with[ 'host:' ] ]
             host = t.mid[ 5, t.count - 5 ].trim[]
-    if [ nm.count > 0 ] out.push[ '{nm} {host}' ]
+        el [ t.starts_with[ 'platform:' ] ]
+            pf = t.mid[ 9, t.count - 9 ].trim[]
+        el [ t.starts_with[ 'run:' ] ]
+            run = t.mid[ 4, t.count - 4 ].trim[]
+
+# the devices as 'name host' (host '' for a phone)
+func orbiter.device_list [] -> vec string
+    out : vec string []
+    for [ b: string ] in device_blocks[]
+        ws : vec string b.split[ '\t' ]
+        if [ ws.count >= 3 ] out.push[ '{ws[ 0 ]} {ws[ 2 ]}' ]
     return out
+
+# a device's block, '' when silver knows none by that name
+func orbiter.device_block [ nm: string ] -> string
+    for [ b: string ] in device_blocks[]
+        if [ b.starts_with[ '{nm}\t' ] ] return b
+    return ''
 
 # the bar's devices: this machine, then each devices.agi entry,
 # the screen's one checked; a pick makes the orbiter menu its
@@ -2792,16 +2837,26 @@ func orbiter.devices_open [ mt: MenuTop ]
         return
     rows : vec string [] [ 'Local' ]
     vals : vec string [] [ 'this' ]
-    for [ d: string ] in device_list[]
-        sp : i32 [ d.index_of[ ' ' ] ]
-        nm : string d.mid[ 0, sp ]
-        rows.push[ '{nm}   {d.mid[ sp + 1, d.count - sp - 1 ]}' ]
-        vals.push[ nm ]
+    for [ b: string ] in device_blocks[]
+        ws : vec string b.split[ '\t' ]
+        if [ ws.count < 3 ] continue
+        # a phone shows its platform: it has no host
+        wh : string [ (ws[ 2 ].count > 0) ? ws[ 2 ] : ws[ 1 ] ]
+        # named by its host: the host once
+        if [ wh == ws[ 0 ] ] rows.push[ ws[ 0 ] ]
+        el rows.push[ '{ws[ 0 ]}   {wh}' ]
+        vals.push[ ws[ 0 ] ]
     # connected to by its address, not one of the file's
     if [ device_on && device_on.count > 0 && !vals.contains[ device_on ] ]
         rows.push[ device_on ]
         vals.push[ device_on ]
     dev_problem = ''
+    dev_confirm = ''
+    # the shown device's state, asked once as the menu opens
+    dev_status = ''
+    if [ dev_machine && device_on && device_on.count > 0
+         && device_host[ device_on ].count > 0 ]
+        dev_status = dev_machine.remote_status[]
     popup[ 'devices', 'device', rows, vals ]
     # the screen's device: its row lit
     for [ i: i32 1, i < popup_items.count, i += 1 ]
@@ -2811,9 +2866,29 @@ func orbiter.devices_open [ mt: MenuTop ]
         if [ on ] menu_lit = i
     popup_x = world_rect[ mt ].x
 
+# a device the wizard installed: the host key it kept, checked
+# under the device's name (its address may change)
+func orbiter.device_ssh [ nm: string ] -> string
+    k : string device_key[ nm ]
+    kf : path '{install_root[]}/var/ssh/{k}.known'
+    if [ !kf.exists[] ] return ''
+    return '-o UserKnownHostsFile={kf} -o HostKeyAlias={k}'
+
+# a device's name as its key file and ssh's alias: ssh expands % in
+# both, so all but letters, digits, - _ . become _
+func orbiter.device_key [ nm: string ] -> string
+    out : string ''
+    for [ i: i32 0, i < nm.count, i += 1 ]
+        c : i32 [ i32[ nm.chars[ i ] ] ]
+        ok : bool [ (c >= 48 && c <= 57) || (c >= 65 && c <= 90)
+                    || (c >= 97 && c <= 122) || c == 45 || c == 95
+                    || c == 46 ]
+        out = (ok) ? '{out}{nm.mid[ i, 1 ]}' : '{out}_'
+    return out
+
 # ssh to the host, the answer's last line ('ok' when it answered)
 func orbiter.device_try [ ad: string ] -> string
-    sh : 'ssh -o BatchMode=yes -o ConnectTimeout=5'
+    sh : 'ssh -o BatchMode=yes -o ConnectTimeout=5 {device_ssh[ ad ]}'
     q : command [ '{sh} -- {ad} echo ok 2>&1' ]
     fh : handle q.stream[]
     if [ !fh ] return 'ssh did not start'

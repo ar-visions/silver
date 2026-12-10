@@ -110,6 +110,7 @@ Layer NavSideLayer
                      wty + bounds.y + bounds.h ]
         cb.side_keys = vec string []
         cb.side_ys   = vec f32 []
+        cb.fav_n     = 0
         nav_font[ cv, 16 ]
         # the column's own eased scroll, kept within what it holds
         smax_ : f32 [ cb.side_h - bounds.h ]
@@ -141,12 +142,11 @@ Layer NavSideLayer
             el [ sec == 2 ]
                 names_ = nav.side_drives[]
             el
-                names_ = nav.side_pinned[]
-            # nothing pinned: no heading either
-            if [ sec == 3 && names_.count == 0 ] continue
+                names_ = nav.side_favorites[]
+                cb.fav_y = sy_ - bounds.y
             hd_ : string (sec == 0) ? 'users'
                 : ((sec == 1) ? 'projects'
-                : ((sec == 2) ? 'system' : 'pinned'))
+                : ((sec == 2) ? 'system' : 'favorites'))
             cv.fill_color[ rgba['#ffffff55'] ]
             cv.draw_text[ hd_,
                 rect [ x: sx_ + 4.0 * u, y: sy_, w: sw_ - 12.0 * u,
@@ -165,6 +165,15 @@ Layer NavSideLayer
                     vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ],
                     Overflow.clip, null, true ]
             sy_ += srh
+            # none yet: where they go
+            if [ sec == 3 && names_.count == 0 ]
+                cv.fill_color[ rgba['#ffffff33'] ]
+                cv.draw_text[ 'drag files here',
+                    rect [ x: sx_ + 8.0 * u, y: sy_, w: sw_ - 16.0 * u,
+                           h: srh ],
+                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.clip, null, true ]
+                sy_ += srh
             if [ sec == 0 && cb.add_user ]
                 # the row being typed: a box with the name so far and a
                 # caret
@@ -212,7 +221,7 @@ Layer NavSideLayer
                             if [ !nm_.starts_with[ '{su}/' ] ] continue
                     key_ : string (sec == 0) ? 'u:{nm_}'
                         : ((sec == 1) ? 'p:{nm_}'
-                        : ((sec == 2) ? 'd:{nm_}' : 'f:{nm_}'))
+                        : ((sec == 2) ? 'd:{nm_}' : 'v:{nm_}'))
                     on_ : bool [ false ]
                     if [ sec == 0 ]
                         on_ = nav.side_user && nav.side_user.compare[
@@ -244,6 +253,14 @@ Layer NavSideLayer
                     if [ sec >= 2 ]
                         lbl_ = (nm_ == '/') ? 'system'
                             : (path nm_).filename[]
+                    # a favorite file reads white, a folder as before
+                    fil_ : bool [ sec == 3 && !(path nm_).is_dir[] ]
+                    # a drag's place among the favorites: a line
+                    if [ sec == 3 && cb.fav_drop == cb.fav_n ]
+                        cv.fill_color[ rgba['#c4b8ff'] ]
+                        cv.rect_to[ sx_, sy_ - 1.0, sw_ - 8.0 * u, 2.0 ]
+                        cv.paint[ ]
+                    if [ sec == 3 ] cb.fav_n += 1
                     sl_ : i32 [ nm_.index_of[ '/' ] ]
                     if [ sec == 1 && sl_ > 0 ]
                         own8 : string nm_.mid[ 0, sl_ ]
@@ -257,7 +274,7 @@ Layer NavSideLayer
                                                          nm_.count - sl_
                                                          - 1 ]
                     cv.fill_color[
-                        (on_) ? rgba['#ffffff']
+                        (on_ || fil_) ? rgba['#ffffff']
                         : ((dk) ? rgba['#9fd0ff'] : rgba['#c8c2d8']) ]
                     cv.draw_text[ lbl_,
                         rect [ x: sx_ + 8.0 * u, y: sy_,
@@ -299,6 +316,11 @@ Layer NavSideLayer
                     cb.side_keys.push[ key_ ]
                     cb.side_ys.push[ oy ]
                     sy_ += srh
+            # the drag's place past the last favorite
+            if [ sec == 3 && cb.fav_drop >= 0 && cb.fav_drop == cb.fav_n ]
+                cv.fill_color[ rgba['#c4b8ff'] ]
+                cv.rect_to[ sx_, sy_ - 1.0, sw_ - 8.0 * u, 2.0 ]
+                cv.paint[ ]
             sy_ += 10.0 * u
         cb.side_h = sy_ + sd.scroll.y - bounds.y
         sd.content_h = cb.side_h
@@ -736,6 +758,11 @@ Layer CommitLayer
                     nav_hover_paint[ cv, cb, xr0 + sl_, ry + 1.0,
                         xe - xr0 - 20.0 * u - sl_, rh - 2.0 * u,
                         rgba['#4d3dbcaa'], rgba['#806bff'], 0.0 ]
+                # a folder taking a drag of files
+                if [ nls - 1 == cb.drop_list && !cell_ ]
+                    nav_hover_paint[ cv, cb, xr0 + 32.0 * u, ry + 1.0,
+                        xe - xr0 - 52.0 * u, rh - 2.0 * u,
+                        rgba['#806bff66'], rgba['#c4b8ff'], 0.0 ]
                 if [ nls - 1 == cb.hov_list && !h.card[] && !cell_ ]
                     # an entry's highlight starts at its icon: the 30px
                     # before it is the delete mark's, never painted
@@ -1164,9 +1191,19 @@ element CommitView
     # what the status bar's tip shows for the row under the pointer: a
     # column row's or a repository row's full name
     mutable side_tip    : string
+    # a drag of files over a folder row (its list index) or the
+    # folder shown (-2); -1 none
+    mutable drop_list   : i32 [ -1 ]
+    mutable drop_dir    : path
+    # the favorites' heading top (as side_ys), their count as drawn,
+    # and a drag's place among them (-1 none)
+    mutable fav_y       : f32 [ -1.0 ]
+    mutable fav_n       : i32
+    mutable fav_drop    : i32 [ -1 ]
 
     style : CSS {
         area: l0 t0 r0 b0
+        draggable: true
         layers.content: CommitLayer
             area: l0 t0 r0 b0
         layers.scrollbar: ScrollLayer
@@ -1250,6 +1287,160 @@ element CommitView
         hi : i32 [ list_hit[ dr ] ]
         if [ hi < 0 || hi >= o.find_hits.count ] return null
         return o.find_hits[ hi ]
+
+    # the list row under the pointer (its list index), -1 none
+    func row_dr [ ev: Event ] -> i32
+        u : f32 ux_unit[ ux ]
+        ly : lay[]
+        o  : Navigator nav
+        if [ !ly || !o || !ux || !o.find_hits || o.icons ] return -1
+        rx : f32 [ ev.mouse.pos.x - ly.bounds.x ]
+        ry : f32 [ ev.mouse.pos.y - ly.bounds.y ]
+        trs : i32 [
+            (o.pick_on) ? 0
+            : o.commit_tab_rows[ ly.bounds.w - 14.0 * u - side_w - rail_w,
+                                 reveal_all ] ]
+        r : i32 [ row_at[ ry, rx, trs ] ]
+        if [ r < band_st ] return -1
+        dr : i32 [ r - band_st ]
+        if [ !lay_x || dr >= i32[ lay_x.count ] ] return -1
+        if [ rx < lay_x[ dr ] || rx >= lay_x[ dr ] + lay_w[ dr ] ]
+            return -1
+        return dr
+
+    # the pointer in the favorites: the place a drag goes among
+    # them; -1 outside
+    func fav_at [ ev: Event ] -> i32
+        u : f32 ux_unit[ ux ]
+        ly : lay[]
+        if [ !ly || side_w <= 0.0 || fav_y < 0.0 || !side_keys ]
+            return -1
+        rx : f32 [ ev.mouse.pos.x - ly.bounds.x ]
+        ryp : f32 [ ev.mouse.pos.y - ly.bounds.y - scroll.y ]
+        if [ rx >= 6.0 * u + side_w || ryp < fav_y ] return -1
+        at : i32 [ 0 ]
+        for [ i: i32 0, i < side_keys.count, i += 1 ]
+            if [ !side_keys[ i ].starts_with[ 'v:' ] ] continue
+            if [ ryp < side_ys[ i ] + 12.0 * u ] return at
+            at += 1
+        return at
+
+    # a press on an entry dragged: the chosen entries when it is one
+    # of them, else it alone; a favorite drags to its new place
+    public func drag_out [ ev: Event ] -> Drag
+        u : f32 ux_unit[ ux ]
+        ly : lay[]
+        if [ ly && side_w > 0.0
+             && ev.mouse.pos.x - ly.bounds.x < 6.0 * u + side_w ]
+            si : i32 [ side_row_at[ ev.mouse.pos.y - ly.bounds.y
+                                    - scroll.y ] ]
+            if [ si < 0 || !side_keys || si >= side_keys.count ]
+                return null
+            k : string side_keys[ si ]
+            if [ !k.starts_with[ 'v:' ] ] return null
+            fv : string k.mid[ 2, k.count - 2 ]
+            fp : path fv
+            one : vec string []
+            one.push[ fv ]
+            return Drag [ kind: 'favorite', items: one,
+                          label: fp.filename[] ]
+        h : FindHit row_hit[ ev, 0.0, 100000.0, false ]
+        if [ !h || !h.file || h.line > 0 || h.text == '..' || ctx_on ]
+            return null
+        its : vec string []
+        if [ is_sel[ h ] ]
+            for [ f: string ] in sel
+                its.push[ f ]
+        el
+            its.push[ '{h.file}' ]
+        lb : string '{its.count} items'
+        if [ its.count == 1 ] lb = h.file.filename[]
+        return Drag [ kind: 'files', items: its, label: lb ]
+
+    # where files let go here go: the folder row under the pointer,
+    # else the folder shown; null where they already are
+    func drop_target [ d: Drag, ev: Event ] -> path
+        o : Navigator nav
+        if [ !o || !d || d.kind != 'files' || !d.items ] return null
+        drop_list = -2
+        dir : path [ o.nav_root ]
+        dr : i32 row_dr[ ev ]
+        if [ dr >= 0 ]
+            hi : i32 [ list_hit[ dr ] ]
+            hh : FindHit (hi >= 0 && hi < o.find_hits.count)
+                ? o.find_hits[ hi ] : null
+            if [ hh && hh.file && hh.is_dir && hh.line <= 0 ]
+                dir = hh.file
+                drop_list = dr
+        if [ !dir ] return null
+        ds : string '{dir}'
+        here : bool [ true ]
+        for [ f: string ] in d.items
+            # never into itself
+            if [ ds == f || ds.starts_with[ '{f}/' ] ] return null
+            fp : path f
+            if [ '{fp.directory[]}' != ds ] here = false
+        if [ here ] return null
+        return dir
+
+    public func drag_accepts [ d: Drag, ev: Event ] -> bool
+        fa : i32 fav_at[ ev ]
+        if [ fa >= 0 && d && (d.kind == 'files' || d.kind == 'favorite') ]
+            drop_list = -1
+            return true
+        if [ d && d.kind == 'favorite' ] return false
+        dt : path drop_target[ d, ev ]
+        if [ !dt ] drop_list = -1
+        return dt != null
+
+    public func drag_over [ d: Drag, ev: Event ]
+        fa : i32 fav_at[ ev ]
+        if [ fa != fav_drop ]
+            fav_drop = fa
+            pristine = false
+        if [ fa >= 0 ]
+            if [ drop_list != -1 || hov_list != -1 ]
+                drop_list = -1
+                hov_list  = -1
+                pristine  = false
+            drop_dir = null
+            return
+        was : i32 [ drop_list ]
+        # the pointer's row light waits while files are carried
+        if [ hov_list != -1 ]
+            hov_list = -1
+            pristine = false
+        drop_dir = drop_target[ d, ev ]
+        if [ !drop_dir ] drop_list = -1
+        if [ was != drop_list ] pristine = false
+
+    # moved there; ctrl / cmd held copies. what came is the choice
+    public func drag_drop [ d: Drag, ev: Event ] -> bool
+        fa : i32 fav_at[ ev ]
+        if [ fa >= 0 ]
+            at : i32 [ fa ]
+            for [ f: string ] in d.items
+                nav.fav_put[ f, at ]
+                at += 1
+            pristine = false
+            return true
+        dt : path drop_target[ d, ev ]
+        if [ !dt ] return false
+        cut : bool [ !(ux && ux.cmd) ]
+        made : vec string nav.put_into[ d.items, dt, cut ]
+        if [ !sel ] sel = vec string []
+        sel.clear[]
+        for [ f: string ] in made
+            sel.push[ f ]
+        if [ made.count > 0 ] sel_last = made[ made.count - 1 ]
+        pristine = false
+        return made.count > 0
+
+    public func drag_leave [ d: Drag ]
+        drop_list = -1
+        fav_drop  = -1
+        drop_dir  = null
+        pristine  = false
 
     func lay [] -> CommitLayer
         return (layers) ? cast CommitLayer [ layers['content'] ] : null
@@ -1530,6 +1721,8 @@ element CommitView
         o : Navigator nav
         host : NavHost o.host
         if [ h.is_dir && h.file ]
+            # a folder opened from results shows all of it
+            o.find_text = ''
             o.nav_root = h.file
             sel.clear[]
             scroll.y    = 0.0
@@ -1729,18 +1922,6 @@ element CommitView
         hov_mx = rx
         hov_my = ry
         hov_in = true
-        if [ sb_drag ]
-            sbl : ScrollLayer (layers) ? cast ScrollLayer [
-                layers['scrollbar'] ] : null
-            if [ sbl ]
-                sy : f32 [ sbl.drag_to[ ry - scroll.y ] ]
-                # the element's ease takes it there, a frame at a time
-                if [ sy >= 0.0 ]
-                    scroll_goal = sy
-                    scroll_anim = true
-                    pristine    = false
-                    ux.will_animate = true
-            return
         nrow : i32 [ -1 ]
         ntab : i32 [ -1 ]
         nctl : i32 [ -1 ]
@@ -1805,7 +1986,7 @@ element CommitView
             ts_ : i32 [ tv.index_of[ '/' ] ]
             # a drive or a pinned folder: its whole path
             dfk : bool [
-                tk.starts_with[ 'd:' ] || tk.starts_with[ 'f:' ] ]
+                tk.starts_with[ 'd:' ] || tk.starts_with[ 'v:' ] ]
             if [ dfk ]
                 tip_ = tv
             el
@@ -1874,7 +2055,7 @@ element CommitView
             down_on = false
             dx : f32 [ ev.mouse.pos.x - down_x ]
             dy : f32 [ ev.mouse.pos.y - down_y ]
-            if [ !del_path && !sb_drag && dx * dx + dy * dy <= 36.0 ]
+            if [ !del_path && dx * dx + dy * dy <= 36.0 ]
                 press_act[ ev ]
         # a held delete: released over it once full, the entry goes;
         # anywhere else, or early, it is a cancel
@@ -1892,14 +2073,8 @@ element CommitView
             del_path = null
             animated = false
             pristine = false
-        sb_drag = false
-        sbl : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        if [ sbl ]
-            sbl.active = false
-            ux.will_animate = true
 
-    # the scrollbar and a held delete take the press; the rest waits
+    # a held delete takes the press; the rest waits
     # for the release
     func on_press [ ev: Event ]
         ev.no_default = true
@@ -1956,24 +2131,6 @@ element CommitView
         rx : f32 [ ev.mouse.pos.x - ly.bounds.x ]
         ry : f32 [ ev.mouse.pos.y - ly.bounds.y ]
         ev.no_default = true
-        # the standard scrollbar: same grab/drag as every element
-        sbl : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        grab : f32 [
-            (sbl && sbl.thumb_w > 0.0) ? sbl.thumb_w * 2.0 + 8.0 * u
-            : 16.0 * u ]
-        if [ sbl && sbl.scroll_max > 0.0 && rx > ly.bounds.w - grab ]
-            my : f32 [ ry - scroll.y ]
-            sbl.grab_at[ my ]
-            sy : f32 [ sbl.drag_to[ my ] ]
-            if [ sy >= 0.0 ]
-                scroll_goal = sy
-                scroll_anim = true
-                sb_drag     = true
-                sbl.active  = true
-                pristine    = false
-                ux.will_animate = true
-            return
         # the navigation column first, at the far left, fixed
         if [ side_w > 0.0 && rx < 6.0 * u + side_w ]
             ryp : f32 [ ry - scroll.y ]
@@ -1996,14 +2153,19 @@ element CommitView
                     && rx >= 6.0 * u + side_w - 32.0 * u ]
                     o.repo_forget[ val ]
                 el [ key_.starts_with[ 'u:' ] ] o.side_pick_user[ val ]
-                # a pinned folder's - (shift) unpins it
+                # a favorite's - (shift) takes it out
                 el [
-                    key_.starts_with[ 'f:' ] && ux.shift
+                    key_.starts_with[ 'v:' ] && ux.shift
                     && rx >= 6.0 * u + side_w - 32.0 * u ]
-                    o.pin_toggle[ path val ]
-                el [
-                    key_.starts_with[ 'd:' ]
-                    || key_.starts_with[ 'f:' ] ]
+                    o.fav_remove[ val ]
+                # a favorite folder is gone into, a file opens
+                el [ key_.starts_with[ 'v:' ] ]
+                    vp : path val
+                    if [ vp.is_dir[] ] o.side_pick_folder[ val ]
+                    el
+                        host.open_file*[ vp ]
+                        host.exit_finder*[]
+                el [ key_.starts_with[ 'd:' ] ]
                     o.side_pick_folder[ val ]
                 el [ rx >= 6.0 * u + side_w - 32.0 * u ]
                     o.repo_dock_toggle[ val ]

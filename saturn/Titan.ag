@@ -1,23 +1,7 @@
-# titan: a planet module over the scenes utilities
-export 0.1.0
-export scenes ['Titan']
-export dependencies ['orbiter']
-import vec
-import img
-import gltf
-import trinity
-import tls
-import scenes
+extend saturn
 
-import <stdio.h>
-import <stdlib.h>
-# posix.h carries unistd where the header does not exist
-ifdef [ windows ]
-    import <posix.h>
-ifndef [ windows ]
-    import <unistd.h>
-        +_DEFAULT_SOURCE
-        +_XOPEN_SOURCE=500
+# titan: saturn's moon under its haze, saturn and the rings over
+# it. a vantage of the Saturn scene
 
 # titan: NASA/JPL-Caltech/SSI Cassini ISS mosaic PIA22770 "Titan Mosaic:
 # the Surface Under the Haze"
@@ -124,7 +108,15 @@ ModelViewProject TitanShader
     }
 
 Backdrop Titan
+    # the settings it uses
+    public [ Live ] vantage : OrbitView [ OrbitView.high ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
     public func bg_color [ ] -> rgba
         return color
     frost_sharp : true
@@ -318,9 +310,3 @@ Backdrop Titan
         # shader: D-ring inner 74500 over F-ring outer 140220, and
         # the ball's 60268 over that same outer
         rings.rgeo    = vec4f [ 0.531, 0.430, 0.0, 0.0 ]
-
-# the pictures for orbiter's scene picker; last, after the bakes
-export func titan_thumbs []
-    names : vec string [] [ 'Titan' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]

@@ -1,7 +1,15 @@
 #include "birdsong.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
+#include <math.h>
+#include <time.h>
 #include <string.h>
+
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <dlfcn.h>
+#include <onnxruntime_c_api.h>
+#endif
 
 // a protobuf reader over the onnx file: only what a graph needs
 
@@ -267,3 +275,124 @@ int wav_write(const char* path, const int16_t* pcm, int64_t frames,
     fclose(fp);
     return ok;
 }
+
+int bird_place(const char* place, float* latitude, float* longitude) {
+    char* end;
+    float lat = strtof(place, &end);
+    if (end == place) return 0;
+    while (isspace((unsigned char)*end)) ++end;
+    if (*end != ',') return 0;
+    const char* next = end + 1;
+    float lon = strtof(next, &end);
+    if (next == end) return 0;
+    while (isspace((unsigned char)*end)) ++end;
+    if (*end || !isfinite(lat) || !isfinite(lon) ||
+        fabsf(lat) > 90 || fabsf(lon) > 180) return 0;
+    *latitude = lat;
+    *longitude = lon;
+    return 1;
+}
+
+int bird_week(void) {
+    time_t now = time(NULL);
+    struct tm* date = localtime(&now);
+    if (!date) return 0;
+    int part = (date->tm_mday - 1) / 7;
+    return date->tm_mon * 4 + (part > 3 ? 3 : part) + 1;
+}
+
+#if defined(__linux__) && !defined(__ANDROID__)
+
+typedef struct {
+    float score;
+    int index;
+} BirdScore;
+
+static int order_score(const void* left, const void* right) {
+    const BirdScore* a = left;
+    const BirdScore* b = right;
+    if (a->score > b->score) return -1;
+    if (a->score < b->score) return 1;
+    return a->index - b->index;
+}
+
+int bird_geo_order(const char* dir, float latitude, float longitude,
+                   int week, int* order, int count) {
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/libonnxruntime.so", dir);
+    void* runtime = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!runtime) return 0;
+    const OrtApiBase* (*get_api)(void) = dlsym(runtime, "OrtGetApiBase");
+    const OrtApi* api = get_api ? get_api()->GetApi(ORT_API_VERSION) : NULL;
+    if (!api) {
+        dlclose(runtime);
+        return 0;
+    }
+
+    OrtEnv* env = NULL;
+    OrtSessionOptions* options = NULL;
+    OrtSession* session = NULL;
+    OrtMemoryInfo* heap = NULL;
+    OrtValue* input = NULL;
+    OrtValue* output = NULL;
+    OrtTensorTypeAndShapeInfo* shape = NULL;
+    BirdScore* ranked = NULL;
+    OrtStatus* error = NULL;
+    int result = 0;
+    float points[] = { latitude, longitude, week };
+    int64_t dims[] = { 1, 3 };
+    const char* feeds[] = { "input" };
+    OrtAllocator* allocator = NULL;
+    char* name = NULL;
+    snprintf(path, sizeof(path), "%s/geo.onnx", dir);
+
+    if ((error = api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "birdsong", &env)) ||
+        (error = api->CreateSessionOptions(&options)) ||
+        (error = api->SetIntraOpNumThreads(options, 1)) ||
+        (error = api->CreateSession(env, path, options, &session)) ||
+        (error = api->GetAllocatorWithDefaultOptions(&allocator)) ||
+        (error = api->SessionGetOutputName(session, 0, allocator, &name)) ||
+        (error = api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &heap)) ||
+        (error = api->CreateTensorWithDataAsOrtValue(
+            heap, points, sizeof(points), dims, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
+            &input)) ||
+        (error = api->Run(session, NULL, feeds, (const OrtValue* const*)&input,
+                          1, (const char* const*)&name, 1, &output)) ||
+        (error = api->GetTensorTypeAndShape(output, &shape)))
+        goto done;
+
+    size_t total;
+    float* scores = NULL;
+    if ((error = api->GetTensorShapeElementCount(shape, &total)) ||
+        (error = api->GetTensorMutableData(output, (void**)&scores)) ||
+        total != (size_t)count)
+        goto done;
+    ranked = malloc(total * sizeof(*ranked));
+    if (!ranked) goto done;
+    for (int i = 0; i < count; ++i)
+        ranked[i] = (BirdScore){ scores[i], i };
+    qsort(ranked, total, sizeof(*ranked), order_score);
+    for (int i = 0; i < count; ++i)
+        order[i] = ranked[i].index;
+    result = count;
+
+done:
+    free(ranked);
+    if (error) api->ReleaseStatus(error);
+    if (name) allocator->Free(allocator, name);
+    api->ReleaseTensorTypeAndShapeInfo(shape);
+    api->ReleaseValue(output);
+    api->ReleaseValue(input);
+    api->ReleaseMemoryInfo(heap);
+    api->ReleaseSession(session);
+    api->ReleaseSessionOptions(options);
+    api->ReleaseEnv(env);
+    dlclose(runtime);
+    return result;
+}
+#else
+int bird_geo_order(const char* dir, float latitude, float longitude,
+                   int week, int* order, int count) {
+    return 0;
+}
+#endif

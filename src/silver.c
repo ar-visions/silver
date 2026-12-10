@@ -4147,7 +4147,7 @@ AU_EXPORT void silver_init(silver a) {
                 // a source the last build used is gone: rebuild
                 u64  m   = file_exists("%o", src) ?
                     source_mtime(a, src) : (u64)current_time();
-                if (m > module_file_m) module_file_m = m;
+                if (m > module_file_m) { module_file_m = m; newer = src; }
                 if (strncmp(buf, own_src->chars, len(own_src)) == 0
                         && m > own_m)
                     own_m = m;
@@ -4163,7 +4163,10 @@ AU_EXPORT void silver_init(silver a) {
                             if (nl <= 3 || strcmp(n + nl - 3, ".ag") != 0) continue;
                             path ag = form(path, "%o/%s", src_dir, n);
                             u64  am = source_mtime(a, ag);
-                            if (am > module_file_m) module_file_m = am;
+                            if (am > module_file_m) {
+                                module_file_m = am;
+                                newer = ag;
+                            }
                         }
                         closedir(dir);
                     }

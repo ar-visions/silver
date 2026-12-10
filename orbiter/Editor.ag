@@ -874,6 +874,11 @@ Layer EditorLayer
             cv.paint[ ]
             cv.restore[ ]
 
+    # a change's mark pressed on the track: the caret to it
+    func mark_pick [ i: i32 :: ed: Editor ] -> none
+        ed.hunk_goto[ i ]
+        if [ ed.ux ] ed.ux.set_focus[ ed ]
+
     func draw [ cv: Canvas ]
         editor : Editor[ parent ]
         if [ !editor ] return
@@ -947,7 +952,7 @@ Layer EditorLayer
                     if [ (hdy > 0.5) || (hdy < 0.0 - 0.5) ]
                         editor.scroll.y = filter_n[ editor.scroll.y,
                                                     editor.scroll_goal,
-                            (editor.scroll_dragging) ? 0.2 : 0.14,
+                            (editor.sb_drag) ? 0.2 : 0.14,
                                                     editor.ux.frame_factor ]
                         parent.needs_frame = true
                         if [ editor.ux ] editor.ux.will_animate = true
@@ -1126,7 +1131,7 @@ Layer EditorLayer
         sdy : f32 [ editor.scroll_goal - editor.scroll.y ]
         if [ (sdy > 0.5) || (sdy < 0.0 - 0.5) ]
             # the thumb held: 20% to the goal a frame, 80% kept
-            ease : f32 [ (editor.scroll_dragging) ? 0.2 : 0.14 ]
+            ease : f32 [ (editor.sb_drag) ? 0.2 : 0.14 ]
             editor.scroll.y = filter_n[ editor.scroll.y,
                                         editor.scroll_goal, ease,
                                         editor.ux.frame_factor ]
@@ -2153,40 +2158,19 @@ Layer EditorLayer
             cv.restore[ ]
 
         cv.clear_crop[ ]
-        # the file's git state laid inside the scrollbar's track as
-        # rails: where the added (green), changed (blue) and removed
-        # (red) runs sit in the whole file. the thumb's rest width, the
-        # track's width less
-        # 1px a side under the pointer, half alpha, solid under the
-        # pointer, and fading out as the thumb nears
-        # (gone 8px from its edge, full 16px away). the thumb paints
-        # over
+        # the file's git state as marks on the scrollbar's track:
+        # where the added (green), changed (blue) and removed (red)
+        # runs sit in the whole file; the track draws them and takes
+        # their press. the hovered one's change previews beside it
         sb_ : ScrollLayer (editor.layers) ? cast ScrollLayer [
             editor.layers['scrollbar'] ] : null
-        if [
-            sb_ && sb_.bounds && !showing
-            && !editor.no_scroll && editor.content_h > bounds.h ]
-            top_ : f32 [ bounds.y + 8.0 ]
-            vis : f32 [ sb_.bounds.y + sb_.bounds.h - top_ ]
+        if [ sb_ ]
+            ms : vec ScrollMark []
             tot : f32 [ editor.content_h ]
             if [
-                vis >= 32.0 && tot > 0.0 && !editor.diff_kinds
+                sb_.bounds && !showing && !editor.no_scroll
+                && tot > bounds.h && !editor.diff_kinds
                 && editor.hunks ]
-                # the track's width follows the pointer, as the layer's
-                # does
-                prox : f32 [ 0.0 ]
-                if [ editor.hovered ]
-                    fr_ : f32 [
-                        (1.0 - editor.cursor_pos.x) * editor.bounds.w ]
-                    prox = clamp[ 1.0 - fr_ / 90.0, 0.0, 1.0 ]
-                if [ sb_.active ] prox = 1.0
-                effw : f32 [ sb_.thumb_w * (1.0 + prox) ]
-                cx_   : f32 [
-                    sb_.bounds.x + sb_.bounds.w - sb_.thumb_w ]
-                thy  : f32 [ top_ + sb_.thumb_y_px ]
-                thb  : f32 [ thy + sb_.thumb_h_px ]
-                cv.save[ ]
-                cv.stroke_width[ 0.0 ]
                 nh_ : i32 [ i32[ editor.hunks.count ] / 3 ]
                 for [ i_: i32 0, i_ < nh_, i_ += 1 ]
                     r09 : i32 [ editor.hunk_view_row[ i_ ] ]
@@ -2195,41 +2179,18 @@ Layer EditorLayer
                     # the run shown as ghost rows spans them
                     if [ i_ == editor.ghost_hunk && editor.ghost_lines ]
                         rn_ = i32[ editor.ghost_lines.count ]
-                    ry_ : f32 [ top_ + f32[ r09 ] * lh / tot * vis ]
-                    rh_ : f32 [ f32[ rn_ ] * lh / tot * vis ]
-                    if [ rh_ < 6.0 ] rh_ = 6.0
-                    # distance to the thumb's nearest edge, 0 when under
-                    # it
-                    d_ : f32 [ 0.0 ]
-                    if [ ry_ + rh_ <= thy ] d_ = thy - (ry_ + rh_)
-                    el [ ry_ >= thb ]      d_ = ry_ - thb
-                    fa : f32 [ clamp[ (d_ - 8.0) / 8.0, 0.0, 1.0 ] ]
-                    if [ fa <= 0.0 ] continue
-                    hv : bool [ editor.rail_hover1 == i_ + 1 ]
-                    al_ : f32 [ ((hv) ? 1.0 : 0.5) * fa ]
-                    # the rail keeps the thumb's rest width until the
-                    # pointer is on it; then it fills the track. the hit
-                    # box is the track's width throughout
-                    rw_ : f32 [ ((hv) ? effw : sb_.thumb_w) - 2.0 ]
-                    rx_ : f32 [ cx_ - rw_ * 0.5 ]
-                    # square under the pointer, as the thumb goes
-                    rr_ : f32 [ (hv) ? 0.0 : 4.0 ]
-                    if [ kd8 == 1 ]
-                        cv.fill_color[
-                            rgba[ r: 0.498, g: 0.820, b: 0.545,
-                                  a: al_ ] ]
-                    el [ kd8 == 2 ]
-                        cv.fill_color[
-                            rgba[ r: 0.424, g: 0.714, b: 1.0,
-                                  a: al_ ] ]
-                    el
-                        cv.fill_color[
-                            rgba[ r: 1.0,   g: 0.416, b: 0.416,
-                                  a: al_ ] ]
-                    cv.rounded_rect[ rx_, ry_, rw_, rh_, rr_, rr_, rr_,
-                                     rr_ ]
-                    cv.paint[ ]
-                cv.restore[ ]
+                    mc : rgba [ (kd8 == 1)
+                        ? rgba[ r: 0.498, g: 0.820, b: 0.545, a: 1.0 ]
+                        : (kd8 == 2)
+                        ? rgba[ r: 0.424, g: 0.714, b: 1.0, a: 1.0 ]
+                        : rgba[ r: 1.0, g: 0.416, b: 0.416, a: 1.0 ] ]
+                    ms.push[ ScrollMark [ at: f32[ r09 ] * lh / tot,
+                        span: f32[ rn_ ] * lh / tot, color: mc ] ]
+            sb_.marks      = ms
+            sb_.hover_mark = editor.rail_hover1 - 1
+            if [ !sb_.on_mark ] sb_.on_mark = lambda mark_pick[ editor ]
+            if [ ms.count > 0 ]
+                cx_ : f32 [ sb_.bounds.x + sb_.bounds.w - sb_.thumb_w ]
                 peek_draw[ cv, editor, cx_ - sb_.thumb_w - 8.0, lh,
                            cw_tm.w, code_fs ]
         # this file's compile error, pinned along the foot as the scope
@@ -2492,7 +2453,6 @@ Control Editor
     # the run
     mutable hover_edge    : bool
     # true while dragging the scrollbar thumb
-    mutable scroll_dragging : bool
     mutable sel_line      : i32 [ -1 ]
     sel_col       : i32 [ 0 ]
     mutable tab_w         : i32 [ 4 ]
@@ -5342,31 +5302,9 @@ Control Editor
     func rail_at [ mx: f32, my: f32 ] -> i32
         if [ !hunks || diff_kinds || show_hits || finder_list ]
             return -1
-        ele : (layers) ? cast EditorLayer [ layers['content'] ] : null
-        sb  : ScrollLayer (layers) ? cast ScrollLayer [
+        sb : ScrollLayer (layers) ? cast ScrollLayer [
             layers['scrollbar'] ] : null
-        if [ !ele || !ele.bounds || !sb || !sb.bounds || content_h <= ele.bounds.h ]
-            return -1
-        lh  : f32 [ (lh_cache > 0.0) ? lh_cache : 22.0 ]
-        top : f32 [ ele.bounds.y + 8.0 ]
-        vis : f32 [ sb.bounds.y + sb.bounds.h - top ]
-        if [ vis < 32.0 || content_h <= 0.0 ] return -1
-        # the track's column at its widest, where the pointer is when it
-        # presses
-        cx  : f32 [ sb.bounds.x + sb.bounds.w - sb.thumb_w ]
-        if [ mx < cx - sb.thumb_w || mx >= cx + sb.thumb_w ] return -1
-        vy  : f32 [ my - scroll.y ]
-        n   : i32 [ i32[ hunks.count ] / 3 ]
-        for [ i: i32 0, i < n, i += 1 ]
-            ry : f32 [
-                top + f32[ hunk_view_row[ i ] ] * lh / content_h * vis ]
-            rn : i32 [
-                (i == ghost_hunk && ghost_lines)
-                ? i32[ ghost_lines.count ] : hunks[ i * 3 + 1 ] ]
-            rh : f32 [ f32[ rn ] * lh / content_h * vis ]
-            if [ rh < 6.0 ] rh = 6.0
-            if [ vy >= ry && vy < ry + rh ] return i
-        return -1
+        return (sb) ? sb.mark_at[ mx, my - scroll.y ] : -1
 
     # a rail's click: the caret to the hunk's first row, brought into
     # view
@@ -5799,41 +5737,6 @@ Control Editor
                     o_.console_reveal[ pane_index, key ]
                 ev.no_default = true
                 return
-        # the scrollbar's thumb and the git rails beside it come first:
-        # the pinned band drawn under them must never take their press
-        ele0 : (layers) ? cast EditorLayer [ layers['content'] ] : null
-        sb0  : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        if [ ele0 && ele0.bounds && sb0 && sb0.scroll_max > 0.0 ]
-            grab : f32 [
-                (sb0.thumb_w > 0.0) ? sb0.thumb_w * 2.0 + 8.0 : 16.0 ]
-            if [ ev.mouse.pos.x - ele0.bounds.x > ele0.bounds.w - grab ]
-                my0 : f32 [ ev.mouse.pos.y - ele0.bounds.y - scroll.y ]
-                # the thumb itself first; off it, a rail under the
-                # pointer goes to its hunk; else the track jumps the
-                # thumb there
-                if [
-                    my0 < sb0.thumb_y_px
-                    || my0 >= sb0.thumb_y_px + sb0.thumb_h_px ]
-                    prl : i32 [
-                        rail_at[ ev.mouse.pos.x, ev.mouse.pos.y ] ]
-                    if [ prl >= 0 ]
-                        # a removal stays folded in the code; its lines
-                        # show in the rail's preview
-                        hunk_goto[ prl ]
-                        if [ ux ] ux.set_focus[ a ]
-                        ev.no_default = true
-                        return
-                sb0.grab_at[ my0 ]
-                sy0 : f32 [ sb0.drag_to[ my0 ] ]
-                if [ sy0 >= 0.0 ]
-                    scroll_goal   = sy0
-                    scroll_dragging = true
-                    sb0.active      = true
-                    pristine        = false
-                    ux.will_animate = true
-                if [ rview ] ev.no_default = true
-                return
         # the pinned band is drawn over everything else: a press on one
         # of its rows goes to that declaration and nothing else sees the
         # press
@@ -6102,23 +6005,11 @@ Control Editor
         # with the source showing, the moves are the editor's
         if [ win_av[] && win_live[] ]
             if [ win_av[].view_move*[ ev ] ] return
-        if [ !scroll_dragging && rview && rview.view_move*[ ev ] ]
+        if [ !sb_drag && rview && rview.view_move*[ ev ] ]
             pristine = false
             ux.will_animate = true
             return
         ele : (layers) ? cast EditorLayer [ layers['content'] ] : null
-        if [ scroll_dragging && ele ]
-            sb : ScrollLayer (layers) ? cast ScrollLayer [
-                layers['scrollbar'] ] : null
-            if [ sb ]
-                sy : f32 [
-                    sb.drag_to[
-                        ev.mouse.pos.y - ele.bounds.y - scroll.y ] ]
-                # the draw eases to it: frames between the moves
-                if [ sy >= 0.0 ] scroll_goal = sy
-            pristine = false
-            ux.will_animate = true
-            return
         if [ dragging ]
             place_cursor[ ev ]
             pristine = false
@@ -6146,12 +6037,6 @@ Control Editor
         # the git rail in the scrollbar's track under the pointer, the
         # thumb aside
         rl1 : i32 [ rail_at[ ev.mouse.pos.x, ev.mouse.pos.y ] + 1 ]
-        sbh : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        if [ rl1 > 0 && sbh && ele && ele.bounds ]
-            vyh : f32 [ ev.mouse.pos.y - ele.bounds.y - scroll.y ]
-            if [ vyh >= sbh.thumb_y_px && vyh < sbh.thumb_y_px + sbh.thumb_h_px ]
-                rl1 = 0
         if [ rl1 != rail_hover1 ]
             rail_hover1 = rl1
             if [ rl1 > 0 ] peek_fill[ rl1 - 1 ]
@@ -6174,7 +6059,7 @@ Control Editor
             hg = false
             hp = i32 [ vy / lh ]
         # a scrollbar drag crossing the band is not a hover on its rows
-        if [ scroll_dragging ] hp = -1
+        if [ sb_drag ] hp = -1
         # the error band at the foot hides the rows under it too
         herr : bool [
             err_band_text[] != null && vy >= ele.bounds.h - lh
@@ -6243,13 +6128,7 @@ Control Editor
             if [ ux.pressing ] press_at[ ev ]
         if [ win_av[] ] win_av[].view_release*[ ev ]
         if [ rview ] rview.view_release*[ ev ]
-        dragging        = false
-        scroll_dragging = false
-        sb : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        if [ sb ]
-            sb.active = false
-            ux.will_animate = true
+        dragging = false
 
     func on_wheel [ ev: Event ]
         # the wheel is the pane's (its text, or its app): no default

@@ -4,8 +4,10 @@ silver is a native build language. A `.ag` file is a module. A module
 builds to a shared library, and to an executable when it declares an app.
 
 Types are Au types. Au is the C runtime silver is written on: reference
-counting, reflection, single inheritance. A class declared in silver is the
-same struct in C, with the same fields and the same type descriptor.
+counting, and for every type a list of its members (fields with their
+types and meta, methods with their arguments), enumerated at run time.
+A class declared in silver is the same struct in C, with the same
+fields and the same list of members.
 
 An import line is a git repository at a commit, a C or C++ header, or
 another module; silver clones it, builds it with its own build system, and

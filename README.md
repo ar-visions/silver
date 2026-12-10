@@ -67,8 +67,12 @@ macros can be used directly; no bindings are written or generated.
 
 ## C and C++ together
 
-Objects live on **Au**, a small C runtime: reference counting,
-reflection and single inheritance. C, C++ and silver share it. A
+Objects live on **Au**, a small C runtime with reference counting.
+Every type keeps a list of its members at run time: each field
+with its type, place and meta, each method with its arguments. A
+program walks those members to read and write an object by name;
+that is how `.agi` files and launch properties are read and written.
+C, C++ and silver share it. A
 `myapp.c` or `myapp.cc` file next to `myapp.ag` is compiled into the
 same module and sees the same types and fields.
 

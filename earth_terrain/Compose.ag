@@ -1,6 +1,6 @@
 # the ground composed with the sky's clouds and its own: the sim's
 # layer over the ground's picture
-extend flightsim
+extend earth_terrain
 
 # the ground and the clouds before it: where ground was drawn, the
 # clouds' layer (premultiplied) over it; elsewhere clear (the sky)
@@ -51,12 +51,20 @@ ModelViewProject GroundCompose
     func fragment [] -> GLSL none {
         // the ground, premultiplied (clear where none: the sky and
         // sea are behind this layer); the clouds go over both
-        vec4 g = texture(ground, v_uv);
+        // (a seabed's pixel, under alpha 0.04, holds its colour for
+        // the sea seen through: none of the ground here)
+        ivec2 gz = textureSize(ground, 0);
+        vec4  g  = texelFetch(ground, clamp(ivec2(v_uv * vec2(gz)),
+                              ivec2(0), gz - 1), 0);
+        if (g.a < 0.04) g = vec4(0.0);
         // the cloud texels round this pixel under a tent two texels
         // wide (it evens out the march's still noise), each kept only
         // where it lies before this pixel's own ground
         float gw = exp2(texture(gdepth, v_uv).r * ubo.code.x) - 1.0;
         float bd = 0.03 * gw + 40.0;
+        // a plant's soft edge lets the clouds behind it through; the
+        // sea (clear, its depth drawn) hides them as land does
+        float open = (g.a < 0.02) ? 0.0 : 1.0 - g.a;
         vec2  cs = vec2(textureSize(clouds, 0));
         vec2  f  = v_uv * cs - 0.5;
         vec2  b  = floor(f);
@@ -75,8 +83,7 @@ ModelViewProject GroundCompose
                 // behind the ground, still seen through the share of
                 // the pixel it leaves open (a plant's soft edge)
                 float vis = (cd >= 0.99999) ? 1.0
-                          : max(smoothstep(-bd, bd, gw - cw),
-                                1.0 - g.a);
+                          : max(smoothstep(-bd, bd, gw - cw), open);
                 vec4  ct  = (ubo.code.z > 0.5) ? texture(clouds_b, tuv)
                                                : texture(clouds, tuv);
                 c  += ct * wt * vis;
@@ -99,8 +106,7 @@ ModelViewProject GroundCompose
                 float cd  = texture(fdepth, tuv).r;
                 float cw  = exp2(cd * ubo.code.y) - 1.0;
                 float vis = (cd >= 0.99999) ? 1.0
-                          : max(smoothstep(-bd, bd, gw - cw),
-                                1.0 - g.a);
+                          : max(smoothstep(-bd, bd, gw - cw), open);
                 cf += texture(cfar, tuv) * wt * vis;
                 wf += wt;
             }
@@ -146,6 +152,8 @@ element TerrainLayer
         if [ sky ]
             over       = sky.over_ground[]
             over_depth = sky.over_depth[]
+            # no clouds: the last ones' pictures left out
+            if [ sky.no_clouds ] over = null
         if [ !over || !over_depth || !depth ]
             cv.draw_image[ tex, r ]
             return

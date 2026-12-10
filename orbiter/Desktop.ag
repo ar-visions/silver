@@ -64,7 +64,7 @@ element HomeView
                 pv : PlatformView pl
                 pv.top_down = true
                 pv.shown = orb.desk_agent_on[]
-                    && orb.desk_side[ bounds.w ] > 0.0
+                    && orb.desk_side[ bounds.w, false ] > 0.0
                 # it paints every frame: its siblings must come after
                 animated = pv.shown || pl.opacity > 0.0
                 px : f32 [ round[ bounds.w - ps * 0.92 ] ]
@@ -90,7 +90,7 @@ element HomeView
                 un : f32 ux_unit[ ux ]
                 pad : f32 [ round[ 24.0 * un ] ]
                 gap : f32 [ round[ 10.0 * un ] ]
-                side : f32 orb.desk_side[ bounds.w ]
+                side : orb.desk_side[ bounds.w, false ]
                 pt : f32 [ pad + orb.desk_top ]
                 pr : f32 [ (side > 0.0) ? side + gap : pad ]
                 t['dagent_pane'] = DeskAgentPane [ area: Region [
@@ -114,10 +114,7 @@ element HomeView
 func desk_cell [ w: Window ] -> f32
     return round[ 139.0 * ux_unit[ w ] ]
 
-# a widget on the desktop: its module's hosted instance, drawn as it
-# paints (its ground is clear). an empty one shows the modules it can
-# be, as a store's folder does. in edit mode (a held press) a drag
-# takes it to another place in the stack; x takes it off
+# A desktop widget or its preview in the Orbiter menu.
 element DeskWidget
     focusable : true
     # paints into the apps grid's canvas: one picture for both
@@ -125,10 +122,10 @@ element DeskWidget
     public index : i32
     # mounted over the apps (else at their side)
     public top   : bool
-    # dragged in edit mode: where the press went down, how far it went
+    public menu  : bool
     mutable drag : bool
-    mutable from : vec2f
-    mutable went : vec2f
+    mutable from : f32
+    mutable went : f32
     # the chooser's cards as last laid out: one a widget module
     mutable picks : vec string
     mutable pick_x : vec f32
@@ -138,15 +135,9 @@ element DeskWidget
     func orb [] -> orbiter
         return cast orbiter [ (ux) ? ux.app_object : null ]
 
-    # edit mode: a held press arranges the desktop (the grid holding
-    # it) or it
-    func editing [] -> bool
-        return arranging || (parent && parent.arranging)
-
-    # its place in the stack were it let go now: the widgets whose
-    # middle is above the pointer
+    # Drop after widgets with centers above the pointer.
     func goal [] -> i32
-        mid : f32 [ bounds.y + from.y + went.y ]
+        mid : f32 [ bounds.y + from + went ]
         k : i32 [ 0 ]
         if [ parent && parent.elements ]
             for [ c: element, id: string ] in parent.elements
@@ -154,6 +145,9 @@ element DeskWidget
                     continue
                 if [ c.bounds.y + c.bounds.h * 0.5 < mid ] k += 1
         return k
+
+    func remove_size [] -> f32
+        return round[ 30.0 * ux_unit[ ux ] ]
 
     # the desktop's clock always shows: the widget fades out over
     # 32 px above it, and nothing of it is left from there down
@@ -185,9 +179,12 @@ element DeskWidget
         o : orbiter orb[]
         if [ !o ] return
         cv : Canvas w.screen
-        oy : f32 [ (drag) ? went.y : 0.0 ]
+        oy : f32 [ (drag) ? went : 0.0 ]
         bw : f32 [ bounds.w ]
         bh : f32 [ bounds.h ]
+        if [ menu ]
+            draw_preview[ cv, o, oy, bw, bh ]
+            return
         # a free window's ground: the scene's blur, its tint
         cv.save[]
         cv.clip_rounded_rect[ 0.0, oy, bw, bh, 8.0, 8.0, 8.0, 8.0 ]
@@ -210,8 +207,6 @@ element DeskWidget
             cv.clip_rounded_rect[ 0.0, oy, bw, bh, 8.0, 8.0, 8.0, 8.0 ]
             av.draw_frame[ cv, rect [ x: 0.0, y: oy, w: bw, h: bh ] ]
             cv.restore[]
-        el
-            draw_chooser[ cv, o, 0.0, oy, bw, bh ]
         # its edge: an 8 px inner glow, bright at the edge, no border
         cv.save[]
         cv.fill_color[ rgba [ '#0000' ] ]
@@ -224,18 +219,46 @@ element DeskWidget
         cv.no_shadows[]
         cv.restore[]
         clock_fade[ cv, w, oy, bw, bh ]
-        if [ !editing[] ] return
-        # edit mode: its outline and the x that takes it off
+
+    func draw_preview [ cv: Canvas, o: orbiter, oy: f32,
+                        bw: f32, bh: f32 ]
+        md : o.widget_mod[ index ]
+        av : AppView [ (o.desk_views)
+            ? o.desk_views[ o.desk_widgets[ index ] ] : null ]
         cv.save[]
-        cv.fill_color[ rgba [ '#0000' ] ]
-        cv.stroke_color[ rgba [ '#c890ffcc' ] ]
-        cv.stroke_width[ 1.0 ]
-        cv.stroke_offset[ -0.5 ]
-        cv.rounded_rect[ 0.0, oy, bw, bh, 8.0, 8.0, 8.0, 8.0 ]
-        cv.paint[]
-        cv.fill_color[ rgba [ '#1a1440ee' ] ]
+        cv.clip_rounded_rect[ 0.0, oy, bw, bh, 8.0, 8.0, 8.0, 8.0 ]
+        if [ av && av.have_frame ]
+            av.draw_fitted[ cv, rect [ x: 0.0, y: oy, w: bw, h: bh ] ]
+        el [ md == '-' ]
+            draw_chooser[ cv, o, 0.0, oy, bw, bh ]
+        el
+            fp : i32 [ round[ 17.0 * ux_unit[ ux ] ] ]
+            sd : f32 [ min[ 56.0, min[ bw, bh * 0.5 ] ] ]
+            mid : f32 [ oy + bh * 0.5 ]
+            for [ ae: AppEntry ] in o.app_entries[]
+                if [ ae.name != md ] continue
+                icon : o.widget_icon[ ae ]
+                if [ icon ]
+                    icon.paint[ cv, (bw - sd) * 0.5, mid - sd, sd ]
+                break
+            cv.set_font[ shared_font[ cv,
+                'fonts/BarlowCondensed-Regular.ttf', fp ] ]
+            cv.font_size[ fp ]
+            cv.fill_color[ rgba [ '#ffffffdd' ] ]
+            cv.draw_text[ md, rect [ x: 0.0, y: mid, w: bw, h: 26.0 ],
+                vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ],
+                Overflow.ellipsis, null, true ]
+        cv.restore[]
+        edge : rect [ x: 0.75, y: oy + 0.75,
+            w: bw - 1.5, h: bh - 1.5 ]
+        dash_round[ cv, edge, 8.0, false ]
+        cv.save[]
+        cv.fill_color[ rgba [ '#0009' ] ]
         cv.stroke_width[ 0.0 ]
-        cv.rounded_rect[ bw - 24.0, oy + 4.0, 20.0, 20.0,
+        th : remove_size[]
+        cx : f32 [ bw - th * 0.5 ]
+        cy : f32 [ oy + th * 0.5 ]
+        cv.rounded_rect[ cx - 10.0, cy - 10.0, 20.0, 20.0,
                          10.0, 10.0, 10.0, 10.0 ]
         cv.paint[]
         cv.restore[]
@@ -243,10 +266,10 @@ element DeskWidget
         cv.fill_color[ rgba [ '#0000' ] ]
         cv.stroke_color[ rgba [ '#ffffffdd' ] ]
         cv.stroke_width[ 1.5 ]
-        cv.move_to[ bw - 18.0, oy + 10.0 ]
-        cv.line_to[ bw - 10.0, oy + 18.0 ]
-        cv.move_to[ bw - 10.0, oy + 10.0 ]
-        cv.line_to[ bw - 18.0, oy + 18.0 ]
+        cv.move_to[ cx - 4.0, cy - 4.0 ]
+        cv.line_to[ cx + 4.0, cy + 4.0 ]
+        cv.move_to[ cx + 4.0, cy - 4.0 ]
+        cv.line_to[ cx - 4.0, cy + 4.0 ]
         cv.paint[]
         cv.restore[]
 
@@ -290,22 +313,15 @@ element DeskWidget
     func on_press [ ev: Event ]
         o : orbiter orb[]
         if [ !o ] return
-        p : vec2f ev.mouse.pos
-        if [ editing[] ]
+        if [ menu ]
+            if [ ev.mouse.button != 0 || !o.orb_mode[] ] return
             ev.no_default = true
-            if [ p.x > bounds.w - 26.0 && p.y < 26.0 ]
+            p : vec2f ev.mouse.pos
+            th : remove_size[]
+            if [ p.x > bounds.w - th && p.y < th ]
                 o.widget_remove[ index ]
                 return
-            drag = true
-            from = p
-            went = vec2f [ 0.0, 0.0 ]
-            set_capture[]
-            return
-        av : AppView o.widget_view[ index ]
-        if [ !av ]
-            # the chooser: a card makes it that widget
-            ev.no_default = true
-            if [ picks ]
+            if [ picks && o.widget_mod[ index ] == '-' ]
                 for [ i: i32 0, i < picks.count, i += 1 ]
                     if [ p.x >= pick_x[ i ]
                          && p.x < pick_x[ i ] + pick_s
@@ -313,15 +329,22 @@ element DeskWidget
                          && p.y < pick_y[ i ] + pick_s ]
                         o.widget_pick[ index, picks[ i ] ]
                         return
+            if [ top ] return
+            drag = true
+            from = p.y
+            went = 0.0
+            set_capture[]
             return
-        if [ av.view_press[ ev ] ] ev.no_default = true
+        av : AppView o.widget_view[ index ]
+        if [ av && av.view_press[ ev ] ] ev.no_default = true
         set_focus[]
 
     func on_move [ ev: Event ]
         if [ drag ]
-            went = vec2f [ 0.0, ev.mouse.pos.y - from.y ]
+            went = ev.mouse.pos.y - from
             repaint_held[ a, false ]
             return
+        if [ menu ] return
         o : orbiter orb[]
         av : AppView (o) ? o.widget_view[ index ] : null
         if [ av ] av.view_move[ ev ]
@@ -332,16 +355,18 @@ element DeskWidget
         if [ drag ]
             k : i32 goal[]
             drag = false
-            went = vec2f [ 0.0, 0.0 ]
+            went = 0.0
             release_capture[]
             o.widget_reorder[ index, k ]
+            repaint_held[ a, false ]
             return
+        if [ menu ] return
         av : AppView o.widget_view[ index ]
         if [ av ] av.view_release[ ev ]
 
     public func on_wheel [ ev: Event ]
         o : orbiter orb[]
-        if [ !o || editing[] ] return
+        if [ !o || menu ] return
         # the widget's, or the desktop's under it: no default
         ev.no_default = true
         av : AppView o.widget_view[ index ]
@@ -350,23 +375,24 @@ element DeskWidget
             o.desk_wheel[ f32[ ev.mouse.wheel_delta.y ] ]
 
     func on_key [ ev: Event ]
+        if [ menu ] return
         o : orbiter orb[]
         av : AppView (o) ? o.widget_view[ index ] : null
-        if [ av && !editing[] ] av.on_key*[ ev ]
+        if [ av ] av.on_key*[ ev ]
 
     func on_char [ ev: Event ]
+        if [ menu ] return
         o : orbiter orb[]
         av : AppView (o) ? o.widget_view[ index ] : null
-        if [ av && !editing[] ] av.on_text*[ ev ]
+        if [ av ] av.on_text*[ ev ]
 
     # the hosted app's own focus says, as a pane's
     public func takes_words [] -> bool
+        if [ menu ] return false
         o : orbiter orb[]
         av : AppView (o) ? o.widget_view[ index ] : null
-        return av != null && !editing[] && av.app_words
+        return av != null && av.app_words
 
-# the menu's widgets: each module that is one, as a card; lit while
-# on the desktop; a tap puts it on or takes it off
 # the phone's switcher (its power button held): the running windows
 # across the top, the power slide at its foot; a press on its ground
 # puts it away
@@ -1214,6 +1240,7 @@ element ScreenDark
         ev.no_default     = true
         ev.no_propagation = true
 
+# The catalog toggles widgets on or off the desktop.
 element WidgetPick
     mutable picks  : vec string
     mutable pick_x : vec f32
@@ -1280,11 +1307,61 @@ element WidgetPick
                 pristine = false
                 return
 
+Control WidgetCatalog
+    func init []
+        o : cast orbiter [ ux.app_object ]
+        if [ !o ] return
+        scroll.y = o.widget_catalog_y
+        scroll_goal = scroll.y
+
+    func on_frame [ w: Window ]
+        o : cast orbiter [ w.app_object ]
+        if [ !o || !o.orb_mode[] ] return
+        o.widget_catalog_y = scroll.y
+
+    func render [] -> Elements
+        t : Elements []
+        o : cast orbiter [ ux.app_object ]
+        if [ !o || !bounds || bounds.w <= 0.0 ] return t
+        un : f32 ux_unit[ ux ]
+        gap : f32 [ round[ 10.0 * un ] ]
+        head : f32 [ round[ 30.0 * un ] ]
+        wide : f32 [ bounds.w - gap * 2.0 ]
+        total : f32 [ 0.0 ]
+        count : i32 [ (o.desk_widgets) ? o.desk_widgets.count : 0 ]
+        cw : f32 [ round[ 64.0 * un ] + round[ 24.0 * un ] ]
+        rh : f32 [ round[ 64.0 * un ] + round[ 30.0 * un ] ]
+        n : i32 [ 0 ]
+        for [ ae: AppEntry ] in o.app_entries[]
+            if [ ae.widget && ae.widget.count > 0 ] n += 1
+        cols : i32 [ max[ 1, i32[ (wide - gap * 2.0) / cw ] ] ]
+        rows : i32 [ max[ 1, (n + cols - 1) / cols ] ]
+        total = head + f32[ rows ] * rh + gap
+        ws : Elements []
+        ws['widget_pick'] = WidgetPick [ area: Region [
+            'l{gap}px t{head}px r{gap}px b{gap}px' ] ]
+        t['widget_group'] = SetGroup [ title: 'Widgets',
+            head_h: head, elements: ws, area: Region [
+                'l{gap}px t0+ r{gap}px h{total}px' ] ]
+        if [ count > 0 ]
+            t['menu_widgets_title'] = HomeLabel [ label: 'On desktop',
+                area: Region [ 'l{gap}px t{gap}px+ r0 h{head}px' ] ]
+            total += gap + head
+        for [ i: i32 0, i < count, i += 1 ]
+            h : f32 [ round[ wide * o.widget_ratio[ i ] ] ]
+            t['menu_widget_{i}'] = DeskWidget [ menu: true,
+                index: i, focusable: false, area: Region [
+                    'l{gap}px t{gap}px+ r{gap}px h{h}px' ] ]
+            total += h + gap
+        content_h = total + gap
+        return t
+
 # a narrow desktop's widgets as tabs: their names, the shown one
 # bold; a press shows that one
 element DeskTabs
     # paints into the apps grid's canvas: one picture for both
     no_cache : true
+    public menu : bool
     mutable tab_x : vec f32
     # the widget each tab is (hidden ones have none)
     mutable tab_i : vec i32
@@ -1304,7 +1381,7 @@ element DeskTabs
         x : f32 [ 0.0 ]
         tab_i = vec i32 []
         for [ i: i32 0, i < o.desk_widgets.count, i += 1 ]
-            if [ !o.widget_shown[ i ] ] continue
+            if [ !menu && !o.widget_shown[ i ] ] continue
             tab_i.push[ i ]
             on : bool [ i == o.desk_tab ]
             ff : string [ (on) ? 'fonts/BarlowCondensed-Bold.ttf'
@@ -1331,6 +1408,7 @@ element DeskTabs
             if [ p.x >= tab_x[ i ] && p.x < tab_x[ i + 1 ]
                  && tab_i && i < tab_i.count ]
                 o.widget_show[ tab_i[ i ] ]
+                repaint_held[ a, false ]
                 return
 
 # a module's icon: icon.png, its export's icon, else a cube
@@ -1369,6 +1447,9 @@ class AppEntry
     public widget  : string
     # the args its service runs with (export serves ['--serve 7788'])
     public serves  : string
+    # what it gives the apps that sense it (export provides
+    # ['gaze']): it runs only while one does
+    public provides : string
     # the line it runs at every start, in the background (export
     # startup ['steam -silent'])
     public startup : string
@@ -1560,7 +1641,6 @@ func orbiter.over_hide [ cancel: bool ]
 #   record window x y <file>     the window under x y
 #   record stop                  the take ends
 #   gaze x y | gaze none         the gaze, to the apps that take it
-#   service <name>               that service on while the app runs
 func orbiter.system_line [ line: string ]
     ws : vec string line.trim[].split[ ' ' ]
     if [ ws.count < 3 ] return
@@ -1570,18 +1650,6 @@ func orbiter.system_line [ line: string ]
     who  : string '{mod}-{slot}'
     if [ verb == 'hide' ]
         over_hide[ false ]
-        return
-    if [ verb == 'service' && ws.count >= 4 ]
-        nm : string ws[ 3 ]
-        if [ !service_of[ nm ] ] return
-        # the user's on: it stays; else for this app alone, unsaved
-        if [ !service_is_on[ nm ] ]
-            if [ !svc_asks ] svc_asks = vec string []
-            ask : string '{nm} {mod} {slot}'
-            if [ svc_asks.index_of[ ask ] < 0 ]
-                svc_asks.push[ ask ]
-                log 'system: {who} starts {nm}'
-        service_start[ service_of[ nm ] ]
         return
     if [ verb == 'gaze' && ws.count >= 4 ]
         words : string ws[ 3 ]
@@ -1761,22 +1829,15 @@ func orbiter.job_stop [ mod: string, jn: string ]
     df : path '{d}/{jn}.done'
     df.save[ 'stopped\n', null ]
 
-# the gaze (or the head) handed to every running app whose module
-# says export gaze (head), as its live prop: 'set gaze x y'
+# a reading ('gaze', 'head') handed to every running app whose
+# module senses it (export senses ['gaze']), as its live prop
 func orbiter.gaze_forward [ prop: string, words: string ]
     if [ !instances ] return
-    if [ !gaze_wants ] gaze_wants = map string [ string ] []
     ln : string 'set {prop} {words}\n'
+    want : vec string [] [ prop ]
     for [ av: AppView ] in instances
-        if [ !av || av.ended || !av.src ] continue
-        k : string '{prop} {av.src}'
-        if [ !gaze_wants.contains[ k ] ]
-            tx : string av.src.load[ typeid[ string ], null ]
-            yes : bool [ tx && (tx.starts_with[ 'export {prop}' ]
-                         || tx.index_of[ '\nexport {prop}' ] >= 0) ]
-            gaze_wants[ k ] = (yes) ? 'y' : 'n'
-        if [ gaze_wants[ k ] != 'y' ] continue
-        agent_sock_send[ av.sock_name[].chars, ln.chars ]
+        if [ av && !av.ended && av.src && senses_any[ av.src, want ] ]
+            agent_sock_send[ av.sock_name[].chars, ln.chars ]
 
 func orbiter.sys_reply [ who: string, ln: string ]
     l2 : string '{ln}\n'
@@ -2120,6 +2181,8 @@ func orbiter.widget_reorder [ i: i32, k: i32 ]
     desk_widgets.remove[ i ]
     desk_widgets.insert[ ln, to ]
     if [ desk_tab == i ] desk_tab = to
+    el [ i < desk_tab && desk_tab <= to ] desk_tab -= 1
+    el [ to <= desk_tab && desk_tab < i ] desk_tab += 1
     save_session[]
     if [ ux ] ux.restyle = true
 
@@ -2132,8 +2195,8 @@ func orbiter.desk_beside [ w: f32 ] -> bool
 
 # the desktop's widget side, px from the right edge (0 while they
 # sit above the apps, are hidden, or are none)
-func orbiter.desk_side [ w: f32 ] -> f32
-    if [ !desk_any[] || (desk_hide && !use_mobile)
+func orbiter.desk_side [ w: f32, menu: bool ] -> f32
+    if [ !desk_any[] || (!menu && desk_hide && !use_mobile)
          || !desk_beside[ w ] ]
         return 0.0
     return round[ w * 0.3 ]
@@ -2241,8 +2304,8 @@ func orbiter.desk_service [ w: Window ]
         ky : string desk_widgets[ i ]
         if [ desk_seen.contains[ ky ] && desk_seen[ ky ] == fr ]
             continue
-        # put away or filtered out: its pictures are not drawn
-        if [ (desk_hide && !use_mobile) || !widget_shown[ i ] ]
+        if [ !orb_mode[] && ((desk_hide && !use_mobile)
+             || !widget_shown[ i ]) ]
             continue
         desk_seen[ ky ] = fr
         if [ w.root ] mark_widget[ w.root, i ]
@@ -2304,25 +2367,27 @@ func orbiter.widget_shown [ i: i32 ] -> bool
     av : AppView desk_views[ desk_widgets[ i ] ]
     return !av || !av.no_match
 
-func orbiter.widget_els [ gw: f32 ] -> Elements
+func orbiter.widget_els [ gw: f32, menu: bool ] -> Elements
     t : Elements []
-    desk_top = 0.0
+    if [ !menu ] desk_top = 0.0
     if [ !ux || gw <= 0.0 || !desk_any[]
-         || (desk_hide && !use_mobile) ]
+         || (!menu && desk_hide && !use_mobile) ]
         return t
     un : f32 ux_unit[ ux ]
     pad : f32 [ round[ 24.0 * un ] ]
     gap : f32 [ round[ 10.0 * un ] ]
-    beside : bool desk_beside[ gw ]
-    wn : i32 [ (desk_widgets) ? desk_widgets.count : 0 ]
-    if [ wn > 0 ] widget_place[ !beside ]
-    w : f32 [ (beside) ? round[ gw * 0.3 ] - pad : gw - pad * 2.0 ]
+    side : desk_side[ gw, menu ]
+    beside : bool [ side > 0.0 ]
+    wn : i32 [ desk_widgets.count ]
+    if [ !menu ] widget_place[ !beside ]
+    w : f32 [ (beside) ? side - pad : gw - pad * 2.0 ]
     x : f32 [ (beside) ? gw - pad - w : pad ]
+    prefix : (menu) ? 'menu_' : ''
     # the side column scrolls as one
     y : f32 [ (beside) ? pad - desk_col_y : pad ]
     ah : f32 [ round[ 39.0 * un ] ]
     # why one did not start, in red
-    if [ home_why && home_why.count > 0 ]
+    if [ !menu && home_why && home_why.count > 0 ]
         tp : string [ (beside) ? 't{y}px'
             : (y == pad) ? 't{pad}px+' : 't{gap}px+' ]
         t['dagent_why'] = HomeError [ label: home_why,
@@ -2330,34 +2395,35 @@ func orbiter.widget_els [ gw: f32 ] -> Elements
         y += ah + gap
     # the running agents, and a new one, are on the task bar
     # an agent up on the desktop: its titles alone, no widgets
-    if [ desk_agent_on[] ]
+    if [ !menu && desk_agent_on[] ]
         if [ !beside ] desk_top = y - pad
         return t
     if [ !beside ]
         top : f32 [ y - pad ]
-        desk_top = top
-        if [ wn == 0 ] return t
+        if [ !menu ] desk_top = top
         desk_tab = clamp[ desk_tab, 0, wn - 1 ]
         # the tab shown hides with its widget: the first that shows
-        if [ !widget_shown[ desk_tab ] ]
+        if [ !menu && !widget_shown[ desk_tab ] ]
             for [ k: i32 0, k < wn, k += 1 ]
                 if [ widget_shown[ k ] ]
                     desk_tab = k
                     break
-        if [ !widget_shown[ desk_tab ] ] return t
+        if [ !menu && !widget_shown[ desk_tab ] ] return t
         th : f32 [ round[ 30.0 * un ] ]
         h : f32 [ round[ w * widget_ratio[ desk_tab ] ] ]
         tp : f32 [ (top > 0.0) ? gap : pad ]
-        t['widget_tabs'] = DeskTabs [
+        t['{prefix}widget_tabs'] = DeskTabs [ menu: menu,
             area: Region [ 'l{x}px t{tp}px+ w{w}px h{th}px' ] ]
-        t['widget_{desk_tab}'] = DeskWidget [ index: desk_tab,
-            top: true, area: Region [ 'l{x}px t{gap}px+ w{w}px h{h}px' ] ]
-        desk_top = top + th + gap + h
+        t['{prefix}widget_{desk_tab}'] = DeskWidget [ index: desk_tab,
+            top: true, menu: menu, focusable: !menu,
+            area: Region [ 'l{x}px t{gap}px+ w{w}px h{h}px' ] ]
+        if [ !menu ] desk_top = top + th + gap + h
         return t
     for [ i: i32 0, i < wn, i += 1 ]
-        if [ !widget_shown[ i ] ] continue
+        if [ !menu && !widget_shown[ i ] ] continue
         h : f32 [ round[ w * widget_ratio[ i ] ] ]
-        t['widget_{i}'] = DeskWidget [ index: i,
+        t['{prefix}widget_{i}'] = DeskWidget [ index: i,
+            menu: menu, focusable: !menu, no_scroll: true,
             area: Region [ 'l{x}px t{y}px w{w}px h{h}px' ] ]
         y += h + gap
     desk_col_h = y + desk_col_y
@@ -2368,17 +2434,17 @@ func orbiter.widget_els [ gw: f32 ] -> Elements
 func orbiter.desk_wheel [ dy: f32 ]
     ag : element find_el[ a, 'apps' ]
     if [ !ag ] return
-    if [ ag.bounds && desk_beside[ ag.bounds.w ]
-         && desk_col_scroll[ dy ] ] return
+    if [ ag.bounds && desk_beside[ ag.bounds.w ] ]
+        ck : element find_el[ a, 'desk_clock' ]
+        room : f32 [ (ck && ck.bounds) ? ck.bounds.y - 8.0 : 0.0 ]
+        if [ desk_col_scroll[ dy, room ] ] return
     we : Event []
     we.mouse.wheel_delta = [ 0.0, dy ]
     ag.on_wheel*[ we ]
 
 # the side column by a wheel notch, until its foot is at the
 # clock; false when it is at that end already
-func orbiter.desk_col_scroll [ dy: f32 ] -> bool
-    ck : element find_el[ a, 'desk_clock' ]
-    room : f32 [ (ck && ck.bounds) ? ck.bounds.y - 8.0 : 0.0 ]
+func orbiter.desk_col_scroll [ dy: f32, room: f32 ] -> bool
     mx : f32 [ max[ 0.0, desk_col_h - room ] ]
     was : f32 [ desk_col_y ]
     desk_col_y = clamp[ desk_col_y - dy * 26.0 * ux_unit[ ux ],
@@ -3036,32 +3102,6 @@ func orbiter.home_launch [ nm: string, an: string, model: string,
     home_open = nm
     home_keep[]
 
-# the widgets panel: each widget's card in a group, as many
-# rows as the panel's width needs
-func orbiter.widgets_body [] -> Elements
-    t : Elements []
-    un : f32 unit_px[]
-    uu : f32 ux_unit[ ux ]
-    ch : f32 [ round[ 1.1 * un ] ]
-    gap : f32 [ round[ 0.3 * un ] ]
-    sd : f32 [ round[ 64.0 * uu ] ]
-    cw : f32 [ sd + round[ 24.0 * uu ] ]
-    rh : f32 [ sd + round[ 30.0 * uu ] ]
-    n : i32 [ 0 ]
-    for [ ae: AppEntry ] in app_entries[]
-        if [ ae.widget && ae.widget.count > 0 ] n += 1
-    pw : f32 [ (panel_w > 0.0) ? panel_w : 24.0 * un ]
-    cols : i32 [ max[ 1, i32[ (pw - 4.0 * gap) / cw ] ] ]
-    rows : i32 [ max[ 1, (n + cols - 1) / cols ] ]
-    gh : f32 [ ch + f32[ rows ] * rh + gap ]
-    ws : Elements []
-    ws['widget_pick'] = WidgetPick [
-        area: Region [ 'l{gap}px t{ch}px r{gap}px b{gap}px' ] ]
-    t['widget_group'] = SetGroup [ title: 'widgets', head_h: ch,
-        elements: ws,
-        area: Region [ 'l{gap}px t0 r{gap}px h{gh}px' ] ]
-    return t
-
 # the switcher's pick: that window in the active pane
 func orbiter.switcher_pick [ iid: i32 ]
     switcher = false
@@ -3071,33 +3111,3 @@ func orbiter.switcher_pick [ iid: i32 ]
 func orbiter.switcher_shut []
     switcher = false
     if [ ux ] ux.restyle = true
-
-# a service an app started: once no app that asked runs, it ends
-# (unless the user has switched it on since)
-func orbiter.service_asks_tick []
-    if [ !svc_asks || svc_asks.count == 0 ] return
-    now : i64 epoch_millis[]
-    if [ now - svc_seen < 1000 ] return
-    svc_seen = now
-    keep : vec string []
-    gone : vec string []
-    for [ ask: string ] in svc_asks
-        ws : vec string ask.split[ ' ' ]
-        if [ ws.count < 3 ] continue
-        sl : i32 [ i32[ ws[ 2 ].integer_value[] ] ]
-        up : bool [ false ]
-        if [ instances ]
-            for [ v: AppView ] in instances
-                if [ v && !v.ended && v.slot == sl
-                     && v.app_mod == ws[ 1 ] ]
-                    up = true
-        if [ up ] keep.push[ ask ]
-        el gone.push[ ws[ 0 ] ]
-    svc_asks = keep
-    for [ nm: string ] in gone
-        still : bool [ false ]
-        for [ k: string ] in keep
-            if [ k.starts_with[ '{nm} ' ] ] still = true
-        if [ !still && !service_is_on[ nm ] ]
-            log 'orbiter: {nm} stopped: the app that asked for it ended'
-            service_stop[ nm ]

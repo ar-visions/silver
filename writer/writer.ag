@@ -82,6 +82,12 @@ class WrTile
     mutable canvas : Canvas
     mutable hash   : i64 [ -1 ]
     mutable frame  : i32 [ -1 ]
+    # which piece of its block: a tall block is painted in pieces
+    mutable part   : i32
+
+# a tile's piece of a block at most, in px (a GPU picture is at
+# most 16384 tall)
+WR_PIECE : f32 [ 4096.0 ]
 
 # a list's strings with sep between
 func joined [ v: vec string, sep: string ] -> string
@@ -985,11 +991,12 @@ element WriterPage
 
     # ---- painting ----
 
-    # a painted block, its tile kept while its look is the same
-    func tile_for [ cv: Canvas, b: WrBlock, cw: f32 ] -> WrTile
+    # a painted piece of a block (piece p: its rows from p x
+    # WR_PIECE), its tile kept while its look is the same
+    func tile_for [ cv: Canvas, b: WrBlock, cw: f32, p: i32 ] -> WrTile
         if [ !tiles ] tiles = vec WrTile []
         for [ t: WrTile ] in tiles
-            if [ t.canvas && t.hash == b.hash ]
+            if [ t.canvas && t.hash == b.hash && t.part == p ]
                 t.frame = tile_frame
                 return t
         use : WrTile [ null ]
@@ -1002,7 +1009,8 @@ element WriterPage
             tiles.push[ use ]
         # room for the paints set out past the column (code, quotes)
         wi : i32 [ i32[ ceil[ cw ] ] + 40 ]
-        hi : i32 [ i32[ ceil[ b.h ] ] + 12 ]
+        top : f32 [ f32[ p ] * WR_PIECE ]
+        hi : i32 [ i32[ ceil[ min[ b.h - top, WR_PIECE ] ] ] + 12 ]
         if [ !use.canvas ]
             use.canvas = Canvas [ vk: cv.vk, w: cv.w,
                 format: Pixel.rgba8, width: wi, height: hi,
@@ -1014,9 +1022,12 @@ element WriterPage
         tc.reset[ vec4f [ 0.0, 0.0, 0.0, 0.0 ] ]
         tc.stroke_width[ 0.0 ]
         for [ i: WrItem ] in b.items
-            paint_item[ tc, i, 20.0, 6.0 ]
+            if [ i.y + i.h < top - 6.0 || i.y > top + f32[ hi ] ]
+                continue
+            paint_item[ tc, i, 20.0, 6.0 - top ]
         tc.set_font[ null ]
         use.hash  = b.hash
+        use.part  = p
         use.frame = tile_frame
         return use
 
@@ -1179,11 +1190,17 @@ element WriterPage
             if [ i == d.cur ]
                 paint_active[ cv, b, x0, by, cw ]
                 continue
-            t : WrTile tile_for[ cv, b, cw ]
-            if [ t && t.canvas ]
-                cv.draw_canvas[ t.canvas, x0 - 20.0, by - 6.0,
-                    f32[ t.canvas.content_w ],
-                    f32[ t.canvas.content_h ] ]
+            # the pieces in view
+            n : i32 [ i32[ ceil[ b.h / WR_PIECE ] ] ]
+            for [ p: i32 0, p < max[ n, 1 ], p += 1 ]
+                py : f32 [ by + f32[ p ] * WR_PIECE ]
+                if [ py + WR_PIECE + 16.0 < vt || py - 16.0 > vb ]
+                    continue
+                t : WrTile tile_for[ cv, b, cw, p ]
+                if [ t && t.canvas ]
+                    cv.draw_canvas[ t.canvas, x0 - 20.0, py - 6.0,
+                        f32[ t.canvas.content_w ],
+                        f32[ t.canvas.content_h ] ]
         cv.paint[]
 
     # ---- the caret kept in view ----

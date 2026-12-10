@@ -93,7 +93,7 @@ ifdef [ linux ]
         import mesa/mesa-26.2.2 from https://gitlab.freedesktop.org/mesa/mesa
             PYTHONPATH={root_path}/platform/native/pylib
             PATH={root_path}/platform/native/pylib/bin:{root_path}/platform/native/bin:/usr/bin:/bin
-            -Dvulkan-drivers=freedreno
+            -Dvulkan-drivers=freedreno,broadcom
             -Dfreedreno-kmds=msm
             -Dgallium-drivers=
             -Dplatforms=
@@ -413,6 +413,118 @@ Button BootButton
                 near_inset: 6.0
     }
 
+# the Pi page's next step: pink, its label what to do now
+BootButton PiStepButton
+    style : CSS {
+        layers.body:
+            fill_color: #ff84ff2e
+            stroke_color: #ff84ff99
+            box_shadow: inset 0 0 13px #ff84ff55
+            near_inset_color: #ffb4ffff
+        layers.face:
+            label_color: #ffeaff
+        :hovered
+            layers.body:
+                fill_color: #ff84ff4c
+    }
+
+# a typed field in the buttons' look; BootSecret shows dots
+TextInput BootField
+    style : CSS {
+        layers.body:
+            fill_color: #ffffff0a
+            radius: 999
+            stroke_width: 1
+            stroke_color: #ffffff01
+            box_shadow: inset 0 0 13px #8af2
+            near_border: true
+            near_reach: 0.5
+            near_inset: 4.0
+            near_inset_color: #c890ffff
+        layers.face:
+            label_color: #e4e4ea
+            label_size: 15
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            label_offset: 14.0 0.0
+        :focused
+            layers.body:
+                fill_color: #4d3dbcaa
+                stroke_color: #806bff
+            layers.face:
+                label_color: #ffffff
+    }
+
+BootField BootSecret
+    style : CSS {
+        layers.face:
+            secret: true
+    }
+
+# a service the Pi can run: its icon and name, lit when it starts
+# by itself (pink, as the step button)
+BootButton PiService
+    style : CSS {
+        layers.face:
+            label_align: 0.0 0.5
+            label_offset: 34.0 0.0
+            label_color: #c8c8d0
+        :selected
+            layers.body:
+                fill_color: #ff84ff2e
+                stroke_color: #ff84ff99
+                box_shadow: inset 0 0 13px #ff84ff55
+            layers.face:
+                label_color: #ffeaff
+    }
+    public  module : path
+    mutable art    : AppIcon
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen ] return
+        if [ !bounds || !module ] return
+        cv : Canvas w.screen
+        if [ !art ] art = AppIcon [ file: module, module: true ]
+        side : f32 [ round[ bounds.h * 0.7 ] ]
+        y : f32 [ round[ (bounds.h - side) * 0.5 ] ]
+        art.paint[ cv, round[ bounds.h * 0.35 ], y, side ]
+
+# the diagram's parts: the board, its port, button and light, the
+# cable, and a hand's place
+element PiBoard
+    public body : Layer [ fill_color: rgba [ '#1f6b45' ],
+        stroke_width: 1.0, stroke_color: rgba [ '#7fd6a644' ],
+        radius: Radius [ '10' ] ]
+
+element PiPort
+    public body : Layer [ fill_color: rgba [ '#b8b8c4' ],
+        radius: Radius [ '3' ] ]
+
+element PiCable
+    public body : Layer [ fill_color: rgba [ '#3c3c48' ],
+        radius: Radius [ '4' ] ]
+
+element PiKey
+    public body : Layer [ fill_color: rgba [ '#d8d8e0' ],
+        radius: Radius [ '999' ] ]
+
+# the button held: the press's ring around it
+element PiPress
+    public body : Layer [ stroke_width: 2.0,
+        stroke_color: rgba [ '#ff84ff' ], radius: Radius [ '999' ] ]
+
+element PiLedGreen
+    public body : Layer [ fill_color: rgba [ '#4cff7a' ],
+        radius: Radius [ '999' ],
+        box_shadow: BoxShadow [ '0 0 10px #4cff7acc' ] ]
+
+element PiLedRed
+    public body : Layer [ fill_color: rgba [ '#ff4c4c' ],
+        radius: Radius [ '999' ],
+        box_shadow: BoxShadow [ '0 0 10px #ff4c4ccc' ] ]
+
+element PiLedOff
+    public body : Layer [ fill_color: rgba [ '#3a2a2a' ],
+        radius: Radius [ '999' ] ]
+
 # a list in a framed box: the header, then rows that scroll
 element ListBox
     # the panel's own look: the high blur under, an inner glow
@@ -566,6 +678,23 @@ element Bootstrap
     # the asahi branch's version (its Makefile), read once
     mutable asahi_version  : string
     mutable fp_version     : string
+    # Raspberry Pi's branch and its release, read once
+    mutable pi_tree        : string
+    mutable pi_version     : string
+    # the Pi page's step (build password plug write boot shell), its
+    # details shown in place of the log, the shell's session
+    mutable pi_step        : string [ '' ]
+    mutable pi_help        : bool
+    mutable pi_port        : string [ '' ]
+    mutable pi_net         : bool
+    mutable pi_sessions    : map ConsoleSession [ string ]
+    # the Wi-Fi the Pi joins: its name and password, as typed
+    mutable pi_ssid        : string [ '' ]
+    mutable pi_pass        : string [ '' ]
+    # the Pi's name on the network
+    mutable pi_name        : string [ 'orbiter-pi' ]
+    # the services the Pi starts by itself, picked on its page
+    mutable pi_services    : vec string
     # the phone page: what is on USB, said; a check-only install
     mutable phone_word     : string
     mutable phone_ok       : bool
@@ -589,10 +718,12 @@ element Bootstrap
     # the image's part of that bar; the copy takes the rest
     intern image_share : f32 [ 0.2 ]
     mutable parts      : vec Built
-    # the installer's drive picker, shown by Write installer
+    # the drive or device page, shown by Continue
     # Cancel Build: the running command's group is stopped
     mutable cancelled  : bool
     mutable usb_view   : bool
+    # where Continue installs: 'here', 'usb' or 'device'
+    public way         : string [ 'here' ]
     mutable drives     : vec UsbDrive
     mutable want_drive : string
     # the stick carries the user's ssh keys (for its install)
@@ -644,7 +775,7 @@ element Bootstrap
     # the hardware a kernel is built for
     public func hardwares [] -> vec string
         return vec string [] [ 'x64', 'ARM64', 'Apple', 'Surface',
-                               'Fairphone 6' ]
+                               'Fairphone 6', 'Raspberry Pi 5' ]
 
     # the kernels the chosen hardware takes: kernel.org's for x64
     # and ARM64, the series linux-surface patches, Asahi's branch
@@ -652,6 +783,9 @@ element Bootstrap
         if [ want_hardware == 'Fairphone 6' ]
             if [ !fp_version ] fp_version = fairphone_release[]
             return vec string [] [ fp_version ]
+        if [ want_hardware == 'Raspberry Pi 5' ]
+            if [ !pi_version ] pi_version = pi_release[]
+            return vec string [] [ pi_version ]
         if [ want_hardware == 'Apple' ]
             if [ !asahi_version ] asahi_version = asahi_release[]
             return vec string [] [ asahi_version ]
@@ -735,6 +869,7 @@ element Bootstrap
     func amd_offered [] -> bool
         return want_hardware != 'Apple'
             && want_hardware != 'Fairphone 6'
+            && want_hardware != 'Raspberry Pi 5'
 
     func intel_offered [] -> bool
         return want_hardware == 'x64' || want_hardware == 'Surface'
@@ -1045,6 +1180,7 @@ element Bootstrap
 
     # one line of sh_copy's: the exit status, a count, or words
     func copy_line [ ln: string, code: i32 ] -> i32
+        if [ job == 'pi' ] pi_follow[ ln ]
         sp : i32 [ i32[ ln.index_of[ ' ' ] ] ]
         if [ ln.starts_with[ 'status ' ] ]
             return ln.mid[ 7, ln.count - 7 ].integer_value[]
@@ -1266,6 +1402,84 @@ element Bootstrap
         scan[]
         return true
 
+    # Raspberry Pi's kernel tree: its default branch, rpi-6.18.y
+    func pi_branch [] -> string
+        api : 'https://api.github.com/repos/raspberrypi/linux'
+        cmd : 'curl -s --max-time 6 {api}'
+        fh_cmd : command [ cmd ]
+        fh : handle fh_cmd.stream[]
+        b : local i8 [ 1024 ]
+        br : string ''
+        key : '"default_branch": "'
+        while [ fh && fgets[ @b[0], 1024, fh ] && br.count == 0 ]
+            raw : string [ @b[0] ]
+            ln : raw.trim[]
+            if [ ln.starts_with[ key ] ]
+                rest : ln.mid[ key.count, ln.count - key.count ]
+                q : i32 [ rest.index_of[ '"' ] ]
+                if [ q > 0 ] br = rest.mid[ 0, q ]
+        if [ fh ] pclose[ fh ]
+        return (br.count > 0) ? br : 'rpi-6.18.y'
+
+    # the branch's release, x.y.z
+    func pi_release [] -> string
+        if [ !pi_tree ] pi_tree = pi_branch[]
+        raw : 'https://raw.githubusercontent.com/raspberrypi/linux'
+        v : makefile_version[ '{raw}/{pi_tree}/Makefile' ]
+        return (v.count > 0) ? v : '6.18'
+
+    # the Pi 5's kernel: Raspberry Pi's tree at its branch's
+    # newest commit, bcm2712_defconfig, the USB-C port's gadget
+    # (dwc2) and the serial gadget built in, so init's shell
+    # reaches the PC over the cable; Image, modules, device trees
+    public func build_pi5 [ ver: string ] -> bool
+        if [ !pi_tree ] pi_tree = pi_branch[]
+        nm : '{ver}-pi5'
+        out : '{share[]}/kernels/{nm}'
+        part : '{out}.part'
+        pre : 'rpi-linux-'
+        bd : unpacked[ github_tarball[ 'raspberrypi/linux', pi_tree,
+                       pre ], pre, '{install}/build' ]
+        if [ bd.count == 0 ] return false
+        steps : vec string []
+        mk : 'make -C {bd} ARCH=arm64 LLVM={install}/bin/ -j16'
+        steps.push[ '{mk} bcm2712_defconfig' ]
+        # modules plain, the gadget in, no BTF, no git version
+        sw : '-d MODULE_COMPRESS -d MODULE_COMPRESS_ALL'
+        sw = '{sw} -d MODULE_COMPRESS_ZSTD -d MODULE_COMPRESS_XZ'
+        sw = '{sw} -e MODULE_COMPRESS_NONE -e CONFIGFS_FS'
+        sw = '{sw} -e USB_GADGET -e USB_DWC2 -e USB_DWC2_DUAL_ROLE'
+        sw = '{sw} -e USB_LIBCOMPOSITE -e USB_CONFIGFS'
+        sw = '{sw} -e USB_CONFIGFS_ACM -e USB_CONFIGFS_NCM'
+        sw = '{sw} -e DEVTMPFS -e DEVTMPFS_MOUNT -e BLK_DEV_INITRD'
+        sw = '{sw} -d DEBUG_INFO_BTF -d LOCALVERSION_AUTO'
+        steps.push[ '{bd}/scripts/config --file {bd}/.config {sw}' ]
+        steps.push[ '{mk} olddefconfig' ]
+        steps.push[ '{mk} Image modules dtbs' ]
+        steps.push[ 'rm -rf {part} && mkdir -p {part}/overlays' ]
+        mi : 'INSTALL_MOD_PATH={part}/kmods INSTALL_MOD_STRIP=1'
+        steps.push[ '{mk} modules_install {mi}' ]
+        steps.push[ 'cp {bd}/arch/arm64/boot/Image {part}/Image' ]
+        dt : '{bd}/arch/arm64/boot/dts'
+        steps.push[ 'cp {dt}/broadcom/bcm2712*.dtb {part}/' ]
+        steps.push[ 'cp {dt}/overlays/*.dtbo {part}/overlays/' ]
+        if [ !run_steps[ steps ] ] return false
+        if [ !phone_init[ bd, '{part}/init' ] ] return false
+        # the gadget must be on: the build stops if it is not
+        kc : '{bd}/.config'
+        gc : 'grep -q "^CONFIG_USB_CONFIGFS_ACM=y" {kc}'
+        steps.push[ '{gc} && grep -q "^CONFIG_USB_DWC2=y" {kc}' ]
+        if [ !run_steps[ steps ] ]
+            say[ 'The USB gadget did not stay built in' ]
+            return false
+        info : 'hardware Raspberry Pi 5\nversion {ver}\nnvidia none\n'
+        info = '{info}amd n/a\nintel n/a\n'
+        write_file[ '{part}/build.agi', info ]
+        if [ !sh[ 'rm -rf {out} && mv {part} {out}' ] ] return false
+        say[ 'Built {nm}' ]
+        scan[]
+        return true
+
     # its firmware, placed as postmarketOS places it: Fairphone's
     # blobs (FairBlobs, at postmarketOS's commit) joined into .mbn
     # by pil-squasher; Wi-Fi's board file from linux-firmware
@@ -1323,7 +1537,10 @@ element Bootstrap
     # every module it reaches, LLVM and turnip (arm64 imports);
     # the device is os-bootstrap's own fp6.agi, for everyone
     func phone_shell [] -> bool
-        sb : '{install}/bin/silver -d fp6 --build'
+        # the app's library path would load our expat into the
+        # system's python (Mesa's generators)
+        sb : 'env -u LD_LIBRARY_PATH {install}/bin/silver -d fp6'
+        sb = '{sb} --build'
         steps : vec string []
         # bootcube: the phone's boot picture, until orbiter's
         shell : 'cd {root} && {sb} os-bootstrap && {sb} orbiter'
@@ -1337,8 +1554,11 @@ element Bootstrap
             n : string d.filename[]
             m : path '{d}/{n}.ag'
             if [ !d.is_dir[] || !m.exists[] ] continue
-            src : string m.load[ typeid[ string ], null ]
-            if [ !src || (src.index_of[ '\nexport software ' ] < 0
+            text : string m.load[ typeid[ string ], null ]
+            if [ !text ] continue
+            # a newline first: an export on the file's first line counts
+            src : '\n{text}'
+            if [ (src.index_of[ '\nexport software ' ] < 0
                  && src.index_of[ '\nexport scenes ' ] < 0) ]
                 continue
             pa : i32 [ src.index_of[ 'export platforms ' ] ]
@@ -1385,6 +1605,23 @@ element Bootstrap
         return product.index_of[ 'FP6' ] >= 0
             || product.index_of[ 'fp6' ] >= 0
 
+    # why Continue cannot take the chosen way; '' when it can
+    public func target_why [] -> string
+        if [ way == 'here' ] return ''
+        dev : bool [ on_pi[] || on_phone[] ]
+        if [ way == 'usb' && (!stick_kernel[] || dev) ]
+            return 'Light a PC kernel in the list for the USB drive.'
+        if [ way == 'device' && !dev ]
+            return 'Embedded: light a Raspberry Pi 5 or Fairphone 6 kernel.'
+        return ''
+
+    # Continue down the chosen way: the drive or the device page
+    public func open_target []
+        usb_view  = true
+        drives_at = 0
+        phone_at  = 0
+        pristine  = false
+
     # the lit kernel goes on a phone, not a USB stick
     public func on_phone [] -> bool
         sk : stick_kernel[]
@@ -1423,20 +1660,33 @@ element Bootstrap
     # USB access to fastboot phones (any maker: by the fastboot
     # interface) and to orbiter-os's serial port; asked once
     func phone_udev [] -> bool
+        if [ udev_current[] ] return true
+        say[ 'USB access: the system asks for your password' ]
+        q : quoted[ udev_install[] ]
+        return sh[ 'pkexec sh -c {q}' ]
+
+    # the rule as this build writes it is in place
+    func udev_current [] -> bool
         rules : '/etc/udev/rules.d/51-orbiter-phone.rules'
-        # the PC's ModemManager probes the shell port, typing
-        if [ sh[ 'grep -qs ID_MM_DEVICE_IGNORE {rules}' ] ] return true
+        return sh[ 'grep -qs "raw -echo" {rules}' ]
+
+    # the root's command that puts the rule in place: USB access to
+    # fastboot phones and orbiter-os ports; the PC's ModemManager
+    # leaves the ports alone (its probes typed into the shell); the
+    # ports raw from the start (an echo sends the device's own
+    # output back to it as typing)
+    func udev_install [] -> string
+        rules : '/etc/udev/rules.d/51-orbiter-phone.rules'
         tmp : '{install}/tmp/51-orbiter-phone.rules'
         t : 'SUBSYSTEM=="usb", ENV{{ID_USB_INTERFACES}}=="*:ff4203:*", '
         t = '{t}TAG+="uaccess"\n'
         t = '{t}SUBSYSTEM=="tty", ATTRS{{idVendor}}=="1d6b", '
         t = '{t}ATTRS{{idProduct}}=="0104", TAG+="uaccess", '
-        t = '{t}ENV{{ID_MM_DEVICE_IGNORE}}="1"\n'
+        t = '{t}ENV{{ID_MM_DEVICE_IGNORE}}="1", '
+        t = '{t}RUN+="/usr/bin/stty -F /dev/%k raw -echo"\n'
         write_file[ tmp, t ]
-        say[ 'USB access for the phone: the system asks for a password' ]
         up : 'udevadm control --reload-rules && udevadm trigger'
-        q : quoted[ 'cp {tmp} {rules} && {up}' ]
-        return sh[ 'pkexec sh -c {q}' ]
+        return 'cp {tmp} {rules} && {up}'
 
     # the lit Fairphone kernel's boot image written to the phone's
     # boot partition (its current slot), then its log over USB
@@ -1670,24 +1920,16 @@ element Bootstrap
     # silver's files at /src/silver, the arm64 build at
     # /src/silver/install, the shares orbiter's modules use, every
     # kernel module and all the firmware; ext4 with the given uuid
-    public func phone_rootfs [ kb: KernelBuild, uuid: string ]
-            -> string
-        kd : kb.dir
-        work : '{install}/tmp/phone-fp6'
-        st : '{work}/root'
-        img : '{work}/rootfs.img'
+    # an arm64 device's root in st: the arm64 base, silver's tree,
+    # orbiter's fp6 build and the shares, the kernel's modules (kd);
+    # the phone and the Pi 5 both start from it. lean (a device
+    # with no screen): no .git, headers, compilers or import build
+    # folders; skip names modules whose shares stay off
+    func arm_tree [ kd: string, st: string, steps: vec string,
+                    lean: bool, skip: string ]
         fp : '{root}/platform/fp6'
         si : '{st}{root}'
         ti : '{si}/install'
-        ob_bin : path '{fp}/build/orbiter'
-        if [ !ob_bin.exists[] ]
-            say[ 'orbiter is not built for the phone (fp6)' ]
-            return ''
-        steps : vec string []
-        # what is newer than this goes in the next update
-        steps.push[ 'touch {phone_stamp[]}.next' ]
-        steps.push[ 'cp {fp}/debs.txt {phone_stamp[]}.debs.next' ]
-        steps.push[ 'rm -rf {st} {img} && mkdir -p {st}' ]
         steps.push[ 'cp -a {fp}/sysroot/. {st}/' ]
         # the build named its sysroot in the .pc files; the phone's
         # own paths again
@@ -1696,24 +1938,41 @@ element Bootstrap
         steps.push[ '{sx} {pc}/*.pc {st}/usr/share/pkgconfig/*.pc' ]
         steps.push[ 'mkdir -p {ti}/build {ti}/lib {ti}/share {ti}/tmp' ]
         # silver's own files as they are: the shares link into them
-        cpg : 'xargs -0 cp -a --parents -t {si}'
-        sf : source_files[ '' ]
-        steps.push[ 'cd {root} && {sf} | {cpg}' ]
+        # (lean: no source tree, the shares are copied as files)
+        if [ !lean ]
+            cpg : 'xargs -0 cp -a --parents -t {si}'
+            sf : source_files[ '' ]
+            steps.push[ 'cd {root} && {sf} | {cpg}' ]
+        cpa : string 'cp -a'
+        if [ lean ]
+            # files, not links; never what is only drawn or kept aside
+            ex : '--exclude=textures --exclude=reference'
+            ex = '{ex} --exclude=archive --exclude=docs --exclude=tests'
+            ex = '{ex} --exclude=staged --exclude=core'
+            cpa = 'tar_copy() {{ tar -chf - -C $(dirname $1) {ex}'
+            cpa = '{cpa} $(basename $1) | tar -xf - -C $2; }}; tar_copy'
         # the libraries, less what only links them here
         steps.push[ 'cp -a {fp}/lib/. {ti}/lib/' ]
         steps.push[ 'rm -rf {ti}/lib/*.a {ti}/lib/*.la {ti}/lib/cmake' ]
         # our libraries' pkg-config files name this PC's fp6 folder
         rp : 'sed -i "s|{fp}|{root}/install|g"'
         steps.push[ '{rp} {ti}/lib/pkgconfig/*.pc' ]
-        # silver, clang and lld for arm64: the phone builds itself
-        steps.push[ 'mkdir -p {ti}/bin && cp -a {fp}/bin/. {ti}/bin/' ]
-        # an IDE as the PC is: the whole build (imports' stamps),
-        # every header (the phone's own over ours), silver's .git
-        steps.push[ 'cp -a {fp}/build/. {ti}/build/' ]
-        inc : 'mkdir -p {ti}/include && (cp -rL {install}/include/.'
-        inc = '{inc} {ti}/include/ || true) && cp -af {fp}/include/.'
-        steps.push[ '{inc} {ti}/include/' ]
-        steps.push[ 'cp -a {root}/.git {si}/' ]
+        # the products and launchers, never an import's build tree
+        tops : 'find {fp}/build -maxdepth 1 ! -type d'
+        if [ lean ]
+            steps.push[ '{tops} -exec cp -a {{}} {ti}/build/ \\;' ]
+        el
+            # silver, clang and lld for arm64: the phone builds itself
+            bn : 'mkdir -p {ti}/bin && cp -a {fp}/bin/. {ti}/bin/'
+            steps.push[ bn ]
+            # an IDE as the PC is: the whole build (imports' stamps),
+            # every header (the phone's own over ours), silver's .git
+            steps.push[ 'cp -a {fp}/build/. {ti}/build/' ]
+            inc : 'mkdir -p {ti}/include && (cp -rL'
+            inc = '{inc} {install}/include/. {ti}/include/ || true)'
+            inc = '{inc} && cp -af {fp}/include/.'
+            steps.push[ '{inc} {ti}/include/' ]
+            steps.push[ 'cp -a {root}/.git {si}/' ]
         # git's https: the PC's certificate authorities
         ca : '/etc/ssl/certs/ca-certificates.crt'
         steps.push[ 'mkdir -p {st}/etc/ssl/certs && cp {ca} {st}{ca}' ]
@@ -1734,22 +1993,60 @@ element Bootstrap
         shares = '{shares} m=$(basename $p .product);'
         shares = '{shares} test -d {install}/share/$m || continue;'
         shares = '{shares} test $m = silver-os-bootstrap && continue;'
-        shares = '{shares} cp -a {install}/share/$m {ti}/share/;'
+        shares = '{shares} case " {skip} " in *" ${{m#silver-}} "*)'
+        shares = '{shares} continue;; esac;'
+        shares = '{shares} {cpa} {install}/share/$m {ti}/share/;'
         # a module's data by its plain name too (share/keyboard)
         shares = '{shares} s=${{m#silver-}};'
         shares = '{shares} if test -d {install}/share/$s; then'
-        shares = '{shares} cp -a {install}/share/$s {ti}/share/;'
+        shares = '{shares} {cpa} {install}/share/$s {ti}/share/;'
         shares = '{shares} fi; done'
         steps.push[ 'cd {fp}/build && {shares}' ]
+        # each built module's export record: its orbiter lists it
+        rec : 'for p in silver-*.product; do m=$(basename $p .product);'
+        rec = '{rec} cp {install}/export/$m.agi'
+        rec = '{rec} {install}/export/$m.props.agi {ti}/export/'
+        rec = '{rec} 2>/dev/null; done; true'
+        steps.push[ 'mkdir -p {ti}/export && cd {fp}/build && {rec}' ]
+        # the service command, for arm64: it runs the services there
+        sc : '{install}/bin/clang -target aarch64-linux-gnu -static'
+        sc = '{sc} --sysroot={fp}/sysroot -Os -fuse-ld=lld'
+        steps.push[ 'mkdir -p {ti}/bin && {sc} -o {ti}/bin/service {root}/services/service.c' ]
         ob : '{install}/share/silver-os-bootstrap'
         steps.push[ 'mkdir -p {ti}/share/silver-os-bootstrap' ]
-        steps.push[ 'cp -a {ob}/images {ti}/share/silver-os-bootstrap' ]
-        icd : '{ti}/share/vulkan/icd.d/freedreno_icd.aarch64.json'
-        steps.push[ 'sed -i "s|{fp}/lib|{root}/install/lib|" {icd}' ]
+        steps.push[ '{cpa} {ob}/images {ti}/share/silver-os-bootstrap' ]
+        # Wi-Fi: iwd, its config and our resolvconf (init starts it)
+        lx : 'mkdir -p {ti}/libexec && cp -a {fp}/libexec/iwd'
+        steps.push[ 'test ! -e {fp}/libexec/iwd || {lx} {ti}/libexec/' ]
+        wr : '{root}/wifi/root'
+        steps.push[ 'cp -a {wr}/etc/. {st}/etc/' ]
+        steps.push[ 'cp -a {wr}/usr/sbin/. {st}/usr/sbin/' ]
+        icd : '{ti}/share/vulkan/icd.d'
+        il : 'sed -i "s|{fp}/lib|{root}/install/lib|"'
+        steps.push[ '{il} {icd}/*.json' ]
         km : '{kd}/kmods/lib/modules'
         ul : '{st}/usr/lib'
         steps.push[ 'mkdir -p {ul}/modules {ul}/firmware' ]
         steps.push[ 'cp -a {km}/. {ul}/modules/' ]
+
+    public func phone_rootfs [ kb: KernelBuild, uuid: string ]
+            -> string
+        kd : kb.dir
+        work : '{install}/tmp/phone-fp6'
+        st : '{work}/root'
+        img : '{work}/rootfs.img'
+        fp : '{root}/platform/fp6'
+        ob_bin : path '{fp}/build/orbiter'
+        if [ !ob_bin.exists[] ]
+            say[ 'orbiter is not built for the phone (fp6)' ]
+            return ''
+        steps : vec string []
+        # what is newer than this goes in the next update
+        steps.push[ 'touch {phone_stamp[]}.next' ]
+        steps.push[ 'cp {fp}/debs.txt {phone_stamp[]}.debs.next' ]
+        steps.push[ 'rm -rf {st} {img} && mkdir -p {st}' ]
+        arm_tree[ kd, st, steps, false, '' ]
+        ul : '{st}/usr/lib'
         steps.push[ 'cp -r {kd}/firmware/. {ul}/firmware/' ]
         # postmarketOS's own folder (the GPU's sqe and gmu): this
         # kernel looks for them under qcom/
@@ -1797,6 +2094,664 @@ element Bootstrap
         if [ !run_steps[ steps ] ] return ''
         say[ 'rootfs.img: {file_bytes[ img ]} bytes' ]
         return img
+
+    # a Pi 5's SD card as one image: MBR, a 256 MB FAT boot part
+    # (the kernel, our /init as its initramfs, the device trees,
+    # config.txt with the USB-C port a device, cmdline.txt), then
+    # orbiter-os for arm64 as an ext4 root: orbiter as the user
+    # (init starts it again when it ends), bash on the PC's
+    # second ttyACM, the GPU by Mesa's v3dv
+    public func pi_card [ kb: KernelBuild, uuid: string ] -> string
+        kd : kb.dir
+        work : '{install}/tmp/pi5'
+        st : '{work}/root'
+        bt : '{work}/boot'
+        img : '{work}/card.img'
+        fp : '{root}/platform/fp6'
+        # orbiter for arm64 from the source as it is now
+        if [ !phone_shell[] ] return ''
+        ob_bin : path '{fp}/build/orbiter'
+        if [ !ob_bin.exists[] ]
+            say[ 'orbiter is not built for arm64 (silver -d fp6)' ]
+            return ''
+        icd : '{root}/install/share/vulkan/icd.d'
+        line : 'orbiter.gadget=pi5 orbiter.uuid={uuid} orbiter.root=/'
+        line = '{line} {os_words[ true, false ]}'
+        # embedded: no shell; init starts the services (service
+        # --start-enabled) and the PC reads them over ssh
+        line = '{line} orbiter.shell=none'
+        # the Wi-Fi's country: its channels open (the driver tells
+        # the chip, as Raspberry Pi OS does)
+        line = '{line} cfg80211.ieee80211_regdom={country[]}'
+        line = '{line} VK_DRIVER_FILES={icd}/broadcom_icd.aarch64.json'
+        cfg : 'arm_64bit=1\nkernel=kernel_2712.img\n'
+        cfg = '{cfg}initramfs initramfs followkernel\n'
+        cfg = '{cfg}dtoverlay=dwc2,dr_mode=peripheral\n'
+        # the account orbiter runs as; no password (the shell on
+        # the cable is root's)
+        hc : cstr [ getenv[ "USER" ] ]
+        who : string [ (hc != null) ? string [ hc ] : 'orbiter' ]
+        steps : vec string []
+        steps.push[ 'rm -rf {work} && mkdir -p {st} {bt} {work}/ird' ]
+        # no screen: what is only drawn or typed stays off
+        drawn : ' scenes keyboard speech avatar wizard bootcube'
+        arm_tree[ kd, st, steps, true, '{screen_apps[]}{drawn}' ]
+        # the Wi-Fi chip's firmware, as Raspberry Pi ships it
+        fw : pi_firmware[]
+        if [ fw.count == 0 ] return ''
+        af : '{fw}/debian/added-firmware'
+        uf : '{st}/usr/lib/firmware'
+        steps.push[ 'cp -a {af}/brcm {af}/cypress {uf}/' ]
+        # Raspberry Pi OS picks this at install: the standard one
+        cy : '{uf}/cypress/cyfmac43455-sdio'
+        steps.push[ 'ln -sf cyfmac43455-sdio-standard.bin {cy}.bin' ]
+        # the countries' channel rules (signed; the kernel checks)
+        rg : regdb[]
+        if [ rg.count == 0 ] return ''
+        rdb : '{rg}/regulatory.db'
+        steps.push[ 'cp {rdb} {rdb}.p7s {uf}/' ]
+        # the network the Pi joins: iwd's file for it
+        kn : pi_network[]
+        if [ kn.count > 0 ]
+            iw : '{st}{root}/install/var/lib/iwd'
+            steps.push[ 'mkdir -p {iw} && chmod 700 {iw}' ]
+            steps.push[ 'cp {quoted[ kn ]} {iw}/ && chmod 600 {iw}/*' ]
+        # the services picked on the page start by themselves: the
+        # service command's enabled list (a name a line) says so
+        if [ pi_services && pi_services.count > 0 ]
+            on : string ''
+            for [ m: string ] in pi_services
+                on = '{on}{m}\\n'
+            ho : '{st}/home/{who}/.local/state/services'
+            steps.push[ 'mkdir -p {ho}' ]
+            steps.push[ 'printf "{on}" > {ho}/enabled' ]
+            # each service's own state it says a device needs
+            for [ m: string ] in pi_services
+                for [ c: string ] in export_list[ m, 'carry' ]
+                    sd : '.local/state/{m}'
+                    from : '{install}/home/{m}/{sd}'
+                    to : '{st}{root}/install/home/{m}/{sd}'
+                    cc : 'mkdir -p {to} && cp -aL {from}/{c} {to}/'
+                    steps.push[ 'test ! -e {from}/{c} || ({cc})' ]
+        vo : '{st}/var/lib/orbiter'
+        steps.push[ 'mkdir -p {st}/root {st}/var/log {vo}' ]
+        steps.push[ 'printf "user: {who}\\n" > {vo}/install.agi' ]
+        steps.push[ 'echo {pi_host[]} > {st}/etc/hostname' ]
+        # reached over Wi-Fi by this computer's keys alone: the user's
+        # and root's authorized keys; the Pi's host key made here, a
+        # copy kept on this computer, so its name is checked
+        sd : quoted[ ssh_dir[] ]
+        for [ hm: string ] in vec string [] [ 'home/{who}', 'root' ]
+            ak : '{st}/{hm}/.ssh'
+            # sshd takes no key under a group-writable home
+            mk : 'mkdir -p {ak} && chmod 755 {st}/{hm} && chmod 700 {ak}'
+            pub : 'cat {sd}/*.pub > {ak}/authorized_keys'
+            cm : 'chmod 600 {ak}/authorized_keys'
+            steps.push[ '{mk} && {pub} && {cm}' ]
+        hk : '{st}/etc/ssh/ssh_host_ed25519_key'
+        steps.push[ 'mkdir -p {st}/etc/ssh && rm -f {hk} {hk}.pub' ]
+        steps.push[ 'ssh-keygen -q -t ed25519 -N "" -f {hk}' ]
+        kd2 : '{install}/var/ssh'
+        kf : '{kd2}/{pi_host[]}.known'
+        kw : 'mkdir -p {kd2} && printf "%s " {pi_host[]} > {kf}'
+        steps.push[ '{kw} && cut -d" " -f1,2 {hk}.pub >> {kf}' ]
+        bus : '{root}/wifi/root/etc/dbus-1/orbiter.conf'
+        bd : '{st}/etc/dbus-1'
+        steps.push[ 'mkdir -p {bd} && cp {bus} {bd}/' ]
+        sess : '{root}/tray/root/etc/dbus-1/orbiter-session.conf'
+        steps.push[ 'cp {sess} {bd}/' ]
+        steps.push[ 'cp {kd}/Image {bt}/kernel_2712.img' ]
+        # the folders init mounts onto, as the phone's ramdisk has
+        rd : '{work}/ird'
+        steps.push[ 'mkdir -p {rd}/dev {rd}/proc {rd}/sys {rd}/mnt' ]
+        steps.push[ 'mkdir -p {rd}/newroot {rd}/bootlog' ]
+        # init on the arm64 base's glibc: the user and its restarts
+        ic : '{install}/bin/clang -target aarch64-linux-gnu -static'
+        ic = '{ic} --sysroot={fp}/sysroot -Os -fuse-ld=lld'
+        steps.push[ '{ic} -o {rd}/init {root}/os-bootstrap/init.c' ]
+        cp : 'find . | cpio -o -H newc --quiet | gzip -9'
+        steps.push[ 'cd {work}/ird && {cp} > {bt}/initramfs' ]
+        steps.push[ 'cp {kd}/bcm2712*.dtb {bt}/' ]
+        steps.push[ 'cp -r {kd}/overlays {bt}/' ]
+        steps.push[ 'printf "{cfg}" > {bt}/config.txt' ]
+        steps.push[ 'echo "{line}" > {bt}/cmdline.txt' ]
+        # the root and a fifth more, a quarter GB to grow in
+        sz : 's=$(du -sm {st} | cut -f1); r=$((s * 6 / 5 + 256))'
+        tr : 'truncate -s $((1 + 256 + r))M {img}'
+        pt : 'printf "start=2048,size=256M,type=c,bootable\\n'
+        pt = '{pt}start=526336,type=83\\n" | sfdisk -q {img}'
+        ef : 'mke2fs -q -t ext4 -F -U {uuid} -L orbiter-pi'
+        ef = '{ef} -E offset=$((526336 * 512)),root_owner=0:0'
+        ef = '{ef} -d {st} {img} ${{r}}M'
+        steps.push[ '{sz}; {tr} && {pt} && {ef}' ]
+        mt : 'MTOOLS_SKIP_CHECK=1 {install}/bin'
+        at : '-i {img}@@1M'
+        steps.push[ '{mt}/mformat {at} -F -v BOOT ::' ]
+        steps.push[ '{mt}/mcopy {at} -s {bt}/* ::/' ]
+        steps.push[ 'rm -rf {st} {bt} {work}/ird' ]
+        if [ !run_steps[ steps ] ] return ''
+        say[ 'card.img: {file_bytes[ img ]} bytes' ]
+        return img
+
+    # Raspberry Pi's firmware repository (its Wi-Fi chip's files)
+    func pi_firmware [] -> string
+        pre : 'rpi-firmware-nonfree-'
+        tb : github_tarball[ 'RPi-Distro/firmware-nonfree', 'trixie',
+                             pre ]
+        return unpacked[ tb, pre, '{install}/build' ]
+
+    # wireless-regdb's database and signature, at a release tag
+    func regdb [] -> string
+        tag : 'master-2026-09-03'
+        g : 'https://git.kernel.org/pub/scm/linux/kernel/git/wens'
+        u : '{g}/wireless-regdb.git/plain'
+        db : fetch[ 'wireless-regdb-{tag}.db',
+                    '{u}/regulatory.db?h={tag}' ]
+        sg : fetch[ 'wireless-regdb-{tag}.db.p7s',
+                    '{u}/regulatory.db.p7s?h={tag}' ]
+        if [ db.count == 0 || sg.count == 0 ] return ''
+        dir : '{install}/build/wireless-regdb-{tag}'
+        ln : 'mkdir -p {dir} && cp {db} {dir}/regulatory.db'
+        ln = '{ln} && cp {sg} {dir}/regulatory.db.p7s'
+        if [ !sh[ ln ] ] return ''
+        return dir
+
+    # this computer's country, from its locale (en_US: US); US else
+    func country [] -> string
+        lc : cstr [ getenv[ "LANG" ] ]
+        l : string [ (lc != null) ? string [ lc ] : '' ]
+        u : i32 [ l.index_of[ '_' ] ]
+        if [ u < 0 || l.count < u + 3 ] return 'US'
+        return l.mid[ u + 1, 2 ]
+
+    # iwd's file for the typed network, by iwd's own name rule: a
+    # plain name as it is, any other as '=' and its bytes in hex;
+    # '' when no network is typed
+    func pi_network [] -> string
+        if [ pi_ssid.count == 0 ] return ''
+        plain : bool [ true ]
+        hex : string ''
+        for [ i: i32 0, i < pi_ssid.count, i += 1 ]
+            c : i32 [ i32[ pi_ssid.chars[ i ] ] & 255 ]
+            ok : bool [ (c >= 48 && c <= 57) || (c >= 65 && c <= 90)
+                || (c >= 97 && c <= 122) || c == 32 || c == 45
+                || c == 95 ]
+            if [ !ok ] plain = false
+            hex = '{hex}{hex2[ c ]}'
+        nm : string [ (plain) ? pi_ssid : '={hex}' ]
+        dir : '{install}/tmp/pi5-wifi'
+        sh[ 'rm -rf {dir} && mkdir -p {dir}' ]
+        kind : string [ (pi_pass.count > 0) ? 'psk' : 'open' ]
+        f : '{dir}/{nm}.{kind}'
+        body : string [ (pi_pass.count > 0)
+            ? '[Security]\nPassphrase={pi_pass}\n' : '' ]
+        if [ !write_file[ f, body ] ] return ''
+        return f
+
+    # a byte as two hex digits
+    func hex2 [ c: i32 ] -> string
+        d : '0123456789abcdef'
+        return '{d.mid[ (c >> 4) & 15, 1 ]}{d.mid[ c & 15, 1 ]}'
+
+    # a job that writes a drive (a stick, a Pi's card): its bar
+    public func writing [] -> bool
+        return job == 'usb' || job == 'pi'
+
+    # the lit kernel goes on a Raspberry Pi 5's SD card
+    public func on_pi [] -> bool
+        sk : stick_kernel[]
+        return sk && sk.hardware == 'Raspberry Pi 5'
+
+    # a Pi 5 in USB boot mode: its boot ROM, 0a5c:2712, on USB
+    func pi_waiting [] -> bool
+        q : string {
+            for d in /sys/bus/usb/devices/*; do
+              [ "$(cat $d/idVendor 2>/dev/null)" = 0a5c ] &&
+              [ "$(cat $d/idProduct 2>/dev/null)" = 2712 ] && exit 0;
+            done; exit 1
+        }
+        run : command [ q.trim[] ]
+        return run.exec[ false ] == 0
+
+    # the card built, then (root, one password) rpiboot shows the
+    # Pi's SD card to the PC as a new USB disk and dd writes it
+    public func pi_install [] -> bool
+        kb : stick_kernel[]
+        if [ !kb || kb.hardware != 'Raspberry Pi 5' ]
+            say[ 'Light a Raspberry Pi 5 kernel in the list first' ]
+            return false
+        progress = 0.0
+        wipe[ cancel_file[] ]
+        rb : pi_rpiboot[]
+        if [ rb.count == 0 ]
+            say[ 'rpiboot did not build' ]
+            return false
+        pi_step = 'build'
+        pi_help = false
+        img : pi_card[ kb, new_uuid[] ]
+        if [ img.count == 0 ] return false
+        image_bytes = file_bytes[ img ]
+        progress = image_share
+        # the password first: the Pi waits only seconds for rpiboot
+        say[ 'The system asks for your password, then for the Pi' ]
+        pi_step = 'password'
+        cf : cancel_file[]
+        work : '{install}/tmp/pi5'
+        # the rule for the Pi's ports, in the same root step
+        ur : string [ (udev_current[]) ? 'true' : udev_install[] ]
+        sc : string {
+            {ur}
+            before=" $(ls /sys/block | tr '\n' ' ') "
+            echo "Unplug the Pi, hold its button, plug it in, let go"
+            {rb}/rpiboot -d {rb}/mass-storage-gadget64 || exit 1
+            d=
+            for i in $(seq 90); do
+              for b in $(ls /sys/block); do
+                case "$before" in *" $b "*) continue;; esac
+                readlink /sys/block/$b | grep -q usb && d=$b
+              done
+              [ -n "$d" ] && break
+              sleep 1
+            done
+            if [ -z "$d" ]; then
+              echo "the Pi's card did not appear"; exit 1
+            fi
+            echo "the Pi's card is /dev/$d"
+            sleep 2
+            for p in /dev/$d?*; do umount $p 2>/dev/null; done
+            dd if={img} of=/dev/$d bs=4M oflag=direct \
+              conv=fsync status=progress & p=$!
+            while kill -0 $p 2>/dev/null; do
+              ( [ -e {cf} ] || ! kill -0 {getpid[]} ) && kill $p
+              sleep 0.5
+            done
+            wait $p && sync
+        }
+        rs : '{work}/root.sh'
+        if [ !write_file[ rs, '{sc.trim[]}\n' ] ] return false
+        ok : bool sh_copy[ 'pkexec sh {rs}' ]
+        if [ ok ] progress = 1.0
+        pi_step = (ok) ? 'boot' : ''
+        wipe[ cf ]
+        wipe[ img ]
+        if [ ok ]
+            say[ 'The card is written. Unplug the Pi and plug it ' +
+                 'in again: its shell is the PC\'s /dev/ttyACM1.' ]
+        if [ cancelled ] say[ 'The card is only partly written.' ]
+        return ok
+
+    # the modules that are apps alone (no service): a screenless
+    # device leaves their shares (scenes, models, maps) off
+    func screen_apps [] -> string
+        ex : path '{install}/export'
+        out : string ''
+        regs : ex.ls[ null, false ]
+        if [ !regs ] return out
+        for [ r: path ] in regs
+            nm : r.filename[]
+            if [ !nm.starts_with[ 'silver-' ] ] continue
+            if [ !nm.ends_with[ '.agi' ] ] continue
+            raw : string r.load[ typeid[ string ], null ]
+            if [ !raw ] continue
+            t : '\n{raw}'
+            app_only : bool [ (t.index_of[ '\nsoftware:' ] >= 0
+                || t.index_of[ '\nscenes:' ] >= 0)
+                && t.index_of[ '\nserves:' ] < 0
+                && t.index_of[ '\ndaemon:' ] < 0 ]
+            m : nm.mid[ 7, nm.count - 11 ]
+            if [ app_only && m != app ] out = '{out} {m}'
+        return out
+
+    # the Pi page: what to do with it, Back, and Install
+    func pi_view [ t: Elements ]
+        lh : f32 install_h[]
+        t[ 'kernels' ] = ListBox [ elements: kernel_els[],
+            area: Region [ 'l0 t0 r0 h{lh}' ] ]
+        y : f32 [ lh + 0.5 ]
+        now : i64 [ epoch_millis[] ]
+        if [ now - phone_at > 1000 ]
+            pi_look[]
+            phone_at = now
+        pristine = false
+        # one row: Back, the step to do now (pink), Install
+        br : Region [ 'l0 t{y} w4.5 h0.825' ]
+        if [ building && job == 'pi' ]
+            t[ 'usb_cancel' ] = BootButton [ label: 'Cancel',
+                disable: cancelled,
+                opacity: (cancelled) ? 0.4 : 1.0, area: br ]
+        el
+            t[ 'usb_back' ] = BootButton [ label: 'Back', area: br ]
+        t[ 'pi_help' ] = PiStepButton [ label: pi_step_word[],
+            selected: pi_help,
+            area: Region [ 'l4.9 t{y} r4.9 h0.825' ] ]
+        go : bool [ !building ]
+        t[ 'pi_go' ] = BootButton [ label: 'Install',
+            disable: !go, opacity: (go) ? 1.0 : 0.4,
+            area: Region [ 'r4.5 t{y} r0 h0.825' ] ]
+        y += 1.25
+        pi_name_row[ t, y ]
+        y += 1.25
+        pi_wifi_row[ t, y ]
+        y += 1.25
+        pi_service_row[ t, y ]
+        y += 1.25
+        if [ pi_help && pi_step == 'shell' ]
+            pi_shell_view[ t, y ]
+        el [ pi_help ]
+            pi_step_view[ t, y ]
+        el
+            log_view[ t, y ]
+
+    # the Pi's name on the network, as typed
+    func pi_name_row [ t: Elements, y: f32 ]
+        mounted : bool [ elements && elements.contains[ 'pi_name' ] ]
+        if [ mounted ] pi_name = field_text[ 'pi_name' ]
+        t[ 'pi_name_t' ] = BootText [ label: 'Name',
+            area: Region [ 'l0 t{y} w4 h0.825' ] ]
+        na : Region [ 'l4.9 t{y} w9 h0.825' ]
+        if [ mounted ] t[ 'pi_name' ] = BootField [ area: na ]
+        el
+            t[ 'pi_name' ] = BootField [ area: na, edit: pi_name,
+                sel_col: pi_name.count, anchor_col: pi_name.count ]
+
+    # the name as a hostname: letters, digits and '-' only
+    func pi_host [] -> string
+        out : string ''
+        for [ i: i32 0, i < pi_name.count && i < 63, i += 1 ]
+            c : i32 [ i32[ pi_name.chars[ i ] ] & 255 ]
+            ok : bool [ (c >= 48 && c <= 57) || (c >= 65 && c <= 90)
+                || (c >= 97 && c <= 122) || c == 45 ]
+            if [ ok ] out = '{out}{pi_name.mid[ i, 1 ]}'
+            el [ c == 32 || c == 95 ] out = '{out}-'
+        return (out.count > 0) ? out : 'orbiter-pi'
+
+    # the Wi-Fi the Pi joins: its name (this computer's own to
+    # start) and password, read back from the fields each frame
+    func pi_wifi_row [ t: Elements, y: f32 ]
+        mounted : bool [ elements && elements.contains[ 'pi_ssid' ] ]
+        if [ mounted ]
+            pi_ssid = field_text[ 'pi_ssid' ]
+            pi_pass = field_text[ 'pi_pass' ]
+        el [ pi_ssid.count == 0 ]
+            pi_ssid = own_wifi[]
+        t[ 'pi_wifi' ] = BootText [ label: 'Wi-Fi',
+            area: Region [ 'l0 t{y} w4 h0.825' ] ]
+        na : Region [ 'l4.9 t{y} w9 h0.825' ]
+        pa : Region [ 'l14.3 t{y} w9 h0.825' ]
+        if [ mounted ]
+            t[ 'pi_ssid' ] = BootField [ area: na ]
+            t[ 'pi_pass' ] = BootSecret [ area: pa ]
+        el
+            t[ 'pi_ssid' ] = BootField [ area: na, edit: pi_ssid,
+                sel_col: pi_ssid.count, anchor_col: pi_ssid.count ]
+            t[ 'pi_pass' ] = BootSecret [ area: pa, edit: pi_pass,
+                sel_col: pi_pass.count, anchor_col: pi_pass.count ]
+
+    # the services built for arm64 (an export that serves), each a
+    # chip; a press starts it by itself on the Pi, or not
+    func pi_service_row [ t: Elements, y: f32 ]
+        t[ 'pi_svc' ] = BootText [ label: 'Services',
+            area: Region [ 'l0 t{y} w4 h0.825' ] ]
+        x : f32 [ 4.9 ]
+        for [ m: string ] in pi_offered[]
+            on : bool [ pi_services && pi_services.index_of[ m ] >= 0 ]
+            t[ 'pi_on_{m}' ] = PiService [ label: m, selected: on,
+                module: path '{root}/{m}',
+                area: Region [ 'l{x} t{y} w5 h0.825' ] ]
+            x += 5.3
+
+    # a module's export list (its record's key: ['a', 'b'])
+    func export_list [ m: string, key: string ] -> vec string
+        out : vec string []
+        r : path '{install}/export/silver-{m}.agi'
+        raw : string r.load[ typeid[ string ], null ]
+        if [ !raw ] return out
+        t : '\n{raw}'
+        at : i32 [ t.index_of[ '\n{key}:' ] ]
+        if [ at < 0 ] return out
+        rest : t.mid[ at + key.count + 2, t.count - at - key.count - 2 ]
+        e : i32 [ rest.index_of[ '\n' ] ]
+        ln : string [ (e >= 0) ? rest.mid[ 0, e ] : rest ]
+        for [ w: string ] in ln.split[ "," ]
+            v : w.trim[]
+            if [ v.starts_with[ "[" ] ]
+                v = v.mid[ 1, v.count - 1 ].trim[]
+            if [ v.ends_with[ "]" ] ] v = v.mid[ 0, v.count - 1 ].trim[]
+            if [ v.starts_with[ "'" ] ] v = v.mid[ 1, v.count - 2 ]
+            if [ v.count > 0 ] out.push[ v ]
+        return out
+
+    # modules whose export serves and that are built for the Pi
+    func pi_offered [] -> vec string
+        out : vec string []
+        ex : path '{install}/export'
+        regs : ex.ls[ null, false ]
+        if [ !regs ] return out
+        for [ r: path ] in regs
+            nm : r.filename[]
+            if [ !nm.starts_with[ 'silver-' ] ] continue
+            if [ !nm.ends_with[ '.agi' ] ] continue
+            m : nm.mid[ 7, nm.count - 11 ]
+            raw : string r.load[ typeid[ string ], null ]
+            if [ !raw ] continue
+            t : '\n{raw}'
+            if [ t.index_of[ '\nserves:' ] < 0
+                 && t.index_of[ '\ndaemon:' ] < 0 ] continue
+            so : path '{root}/platform/fp6/build/libsilver-{m}.so'
+            if [ so.exists[] ] out.push[ m ]
+        return out
+
+    # a mounted field's text
+    func field_text [ id: string ] -> string
+        e : element elements[ id ]
+        return (e && e.edit) ? '{e.edit}' : ''
+
+    # the Wi-Fi this computer is on, by NetworkManager; '' if none
+    func own_wifi [] -> string
+        q : command { nmcli -t -f active,ssid dev wifi 2>/dev/null }
+        fh : handle q.stream[]
+        b : local i8 [ 256 ]
+        out : string ''
+        while [ fh && fgets[ @b[0], 256, fh ] ]
+            ln : string [ @b[0] ]
+            if [ ln.starts_with[ 'yes:' ] ]
+                out = ln.mid[ 4, ln.count - 4 ].trim[]
+        if [ fh ] pclose[ fh ]
+        return out
+
+    # the step from what the root script says as it goes
+    func pi_follow [ ln: string ]
+        if [ ln.index_of[ 'Unplug the Pi' ] >= 0 ] pi_step = 'plug'
+        el [ ln.index_of[ 'card is /dev/' ] >= 0 ] pi_step = 'write'
+
+    # once a second: the Pi on USB (its shell's port once booted),
+    # else on the network by its name (its own power, no cable)
+    func pi_look []
+        if [ pi_step == 'boot' || pi_step == 'shell' || pi_step == '' ]
+            pi_port = phone_shell_port[]
+            pi_net = pi_port.count == 0 && pi_reachable[]
+            if [ pi_port.count > 0 || pi_net ] pi_step = 'shell'
+            el [ pi_step == 'shell' ] pi_step = 'boot'
+        if [ pi_step == 'plug' && pi_waiting[] ] pi_step = 'release'
+
+    # the pink button's words: what to do now
+    func pi_step_word [] -> string
+        if [ pi_step == 'build' ] return 'Building the card: wait'
+        if [ pi_step == 'password' ] return 'Enter your password'
+        if [ pi_step == 'plug' ]
+            return 'Plug in the Pi holding its button'
+        if [ pi_step == 'release' ] return 'Let go of the button now'
+        if [ pi_step == 'write' ]
+            left : f32 [ 1.0 - image_share ]
+            done : f32 [ (progress - image_share) / left ]
+            pct : i32 [ i32[ max[ 0.0, min[ done, 1.0 ] ] * 100.0 ] ]
+            return 'Writing the card: {pct}%'
+        if [ pi_step == 'boot' ] return 'Plug it in again'
+        if [ pi_step == 'shell' && pi_port.count == 0 ]
+            return 'Open the Pi\'s shell (Wi-Fi)'
+        if [ pi_step == 'shell' ] return 'Open the Pi\'s shell'
+        return 'How it works'
+
+    # the step's details, with its diagram
+    func pi_step_view [ t: Elements, y: f32 ]
+        text : string pi_step_text[]
+        lines : vec string text.trim[].split[ "\n" ]
+        ly : f32 [ y ]
+        for [ i: i32 0, i < lines.count, i += 1 ]
+            t[ 'pi_ln{i}' ] = BootText [ label: lines[ i ],
+                area: Region [ 'l0 t{ly} w15 h0.7' ] ]
+            ly += 0.72
+        pi_diagram[ t, y ]
+
+    # what the step is, in a few lines
+    func pi_step_text [] -> string
+        if [ pi_step == 'build' ]
+            build : string {
+                orbiter and the apps are built for the Pi,
+                then its card is made on this computer.
+            }
+            return build
+        if [ pi_step == 'password' ]
+            pw : string {
+                Writing the card needs root: the system
+                asks for your password, then for the Pi.
+            }
+            return pw
+        if [ pi_step == 'plug' || pi_step == 'release' ]
+            plug : string {
+                1. Pull the USB-C cable out of the Pi.
+                2. Hold its power button down.
+                3. Plug the cable in, still holding it.
+                4. Let go as soon as the light is green:
+                    held longer, the Pi turns off (red).
+            }
+            return plug
+        if [ pi_step == 'write' ]
+            write : string {
+                The Pi shows its card to this computer,
+                which writes it. Leave the cable in.
+            }
+            return write
+        if [ pi_step == 'boot' ]
+            boot : string {
+                Pull the cable out and plug it in again,
+                no button: the Pi starts orbiter-os from
+                its card. Its shell opens here once up.
+            }
+            return boot
+        idle : string {
+            Install builds the card, asks for your
+            password, then walks you through the Pi.
+            This button always names the step now.
+        }
+        return idle
+
+    # the Pi from above: its port and button on the left edge, the
+    # light beside them, the cable in or out as the step has it
+    func pi_diagram [ t: Elements, y: f32 ]
+        x : f32 [ 16.0 ]
+        plugged : bool [ pi_step != 'plug' && pi_step != 'boot' ]
+        held : bool [ pi_step == 'plug' || pi_step == 'release' ]
+        t[ 'pd_board' ] = PiBoard [
+            area: Region [ 'l{x} t{y} w6.4 h3.6' ] ]
+        py : f32 [ y + 1.5 ]
+        t[ 'pd_port' ] = PiPort [
+            area: Region [ 'l{x - 0.15} t{py} w0.45 h0.6' ] ]
+        cx : f32 [ (plugged) ? x - 2.6 : x - 3.6 ]
+        t[ 'pd_cable' ] = PiCable [
+            area: Region [ 'l{cx} t{py + 0.1} w2.5 h0.4' ] ]
+        ky : f32 [ y + 0.5 ]
+        t[ 'pd_key' ] = PiKey [
+            area: Region [ 'l{x + 0.3} t{ky} w0.5 h0.5' ] ]
+        if [ held ]
+            t[ 'pd_press' ] = PiPress [
+                area: Region [ 'l{x + 0.1} t{ky - 0.2} w0.9 h0.9' ] ]
+            t[ 'pd_hold' ] = BootLog [ label: 'hold',
+                area: Region [ 'l{x + 1.1} t{ky} w2 h0.5' ] ]
+        ly : f32 [ y + 2.6 ]
+        lit : string [ (pi_step == 'release') ? 'green'
+            : (pi_step == 'plug') ? 'off' : 'green' ]
+        la : Region [ 'l{x + 0.35} t{ly} w0.4 h0.4' ]
+        if [ lit == 'green' ] t[ 'pd_led' ] = PiLedGreen [ area: la ]
+        el t[ 'pd_led' ] = PiLedOff [ area: la ]
+        word : string [ (pi_step == 'release') ? 'green: let go'
+            : (held) ? 'turns green' : 'light' ]
+        t[ 'pd_word' ] = BootLog [ label: word,
+            area: Region [ 'l{x + 1.0} t{ly - 0.05} w3 h0.5' ] ]
+        if [ !plugged ]
+            t[ 'pd_arrow' ] = BootLog [ label: 'plug in  →',
+                area: Region [ 'l{x - 3.6} t{py - 0.6} w3 h0.5' ] ]
+
+    # the Pi's name answers on the network (a known card's name)
+    func pi_reachable [] -> bool
+        kf : path '{install}/var/ssh/{pi_host[]}.known'
+        if [ !kf.exists[] ] return false
+        return sh_quiet_ok[ 'getent hosts {pi_host[]} >/dev/null' ]
+
+    # a command's success, nothing said
+    func sh_quiet_ok [ c: string ] -> bool
+        run : command [ c ]
+        return run.exec[ false ] == 0
+
+    # the Pi's shell, here: orbiter-serial on its USB port, else ssh
+    # over the network by its name, its host key checked
+    func pi_shell_view [ t: Elements, y: f32 ]
+        if [ pi_port.count == 0 && pi_net ]
+            if [ !pi_sessions ]
+                pi_sessions = map ConsoleSession [ string ] []
+            kf : '{install}/var/ssh/{pi_host[]}.known'
+            hc : cstr [ getenv[ "USER" ] ]
+            who : string [ (hc != null) ? string [ hc ] : 'orbiter' ]
+            ss : 'ssh -o UserKnownHostsFile={kf}'
+            ss = '{ss} -o StrictHostKeyChecking=yes {who}@{pi_host[]}'
+            t[ 'pi_shell' ] = Console [ session_id: 'net', launch: ss,
+                sessions: pi_sessions, focusable: true,
+                area: Region [ 'l0 t{y} r0 b0' ] ]
+            return
+        if [ pi_port.count == 0 ] return
+        bin : pi_serial[]
+        if [ bin.count == 0 ]
+            nb : 'The shell bridge did not build'
+            t[ 'pi_ln0' ] = BootText [ label: nb,
+                area: Region [ 'l0 t{y} r0 h0.7' ] ]
+            return
+        if [ !pi_sessions ]
+            pi_sessions = map ConsoleSession [ string ] []
+        t[ 'pi_shell' ] = Console [ session_id: pi_port,
+            sessions: pi_sessions, focusable: true,
+            launch: '{bin} {pi_port}',
+            area: Region [ 'l0 t{y} r0 b0' ] ]
+
+    # the bridge between a console and a serial port, built once
+    func pi_serial [] -> string
+        bin : '{install}/bin/orbiter-serial'
+        src : '{root}/os-bootstrap/serial.c'
+        up : 'test {bin} -nt {src}'
+        cc : '{install}/bin/clang -O2 -o {bin} {src}'
+        if [ !sh[ '{up} || {cc}' ] ] return ''
+        return bin
+
+    # the kernel list's height on every page that shows it
+    func list_h [] -> f32
+        return 11.0
+
+    # an install page's list: five kernels, the rows under it room
+    func install_h [] -> f32
+        return list_h[] - 4.6
+
+    # Raspberry Pi's rpiboot, on our clang and libusb: it boots a
+    # Pi 5 over USB-C into a system that offers its SD card to the
+    # PC as a drive; '' when it did not build
+    public func pi_rpiboot [] -> string
+        pre : 'usbboot-'
+        ub : unpacked[ github_tarball[ 'raspberrypi/usbboot',
+                       'master', pre ], pre, '{install}/build' ]
+        if [ ub.count == 0 ] return ''
+        pc : 'PKG_CONFIG_PATH={install}/lib/pkgconfig'
+        lf : 'LDFLAGS=-Wl,-rpath,{install}/lib'
+        mk : '{pc} make -C {ub} CC={install}/bin/clang {lf} rpiboot'
+        if [ !sh[ mk ] ] return ''
+        return ub
 
     # the user's games, as paths under their home, 0 ended in a list
     # file; false when there is no home or no list was written
@@ -2098,6 +3053,7 @@ element Bootstrap
                                amd: string, intel: string ] -> bool
         if [ ver.count == 0 ] return false
         if [ hw == 'Fairphone 6' ] return build_fairphone[ ver ]
+        if [ hw == 'Raspberry Pi 5' ] return build_pi5[ ver ]
         surface : bool [ hw == 'Surface' ]
         apple : bool [ hw == 'Apple' ]
         arm : bool [ hw == 'ARM64' || apple ]
@@ -2518,7 +3474,8 @@ element Bootstrap
         if [ !building ] return
         cancelled = true
         say[ 'Cancelling' ]
-        if [ job == 'usb' ] write_file[ cancel_file[], '' ]
+        if [ job == 'usb' || job == 'pi' ]
+            write_file[ cancel_file[], '' ]
         pid : i32 [ first_line[ pid_file[] ].trim[].integer_value[] ]
         if [ pid > 1 ] kill[ -pid, SIGTERM ]
 
@@ -2534,6 +3491,8 @@ element Bootstrap
                 failed = !phone_install[]
         el [ job == 'phone_update' ]
             failed = !phone_update[]
+        el [ job == 'pi' ]
+            failed = !pi_install[]
         el
             say[ 'Writing the drive tree with {chosen}' ]
             out_dir.make_dir[]
@@ -2585,15 +3544,23 @@ element Bootstrap
             show_log = false
         el [ key == 'log_toggle' ]
             show_log = !show_log
-        el [ key == 'boot_usb' ]
-            usb_view  = true
-            drives_at = 0
-            phone_at  = 0
+        el [ key.starts_with[ 'to_' ] ]
+            way = key.mid[ 3, key.count - 3 ]
+        el [ key == 'way_full' ] way = 'here'
+        el [ key == 'way_embedded' ] way = 'device'
         el [ key == 'usb_back' ]
             usb_view = false
             progress = 0.0
         el [ key == 'usb_write' ] start[ 'usb' ]
         el [ key == 'phone_go' ] start[ 'phone' ]
+        el [ key == 'pi_go' ] start[ 'pi' ]
+        el [ key == 'pi_help' ] pi_help = !pi_help
+        el [ key.starts_with[ 'pi_on_' ] ]
+            m : key.mid[ 6, key.count - 6 ]
+            if [ !pi_services ] pi_services = vec string []
+            at : i32 [ pi_services.index_of[ m ] ]
+            if [ at >= 0 ] pi_services.remove[ at ]
+            el pi_services.push[ m ]
         el [ key == 'phone_update' ] start[ 'phone_update' ]
         el [ key == 'keys_on' ] stick_keys = true
         el [ key == 'keys_off' ] stick_keys = false
@@ -2615,8 +3582,11 @@ element Bootstrap
                 el
                     stick = pk.name
                     goes : string [ (pk.hardware == 'Fairphone 6')
-                        ? 'goes on the phone' : 'makes an ARM stick' ]
-                    say[ 'The drive keeps {chosen}; Write installer ' +
+                        ? 'goes on the phone'
+                        : (pk.hardware == 'Raspberry Pi 5')
+                        ? 'goes on the Pi\'s card'
+                        : 'makes an ARM stick' ]
+                    say[ 'The drive keeps {chosen}; Continue ' +
                          '{goes} with {stick}' ]
         el [ key.starts_with[ 'hw_' ] ]
             want_hardware = key.mid[ 3, key.count - 3 ]
@@ -2809,7 +3779,10 @@ element Bootstrap
         if [ usb_view && on_phone[] ]
             phone_view[ t ]
             return t
-        lh : f32 [ (usb_view) ? 3.8 : 11.0 ]
+        if [ usb_view && on_pi[] ]
+            pi_view[ t ]
+            return t
+        lh : f32 [ (usb_view) ? 3.8 : list_h[] ]
         t[ 'kernels' ] = ListBox [ elements: kernel_els[],
             area: Region [ 'l0 t0 r0 h{lh}' ] ]
         y : f32 [ lh + 0.5 ]
@@ -2869,19 +3842,30 @@ element Bootstrap
             y += 1.25
             log_view[ t, y ]
             return t
+        # where Continue installs: Desktop here or on a USB drive;
+        # Embedded on the Pi or phone attached
+        if [ !building ]
+            emb : bool [ way == 'device' ]
+            t[ 'way_full' ] = Choice [ label: 'Desktop', selected: !emb,
+                area: Region [ 'l0 t{y} w4.2 h0.825' ] ]
+            t[ 'way_embedded' ] = Choice [ label: 'Embedded',
+                selected: emb,
+                area: Region [ 'l4.4 t{y} w4.2 h0.825' ] ]
+            if [ !emb ]
+                t[ 'to_here' ] = Choice [ label: 'This computer',
+                    selected: way == 'here',
+                    area: Region [ 'l9.4 t{y} w5.2 h0.825' ] ]
+                t[ 'to_usb' ] = Choice [ label: 'USB drive',
+                    selected: way == 'usb',
+                    area: Region [ 'l14.8 t{y} w5.2 h0.825' ] ]
         if [ can_build[] && !building ]
             t[ 'boot_new' ] = BootButton [ label: 'Build kernel…',
                 area: Region [ 'r4.5 t{y} r0 h0.825' ] ]
-            # an installer stick for the lit kernel
-            if [ stick_kernel[] ]
-                t[ 'boot_usb' ] = BootButton [
-                    label: 'Write installer…',
-                    area: Region [ 'r4.75 t{y} w4.5 h0.825' ] ]
         return t
 
     # the phone page: the phone on USB, Back, and Install
     func phone_view [ t: Elements ]
-        lh : f32 [ 3.8 ]
+        lh : f32 install_h[]
         t[ 'kernels' ] = ListBox [ elements: kernel_els[],
             area: Region [ 'l0 t0 r0 h{lh}' ] ]
         y : f32 [ lh + 0.5 ]
@@ -2893,14 +3877,12 @@ element Bootstrap
                 phone_look[]
             phone_at = now
         pristine = false
-        t[ 'phone_name' ] = BootText [ label: 'Phone',
-            area: Region [ 'l0 t{y} w4 h0.825' ] ]
-        t[ 'phone_word' ] = BootLog [ label: phone_word,
-            area: Region [ 'l4.4 t{y} r0 h0.825' ] ]
-        y += 1.25
+        # one row: Back, the phone in words, Update, Install
         t[ 'usb_back' ] = BootButton [ label: 'Back',
             disable: building, opacity: (building) ? 0.4 : 1.0,
             area: Region [ 'l0 t{y} w4.5 h0.825' ] ]
+        t[ 'phone_word' ] = BootLog [ label: phone_word,
+            area: Region [ 'l4.9 t{y} r9.8 h0.825' ] ]
         live : bool [ phone_live && !building ]
         t[ 'phone_update' ] = BootButton [ label: 'Update',
             disable: !live, opacity: (live) ? 1.0 : 0.4,
@@ -2924,6 +3906,8 @@ element Bootstrap
             nt = 'from the Asahi Linux project'
         if [ want_hardware == 'Fairphone 6' ]
             nt = 'milos-mainline, as postmarketOS builds it'
+        if [ want_hardware == 'Raspberry Pi 5' ]
+            nt = 'Raspberry Pi\'s own kernel tree'
         if [ nt.count > 0 ]
             t[ 'kern_note' ] = BootLog [ label: nt,
                 area: Region [ 'l8.6 t{y} w9 h0.825' ] ]
@@ -3444,6 +4428,7 @@ element Bootstrap
         # the boot picture init runs as the gpu driver loads
         add_module[ 'bootcube' ]
         add_open[]
+        add_service[]
         add_claude[]
         add_wifi[]
         add_network[]
@@ -4119,6 +5104,23 @@ element Bootstrap
         add_dir[ own.mid[ 0, i32[ own.rindex_of[ '/' ] ] ] ]
         files.push[ OsFile [ src: bin, dst: own ] ]
 
+    # service: orbiter's services by service(8)'s words, over the
+    # base's /usr/sbin/service (it names systemd, which we lack)
+    func add_service []
+        bin : '{out_dir}/service'
+        cmd : '{install}/bin/clang -static -Os -o "{bin}" "{root}/services/service.c"'
+        sv_build : command [ cmd ]
+        if [ sv_build.exec[ false ] != 0 ]
+            log 'os-bootstrap: service.c did not build'
+            return
+        dst : 'usr/sbin/service'
+        # the base's copy, carried with its usr/sbin, gives way
+        for [ i: i32 i32[ files.count ] - 1, i >= 0, i -= 1 ]
+            if [ files[ i ].dst == dst ] files.remove[ i ]
+        seen[ dst ] = true
+        add_dir[ 'usr/sbin' ]
+        files.push[ OsFile [ src: bin, dst: dst ] ]
+
     # claude by Anthropic's own installer, run here with a staging
     # home; its binary goes to /usr/local on orbiter-os
     func add_claude []
@@ -4461,11 +5463,38 @@ element main : trinity
     # the chosen kernel; answers: an unattended install's choices
     public  image      : string
     public  answers    : string
+    # one kernel built for this hardware line, then quit
+    public  kernel_for : string
+    # a Pi 5's SD card image made here, from its newest kernel
+    public  card       : string
 
     func init []
         # outside a window: initialize gives it its defaults
         b : Bootstrap []
         b.initialize[]
+        if [ kernel_for && kernel_for.count > 0 ]
+            b.want_hardware = kernel_for
+            vs : b.offered[]
+            v : string [ (vs.count > 0) ? vs[ 0 ] : '' ]
+            if [ !b.build_kernel[ kernel_for, v, 'none', 'none',
+                                  'none' ] ]
+                log 'os-bootstrap: the kernel did not build'
+            Au.quit_request[]
+            return
+        if [ card && card.count > 0 ]
+            pk : KernelBuild null
+            for [ kb: KernelBuild ] in b.kernels
+                if [ kb.hardware == 'Raspberry Pi 5' ] pk = kb
+            made : string [ (pk) ? b.pi_card[ pk, b.new_uuid[] ] : '' ]
+            dest : string b.quoted[ card ]
+            if [ made.count > 0 && b.sh[ 'mv {made} {dest}' ] ]
+                log 'os-bootstrap: card image {card}'
+            el log 'os-bootstrap: the card image was not made'
+            ub : string b.pi_rpiboot[]
+            if [ ub.count > 0 ] log 'os-bootstrap: rpiboot {ub}/rpiboot'
+            el log 'os-bootstrap: rpiboot did not build'
+            Au.quit_request[]
+            return
         if [ out && out.count > 0 ] b.out_dir = path [ out ]
         if [ update ]
             if [ !b.phone_update[] ] log 'os-bootstrap: no update'

@@ -1,0 +1,253 @@
+extend earth_terrain
+
+# the regions' conifers read into pine's ConiferKind
+
+# the conifers' families
+func land_conifer_family [ f: string ] -> bool
+    return f == 'Pinaceae' || f == 'Cupressaceae' || f == 'Taxaceae'
+
+# its genus's habits, where its own data say nothing
+func land_conifer_genus [ k: ConiferKind ]
+    g : string k.genus
+    if [ g == 'Pinus' ]
+        k.form = 1
+        k.bundle = 3
+        k.needle = 10.0
+        k.crown = 'dome'
+        k.lift = 0.65
+    el [ g == 'Larix' ]
+        k.form = 2
+        k.deciduous = true
+    el [ g == 'Juniperus' ]
+        k.form = 3
+        k.crown = 'dome'
+        k.clear = 0.03
+    el [ g == 'Thuja' || g == 'Cupressus' || g == 'Calocedrus'
+         || g == 'Chamaecyparis' || g == 'Hesperocyparis' ]
+        k.form = 3
+    k.source = 'genus'
+
+# USDA's traits; its mature height (m, 0 unsaid) back
+func land_conifer_usda [ k: ConiferKind, cs: array ] -> f32
+    top : f32 [ 0.0 ]
+    if [ !cs || cs.count == 0 ] return top
+    k.source = '{k.source} usda'
+    for [ c: Au ] in cs
+        cm : map c
+        nm : string book_str[ cm, 'PlantCharacteristicName' ]
+        v  : string book_str[ cm, 'PlantCharacteristicValue' ]
+        if [ nm == 'Height, Mature (feet)' ]
+            h : f32 [ f32[ v.real_value[] ] * 0.3048 ]
+            if [ h > 0.0 ]
+                k.tall = h * 0.7
+                top = h
+        el [ nm == 'Shape and Orientation' ]
+            if [ v == 'Conical' ] k.crown = 'cone'
+            el [ v == 'Rounded' ] k.crown = 'dome'
+            el [ v == 'Columnar' ] k.crown = 'column'
+        el [ nm == 'Foliage Porosity Summer' ]
+            if [ v == 'Moderate' ] k.full = 0.75
+            el [ v == 'Porous' ] k.full = 0.55
+        el [ nm == 'Foliage Color' ]
+            if [ v == 'Dark Green' ] k.hue = -0.1
+            el [ v == 'Gray-Green' ] k.hue = -0.5
+            el [ v == 'Blue-Green' || v == 'White-Gray' ] k.hue = -0.8
+            el [ v == 'Yellow-Green' ] k.hue = 0.6
+            el k.hue = 0.0
+    return top
+
+# a count said as a word or a digit at the start of w
+func land_count_word [ w: string ] -> i32
+    if [ w.starts_with[ 'two' ] || w.starts_with[ "2" ]
+         || w.starts_with[ 'pair' ] ]
+        return 2
+    if [ w.starts_with[ 'three' ] || w.starts_with[ "3" ] ] return 3
+    if [ w.starts_with[ 'four' ] || w.starts_with[ "4" ] ] return 4
+    if [ w.starts_with[ 'five' ] || w.starts_with[ "5" ] ] return 5
+    return 0
+
+# its own words over USDA's: the first said of each
+func land_conifer_text [ k: ConiferKind, t: string, top: f32 ]
+    if [ !t || t.count < 40 ] return
+    tx : string book_swap[ book_swap[ book_swap[ t.lcase[], "–", "-" ],
+                                       "—", "-" ], "\n", " " ]
+    tall_set : bool [ false ]
+    leaf_set : bool [ false ]
+    crown_set : bool [ false ]
+    bark_set : bool [ false ]
+    needle_set : bool [ false ]
+    used : bool [ false ]
+    for [ p: Au ] in tx.split[ ". " ]
+        s : string [ p ]
+        s = ' {s} '
+        # a range written '15 to 30 metres': as '15-30 metres'
+        sr : string book_swap[ s, ' to ', "-" ]
+        # (not a record's, nor a shrub form's)
+        if [ !tall_set && !book_any[ s, 'record|largest|tallest' ]
+             && !book_any[ s, 'shrub|krummholz|dwarf' ] ]
+            h : vec f32 len_by[ sr, ' tall' ]
+            if [ h.count == 0 ] h = len_by[ sr, ' in height' ]
+            if [ h.count == 0 ] h = len_by[ sr, ' high' ]
+            if [ h.count > 0 && h[ h.count - 1 ] >= 3000.0
+                 && h[ h.count - 1 ] <= 120000.0 ]
+                hm : f32 [ (h[ 0 ] + h[ h.count - 1 ]) * 0.0005 ]
+                # typical: 40-70% of USDA's mature height (its tallest)
+                if [ top > 0.0 ] hm = clamp[ hm, top * 0.4, top * 0.7 ]
+                k.tall = min[ hm, 70.0 ]
+                tall_set = true
+                used = true
+        # deciduous said of itself (not its sheath, nor another tree)
+        if [ book_any[ s, 'deciduous conifer|is deciduous|a deciduous' ]
+             && !book_any[ s, 'sheath|semi' ] ]
+            k.deciduous = true
+            used = true
+        lf : bool [ book_any[ s, 'needle| leaves| leaf |scale-like' ]
+                    || book_any[ s, 'scalelike|scaly leaves' ] ]
+        # an adult's leaves (a sentence of both: the adult's)
+        young : bool [ book_any[ s, 'juvenile|seedling|young plants' ]
+                       && !book_has[ s, 'adult' ] ]
+        if [ lf && !leaf_set && !young && !book_has[ s, 'cone' ] ]
+            if [ book_any[ s, 'scale-like|scalelike|scaly leaves' ]
+                 || book_has[ s, 'scale leaves' ] ]
+                k.form = 3
+                leaf_set = true
+            el [ book_any[ s, 'bundles of|fascicles of|in pairs' ]
+                 || book_any[ s, 'fascicles (bundles) of|mixed pairs' ]
+                 || book_any[ s, 'in twos|in threes|in fives' ] ]
+                k.form = 1
+                leaf_set = true
+                # the count after the bundles' own ' of '
+                bt : i32 [ i32[ s.index_of[ 'fascicles' ] ] ]
+                if [ bt < 0 ] bt = i32[ s.index_of[ 'bundles' ] ]
+                if [ bt < 0 ] bt = 0
+                rest : string s.mid[ bt, s.count - bt ]
+                at : i32 [ i32[ rest.index_of[ ' of ' ] ] ]
+                n : i32 [ 0 ]
+                if [ at >= 0 ]
+                    n = land_count_word[ rest.mid[ at + 4, 8 ] ]
+                if [ n == 0 && book_has[ s, 'pairs' ] ] n = 2
+                if [ n > 0 ] k.bundle = n
+            el [ book_any[ s, 'groups of|clusters of' ]
+                 && book_has[ s, 'spur' ] ]
+                k.form = 2
+                leaf_set = true
+            el [ book_any[ s, 'needle-like|needles|flat' ] ]
+                if [ k.form != 1 ] k.form = (k.form == 2) ? 2 : 0
+                leaf_set = true
+
+        # a needle's length (cm): an adult leaf's, not a cone's
+        if [ lf && !young && !needle_set && !book_has[ s, 'cone' ] ]
+            l : vec f32 len_by[ sr, ' long' ]
+            if [ l.count > 0 && l[ l.count - 1 ] >= 1.0
+                 && l[ l.count - 1 ] <= 400.0 ]
+                k.needle = (l[ 0 ] + l[ l.count - 1 ]) * 0.05
+                needle_set = true
+                used = true
+        # its crown said
+        if [ !crown_set && book_any[ s, 'crown|top of the tree|top ' ] ]
+            if [ book_any[ s, 'rounded|round top|round crown|broad' ]
+                 || book_any[ s, 'flat-topped|flattened|and round' ] ]
+                k.crown = 'dome'
+                crown_set = true
+            el [ book_has[ s, 'columnar' ] ]
+                k.crown = 'column'
+                crown_set = true
+            el [ book_any[ s, 'narrow conic|narrow, pointed|slim' ]
+                 || book_any[ s, 'narrow crown|narrow-crowned|spire' ] ]
+                k.crown = 'spire'
+                crown_set = true
+            el [ book_any[ s, 'conic|pyramid' ] ]
+                k.crown = 'cone'
+                crown_set = true
+            if [ crown_set ] used = true
+        if [ book_any[ s, 'drooping|pendulous|weeping' ]
+             && book_any[ s, 'branch' ] ]
+            k.droop = 1.6
+            used = true
+        if [ book_any[ s, 'upward|ascending|upturned' ]
+             && book_any[ s, 'branch' ] ]
+            k.lift = 0.8
+            k.droop = 0.7
+            used = true
+        if [ book_any[ s, 'lose their lower branches' ]
+             || book_any[ s, 'crown only at the top|clear of branch' ] ]
+            k.clear = 0.4
+            used = true
+        if [ book_any[ s, 'blue-green|bluish' ] && lf ] k.hue = -0.6
+        if [ book_any[ s, 'yellowish green|yellow-green' ]
+             && lf ]
+            k.hue = 0.6
+        # its bark's colour: the first said
+        if [ !bark_set && book_has[ s, 'bark' ] ]
+            if [ book_has[ s, 'orange' ] ]
+                k.bark_r = 0.22
+                k.bark_g = 0.11
+                k.bark_b = 0.05
+                bark_set = true
+            el [ book_any[ s, ' red|reddish' ] ]
+                k.bark_r = 0.16
+                k.bark_g = 0.08
+                k.bark_b = 0.055
+                bark_set = true
+            el [ book_any[ s, 'grey|gray' ] ]
+                k.bark_r = 0.12
+                k.bark_g = 0.115
+                k.bark_b = 0.11
+                bark_set = true
+            el [ book_any[ s, 'dark|black' ] ]
+                k.bark_r = 0.06
+                k.bark_g = 0.05
+                k.bark_b = 0.045
+                bark_set = true
+            if [ bark_set ] used = true
+    if [ used ] k.source = '{k.source} text'
+
+# every region's conifers into conifers.agi in the share
+export func land_conifers []
+    dir : path.path_storage[ 'grass' ]
+    rf : path 'regions.agi'
+    rtx : string rf.load[ typeid[ string ], null ]
+    if [ !rtx ]
+        log 'earth_terrain: no regions.agi: no conifers'
+        return
+    regs : LandRegions [ regions: vec LandRegion [] ]
+    Au.parse_agi[ null, rtx.chars, regs ]
+    book : ConiferBook [ kinds: vec ConiferKind [] ]
+    seen : vec string []
+    for [ rg: LandRegion ] in regs.regions
+        picks : vec LandPick [ rg.trees ]
+        for [ sp: LandPick ] in rg.shrubs
+            picks.push[ sp ]
+        for [ pk: LandPick ] in picks
+            if [ !land_conifer_family[ pk.family ] ] continue
+            had : bool [ false ]
+            for [ sn: string ] in seen
+                if [ sn == pk.ident ] had = true
+            if [ had ] continue
+            seen.push[ pk.ident ]
+            ps : array pk.taxon.split[ " " ]
+            k : ConiferKind [ ident: pk.ident, taxon: pk.taxon,
+                              common: pk.common,
+                              genus: string [ ps[ 0 ] ] ]
+            land_conifer_genus[ k ]
+            top : f32 [ 0.0 ]
+            if [ pk.sym.count > 0 ]
+                prof_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantProfile?symbol={pk.sym}'
+                prof_file : path '{dir}/usda-p-{pk.sym}.json'
+                pr : map book_json[ book_fetch[ prof_url, prof_file ] ]
+                pid : string book_str[ pr, 'Id' ]
+                if [ pid.count > 0 ]
+                    trait_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantCharacteristics/{pid}'
+                    trait_file : path '{dir}/usda-c-{pid}.json'
+                    top = land_conifer_usda[ k, book_json[ book_fetch[
+                        trait_url, trait_file ] ] ]
+            land_conifer_text[ k, land_wiki[ pk.article, dir ], top ]
+            # a pine unsaid: barer the taller (a pinyon branches low)
+            if [ k.clear == 0.0 && k.genus == 'Pinus' ]
+                k.clear = 0.1 + 0.4 * clamp[ (k.tall - 6.0) / 14.0,
+                                             0.0, 1.0 ]
+            book.kinds.push[ k ]
+            log 'earth_terrain: conifer {k.taxon}: {k.tall} m, {k.crown}, form {k.form} (bundles of {k.bundle}), needle {k.needle} cm, droop {k.droop}, lift {k.lift}, clear {k.clear}, full {k.full}, hue {k.hue}, deciduous {k.deciduous}, bark {k.bark_r} {k.bark_g} {k.bark_b}; from {k.source}'
+    out : path 'conifers.agi'
+    out.save[ Au.string_agi[ book ], null ]
+    log 'earth_terrain: {book.kinds.count} conifers'

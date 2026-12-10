@@ -2956,14 +2956,28 @@ AU_EXPORT void au_error_frame_rethrow(__error_t* f) {
     au_error_raise(msg, tok);
 }
 
+// a debugger holds this process: the trap stops there for it
+static bool au_traced() {
+#ifdef __linux__
+    FILE* f = fopen("/proc/self/status", "r");
+    if (!f) return false;
+    char ln[256];
+    int  pid = 0;
+    while (fgets(ln, sizeof(ln), f))
+        if (sscanf(ln, "TracerPid: %d", &pid) == 1) break;
+    fclose(f);
+    return pid > 0;
+#else
+    return false;
+#endif
+}
+
 AU_EXPORT void halt(string msg, token tok) {
     if (!Au_error_top) {
-#ifndef NDEBUG
-        raise(SIGTRAP);
+        // the message is out: a debugger stops here, else exit 1
+        fflush(null);
+        if (au_traced()) raise(SIGTRAP);
         exit(1);
-#else
-        abort();
-#endif
     }
     Au_error_top->message = msg;
     Au_error_top->tok     = tok;

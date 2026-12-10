@@ -27,40 +27,41 @@ enum BackdropSpeed
     medium : 1
     fast   : 2
 
-# the backdrop's stage as the panels read it, sharpest last; solid
-# draws no scene, only the flat colour
+# the backdrop's stage as the panels read it, sharpest last
 enum FrostStage
     frost : 0
     blur  : 1
     clear : 2
-    solid : 3
 
-# every scene: its props are the host's panel under the scene cards
+# every scene: its props are the host's panel under the scene cards.
+# the stage is every scene's; vantage, angle and speed a scene
+# declares itself, only when it uses them
 element Backdrop
     public [ Live ] stage   : FrostStage [ FrostStage.frost ]
-    public [ Live ] vantage : OrbitView [ OrbitView.high ]
-    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
-    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     intern speed_set : i32 [ -1 ]
     intern stage_set : i32 [ -1 ]
+
+    # the scene's speed (a BackdropSpeed), or -1 with none
+    public func pace [] -> i32
+        return -1
 
     # the stage and the pace to the window whenever they change
     public func tick [ w: Window ]
         if [ i32[ stage ] != stage_set ]
             stage_set    = i32[ stage ]
             w.frost_mode = stage_set
-        if [ i32[ speed ] == speed_set ] return
-        speed_set = i32[ speed ]
-        switch [ speed ]
-            case medium
-                w.background_hz = 30.0
-                w.time_scale    = 1.0 / 2.0
-            case fast
-                w.background_hz = 60.0
-                w.time_scale    = 4.0
-            default
-                w.background_hz = 16.0
-                w.time_scale    = 1.0 / 16.0
+        sp : i32 [ pace*[] ]
+        if [ sp < 0 || sp == speed_set ] return
+        speed_set = sp
+        if [ sp == i32[ BackdropSpeed.medium ] ]
+            w.background_hz = 30.0
+            w.time_scale    = 1.0 / 2.0
+        el [ sp == i32[ BackdropSpeed.fast ] ]
+            w.background_hz = 60.0
+            w.time_scale    = 4.0
+        el
+            w.background_hz = 16.0
+            w.time_scale    = 1.0 / 16.0
 
 
 # vantage the scenes share; each maps it to its own distance, since
@@ -521,7 +522,11 @@ ModelViewProject SaturnShader
                 float ur = (rr - 0.531) / 0.469;
                 if (ur > 0.0 && ur < 1.0) {{
                     float ra = texture(height, vec2(ur, 0.5)).a;
-                    shad = 1.0 - ra * 0.85;
+                    // none past the terminator: the wrapped light
+                    // there never came from the sun
+                    float lit = smoothstep(-0.2, 0.1,
+                        dot(normalize(v_mpos), sm));
+                    shad = 1.0 - ra * 0.85 * lit;
                 }}
             }}
         }}

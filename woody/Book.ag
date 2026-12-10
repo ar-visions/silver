@@ -35,18 +35,27 @@ class WoodyKind
     public bark_b  : f32 [ 0.10 ]
     public marks   : f32
     public catkins : bool
+    # lobes: over 1 fanned (a maple's), under -1 along the midrib
+    public lobes   : i32
+    # leaflets of a compound leaf (0 a simple leaf)
+    public leaflets : i32
+    public evergreen : bool
 
 class WoodyBook
     public kinds : vec WoodyKind
 
 # the book as its build wrote it: in this app's share, else woody's
 func woody_book_read [] -> WoodyBook
+    return woody_book_at[ 'woody.agi', '../silver-woody/woody.agi' ]
+
+# a book of woody plants: here, else at the other place
+func woody_book_at [ here: string, there: string ] -> WoodyBook
     bk : WoodyBook [ kinds: vec WoodyKind [] ]
-    f : path 'woody.agi'
-    if [ !f.exists[] ] f = path '../silver-woody/woody.agi'
+    f : path [ here ]
+    if [ !f.exists[] ] f = path [ there ]
     tx : string f.load[ typeid[ string ], null ]
     if [ !tx ]
-        log 'woody: no woody.agi (the woody build gathers it)'
+        log 'woody: no {here} (its build gathers it)'
         return bk
     Au.parse_agi[ null, tx.chars, bk ]
     return bk
@@ -90,6 +99,53 @@ func woody_usda [ k: WoodyKind, cs: array ]
                 k.leaf_l = 6.5
                 k.leaf_w = 4.5
 
+# a count written as a word or digits at s[ i ] (0 none)
+func woody_count [ s: string, i: i32 ] -> i32
+    if [ i < 0 || i >= s.count ] return 0
+    w : string s.mid[ i, min[ 8, s.count - i ] ]
+    names : vec string [] [ 'two', 'three', 'four', 'five', 'six',
+                            'seven', 'eight', 'nine' ]
+    for [ k: i32 0, k < 8, k += 1 ]
+        if [ w.starts_with[ names[ k ].chars ] ] return k + 2
+    n : i32 [ 0 ]
+    j : i32 [ 0 ]
+    while [ j < w.count && w[ j ] >= 48 && w[ j ] <= 57 ]
+        n = n * 10 + i32[ w[ j ] ] - 48
+        j += 1
+    return n
+
+# the count before a word ('3-5 lobes'): its larger end
+func woody_count_before [ s: string, word: string ] -> i32
+    at : i32 [ i32[ s.index_of[ word.chars ] ] ]
+    if [ at < 1 ] return 0
+    st : i32 [ max[ at - 30, 0 ] ]
+    best : i32 [ 0 ]
+    for [ i: i32 st, i < at, i += 1 ]
+        c : i32 [ s[ i ] ]
+        # a count starts after a space, hyphen or bracket
+        if [ i > 0 && s[ i - 1 ] != 32 && s[ i - 1 ] != 45
+             && s[ i - 1 ] != 40 ]
+            continue
+        if [ c == 32 || c == 45 ] continue
+        n : i32 woody_count[ s, i ]
+        if [ n > 0 && n < 60 ] best = n
+    return best
+
+# where any of the words (apart by |) first shows in s (-1 none)
+func woody_first_of [ s: string, ws: string ] -> i32
+    best : i32 [ -1 ]
+    for [ w: Au ] in ws.split[ "|" ]
+        ww : string [ w ]
+        at : i32 [ i32[ s.index_of[ ww.chars ] ] ]
+        if [ at >= 0 && (best < 0 || at < best) ] best = at
+    return best
+
+# the lesser of two places, -1 being none
+func woody_least [ x: i32, y: i32 ] -> i32
+    if [ x < 0 ] return y
+    if [ y < 0 ] return x
+    return min[ x, y ]
+
 # its own words over USDA's, sentence by sentence
 func woody_text [ k: WoodyKind, t: string ]
     if [ !t || t.count < 40 ] return
@@ -97,6 +153,7 @@ func woody_text [ k: WoodyKind, t: string ]
                                        "—", "-" ], "\n", " " ]
     used : bool [ false ]
     tall_set : bool [ false ]
+    bark_set : bool [ false ]
     for [ p: Au ] in tx.split[ ". " ]
         s : string [ p ]
         s = ' {s} '
@@ -104,35 +161,66 @@ func woody_text [ k: WoodyKind, t: string ]
         # record's)
         if [ !tall_set && !book_has[ s, 'record' ] ]
             h : vec f32 len_by[ s, ' tall' ]
+            # 'reach 30 m in height', 'reach heights of 30 m'
+            if [ h.count == 0 ] h = len_by[ s, ' in height' ]
+            if [ h.count == 0 ] h = len_after[ s, 'heights of' ]
             if [ h.count > 0 && h[ h.count - 1 ] >= 500.0
                  && h[ h.count - 1 ] <= 60000.0 ]
                 # a range's middle (a shrub '3-12 m': most are low)
                 k.tall = (h[ 0 ] + h[ h.count - 1 ]) * 0.0005
                 tall_set = true
                 used = true
-        if [ book_has[ s, 'bark' ] ]
-            # birch's white bark; an aspen's whitish; grey; brown
-            if [ book_any[ s, ' white,| white | white.|brightly' ]
-                 && !book_has[ s, 'white lenticel' ] ]
+        if [ !bark_set && book_has[ s, 'bark' ]
+             && !book_any[ s, 'inner bark|extract|tea |dye' ] ]
+            was : f32 [ k.bark_r + k.bark_g + k.bark_b ]
+            # the colour named first: white, pale, red or grey
+            wh : string ' white,| white | white.|brightly'
+            cw : i32 woody_first_of[ s, wh ]
+            if [ book_has[ s, 'white lenticel' ] ] cw = -1
+            cp : i32 woody_first_of[ s, 'whitish|pale|silvery|-white' ]
+            rd : string ' red| reddish| copper| orange|-red'
+            cr : i32 woody_first_of[ s, rd ]
+            cg : i32 woody_first_of[ s, 'grey|gray' ]
+            if [ book_has[ s, 'reddish-brown' ] ] cr = -1
+            fc : i32 woody_least[ woody_least[ cw, cp ],
+                                  woody_least[ cr, cg ] ]
+            if [ fc >= 0 && fc == cw ]
                 k.bark_r = 0.62
                 k.bark_g = 0.60
                 k.bark_b = 0.56
                 k.marks = 0.6
-                used = true
-            el [ book_has[ s, 'whitish' ] || book_has[ s, 'pale' ] ]
+            el [ fc >= 0 && fc == cp ]
                 k.bark_r = 0.45
                 k.bark_g = 0.47
                 k.bark_b = 0.40
-                used = true
-            el [ book_has[ s, 'grey' ] || book_has[ s, 'gray' ] ]
+            el [ fc >= 0 && fc == cr ]
+                k.bark_r = 0.30
+                k.bark_g = 0.12
+                k.bark_b = 0.07
+            el [ fc >= 0 && fc == cg ]
                 k.bark_r = 0.22
                 k.bark_g = 0.21
                 k.bark_b = 0.20
-                used = true
+            if [ fc >= 0 ] used = true
+            if [ k.bark_r + k.bark_g + k.bark_b != was ] bark_set = true
             if [ book_any[ s, 'scar|black knot|lenticel' ] ]
                 k.marks = max[ k.marks, 0.8 ]
         if [ book_has[ s, 'catkin' ] ] k.catkins = true
-        lf : bool [ book_has[ s, ' leaf' ] || book_has[ s, ' leaves' ] ]
+        if [ book_any[ s, 'evergreen shrub|evergreen tree' ]
+             || book_any[ s, 'an evergreen|semi-evergreen' ]
+             || book_any[ s, 'evergreen leaves|leaves are evergreen' ] ]
+            k.evergreen = true
+            used = true
+        # its crown said: spreading round, or narrow and upright
+        if [ book_has[ s, 'crown' ] ]
+            if [ book_any[ s, 'spreading|broad|rounded|round crown' ]
+                 || book_has[ s, ' in width' ] ]
+                k.shape = 'rounded'
+            el [ book_any[ s, 'columnar|pyramidal|narrow|conical' ] ]
+                k.shape = 'erect'
+        # a leaf said, also in brackets; a bract 'leaf-like' is not
+        lf : bool [ book_any[ s, ' leaf|(leaf| leaves|(leaves' ]
+                    && !book_has[ s, 'leaf-like' ] ]
         # a young tree's or a sprout's leaves are not its own, nor
         # a sentence about its catkins, flowers or cones
         if [ lf && !book_any[ s, 'young trees|sprouts|seedling' ]
@@ -147,10 +235,37 @@ func woody_text [ k: WoodyKind, t: string ]
             el [ book_has[ s, 'elliptic' ] ] k.outline = 'elliptic'
             if [ book_any[ s, 'serrate|toothed|teeth|dentate' ] ]
                 k.toothed = true
-            # a petiole's length is not the leaf's
-            l : vec f32 len_by[ s, ' long' ]
-            if [ l.count > 0 && !book_has[ s, 'petiole' ]
-                 && l[ l.count - 1 ] >= 10.0
+            if [ book_has[ s, 'evergreen' ] ] k.evergreen = true
+            # scale leaves (a heather's): tiny, unless a length said
+            if [ book_any[ s, 'scale-like|scalelike' ] ]
+                k.leaf_l = 0.3
+                k.leaf_w = 0.15
+                used = true
+            # compound: its leaflets (a bipinnate one's as nine)
+            # (said of the leaves: not a chemical's compounds)
+            if [ (book_any[ s, 'leaflet|pinnately compound|bipinnate' ]
+                  || book_any[ s, 'compound leaf|compound leaves' ])
+                 && k.leaflets == 0 ]
+                n : i32 woody_count_before[ s, ' leaflet' ]
+                if [ n == 0 ] n = woody_count_before[ s, '-foliolate' ]
+                if [ n == 0 ] n = 5
+                if [ book_has[ s, 'bipinnate' ] ] n = 9
+                k.leaflets = n
+                used = true
+            # lobed: fanned from its base (palmate), else along it
+            if [ book_any[ s, 'lobed|lobes' ] && k.lobes == 0
+                 && !book_any[ s, 'unlobed|not lobed|without lobes' ] ]
+                n : i32 woody_count_before[ s, 'lobe' ]
+                if [ n < 2 ] n = 5
+                k.lobes = (book_has[ s, 'palmat' ]
+                           || k.taxon.starts_with[ 'Acer' ]) ? n : 0 - n
+                used = true
+            # a petiole's length is not the leaf's: read before it
+            pt : i32 [ s.index_of[ 'petiole' ] ]
+            ls : string [ (pt > 0) ? s.mid[ 0, pt ] : s ]
+            l : vec f32 len_by[ ls, ' long' ]
+            if [ l.count > 0
+                 && l[ l.count - 1 ] >= 2.0
                  && l[ l.count - 1 ] <= 400.0 ]
                 k.leaf_l = (l[ 0 ] + l[ l.count - 1 ]) * 0.05
                 used = true
@@ -167,13 +282,19 @@ func woody_text [ k: WoodyKind, t: string ]
 
 # the woody plants of the land cover's shrub (52) and deciduous
 # forest (41) round his spot (his pick: Sitka alder, feltleaf
-# willow, paper birch, quaking aspen): USDA symbol, article
+# willow, paper birch, quaking aspen), New Zealand's commonest
+# forest tree (silver beech), the jungle's broadleaf tiers (kapok,
+# strangler fig, mahogany): USDA symbol ('-' none), article
 func woody_list [] -> vec string
     return vec string [] [
         'Alnus viridis sinuata|ALVIS|Alnus_alnobetula',
         'Salix alaxensis|SAAL|Salix_alaxensis',
         'Betula papyrifera|BEPA|Betula_papyrifera',
-        'Populus tremuloides|POTR5|Populus_tremuloides' ]
+        'Populus tremuloides|POTR5|Populus_tremuloides',
+        'Lophozonia menziesii|-|Lophozonia_menziesii',
+        'Ceiba pentandra|-|Ceiba_pentandra',
+        'Ficus aurea|-|Ficus_aurea',
+        'Swietenia macrophylla|-|Swietenia_macrophylla' ]
 
 # each read (USDA's traits, its own words) into woody.agi in the
 # share; downloads in the user's cache (shared with grass)
@@ -191,7 +312,10 @@ export func woody_book []
                         source: 'defaults' ]
         prof_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantProfile?symbol={sym}'
         prof_file : path '{dir}/usda-p-{sym}.json'
-        pr : map book_json[ book_fetch[ prof_url, prof_file ] ]
+        # no USDA record (outside the US): its own words alone
+        pr : map null
+        if [ sym != '-' ]
+            pr = book_json[ book_fetch[ prof_url, prof_file ] ]
         if [ pr ]
             k.common = book_str[ pr, 'CommonName' ]
             pid : string book_str[ pr, 'Id' ]
@@ -202,6 +326,14 @@ export func woody_book []
         wiki_url : string 'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&redirects=1&titles={art}'
         wiki_file : path '{dir}/wiki-{art}.json'
         woody_text[ k, wiki_text[ wiki_url, wiki_file ] ]
+        # no height said: its genus's article's, for the height alone
+        if [ k.tall == 5.0 ]
+            ge : string [ name.split[ " " ][ 0 ] ]
+            gk : WoodyKind [ ident: 'genus', taxon: ge ]
+            g_url : string 'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&redirects=1&titles={ge}'
+            g_file : path '{dir}/wiki-{ge}.json'
+            woody_text[ gk, wiki_text[ g_url, g_file ] ]
+            if [ gk.tall != 5.0 ] k.tall = gk.tall
         book.kinds.push[ k ]
         edge : string [ 'smooth' ]
         if [ k.toothed ] edge = 'toothed'

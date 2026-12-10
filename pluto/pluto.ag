@@ -308,7 +308,266 @@ ModelViewProject PlutoSky
         fragColor = vec4(pow(ins + sun, vec3(1.0 / 2.2)), 1.0);
     }
 
+# a face's picture read between its pixels (n a side, clamped)
+func cube_read [ d: @u8, ps: i32, n: i32, fx: f32, fy: f32,
+                 ch: i32 ] -> f32
+    x0 : i32 [ i32[ floor[ fx ] ] ]
+    y0 : i32 [ i32[ floor[ fy ] ] ]
+    ax : f32 [ fx - f32[ x0 ] ]
+    ay : f32 [ fy - f32[ y0 ] ]
+    xa : i32 [ clamp[ x0, 0, n - 1 ] ]
+    xb : i32 [ clamp[ x0 + 1, 0, n - 1 ] ]
+    ya : i32 [ clamp[ y0, 0, n - 1 ] ]
+    yb : i32 [ clamp[ y0 + 1, 0, n - 1 ] ]
+    p00 : f32 [ f32[ d[ (ya * n + xa) * ps + ch ] ] ]
+    p10 : f32 [ f32[ d[ (ya * n + xb) * ps + ch ] ] ]
+    p01 : f32 [ f32[ d[ (yb * n + xa) * ps + ch ] ] ]
+    p11 : f32 [ f32[ d[ (yb * n + xb) * ps + ch ] ] ]
+    top : f32 [ p00 + (p10 - p00) * ax ]
+    bot : f32 [ p01 + (p11 - p01) * ax ]
+    return (top + (bot - top) * ay) / 255.0
+
+# the whole globe for the orbit views: the cube map's colour and
+# its surface turn (as a model-space normal) on the grid the low
+# view's terrain uses (u by atan2(z, x), v by the latitude)
+func pluto_globe_bake [] -> bool
+    cp : path '../{share_name}/baked/pluto-globe-color.png'
+    np_ : path '../{share_name}/baked/pluto-globe-normal.png'
+    if [ cp.exists[] && np_.exists[] ] return true
+    dir : string '../{share_name}/textures/pluto-cubemap'
+    names : vec string [] [ 'px', 'nx', 'py', 'ny', 'pz', 'nz' ]
+    # each face's middle, image right, image down (manifest.json)
+    fc : vec f32 [] [ 1.0, 0.0, 0.0,  -1.0, 0.0, 0.0,
+                      0.0, 1.0, 0.0,  0.0, -1.0, 0.0,
+                      0.0, 0.0, 1.0,  0.0, 0.0, -1.0 ]
+    fr : vec f32 [] [ 0.0, 0.0, -1.0,  0.0, 0.0, 1.0,
+                      1.0, 0.0, 0.0,   1.0, 0.0, 0.0,
+                      1.0, 0.0, 0.0,   -1.0, 0.0, 0.0 ]
+    fd : vec f32 [] [ 0.0, -1.0, 0.0,  0.0, -1.0, 0.0,
+                      0.0, 0.0, 1.0,   0.0, 0.0, -1.0,
+                      0.0, -1.0, 0.0,  0.0, -1.0, 0.0 ]
+    w_ : i32 [ 4096 ]
+    h_ : i32 [ 2048 ]
+    ci : Image [ width: w_, height: h_, format: Pixel.rgba8,
+                 linear: true, wrap_u: true ]
+    ni : Image [ width: w_, height: h_, format: Pixel.rgba8,
+                 linear: true, wrap_u: true ]
+    cd : @u8 [ ci.vdata[] ]
+    nd : @u8 [ ni.vdata[] ]
+    op : i32 [ ci.pixel_size ]
+    for [ f: i32 0, f < 6, f += 1 ]
+        tx : Image [ uri: path '{dir}/texture/{names[ f ]}.png' ]
+        nx : Image [ uri: path '{dir}/normal/{names[ f ]}.png' ]
+        if [ tx.width == 0 || nx.width == 0 ]
+            log 'pluto: cube face {names[ f ]} missing'
+            return false
+        n : i32 [ tx.width ]
+        tp : i32 [ tx.pixel_size ]
+        np2 : i32 [ nx.pixel_size ]
+        td : @u8 [ tx.vdata[] ]
+        nn : @u8 [ nx.vdata[] ]
+        cx : f32 [ fc[ f * 3 ] ]
+        cy : f32 [ fc[ f * 3 + 1 ] ]
+        cz : f32 [ fc[ f * 3 + 2 ] ]
+        rx : f32 [ fr[ f * 3 ] ]
+        ry : f32 [ fr[ f * 3 + 1 ] ]
+        rz : f32 [ fr[ f * 3 + 2 ] ]
+        dx : f32 [ fd[ f * 3 ] ]
+        dy : f32 [ fd[ f * 3 + 1 ] ]
+        dz : f32 [ fd[ f * 3 + 2 ] ]
+        for [ y: i32 0, y < h_, y += 1 ]
+            lat : f32 [ (0.5 - (f32[ y ] + 0.5) / f32[ h_ ])
+                        * 3.14159265 ]
+            cl : f32 [ cos[ lat ] ]
+            py : f32 [ sin[ lat ] ]
+            for [ x: i32 0, x < w_, x += 1 ]
+                lon : f32 [ ((f32[ x ] + 0.5) / f32[ w_ ] - 0.5)
+                            * 6.2831853 ]
+                px : f32 [ cl * cos[ lon ] ]
+                pz : f32 [ cl * sin[ lon ] ]
+                # this face's pixels only: its axis is the largest
+                ax : f32 [ abs[ px ] ]
+                ay : f32 [ abs[ py ] ]
+                az : f32 [ abs[ pz ] ]
+                g : i32 [ 0 ]
+                if [ ax >= ay && ax >= az ] g = (px > 0.0) ? 0 : 1
+                el [ ay >= az ]             g = (py > 0.0) ? 2 : 3
+                el                          g = (pz > 0.0) ? 4 : 5
+                if [ g != f ] continue
+                dc : f32 [ px * cx + py * cy + pz * cz ]
+                s : f32 [ (px * rx + py * ry + pz * rz) / dc ]
+                t : f32 [ (px * dx + py * dy + pz * dz) / dc ]
+                sx : f32 [ (s + 1.0) * 0.5 * f32[ n ] - 0.5 ]
+                sy : f32 [ (t + 1.0) * 0.5 * f32[ n ] - 0.5 ]
+                o : i32 [ (y * w_ + x) * op ]
+                for [ ch: i32 0, ch < 3, ch += 1 ]
+                    cv : f32 [ cube_read[ td, tp, n, sx, sy, ch ] ]
+                    cd[ o + ch ] = u8[ clamp[ cv, 0.0, 1.0 ] * 255.0 ]
+                cd[ o + 3 ] = 255
+                # the normal's frame at this point: image right and
+                # image up laid onto the surface
+                tr : f32 [ cube_read[ nn, np2, n, sx, sy, 0 ] ]
+                tg : f32 [ cube_read[ nn, np2, n, sx, sy, 1 ] ]
+                tb : f32 [ cube_read[ nn, np2, n, sx, sy, 2 ] ]
+                ka : f32 [ tr * 2.0 - 1.0 ]
+                kb : f32 [ tg * 2.0 - 1.0 ]
+                kc : f32 [ tb * 2.0 - 1.0 ]
+                rd : f32 [ rx * px + ry * py + rz * pz ]
+                ex : f32 [ rx - px * rd ]
+                ey : f32 [ ry - py * rd ]
+                ez : f32 [ rz - pz * rd ]
+                el_ : f32 [ sqrt[ ex * ex + ey * ey + ez * ez ] ]
+                ex = ex / el_
+                ey = ey / el_
+                ez = ez / el_
+                dd : f32 [ dx * px + dy * py + dz * pz ]
+                ux_ : f32 [ px * dd - dx ]
+                uy_ : f32 [ py * dd - dy ]
+                uz_ : f32 [ pz * dd - dz ]
+                ul : f32 [ sqrt[ ux_ * ux_ + uy_ * uy_ + uz_ * uz_ ] ]
+                ux_ = ux_ / ul
+                uy_ = uy_ / ul
+                uz_ = uz_ / ul
+                qx : f32 [ ex * ka + ux_ * kb + px * kc ]
+                qy : f32 [ ey * ka + uy_ * kb + py * kc ]
+                qz : f32 [ ez * ka + uz_ * kb + pz * kc ]
+                ql : f32 [ sqrt[ qx * qx + qy * qy + qz * qz ] ]
+                nd[ o ]     = u8[ (qx / ql * 0.5 + 0.5) * 255.0 ]
+                nd[ o + 1 ] = u8[ (qy / ql * 0.5 + 0.5) * 255.0 ]
+                nd[ o + 2 ] = u8[ (qz / ql * 0.5 + 0.5) * 255.0 ]
+                nd[ o + 3 ] = 255
+        log 'pluto: globe face {names[ f ]} laid'
+    ci.png[ cp ]
+    ni.png[ np_ ]
+    log 'pluto: globe maps baked -> {cp}'
+    return true
+
+export func pluto_export []
+    pluto_globe_bake[]
+
+# the whole globe from orbit: the baked maps read by the place's
+# own longitude and latitude (no seam: the derivative of the
+# turned twin is taken where atan2 wraps)
+ModelViewProject PlutoGlobe
+    mutable sun_dir : vec4f
+
+    attrib albedo : LayoutBinding [ type:typeid[ PlutoSurface ],
+                                    id:PlutoSurface.albedo, count:1,
+                                    format:typeid[ rgba8 ] ]
+    attrib normal : LayoutBinding [ type:typeid[ PlutoSurface ],
+                                    id:PlutoSurface.normal, count:1,
+                                    format:typeid[ rgba8 ] ]
+
+    attrib a_pos    : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv     : VertexInput [ type:typeid[ vec2f ] ]
+
+    attrib v_mpos    : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput[ type:typeid[ vec4f ] ]
+
+    func init [ ]
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    func vertex [] -> GLSL none {
+        v_mpos = a_pos;
+        vec4 wpos = ubo.model * vec4(a_pos, 1.0);
+        gl_Position = ubo.proj * ubo.view * wpos;
+    }
+
+    func fragment [] -> GLSL none {
+        vec3  p  = normalize(v_mpos);
+        float u  = atan(p.z, p.x) / 6.2831853 + 0.5;
+        float u2 = fract(u + 0.5) - 0.5;
+        float v  = 0.5 - asin(clamp(p.y, -1.0, 1.0)) / 3.14159265;
+        bool  tw = fwidth(u2) < fwidth(u);
+        vec2  gx = vec2(tw ? dFdx(u2) : dFdx(u), dFdx(v));
+        vec2  gy = vec2(tw ? dFdy(u2) : dFdy(u), dFdy(v));
+        vec3  alb = textureGrad(albedo, vec2(u, v), gx, gy).rgb;
+        vec3  nm  = textureGrad(normal, vec2(u, v), gx, gy).rgb
+                  * 2.0 - 1.0;
+        mat3  m   = mat3(ubo.model);
+        vec3  n   = normalize(m * nm);
+        vec3  sun = normalize(ubo.sun_dir.xyz);
+        // the ball's own night: the terrain's slopes never light it
+        float day = smoothstep(-0.04, 0.12, dot(normalize(m * p), sun));
+        float nl  = max(dot(n, sun), 0.0) * day;
+        vec3  col = alb * (0.015 + vec3(1.0, 0.94, 0.84) * nl * 1.1);
+        fragColor = vec4(col, 1.0);
+    }
+
+# pluto's haze from orbit: a thin blue ring at the limb, lit on the
+# sun's side (a shell round the ball, marched)
+ModelViewProject PlutoLimb
+    mutable sun_dir : vec4f
+    mutable cam_pos : vec4f
+    # x the shell's radius, y the scale height, z the strength
+    mutable haze    : vec4f
+
+    attrib a_pos    : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv     : VertexInput [ type:typeid[ vec2f ] ]
+
+    attrib v_world_pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor   : FragmentOutput[ type:typeid[ vec4f ] ]
+
+    func init [ ]
+        model = mat4f.identity[]
+        view  = mat4f.identity[]
+        proj  = mat4f.identity[]
+
+    func vertex [] -> GLSL none {
+        vec3 at = normalize(a_pos) * ubo.haze.x;
+        vec4 wpos = ubo.model * vec4(at, 1.0);
+        v_world_pos = wpos.xyz;
+        gl_Position = ubo.proj * ubo.view * wpos;
+    }
+
+    func fragment [] -> GLSL none {
+        vec3  ro  = ubo.cam_pos.xyz;
+        vec3  rd  = normalize(v_world_pos - ro);
+        vec3  sun = normalize(ubo.sun_dir.xyz);
+        float ra  = ubo.haze.x;
+        float b   = dot(ro, rd);
+        float c   = dot(ro, ro);
+        float h1  = b * b - (c - ra * ra);
+        if (h1 <= 0.0) {{ fragColor = vec4(0.0); return; }}
+        float sq  = sqrt(h1);
+        float s0  = max(-b - sq, 0.0);
+        float s1  = -b + sq;
+        // stopped by the ground
+        float h0  = b * b - (c - 1.0);
+        if (h0 > 0.0 && -b - sqrt(h0) > 0.0) s1 = -b - sqrt(h0);
+        if (s1 <= s0) {{ fragColor = vec4(0.0); return; }}
+        const int N = 24;
+        float ds  = (s1 - s0) / float(N);
+        float od  = 0.0;
+        float ins = 0.0;
+        for (int i = 0; i < N; i++) {{
+            vec3  q   = ro + rd * (s0 + (float(i) + 0.5) * ds);
+            float dn  = exp(-max(length(q) - 1.0, 0.0) / ubo.haze.y)
+                      * ubo.haze.z * ds;
+            float lit = smoothstep(-0.25, 0.3, dot(normalize(q), sun));
+            ins += dn * exp(-od) * lit;
+            od  += dn;
+        }}
+        // the forward glow when the sun is behind it
+        float fw  = pow(max(dot(rd, sun), 0.0), 6.0);
+        vec3  hc  = vec3(0.22, 0.46, 1.0) * (1.0 + 3.0 * fw);
+        float a   = clamp(ins, 0.0, 1.0);
+        fragColor = vec4(hc, a);
+    }
+
 Backdrop Pluto
+    # the settings it uses: low is the craft over the ground, the
+    # others orbit the whole globe
+    public [ Live ] vantage : OrbitView [ OrbitView.low ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
     frost : true
     public func bg_color [ ] -> rgba
         return color
@@ -327,9 +586,44 @@ Backdrop Pluto
     intern loading   : bool
     intern load_task : async
     public color  : rgba [ r:0.0, g:0.0, b:0.004, a:1.0 ]
+    # the orbit views: the globe, its haze, the stars
+    intern globe   : PlutoGlobe
+    intern limb    : PlutoLimb
+    intern sky     : GaiaShader
+    intern o_models : vec Model
+    intern o_target : Render
+    intern in_orbit : bool
+    intern e_cur  : f32
+    intern p_cur  : f32
+    intern p_set  : bool
+
+    func build_orbit[]
+        if [ !pluto_globe_bake[] ] return
+        o_gltf : build_globe[]
+        globe = PlutoGlobe [ vk: vk ]
+        cp : path '../{share_name}/baked/pluto-globe-color.png'
+        np_ : path '../{share_name}/baked/pluto-globe-normal.png'
+        g_smp : map Image [string] [
+            'albedo': Image [ uri: cp, surface: PlutoSurface.albedo,
+                              linear: true, wrap_u: true ],
+            'normal': Image [ uri: np_, surface: PlutoSurface.normal,
+                              linear: true, wrap_u: true ] ]
+        g_model : Model [ vk: vk, w: ux, id: o_gltf, s: globe,
+                          samplers: g_smp ]
+        limb = PlutoLimb [ vk: vk ]
+        l_model : Model [ vk: vk, w: ux, id: o_gltf, s: limb,
+            straight_alpha: true, cull_none: true, depth_no_test: true ]
+        sky = GaiaShader [ vk: vk ]
+        s_smp : map Image [string] [
+            'color': Image [ uri: path '{scenes_share[]}/textures/gaia.png', surface: GaiaSurface.color ] ]
+        s_model : Model [ vk: vk, w: ux, id: o_gltf, s: sky,
+                          samplers: s_smp, straight_alpha: true,
+                          cull_none: true ]
+        o_models = vec Model [] [ s_model, g_model, l_model ]
 
     func build_models[]
         built = true
+        build_orbit[]
         g_gltf = build_globe[]
         g_gltf.hold[]
         g_gltf.compute_worlds[]
@@ -412,7 +706,81 @@ Backdrop Pluto
         # the done job held this element: let it go
         if [ load_task ] load_task = null
         create_target[]
+        if [ vantage != OrbitView.low && o_models ]
+            if [ !o_target ]
+                o_target = Render [ vk: vk, w: ux,
+                    wscale: (ux.scale > 1.0) ? 1.0 / ux.scale : 1.0,
+                    use_depth: true,
+                    clear_color: vec4f [ color.r, color.g, color.b,
+                                         1.0 ],
+                    models: o_models ]
+                o_target.owner = a
+            if [ !in_orbit ]
+                in_orbit = true
+                ux.element_targets[ id ] = o_target
+            from_orbit[]
+            return
+        if [ in_orbit ]
+            in_orbit = false
+            ux.element_targets[ id ] = target
         orbit[]
+
+    # high, far, wide: round the globe, as the other planets
+    func from_orbit[]
+        aspect : f32 [
+            (ux.height > 0) ? f32[ ux.width ] / f32[ ux.height ]
+            : 1.7778 ]
+        e_t : f32 [ (vantage == OrbitView.high) ? 2.4 :
+                    (vantage == OrbitView.far)  ? 3.6 : 5.6 ]
+        if [ e_cur == 0.0 ] e_cur = e_t
+        e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
+        p_t : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
+                    (angle == ViewAngle.angled) ? 0.156 : 0.480 ]
+        if [ p_cur == 0.0 && p_t != 0.0 && !p_set ] p_cur = p_t
+        p_set = true
+        p_cur = filter_n[ p_cur, p_t, 0.08, ux.frame_factor ]
+        ux.orbit_moving = abs[ e_cur - e_t ] > 0.002
+            || abs[ p_cur - p_t ] > 0.001
+        # toward the sun's side, as the others: the day half in view
+        pl : f32 [ radians[ 35.0 ] ]
+        _eye : vec3f [ e_cur * sin[ pl ], e_cur * p_cur,
+                       e_cur * cos[ pl ] ]
+        _tgt : vec3f [ 0.0, 0.0, 0.0 ]
+        _up  : vec3f [ 0.0, -1.0, 0.0 ]
+        _proj : mat4f.perspective[ radians[ 55.0 ], aspect, 0.01, 90.0 ]
+        _view : mat4f.look_at[ _eye, _tgt, _up ]
+        # pluto turns once in 6.4 days, backward; its axis 120
+        # degrees over
+        spin_d : f32 [ 0.0 - ux.time * 2400.0 ]
+        q_spin : quatf [ vec4f [ 0.0, 1.0, 0.0, radians[ spin_d ] ] ]
+        q_tilt : quatf [ vec4f [ 0.0, 0.0, 1.0, radians[ 60.0 ] ] ]
+        mm : mat4f.identity[]
+        mm = mm.rotate[ q_tilt ]
+        mm = mm.rotate[ q_spin ]
+        sun : vec4f [ 0.85, -0.10, 0.15, 0.0 ]
+        globe.model   = mm
+        globe.view    = _view
+        globe.proj    = _proj
+        globe.sun_dir = sun
+        limb.model    = mat4f.identity[]
+        limb.view     = _view
+        limb.proj     = _proj
+        limb.sun_dir  = sun
+        limb.cam_pos  = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
+        # haze to 1.04 radii, 12 km scale height over 1188 km
+        limb.haze     = vec4f [ 1.04, 0.01, 1.5, 0.0 ]
+        skq : quatf [ vec4f [ 1.0, 0.0, 0.0, radians[ 20.0 ] ] ]
+        sks : quatf [
+            vec4f [ 0.0, 1.0, 0.0, radians[ ux.time * 900.0 ] ] ]
+        skm : mat4f.identity[]
+        skm = skm.rotate[ skq ]
+        skm = skm.rotate[ sks ]
+        skm = skm.scale [ vec3f [ 30.0, 30.0, 30.0 ] ]
+        sky.model = skm
+        sky.view  = _view
+        sky.proj  = _proj
+        sky.gain  = 0.45
+        sky.time  = ux.time * 60000.0
 
     # Target: the craft is at the tholin's east edge.
     # Map point: x 1740, y 702; 27.1 W, 28.3 N.
@@ -425,7 +793,10 @@ Backdrop Pluto
         fov : f32 [ 40.0 ]
         # altitude over the mean ground in radii: 11 km
         alt : f32 [ 0.0095 ]
-        lon_d : f32 [ 0.0 - 27.07 ]
+        # the craft drifts east into the terrain and back (at rest:
+        # the reference view); its speed paces the window's clock
+        sway : f32 [ 0.4 * (1.0 - cos[ ux.time * 20.0 ]) ]
+        lon_d : f32 [ 0.0 - 27.07 + sway ]
         lat_d : f32 [ 28.3 ]
         # heading turns the +x look about the eye vertical
         # vertical: -90 faces north, 180 east
@@ -444,7 +815,9 @@ Backdrop Pluto
         gz : f32 [ 0.0 ]
         dip : f32 [ acos[ 1.0 / e_r ] ]
         # the limb 6.45 degrees above the frame's centre
-        pit : f32 [ dip + radians[ 6.45 ] ]
+        tip : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
+                    (angle == ViewAngle.angled) ? 4.0 : 10.0 ]
+        pit : f32 [ dip + radians[ 6.45 + tip ] ]
         pc : f32 [ cos[ pit ] ]
         ps : f32 [ sin[ pit ] ]
         dx : f32 [ gx * pc - cx * ps ]
@@ -527,20 +900,30 @@ expect func t_pluto_frames [] -> bool
     e.id = 'Pluto'
     e.ux = w
     e.vk = w.vk
-    r : Render [ null ]
-    for [ i: i32 0, i < 6000, i += 1 ]
-        e.draw*[ w ]
-        if [ w.element_targets.contains[ 'Pluto' ] ]
-            r = w.element_targets[ 'Pluto' ]
-            if [ r && r.models && r.models.count > 0 ] break
-            r = null
-        usleep[ 10000 ]
-    if [ !r ] return false
-    for [ f: i32 0, f < 4, f += 1 ]
-        e.draw*[ w ]
-        r.draw[]
-        r.sync_fence[]
-    im : Image [ r.color ]
-    im.png[ path '{string[ dir ]}/pluto.png' ]
+    pl : cast Pluto [ e ]
+    views : vec OrbitView [] [ OrbitView.low, OrbitView.high,
+                               OrbitView.wide ]
+    for [ k: i32 0, k < views.count, k += 1 ]
+        pl.vantage = views[ k ]
+        # low is the ground and its sky, the orbit three models
+        want : i32 [ (pl.vantage == OrbitView.low) ? 2 : 3 ]
+        r : Render [ null ]
+        for [ i: i32 0, i < 6000, i += 1 ]
+            e.draw*[ w ]
+            if [ w.element_targets.contains[ 'Pluto' ] ]
+                r = w.element_targets[ 'Pluto' ]
+                if [ r && r.models && r.models.count == want ] break
+                r = null
+            usleep[ 10000 ]
+        if [ !r ]
+            log 'pluto: vantage {k} never showed its picture'
+            return false
+        for [ f: i32 0, f < 4, f += 1 ]
+            e.draw*[ w ]
+            r.draw[]
+            r.sync_fence[]
+        im : Image [ r.color ]
+        nm : string [ (k == 0) ? 'pluto' : 'vantage{k}' ]
+        im.png[ path '{string[ dir ]}/{nm}.png' ]
     e.drop[]
     return true

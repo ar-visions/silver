@@ -15,6 +15,8 @@ class LandGround
     public deepest : i32 [ 8 ]
     # the finest level's reach (m): each coarser twice its finer
     public reach8  : f64 [ 2400.0 ]
+    # the cube's finest level drawn
+    public cube_deep : i32 [ 14 ]
     public far     : f32 [ 1000000.0 ]
     # each level drawn its own tint
     public debug   : bool
@@ -46,6 +48,11 @@ class LandGround
     mutable can_b   : Texture
     mutable ca      : vec u8
     mutable cb      : vec u8
+    # each post's cluster (its slot, low and high byte; its square
+    # (m) x 2), and the clusters the posts are matched to
+    mutable can_c   : Texture
+    mutable cc      : vec u8
+    mutable clusters : LandClusters
     mutable grid    : GltfModel
     mutable shader  : LandLit
     mutable sky     : LandSky
@@ -82,6 +89,20 @@ class LandGround
     mutable h_last  : vec i32
     mutable h_next  : i32
     mutable table   : vec LandBrush
+    # the square's tiles as the shader reads them, read for the
+    # cube's (256 kept), and the square's box (radians)
+    mutable s_keys  : vec i64
+    mutable s_tiles : vec Au
+    mutable s_last  : i32
+    mutable s_next  : i32
+    mutable box_lat0 : f64
+    mutable box_lat1 : f64
+    mutable box_lon0 : f64
+    mutable box_lon1 : f64
+    # the cube's packs read (North America from 30 m)
+    mutable cube    : LandPacks
+    # the horizon's distance from the eye this frame (m)
+    mutable hz_eye  : f64
 
     func init []
         dir = land_dir[]
@@ -103,9 +124,23 @@ class LandGround
         up = land_zeros_f32[ i64[ 135 * 135 * 4 ] ]
         ca = land_zeros_u8[ i64[ 135 * 135 * 4 ] ]
         cb = land_zeros_u8[ i64[ 135 * 135 * 4 ] ]
+        cc = land_zeros_u8[ i64[ 135 * 135 * 4 ] ]
         one = land_zeros_f32[ i64[ 129 * 129 * 4 ] ]
         under = land_zeros_f32[ i64[ 129 * 129 ] ]
         under_key = ''
+        cube = LandPacks []
+        box_lat0 = 10.0
+        box_lat1 = -10.0
+        box_lon0 = 10.0
+        box_lon1 = -10.0
+        for [ k: i32 0, k < 9, k += 1 ]
+            ge : Dvec land_utm_geo[
+                east0 + side * f64[ k % 3 ] * 0.5,
+                north0 + side * f64[ k / 3 ] * 0.5 ]
+            box_lat0 = min[ box_lat0, ge.x - 0.005 ]
+            box_lat1 = max[ box_lat1, ge.x + 0.005 ]
+            box_lon0 = min[ box_lon0, ge.y - 0.01 ]
+            box_lon1 = max[ box_lon1, ge.y + 0.01 ]
 
     func size_of [ lv: i32 ] -> f64
         return side / f64[ 1 << lv ]
@@ -263,8 +298,9 @@ class LandGround
     # frame: the window's size)
     public func build [ own: element, width: i32, height: i32 ]
         grid = make_grid[]
-        cols : i32 [ 24 ]
-        rows : i32 [ 16 ]
+        # room for the view's ~300 tiles and their parents, twice
+        cols : i32 [ 32 ]
+        rows : i32 [ 24 ]
         aw : i32 [ cols * 135 ]
         ah : i32 [ rows * 135 ]
         im : Image [ width: aw, height: ah, format: Pixel.rgbaf32,
@@ -282,6 +318,16 @@ class LandGround
                           linear: true ]
         can_b = Texture [ vk: vk, w: w, sampler: ib, mip_levels: 1,
                           linear: true ]
+        ic : Image [ width: aw, height: ah, format: Pixel.rgba8,
+                     linear: true ]
+        can_c = Texture [ vk: vk, w: w, sampler: ic, mip_levels: 1,
+                          linear: true ]
+        clusters = LandClusters []
+        if [ !clusters.load[ vk, w ] ]
+            one_px : Image [ width: 1, height: 1, format: Pixel.rgba8,
+                             linear: true ]
+            clusters.tex = Texture [ vk: vk, w: w, sampler: one_px,
+                                     linear: true ]
         for [ k: i32 0, k < cols * rows, k += 1 ]
             sx : i32 [ (k % cols) * 135 ]
             sy : i32 [ (k / cols) * 135 ]
@@ -307,10 +353,18 @@ class LandGround
         flora.setup[ vk, w ]
         sm[ 'canopy_a' ] = can_a
         sm[ 'canopy_b' ] = can_b
+        sm[ 'canopy_c' ] = can_c
+        sm[ 'clusters' ] = clusters.tex
         sm[ 'tree_col' ] = flora.tree_col
+        # the whole Earth's colour, for the ground seen from far
+        sm[ 'globe' ] = Image [ uri: path '../silver-earth/textures/earth-color-8192x4096.png',
+            surface: LandMap.globe, linear: true, wrap_u: true ]
         brush_n = i32[ land_table[].count ]
+        # written whole, not blended: a sea pixel (clear) in front
+        # clears the ground behind it, so the sky's sea shows there
         model = Model [ vk: vk, w: w, s: shader, id: grid,
-                        samplers: sm, cull_none: true ]
+                        samplers: sm, cull_none: true,
+                        blend: BlendState [] ]
         sky_mdl = Model [ vk: vk, w: w, s: sky, id: grid,
                           samplers: sm, cull_none: true ]
         ms : array Model [ ]
@@ -328,8 +382,8 @@ class LandGround
         render.wscale = 0.0
         w.element_targets[ 'earth_land' ] = render
 
-    func key_of [ lv: i32, c: i32, r: i32 ] -> string
-        return '{lv} {c} {r}'
+    func key_of [ f: i32, lv: i32, c: i32, r: i32 ] -> string
+        return '{f} {lv} {c} {r}'
 
     # one tile's posts into one (r its height, g its distance from
     # the water, b its shelter, a its sky openness)
@@ -360,9 +414,114 @@ class LandGround
             one[ k * 4 + 2 ] = f32[ cs[ k * 4 + 1 ] ] / 255.0
             one[ k * 4 + 3 ] = f32[ ao[ k ] ] / 255.0
 
-    # a tile's heights, coast and sky openness into the atlas: its
-    # cell the least lately used one; its places on the Earth
-    func load [ lv: i32, c: i32, r: i32 ] -> LandSlot
+    func cube_size [ lv: i32 ] -> f64
+        return LAND_FACE_M / (1 << lv)
+
+    func cube_reach [ lv: i32 ] -> f64
+        return 3.0 * cube_size[ lv ]
+
+    # the square's level a cube level reads (its posts' spacing the
+    # nearest)
+    func src_level [ lv: i32 ] -> i32
+        sp : f64 [ cube_size[ lv ] / 128.0 ]
+        s : i32 deepest
+        q : f64 [ size_of[ deepest ] / 128.0 ]
+        while [ s > 0 && sp > q * 1.4142 ]
+            s -= 1
+            q *= 2.0
+        return s
+
+    # the square's level the drawn ground reads at a distance (m):
+    # the plants stand on it
+    public func plant_level [ d: f64 ] -> i32
+        lv : i32 cube_deep
+        while [ lv > 0 && d >= 0.97 * cube_reach[ lv ] ]
+            lv -= 1
+        return src_level[ lv ]
+
+    # one tile of the square's posts (r g b a as the shader reads
+    # them), 256 kept, the last asked first
+    func src_tile [ s: i32, c: i32, r: i32 ] -> vec f32
+        key : i64 [ (i64[ r ] * 256 + i64[ c ]) * 16 + i64[ s ] ]
+        if [ !s_keys ]
+            s_keys = vec i64 []
+            s_tiles = vec Au []
+        if [ s_last < s_keys.count && s_keys[ s_last ] == key ]
+            lt : vec f32 s_tiles[ s_last ]
+            return lt
+        for [ i: i32 0, i < s_keys.count, i += 1 ]
+            if [ s_keys[ i ] == key ]
+                s_last = i
+                ht : vec f32 s_tiles[ i ]
+                return ht
+        post_of[ s, c, r ]
+        t : vec f32 land_zeros_f32[ 129 * 129 * 4 ]
+        for [ k: i32 0, k < 129 * 129 * 4, k += 1 ]
+            t[ k ] = one[ k ]
+        i : i32 [ i32[ s_keys.count ] ]
+        if [ i >= 256 ]
+            i = s_next
+            s_next = (s_next + 1) % 256
+            s_keys[ i ] = key
+            s_tiles[ i ] = t
+        el
+            s_keys.push[ key ]
+            s_tiles.push[ t ]
+        s_last = i
+        return t
+
+    # a post of the square's level s by its column and row (from its
+    # south-west corner)
+    func sq_post [ s: i32, x: i32, y: i32 ] -> vec4f
+        n8 : i32 [ 1 << s ]
+        xx : i32 [ clamp[ x, 0, n8 * 128 ] ]
+        yy : i32 [ clamp[ y, 0, n8 * 128 ] ]
+        c : i32 [ min[ xx / 128, n8 - 1 ] ]
+        r : i32 [ min[ yy / 128, n8 - 1 ] ]
+        t : vec f32 src_tile[ s, c, r ]
+        o : i32 [ ((128 - (yy - r * 128)) * 129 + (xx - c * 128)) * 4 ]
+        return vec4f [ t[ o ], t[ o + 1 ], t[ o + 2 ], t[ o + 3 ] ]
+
+    # the square's posts at a place of it (m east, north of its
+    # corner), between level s's posts
+    func sq_at [ s: i32, e: f64, n: f64 ] -> vec4f
+        sp : f64 [ size_of[ s ] / 128.0 ]
+        gx : f64 [ e / sp ]
+        gy : f64 [ n / sp ]
+        x0 : i32 [ i32[ floor[ gx ] ] ]
+        y0 : i32 [ i32[ floor[ gy ] ] ]
+        fx : f32 [ gx - x0 ]
+        fy : f32 [ gy - y0 ]
+        a : vec4f sq_post[ s, x0, y0 ]
+        b : vec4f sq_post[ s, x0 + 1, y0 ]
+        d : vec4f sq_post[ s, x0, y0 + 1 ]
+        q : vec4f sq_post[ s, x0 + 1, y0 + 1 ]
+        ax : f32 [ (1.0 - fx) * (1.0 - fy) ]
+        bx : f32 [ fx * (1.0 - fy) ]
+        dx : f32 [ (1.0 - fx) * fy ]
+        qx : f32 [ fx * fy ]
+        return vec4f [ a.x * ax + b.x * bx + d.x * dx + q.x * qx,
+                       a.y * ax + b.y * bx + d.y * dx + q.y * qx,
+                       a.z * ax + b.z * bx + d.z * dx + q.z * qx,
+                       a.w * ax + b.w * bx + d.w * dx + q.w * qx ]
+
+    # a place on the square (m east, north of its corner; z 1 on
+    # it, else 0)
+    func sq_place [ g: Dvec ] -> Dvec
+        if [ g.x < box_lat0 || g.x > box_lat1 || g.y < box_lon0
+             || g.y > box_lon1 ]
+            return Dvec [ -1.0, -1.0, 0.0 ]
+        u : Dvec land_geo_utm[ g.x, g.y ]
+        pe : f64 [ u.x - east0 ]
+        pn : f64 [ u.y - north0 ]
+        on : bool [ pe >= 0.0 && pn >= 0.0 && pe < side && pn < side ]
+        return Dvec [ pe, pn, (on) ? 1.0 : 0.0 ]
+
+    # a cube tile's posts (its 129 a side and 3 past each edge, each
+    # at its own place on the Earth: the square's measured ground
+    # where it reaches, the sea elsewhere) into the least lately used
+    # cell; its places on the Earth
+    func load [ f: i32, lv: i32, c: i32, r: i32 ] -> LandSlot
         best : LandSlot null
         for [ s: LandSlot ] in slots
             if [ s.key < 0 ]
@@ -372,75 +531,71 @@ class LandGround
                 best = s
         if [ !best ] return null
         if [ best.key >= 0 ]
-            by_key.rm[ key_of[ best.lv, best.c, best.r ] ]
-        pk : LandPack packs[ lv ]
-        i : i32 [ pk.at[ c, r ] ]
+            by_key.rm[ key_of[ best.face, best.lv, best.c, best.r ] ]
+        sq : i32 src_level[ lv ]
+        csp : f64 [ cube_size[ lv ] / 128.0 ]
+        can : bool [ flora && flora.classes ]
         lo : f32 [ 1e9 ]
         hi : f32 [ -1e9 ]
-        # the tile and its 8 neighbours (off the square: its own
-        # edge posts), each post r g b a as the shader reads it
-        for [ dr: i32 -1, dr <= 1, dr += 1 ]
-            for [ dc: i32 -1, dc <= 1, dc += 1 ]
-                tc : i32 [ c + dc ]
-                tr : i32 [ r + dr ]
-                if [ tc < 0 || tr < 0 || tc >= pk.n || tr >= pk.n ]
-                    continue
-                post_of[ lv, tc, tr ]
-                # its posts that fall in the cell (x 0..134 east,
-                # y 0..134 from the north)
-                for [ y: i32 0, y < 135, y += 1 ]
-                    gy : i32 [ y - 3 ]
-                    ry : i32 [ (gy < 0) ? 1 : ((gy > 128) ? -1 : 0) ]
-                    if [ ry != dr ] continue
-                    sy : i32 [ gy + ry * 128 ]
-                    for [ x: i32 0, x < 135, x += 1 ]
-                        gx : i32 [ x - 3 ]
-                        rx : i32 [ (gx < 0) ? -1 : ((gx > 128) ? 1 : 0) ]
-                        if [ rx != dc ] continue
-                        sx : i32 [ gx - rx * 128 ]
-                        o : i32 [ (y * 135 + x) * 4 ]
-                        q : i32 [ (sy * 129 + sx) * 4 ]
-                        for [ b: i32 0, b < 4, b += 1 ]
-                            up[ o + b ] = one[ q + b ]
-                if [ dc == 0 && dr == 0 ]
-                    for [ k: i32 0, k < 129 * 129, k += 1 ]
-                        h : f32 [ one[ k * 4 ] ]
-                        if [ h < lo ] lo = h
-                        if [ h > hi ] hi = h
-        # off the square: the edge posts carried out
         for [ y: i32 0, y < 135, y += 1 ]
             for [ x: i32 0, x < 135, x += 1 ]
-                gx : i32 [ x - 3 ]
-                gy : i32 [ y - 3 ]
-                ox : i32 [ (gx < 0) ? -1 : ((gx > 128) ? 1 : 0) ]
-                oy : i32 [ (gy < 0) ? 1 : ((gy > 128) ? -1 : 0) ]
-                if [ c + ox >= 0 && c + ox < pk.n && r + oy >= 0
-                     && r + oy < pk.n ] continue
-                kx : i32 [ clamp[ x, 3, 131 ] ]
-                ky : i32 [ clamp[ y, 3, 131 ] ]
+                g : Dvec land_cube_geo[ f, lv, c, r, f64[ x - 3 ] / 128.0,
+                                   f64[ 128 - (y - 3) ] / 128.0 ]
+                sqp : Dvec sq_place[ g ]
+                pe : f64 [ sqp.x ]
+                pn : f64 [ sqp.y ]
+                inside : bool [ sqp.z > 0.5 ]
+                v : vec4f [ 0.0, -1024.0, 0.0, 1.0 ]
+                if [ inside ] v = sq_at[ sq, pe, pn ]
+                el
+                    # the packs' heights (no coast of their own: wet
+                    # or dry by the height)
+                    th : f32 cube.height[ f, lv, c * 128 + x - 3,
+                                           r * 128 + 131 - y ]
+                    v = vec4f [ th, (th >= 0.4) ? 1023.0 : -1024.0,
+                                0.0, 1.0 ]
                 o : i32 [ (y * 135 + x) * 4 ]
-                q : i32 [ (ky * 135 + kx) * 4 ]
-                for [ b: i32 0, b < 4, b += 1 ]
-                    up[ o + b ] = up[ q + b ]
+                up[ o ] = v.x
+                up[ o + 1 ] = v.y
+                up[ o + 2 ] = v.z
+                up[ o + 3 ] = v.w
+                if [ x >= 3 && x <= 131 && y >= 3 && y <= 131 ]
+                    if [ v.x < lo ] lo = v.x
+                    if [ v.x > hi ] hi = v.x
+                if [ can ]
+                    if [ inside ]
+                        flora.canopy_post[ pe, pn, csp, @ca[ 0 ],
+                                           @cb[ 0 ], o ]
+                    el
+                        for [ b: i32 0, b < 4, b += 1 ]
+                            ca[ o + b ] = 0
+                            cb[ o + b ] = 0
+                # its cluster, on land past the square (the same post
+                # the same in every tile that holds it)
+                cs_slot : i32 [ 0 ]
+                if [ !inside && v.x >= 0.4 ]
+                    gx : i64 [ i64[ c * 128 + x - 3 ] ]
+                    gy : i64 [ i64[ r * 128 + 131 - y ] ]
+                    salt : i64 [ ((i64[ f * 32 + lv ] * 1048576 + gy)
+                                  * 1048576) + gx ]
+                    cs_slot = clusters.slot_at[ g.x * 57.29577951308232,
+                        g.y * 57.29577951308232, salt ]
+                cc[ o ] = cs_slot & 255
+                cc[ o + 1 ] = cs_slot >> 8
+                cc[ o + 2 ] = clamp[ i32[ clusters.square_of[ cs_slot ]
+                                          * 2.0 + 0.5 ], 0, 255 ]
+                cc[ o + 3 ] = (cs_slot > 0) ? 255 : 0
         atlas.upload_region[ best.px, best.py, 135, 135, @up[ 0 ],
                              135 * 135 * 16 ]
-        # its posts' trees' average, each across its own ground (its
-        # apron's from the tiles beside, off the square its edge's)
-        if [ flora && flora.classes ]
-            sp : f64 [ size_of[ lv ] / 128.0 ]
-            for [ y: i32 0, y < 135, y += 1 ]
-                for [ x: i32 0, x < 135, x += 1 ]
-                    gx : f64 [ f64[ c * 128 + x - 3 ] ]
-                    gy : f64 [ f64[ r * 128 + 128 - (y - 3) ] ]
-                    pe : f64 [ clamp[ gx * sp, 0.0, side - 1.0 ] ]
-                    pn : f64 [ clamp[ gy * sp, 0.0, side - 1.0 ] ]
-                    flora.canopy_post[ pe, pn, sp, @ca[ 0 ], @cb[ 0 ],
-                                       (y * 135 + x) * 4 ]
+        can_c.upload_region[ best.px, best.py, 135, 135, @cc[ 0 ],
+                             135 * 135 * 4 ]
+        if [ can ]
             can_a.upload_region[ best.px, best.py, 135, 135, @ca[ 0 ],
                                  135 * 135 * 4 ]
             can_b.upload_region[ best.px, best.py, 135, 135, @cb[ 0 ],
                                  135 * 135 * 4 ]
-        best.key = i64[ i ]
+        best.key = 1
+        best.face = f
         best.lv = lv
         best.c = c
         best.r = r
@@ -448,63 +603,95 @@ class LandGround
         best.hi = hi
         best.used = frame_n
         # the 3 x 3 places at sea level and their up (ECEF)
-        sz : f64 size_of[ lv ]
-        g : vec f64 []
+        g9 : vec f64 []
         for [ jy: i32 0, jy < 3, jy += 1 ]
             for [ jx: i32 0, jx < 3, jx += 1 ]
-                e : f64 [ (f64[ c ] + f64[ jx ] * 0.5) * sz ]
-                n : f64 [ (f64[ r ] + f64[ jy ] * 0.5) * sz ]
-                ge : Dvec land_utm_geo[ east0 + e, north0 + n ]
+                ge : Dvec land_cube_geo[ f, lv, c, r, f64[ jx ] * 0.5,
+                                    f64[ jy ] * 0.5 ]
                 p : Dvec geodetic_to_ecef[ ge.x, ge.y, 0.0 ]
                 u : Dvec enu_up[ ge.x, ge.y ]
-                g.push[ p.x ]
-                g.push[ p.y ]
-                g.push[ p.z ]
-                g.push[ u.x ]
-                g.push[ u.y ]
-                g.push[ u.z ]
-        best.geo = g
-        by_key[ key_of[ lv, c, r ] ] = best
+                g9.push[ p.x ]
+                g9.push[ p.y ]
+                g9.push[ p.z ]
+                g9.push[ u.x ]
+                g9.push[ u.y ]
+                g9.push[ u.z ]
+        best.geo = g9
+        # its quarters' middles at sea level and their up (ECEF):
+        # their distances each frame without the trig
+        kd : vec f64 []
+        for [ q: i32 0, q < 4, q += 1 ]
+            gq : Dvec land_cube_geo[ f, lv, c, r,
+                                0.25 + 0.5 * f64[ q & 1 ],
+                                0.25 + 0.5 * f64[ q >> 1 ] ]
+            pq : Dvec geodetic_to_ecef[ gq.x, gq.y, 0.0 ]
+            uq : Dvec enu_up[ gq.x, gq.y ]
+            kd.push[ pq.x ]
+            kd.push[ pq.y ]
+            kd.push[ pq.z ]
+            kd.push[ uq.x ]
+            kd.push[ uq.y ]
+            kd.push[ uq.z ]
+        best.kids = kd
+        # the true north on the grid's north and east at its middle
+        gm : Dvec land_cube_geo[ f, lv, c, r, 0.5, 0.5 ]
+        tn : Dvec enu_north[ gm.x, gm.y ]
+        de : Dvec [ g9[ 30 ] - g9[ 18 ], g9[ 31 ] - g9[ 19 ],
+                    g9[ 32 ] - g9[ 20 ] ]
+        dn : Dvec [ g9[ 42 ] - g9[ 6 ], g9[ 43 ] - g9[ 7 ],
+                    g9[ 44 ] - g9[ 8 ] ]
+        na : f64 [ dv_dot[ tn, dn ] / dv_len[ dn ] ]
+        nb : f64 [ dv_dot[ tn, de ] / dv_len[ de ] ]
+        nl : f64 [ max[ sqrt[ na * na + nb * nb ], 1e-6 ] ]
+        best.nn = f32[ na / nl ]
+        best.ne = f32[ nb / nl ]
+        by_key[ key_of[ f, lv, c, r ] ] = best
         loads += 1
         return best
 
-    # a tile's nearest from the eye (m): the ball round its middle,
-    # its height between its lowest and highest, the Earth's bulge
-    func dist_of [ lv: i32, c: i32, r: i32 ] -> f64
-        pk : LandPack packs[ lv ]
-        i : i32 [ pk.at[ c, r ] ]
-        lo : f64 [ f64[ pk.lohi[ i * 2 ] ] ]
-        hi : f64 [ f64[ pk.lohi[ i * 2 + 1 ] ] ]
-        if [ lo > hi ]
-            lo = 0.0
-            hi = 0.0
-        lo = max[ lo, 0.0 ]
-        hi = max[ hi, 0.0 ]
-        sz : f64 size_of[ lv ]
-        m : Dvec ecef_at[ (f64[ c ] + 0.5) * sz, (f64[ r ] + 0.5) * sz,
-                          (lo + hi) * 0.5 ]
-        q : Dvec to_eye[ m ]
-        rad : f64 [ sz * 0.7072 + (hi - lo) * 0.5
-                    + sz * sz / 50000000.0 ]
+    # a cube tile's nearest from the eye (m): the ball round its
+    # middle (m: at sea level, u its up), its height between lo and
+    # hi, the Earth's bulge
+    func dist_of [ lv: i32, m: Dvec, u: Dvec, lo: f64,
+                   hi: f64 ] -> f64
+        l0 : f64 [ max[ min[ lo, hi ], 0.0 ] ]
+        h0 : f64 [ max[ hi, 0.0 ] ]
+        sz : f64 cube_size[ lv ]
+        q : Dvec to_eye[ dv_add[ m, dv_scale[ u, (l0 + h0) * 0.5 ] ] ]
+        rad : f64 [ sz * 0.8 + (h0 - l0) * 0.5 + sz * sz / 50000000.0 ]
         return max[ dv_len[ q ] - rad, 0.0 ]
 
-    # a tile and its finer ones: drawn here (its quarters no child
-    # takes), else left to them; false: not on the GPU yet
-    func visit [ lv: i32, c: i32, r: i32 ] -> bool
-        sl : LandSlot by_key[ key_of[ lv, c, r ] ]
+    # a cube tile and its finer ones: drawn here (its quarters no
+    # child takes), else left to them; false: not on the GPU yet
+    func visit [ f: i32, lv: i32, c: i32, r: i32 ] -> bool
+        sl : LandSlot by_key[ key_of[ f, lv, c, r ] ]
         if [ !sl ]
             if [ loads >= 24 ] return false
-            sl = load[ lv, c, r ]
+            sl = load[ f, lv, c, r ]
             if [ !sl ] return false
         sl.used = frame_n
         mask : i32 [ 0 ]
-        if [ lv < deepest ]
-            rn : f64 reach_of[ lv + 1 ]
+        if [ lv < cube_deep ]
+            rn : f64 cube_reach[ lv + 1 ]
+            # past the horizon: its highest ground (500 m over its
+            # coarse posts') hidden behind the Earth's curve
+            far_h : f64 [ hz_eye + sqrt[ max[ f64[ sl.hi ] + 500.0,
+                                               0.0 ]
+                                         * (2.0 * 6356752.0) ] ]
             for [ q: i32 0, q < 4, q += 1 ]
                 cc : i32 [ c * 2 + (q & 1) ]
                 rr : i32 [ r * 2 + (q >> 1) ]
-                if [ dist_of[ lv + 1, cc, rr ] < rn ]
-                    if [ visit[ lv + 1, cc, rr ] ] mask = mask | (1 << q)
+                kd : vec f64 sl.kids
+                o : i32 [ q * 6 ]
+                dq : f64 dist_of[ lv + 1,
+                    Dvec [ kd[ o ], kd[ o + 1 ], kd[ o + 2 ] ],
+                    Dvec [ kd[ o + 3 ], kd[ o + 4 ], kd[ o + 5 ] ],
+                    f64[ sl.lo ], f64[ sl.hi ] ]
+                if [ dq > far_h ]
+                    mask = mask | (1 << q)
+                el [ dq < rn ]
+                    if [ visit[ f, lv + 1, cc, rr ] ]
+                        mask = mask | (1 << q)
         if [ mask != 15 ]
             drawn.push[ sl ]
             masks.push[ mask ]
@@ -674,14 +861,19 @@ class LandGround
         return vec4f [ col.x, col.y, col.z, f32[ sky ] ]
 
     public func ground_at [ lat: f64, lon: f64 ] -> f64
-        u : Dvec land_geo_utm[ lat, lon ]
-        e : f64 [ u.x - east0 ]
-        n : f64 [ u.y - north0 ]
-        if [ e < 0.0 || n < 0.0 || e >= side || n >= side ] return 0.0
+        sqp : Dvec sq_place[ Dvec [ lat, lon, 0.0 ] ]
+        e : f64 [ sqp.x ]
+        n : f64 [ sqp.y ]
+        # off the square: the packs' finest level
+        if [ e < 0.0 || n < 0.0 || e >= side || n >= side ]
+            fq : Dvec land_geo_face[ lat, lon ]
+            np : f64 [ (1 << LAND_PACK_LV) * 128 ]
+            return cube.height[ fq.z, LAND_PACK_LV, (fq.x + 1.0) * 0.5 * np,
+                                 (fq.y + 1.0) * 0.5 * np ]
         sz : f64 size_of[ deepest ]
         c : i32 [ i32[ e / sz ] ]
         r : i32 [ i32[ n / sz ] ]
-        k : string key_of[ deepest, c, r ]
+        k : string '{c} {r}'
         pk : LandPack packs[ deepest ]
         if [ k != under_key ]
             f1 : handle [ fopen[ '{pk.dat[]}'.chars, 'rb' ] ]
@@ -749,6 +941,12 @@ class LandGround
         # its height over the ground, or the water's surface
         gh : f64 [ max[ ground_at[ lat, lon ], 0.0 ] ]
         near : f32 [ f32[ clamp[ (h - gh) * 0.3, 0.2, 50.0 ] ] ]
+        # the horizon's distance from the eye (m), over the polar
+        # radius (the least)
+        el2 : f64 [ dv_dot[ ee, ee ] - 6356752.0 * 6356752.0 ]
+        hz_eye = sqrt[ max[ el2, 0.0 ] ]
+        # past the horizon by a high range's own (9 km up: 340 km)
+        far = f32[ max[ 1000000.0, hz_eye + 400000.0 ] ]
         prj : mat4f mat4f.perspective[ fov, asp, near, far ]
         prj.m[5] = 0.0 - prj.m[5]
         sh : LandLit shader
@@ -759,36 +957,47 @@ class LandGround
         sh.tile = vec4f [ 0.0, f32[ h ], sun_k, 1.0 ]
         drawn.clear[]
         masks.clear[]
-        visit[ 0, 0, 0 ]
+        for [ f: i32 0, f < 6, f += 1 ]
+            visit[ f, 0, 0, 0 ]
         one : vec Model []
         one.push[ model ]
         if [ drawn.count == 0 ] render.draw_with[ vec Model [] ]
         for [ k: i32 0, k < drawn.count, k += 1 ]
             sl : LandSlot drawn[ k ]
             if [ !quarter_runs[ masks[ k ] ] ] continue
-            sz : f64 size_of[ sl.lv ]
-            rch : f64 reach_of[ sl.lv ]
+            sz : f64 cube_size[ sl.lv ]
+            rch : f64 cube_reach[ sl.lv ]
+            # its corner on its face (m), within 262 km: the
+            # patterns' place (a float holds no more finely)
+            ox : f64 [ f64[ sl.c ] * sz ]
+            oy : f64 [ f64[ sl.r ] * sz ]
+            ox -= floor[ ox / 262144.0 ] * 262144.0
+            oy -= floor[ oy / 262144.0 ] * 262144.0
             sh.cell = sl.cell
             sh.sun_col = vec4f [ 1.0, 0.95, 0.88,
                                  (debug) ? f32[ sl.lv + 1 ] : 0.0 ]
             sh.morph = vec4f [ f32[ rch * 0.75 ], f32[ rch * 0.97 ],
                                f32[ sz * 0.0004 ], far ]
             sh.tile = vec4f [ f32[ sz ], f32[ h ], sun_k, 1.0 ]
-            sh.orig = vec4f [ f32[ f64[ sl.c ] * sz ],
-                              f32[ f64[ sl.r ] * sz ], f32[ brush_n ],
+            sh.orig = vec4f [ f32[ ox ], f32[ oy ], f32[ brush_n ],
                               relief_tilt ]
             sh.paint = vec4f [ paint_cell, paint_zmin, paint_zmax,
                                paint_turn ]
+            sh.ax_x = dir_eye[ Dvec [ 1.0, 0.0, 0.0 ] ]
+            sh.ax_y = dir_eye[ Dvec [ 0.0, 1.0, 0.0 ] ]
+            sh.ax_z = dir_eye[ Dvec [ 0.0, 0.0, 1.0 ] ]
             sh.trees = vec4f [ (flora && flora.shown)
-                ? f32[ flora.reach ] : 0.0, 0.0, 0.0, 0.0 ]
+                ? f32[ flora.reach ] : 0.0, sl.nn, sl.ne,
+                (own_sky) ? 0.0 : 1.0 ]
             g : vec f64 sl.geo
             ps : vec vec4f []
             us : vec vec4f []
             for [ j: i32 0, j < 9, j += 1 ]
                 o : i32 [ j * 6 ]
                 q : Dvec to_eye[ Dvec [ g[ o ], g[ o + 1 ], g[ o + 2 ] ] ]
+                # w: the latitude's sine (its up's polar part)
                 ps.push[ vec4f [ f32[ q.x ], f32[ q.y ], f32[ q.z ],
-                                 0.0 ] ]
+                                 f32[ g[ o + 5 ] ] ] ]
                 us.push[ dir_eye[ Dvec [ g[ o + 3 ], g[ o + 4 ],
                                          g[ o + 5 ] ] ] ]
             sh.p0 = ps[ 0 ]
@@ -860,9 +1069,20 @@ element EarthView
     # how far into autumn the leaves are (0 summer, 1 late autumn)
     public season  : f64
     public show_trees : bool [ true ]
+    public show_clouds : bool [ true ]
     public tree_reach : f64 [ 4000.0 ]
     public debug   : bool
     mutable ground  : LandGround
+    # the clouds' sky and sea behind the ground, and the ground over
+    # them (its clouds before it)
+    public  sky     : SkyView
+    public  terrain : TerrainLayer
+    public  meter   : EarthFps
+    mutable weather : WeatherState
+    mutable sky_s   : f64
+    # the sea's place: east and north (m) of the first eye
+    mutable e0      : f64
+    mutable n0      : f64
     mutable h       : f64
     mutable placed  : bool
     mutable last_us : i64
@@ -898,6 +1118,15 @@ element EarthView
     func init []
         animated = true
         held = map bool [ i32 ] [ ]
+        weather = copy_weather[ weather_states[][ 1 ] ]
+
+    public func render [] -> Elements
+        e : Elements [ ]
+        e[ 'sky' ] = SkyView [ cur: weather, quality: 1.5, wscale: 1.0,
+                               animated: true ]
+        e[ 'terrain' ] = TerrainLayer [ animated: true ]
+        e[ 'meter' ] = EarthFps [ animated: true ]
+        return e
 
     func is_held [ k: i32 ] -> bool
         if [ !held.contains[ k ] ] return false
@@ -910,7 +1139,8 @@ element EarthView
         cv : Canvas [ w.screen ]
         if [ !ground ]
             ground = LandGround [ vk: cv.vk, w: w, debug: debug,
-                                  tree_reach: tree_reach ]
+                                  tree_reach: tree_reach,
+                                  own_sky: false ]
             ground.build[ a, i32[ bounds.w ], i32[ bounds.h ] ]
         if [ !placed ]
             e_lat = lat
@@ -919,7 +1149,9 @@ element EarthView
             e_pitch = pitch
             e_over = over
             load-persistent[ a ]
-            if [ last_eye ]
+            # a place given on the command line wins over the last
+            given : bool [ lat != 61.441597 || lon != -150.696335 ]
+            if [ last_eye && !given ]
                 ws : vec string last_eye.split[ ' ' ]
                 if [ ws.count == 5 ]
                     e_lat = f64[ ws[ 0 ] ] / 1000000.0
@@ -992,22 +1224,48 @@ element EarthView
         asp : f32 [ bounds.w / bounds.h ]
         if [ ground.flora ] ground.flora.season = f32[ season ]
         if [ ground.flora ] ground.flora.shown = show_trees
+        if [ sky ] sky.no_clouds = !show_clouds
         ground.frame[ rl, rg, h, ry, e_pitch * 0.017453292519943295,
                       1.0472, asp, sun_az * 0.017453292519943295,
                       sun_el * 0.017453292519943295, 2.4 ]
-        r : rect [ x: 0.0, y: 0.0, w: bounds.w, h: bounds.h ]
-        cv.draw_image[ ground.render.color, r ]
-        # frames a second, top left
+        feed_sky[ rl, rg, ry, dt ]
+        # frames a second, top left (drawn over all by the meter)
         frames += 1
         if [ now - sec_us >= 1000000 ]
             fps = frames
             frames = 0
             sec_us = now
-        cv.font_size[ 16 ]
-        cv.fill_color[ '#ffffff' ]
-        cv.draw_text[ '{fps} fps', rect [ x: 12.0, y: 8.0, w: 200.0,
-                      h: 24.0 ], vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
-                      Overflow.visible, null, false ]
+        if [ meter ] meter.fps = fps
+
+    # the sky sees from this eye: its frame is x west, y up, z north
+    # (the eye's is x east, z south)
+    func feed_sky [ rl: f64, rg: f64, ry: f64, dt: f64 ]
+        if [ !sky || !terrain ] return
+        terrain.tex   = ground.render.color
+        terrain.depth = ground.render.depth
+        terrain.far   = ground.far
+        terrain.sky   = sky
+        terrain.over_code = sky.over_code[]
+        sky.ground_depth = ground.render.depth
+        sky.ground_cover = ground.render.color
+        sky.ground_far   = ground.far
+        u : Dvec land_geo_utm[ rl, rg ]
+        if [ e0 == 0.0 && n0 == 0.0 ]
+            e0 = u.x
+            n0 = u.y
+        rp : f64 [ e_pitch * 0.017453292519943295 ]
+        sky_s += dt
+        weather.sun_el = f32[ sun_el * 0.017453292519943295 ]
+        weather.sun_az = f32[ 0.0 - sun_az * 0.017453292519943295 ]
+        sky.seconds  = f32[ sky_s ]
+        sky.cam_x    = f32[ e0 - u.x ]
+        sky.cam_z    = f32[ u.y - n0 ]
+        sky.cam_h    = f32[ h ]
+        sky.look_fwd = vec3f [ f32[ 0.0 - sin[ ry ] * cos[ rp ] ],
+                               f32[ sin[ rp ] ],
+                               f32[ cos[ ry ] * cos[ rp ] ] ]
+        sky.look_up  = vec3f [ 0.0, 1.0, 0.0 ]
+        sky.fov_tan  = f32[ tan[ 0.5236 ] ]
 
     # the eye's place as whole numbers: latitude, longitude
     # (millionths of a degree), mm over the ground, yaw, pitch
@@ -1040,6 +1298,23 @@ element EarthView
         held[ k ] = ev.key.state != 0
         if [ ev.key.state && k == 80 ]
             log 'earth_terrain: eye {eye_text[]} ({h} m)'
+        if [ ev.key.state && k == 75 ] show_clouds = !show_clouds
+
+# the frames a second, top left, over the sky and ground
+element EarthFps
+    style : CSS {
+        area: l0 t0 r0 b0
+    }
+    public fps : i32
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen ] return
+        cv : Canvas [ w.screen ]
+        cv.font_size[ 16 ]
+        cv.fill_color[ '#ffffff' ]
+        cv.draw_text[ '{fps} fps', rect [ x: 12.0, y: 8.0, w: 200.0,
+                      h: 24.0 ], vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                      Overflow.visible, null, false ]
 
 element earth_terrain : trinity
     width  : i32 [ 1280 ]
@@ -1061,15 +1336,47 @@ element earth_terrain : trinity
     public [ Launch ] debug  : bool
     # the plants drawn (off: the ground alone, their average on it)
     public [ Launch, Live ] show_trees : bool [ true ]
+    # the cloud layer drawn (off: the sky and sea alone; K toggles)
+    public [ Launch, Live ] show_clouds : bool [ true ]
     # how far the plants are drawn (m)
     public [ Launch ] tree_reach : f64 [ 4000.0 ]
+    # a region's ground fetched to the disk, then quit (alaska:
+    # 3DEP 5 m; na30, sa30: Copernicus 30 m over North or South
+    # America)
+    public [ Launch ] fetch : string
+    # a region's ground packed into the cube's tiles, then quit
+    # (na30, sa30: from its fetched cells)
+    public [ Launch ] pack : string
+    # the cluster library baked, then quit (na: every region; else
+    # one region's name)
+    public [ Launch ] library : string
+
+    func init []
+        if [ fetch && fetch == 'alaska' ]
+            land_fetch_alaska[]
+            Au.quit_request[]
+        el [ fetch && fetch == 'na30' ]
+            land_fetch_na30[]
+            Au.quit_request[]
+        el [ fetch && fetch == 'sa30' ]
+            land_fetch_cop30[ 'sa' ]
+            Au.quit_request[]
+        el [ pack && pack == 'na30' ]
+            land_pack_na30[]
+            Au.quit_request[]
+        el [ pack && pack == 'sa30' ]
+            land_pack_cop30[ 'sa' ]
+            Au.quit_request[]
+        el [ library && library.count > 0 ]
+            land_library[ library ]
+            Au.quit_request[]
 
     public func render [] -> Elements
         e : Elements [ ]
         e[ 'view' ] = EarthView [ lat: lat, lon: lon, over: over,
             yaw: yaw, pitch: pitch, sun_az: sun_az, sun_el: sun_el,
             season: season, debug: debug, show_trees: show_trees,
-            tree_reach: tree_reach ]
+            show_clouds: show_clouds, tree_reach: tree_reach ]
         return e
 
     func on_key [ ev: Event ]

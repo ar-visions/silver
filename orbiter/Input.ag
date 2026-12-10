@@ -10,15 +10,6 @@ func orbiter.keys_up [] -> bool
 
 # a line from the agent through our socket: 'status <state> <text>'
 func orbiter.on_agent [ s: string ]
-    # another orbiter's switch: 'service <name> on|off'
-    if [ s && s.starts_with[ 'service ' ] ]
-        sw : vec string s.trim[].split[ ' ' ]
-        want : bool [ sw.count >= 3 && sw[ 2 ] == 'on' ]
-        if [ sw.count >= 3 && service_is_on[ sw[ 1 ] ] != want ]
-            service_toggle[ sw[ 1 ] ]
-        soft_at = 0
-        software_sync[]
-        return
     # a test's look at every window and instance: 'dump' (to the log)
     if [ s == 'dump' ]
         state_dump[]
@@ -80,17 +71,6 @@ func orbiter.on_agent [ s: string ]
                 drawer_shut[]
                 apps_pick[ active_pane, ae ]
                 break
-        return
-    # an app's own service switch: 'service <module> on|off'
-    if [ s && s.count > 8 && s.mid[ 0, 8 ] == 'service ' ]
-        sw : vec string s.mid[ 8, s.count - 8 ].trim[].split[ ' ' ]
-        if [ sw.count >= 2
-             && service_is_on[ sw[ 0 ] ] != (sw[ 1 ] == 'on') ]
-            service_toggle[ sw[ 0 ] ]
-        # on already, yet not running (it ended): started again
-        el [ sw.count >= 2 && sw[ 1 ] == 'on' ]
-            for [ ae: AppEntry ] in service_list[]
-                if [ ae.name == sw[ 0 ] ] service_start[ ae ]
         return
     # an agent on the platform: 'home <agent> <state> <words>'
     if [ s && s.count > 5 && s.mid[ 0, 5 ] == 'home ' ]
@@ -784,6 +764,24 @@ func orbiter.on_press [ ev: Event ]
         device_connect[]
         ev.no_default = true
         return
+    if [ ev.target.id == 'bar_find_btn' ]
+        bar_find_toggle[]
+        ev.no_default = true
+        return
+    # a press in the search field gives it the keys again
+    if [ ev.target.id == 'bar_find' ]
+        ev.target.set_focus[]
+        return
+    if [ ev.target.id == 'dev_add' ]
+        device_add[]
+        ev.no_default = true
+        return
+    if [ ev.target.id && (ev.target.id == 'dev_restart'
+         || ev.target.id == 'dev_off' || ev.target.id == 'dev_orbiter'
+         || ev.target.id == 'dev_log' || ev.target.id == 'dev_remove') ]
+        device_press[ ev.target.id ]
+        ev.no_default = true
+        return
     if [ ev.target.id && ev.target.id.starts_with[ 'svc_' ] ]
         service_toggle[ ev.target.id.mid[ 4,
             ev.target.id.count - 4 ] ]
@@ -835,29 +833,9 @@ func orbiter.on_press [ ev: Event ]
         if [ ux ] ux.restyle = true
         ev.no_default = true
         return
-    # a scene setting's chip: its choices under it; again, away
-    if [ ev.target.id && ev.target.id.starts_with[ 'schip_' ] ]
-        nm : ev.target.id.mid[ 6, ev.target.id.count - 6 ]
-        scene_open = (scene_open == nm) ? '' : nm
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # a choice: the scene takes it
-    if [ ev.target.id && ev.target.id.starts_with[ 'sopt_' ]
-         && scene_open.count > 0 ]
-        pre : 'sopt_{scene_open}_'
-        if [ ev.target.id.starts_with[ pre ] ]
-            k : i32 [ i32[ ev.target.id.mid[ pre.count,
-                ev.target.id.count - pre.count ].integer_value[] ] ]
-            ps8 : LaunchProps []
-            sp8 : string scene_spec[]
-            if [ sp8.count > 0 ] Au.parse_agi[ null, sp8.chars, ps8 ]
-            if [ ps8.props ]
-                for [ p8: Prop ] in ps8.props
-                    if [ p8.ident == scene_open && p8.stops
-                         && k >= 0 && k < p8.stops.count ]
-                        scene_prop_set[ p8.ident, p8.stops[ k ] ]
-        if [ ux ] ux.restyle = true
+    # the scene's settings button: their drawer out, again away
+    if [ ev.target.id == 'schip_menu' ]
+        scene_menu[]
         ev.no_default = true
         return
     if [ sys_pick[ ev.target.id ] ]
@@ -1283,31 +1261,6 @@ func orbiter.on_press [ ev: Event ]
             return
     
 
-    if [ ev.target.id.starts_with[ 'view_' ] ]
-        edv : Editor pane_of[ ev.target ]
-        if [ !edv ] edv = pane_at[ active_pane ]
-        if [ edv ]
-            vn_ : string ev.target.id.mid[ 5, ev.target.id.count - 5 ]
-            # the lit one toggles off, back to editing
-            set_pane_view[ edv,
-                           (vn_ == edv.resolve_view[]) ? '' : vn_ ]
-            force_update[]
-        return
-
-    if [ ev.target.id == 'git' ]
-        edg : Editor pane_of[ ev.target ]
-        if [ !edg ] edg = pane_at[ active_pane ]
-        # the tab toggles the diff view: on shows the reference list
-        # to pick against and colours the file; off drops every mark
-        # and leaves the list if it is up
-        if [ edg ]
-            edg.git_on = !edg.git_on
-            if [ edg.git_on ] set_pane_view[ edg, 'git' ]
-            el [ edg.view_name == 'git' ] set_pane_view[ edg, '' ]
-            edg.ghost_hunk = -1
-            edg.pristine   = false
-        if [ ev.target ] ev.target.ux.restyle = true
-        return
 
 
 
@@ -1467,18 +1420,6 @@ func orbiter.on_press [ ev: Event ]
         if [ ev.target ] ev.target.ux.restyle = true
         return
 
-    # a file's view in the bar (pview:<pane>:<view>)
-    if [ ev.target.id && ev.target.id.starts_with[ 'pview:' ] ]
-        pw : string ev.target.id.mid[ 6, ev.target.id.count - 6 ]
-        cw : i32 [ pw.index_of[ ':' ] ]
-        if [ cw > 0 ]
-            pq : i32 [ pw.mid[ 0, cw ].integer_value[] ]
-            if [ pq >= 0 && pq < editor_slots.count ]
-                active_pane = pq
-                pane_view_press[ pane_at[ pq ],
-                    pw.mid[ cw + 1, pw.count - cw - 1 ] ]
-        ev.no_default = true
-        return
     # a pane's own arrows (nav_back:<pane>), else the active one's;
     # its refresh (an address app's) is a walk of 0: the page again
     nid : string ev.target.id
@@ -2436,11 +2377,16 @@ func orbiter.text_settings [] -> vec Prop
     return ps
 
 func orbiter.on_frame [ w: Window ]
+    # made in init, before the window: its pictures need it
+    if [ nav && !nav.ux ] nav.ux = w
+    if [ w.arrange_on_hold ]
+        w.arrange_on_hold = false
+        if [ w.arrange_of ] w.arrange[ null, false ]
     open_pending[]
-    service_asks_tick[]
-    software_sync[]
+    sense_tick[]
     tab_hold_frame[]
     carry_frame[]
+    nav_wait_frame[]
     if [ file_drag || card_drag ] w.will_animate = true
     if [ tab_drag >= 0 ] w.will_animate = true
     fold_refresh[ w ]

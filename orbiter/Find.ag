@@ -18,15 +18,13 @@ func orbiter.mark_tabs [ e: element ] -> bool
     return false
 
 # the widget showing desk_widgets[ i ]: drawn again
-func orbiter.mark_widget [ e: element, i: i32 ] -> bool
-    if [ !e || !e.elements ] return false
+func orbiter.mark_widget [ e: element, i: i32 ]
+    if [ !e || !e.elements ] return
     for [ c: element, id: string ] in e.elements
+        if [ c.hide ] continue
         dw : DeskWidget [ c inherits DeskWidget ]
-        if [ dw && dw.index == i ]
-            repaint_held[ c, false ]
-            return true
-        if [ mark_widget[ c, i ] ] return true
-    return false
+        if [ dw && dw.index == i ] repaint_held[ c, false ]
+        el mark_widget[ c, i ]
 
 # a filter's first key: its field, once up, takes the rest with
 # the caret after what was typed

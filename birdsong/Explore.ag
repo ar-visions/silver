@@ -1,0 +1,495 @@
+extend birdsong
+
+class Bird
+    public name : string
+    public sci  : string
+    public code : string
+
+class BirdCall
+    public code   : string
+    public sex    : string
+    public kind   : string
+    public author : string
+    public rights : string
+    public source : string
+
+func bird_share [] -> string
+    return '{path.path_install[]}/share/silver-birdsong'
+
+func bird_quote [ s: string ] -> string
+    edge : "'"
+    escape : "'\\''"
+    q : edge
+    first : bool [ true ]
+    for [ c: string ] in s.split[ "'" ]
+        if [ !first ] q = '{q}{escape}'
+        q = '{q}{c}'
+        first = false
+    return '{q}{edge}'
+
+
+TextInput BirdSearch
+    style : CSS {
+        layers.face:
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+    }
+
+element BirdTab
+    style : CSS {
+        layers.body:
+            fill_color: #19302d
+            radius: 10
+        layers.face:
+            label_color: #c8e0d8
+            label_align: 0.5 0.5
+            label_size: 17
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+    :selected
+        layers.body:
+            fill_color: #2d5849
+        layers.face:
+            label_color: #fff
+    }
+
+element BirdExplore
+    mutable birds : vec Bird
+    mutable by_sci : map Bird [string]
+    mutable place : string
+    mutable placing : bool
+    mutable place_message : string [ '' ]
+    mutable week : i32
+    mutable hits  : vec Bird
+    mutable typed : string [ '' ]
+    mutable bird  : Bird
+    mutable calls : vec BirdCall
+    mutable tag   : string [ 'All' ]
+    mutable note  : string
+    mutable photo : string
+    mutable tried : map bool [string]
+    mutable job   : command
+    mutable task  : async
+    mutable done  : bool
+    mutable result : i32
+    mutable mode  : string
+    mutable pending : Bird
+    mutable wanted  : BirdCall
+    mutable requested : BirdCall
+    mutable playing : BirdCall
+    mutable player  : AudioMixer
+    mutable clip    : AudioClip
+
+    func root [] -> path
+        return path.path_cache[ 'birdsong-media' ]
+
+    func taxonomy [] -> string
+        return '{path.path_install[]}/share/birdsong/taxonomy.csv'
+
+    func folder [ item: Bird ] -> string
+        return '{root[]}/{item.code}'
+
+    func photo_folder [ item: Bird ] -> string
+        dir : '{bird_share[]}/bird-photos/{item.code}'
+        pic : path '{dir}/photo.jpg'
+        if [ pic.exists[] ] return dir
+        return folder[ item ]
+
+    func init_catalog []
+        birds = vec Bird []
+        tried = map bool [string] []
+        by_sci = map Bird [string] []
+        source : path '{bird_share[]}/catalog.tsv'
+        data : string source.load[ typeid[string], null ]
+        if [ data ]
+            for [ line: string ] in data.split[ '\n' ]
+                fields : line.split[ '\t' ]
+                if [ fields.count < 3 ] continue
+                item : Bird [ name: fields[0], sci: fields[1],
+                              code: fields[2] ]
+                birds.push[ item ]
+                by_sci[item.sci] = item
+        hits = birds
+        file : place_file[]
+        place = file.load[ typeid[string], null ]
+        if [ place && place.count ] rank_birds[ place ]
+
+    func place_file [] -> path
+        return path '{path.path_storage[ "birdsong" ]}/location.txt'
+
+    func rank_birds [ location: string ] -> bool
+        lat : f32
+        lon : f32
+        if [ !bird_place[ location.chars, @lat, @lon ] ]
+            place_message = 'Enter latitude, longitude in degrees'
+            return false
+        week = bird_week[]
+        dir : '{path.path_install[]}/share/birdsong'
+        file : path '{dir}/geo-labels.txt'
+        data : string file.load[ typeid[string], null ]
+        if [ !data || !week ]
+            place_message = 'Nearby birds unavailable'
+            return false
+        labels : data.trim[].split[ '\n' ]
+        order : vec i32 [ labels.count ]
+        count : bird_geo_order[ dir.chars, lat, lon, week,
+                               @order[0], labels.count ]
+        if [ count != labels.count ]
+            place_message = 'Nearby birds unavailable'
+            return false
+        ranked : vec Bird []
+        used : map bool [string] []
+        for [ i: i32 0, i < count, i += 1 ]
+            label : labels[order[i]]
+            row : label.split[ '\t' ]
+            if [ row.count < 2 ] continue
+            item : Bird by_sci[row[1]]
+            if [ !item || used.contains[ item.code ] ] continue
+            ranked.push[ item ]
+            used[item.code] = true
+        for [ item: Bird ] in birds
+            if [ !used.contains[ item.code ] ] ranked.push[ item ]
+        birds = ranked
+        place_message = ''
+        search[ typed.trim[].lcase[] ]
+        reset_browse[]
+        return true
+
+    func reset_browse []
+        if [ !elements ] return
+        rows : element elements['birds']
+        if [ rows ]
+            rows.scroll.y = 0.0
+            rows.scroll_goal = 0.0
+            repaint_held[ rows, false ]
+
+    func search [ words: string ]
+        if [ words.count == 0 ]
+            hits = birds
+            return
+        hits = vec Bird []
+        for [ item: Bird ] in birds
+            if [ item.name.lcase[].index_of[ words ] >= 0
+                 || item.sci.lcase[].index_of[ words ] >= 0 ]
+                hits.push[ item ]
+
+    func read_calls []
+        calls = vec BirdCall []
+        dir : folder[ bird ]
+        file : path '{dir}/calls.tsv'
+        txt : string file.load[ typeid[string], null ]
+        read_photo[]
+        note = 'No male or female recordings found'
+        if [ !txt ]
+            note = 'Could not load recordings. Tap Retry.'
+            return
+        for [ line: string ] in txt.split[ '\n' ]
+            row : line.split[ '\t' ]
+            if [ row.count < 4 ] continue
+            if [ row[1] != 'male' && row[1] != 'female' ] continue
+            calls.push[ BirdCall [ code: row[0], sex: row[1],
+                kind: row[2], author: row[3],
+                rights: (row.count > 4) ? row[4] : '',
+                source: (row.count > 5) ? row[5] : '' ] ]
+        if [ calls.count > 0 ] note = ''
+        if [ txt.starts_with[ 'partial' ] ]
+            note = 'Some sources did not respond. Tap Retry.'
+
+    func read_photo []
+        dir : photo_folder[ bird ]
+        credit : path '{dir}/photo-credit.txt'
+        photo = credit.load[ typeid[string], null ]
+
+    func work [ work: object :: e: BirdExplore ]
+        e.result = e.job.exec[ false ]
+        e.done = true
+
+    func start [ action: string, item: Bird, track: string ]
+        mode = action
+        done = false
+        tool : bird_quote[ '{bird_share[]}/data/explore.py' ]
+        table : bird_quote[ taxonomy[] ]
+        cache : bird_quote[ '{root[]}' ]
+        code : bird_quote[ item.code ]
+        arg : bird_quote[ track ]
+        job = command {
+            python3 {tool} {action} {table} {cache} {code} {arg}
+        }
+        args : vec Au []
+        args.push[ a ]
+        task = async [ target: a, work_fn: lambda work[ a ],
+                       work: args ]
+
+    func stop_audio []
+        if [ clip && player ] player.stop_clip[ clip ]
+        clip = null
+        playing = null
+        wanted = null
+
+    func select [ item: Bird ]
+        stop_audio[]
+        bird = item
+        pending = item
+        calls = null
+        read_photo[]
+        tag = 'All'
+        note = 'Finding photos and recordings…'
+        ux.restyle = true
+
+    func play_call [ call: BirdCall ]
+        if [ playing == call ]
+            stop_audio[]
+        el
+            stop_audio[]
+            wanted = call
+            note = 'Loading recording…'
+        ux.restyle = true
+
+    func poll [ w: Window ]
+        if [ !birds ] init_catalog[]
+        if [ !bird && elements && elements['search'] ]
+            field : element elements['search']
+            raw : (field.edit) ? field.edit : ''
+            if [ raw != typed ]
+                typed = raw
+                search[ typed.trim[].lcase[] ]
+                reset_browse[]
+        if [ place && place.count && week != bird_week[] ]
+            rank_birds[ place ]
+        if [ task && done ]
+            task = null
+            if [ mode == 'lookup' && bird && !pending ] read_calls[]
+            if [ mode == 'play' && bird && wanted
+                 && wanted == requested ]
+                dir : folder[ bird ]
+                if [ result == 0 ]
+                    clip = wav_load[ path '{dir}/{wanted.code}.wav' ]
+                if [ clip ]
+                    if [ !player ]
+                        player = AudioMixer [ sample_rate: 48000 ]
+                        if [ !player.start[] ] player = null
+                    voice : (player)
+                        ? player.play_voice[ clip, false, 1.0, 1.0 ] : 0
+                    if [ voice > 0 ]
+                        playing = wanted
+                        note = ''
+                    el note = 'No audio output available.'
+                el note = 'Could not play this recording.'
+                wanted = null
+            w.restyle = true
+        if [ task ] return
+        if [ pending ]
+            start[ 'lookup', pending, '' ]
+            pending = null
+        el [ wanted && bird ]
+            requested = wanted
+            start[ 'play', bird, wanted.code ]
+        el [ !bird && elements && elements['birds'] ]
+            rows : BirdBrowse [ elements['birds'] ]
+            at : i32 [ max[ 0, i32[ rows.scroll.y / 82.0 ] ] ]
+            last : i32 [ min[ at + 8, hits.count ] ]
+            for [ i: i32 at, i < last, i += 1 ]
+                item : Bird hits[i]
+                if [ tried.contains[ item.code ] ] continue
+                tried[item.code] = true
+                dir : photo_folder[ item ]
+                pic : path '{dir}/photo.jpg'
+                if [ pic.exists[] ] continue
+                start[ 'photo', item, '' ]
+                break
+
+    func render [] -> Elements
+        t : Elements []
+        if [ !bird ]
+            t['search'] = BirdSearch [ label: 'Search birds',
+                edit: typed,
+                area: Region { l16px t10px r16px h46px } ]
+            if [ placing ]
+                t['place'] = BirdSearch [ label: 'Latitude, longitude',
+                    edit: place,
+                    area: Region { l16px t64px r110px h36px } ]
+                t['use_place'] = BirdTab [ label: 'Apply',
+                    area: Region { r16px t64px w86px h36px } ]
+            el
+                label : (place && place.count && !place_message.count)
+                    ? 'Nearby birds first  ·  Change location'
+                    : 'Set location for nearby birds'
+                t['change_place'] = BirdTab [ label: label,
+                    area: Region { l16px t64px r16px h36px } ]
+
+        el
+            t['back'] = BirdTab [ label: '‹  Birds',
+                area: Region { l16px t10px w100px h39px } ]
+            t['filter_All'] = BirdTab [ label: 'All',
+                selected: tag == 'All',
+                area: Region { l16px t56px w62px h34px } ]
+            t['filter_male'] = BirdTab [ label: 'Male',
+                selected: tag == 'male',
+                area: Region { l86px t56px w74px h34px } ]
+            t['filter_female'] = BirdTab [ label: 'Female',
+                selected: tag == 'female',
+                area: Region { l168px t56px w88px h34px } ]
+            t['retry'] = BirdTab [ label: 'Retry',
+                area: Region { r16px t56px w62px h34px } ]
+        top : (bird) ? 't100px' : 't110px'
+        if [ !bird && place_message && place_message.count ]
+            t['place_note'] = BirdTab [ label: place_message,
+                area: Region { l16px t104px r16px h30px } ]
+            top = 't142px'
+        key : (bird) ? 'calls' : 'birds'
+        t[key] = BirdBrowse [ owner: a,
+            area: Region [ 'l12px {top} r12px b8px' ] ]
+        return t
+
+    func on_press [ ev: Event ]
+        if [ !ev.origin ] return
+        id : ev.origin.id
+        if [ id == 'back' ]
+            stop_audio[]
+            bird = null
+            pending = null
+        el [ id == 'change_place' ] placing = true
+        el [ id == 'use_place' ]
+            field : element elements['place']
+            if [ field && field.edit ]
+                typed_place : field.edit.trim[]
+                if [ rank_birds[ typed_place ] ]
+                    place = typed_place
+                    file : place_file[]
+                    file.save[ place, null ]
+                    placing = false
+        el [ id == 'retry' && bird ] select[ bird ]
+        el [ id && id.starts_with[ 'filter_' ] ]
+            tag = id.mid[ 7, id.count - 7 ]
+        el return
+        ev.no_default = true
+        ux.restyle = true
+
+Control BirdBrowse
+    public owner : BirdExplore
+    mutable thumbs : map Texture [string]
+    mutable visible_calls : vec BirdCall
+
+    func words [ cv: Canvas, s: string, b: rect, px: f32, col: string ]
+        chart_font[ cv, 'Regular', px ]
+        chart_text[ cv, s, b.x, b.y, b.w, b.h, 0.0, col ]
+
+    func background [ cv: Canvas, b: rect, col: string ]
+        cv.fill_color[ rgba [ col ] ]
+        cv.stroke_width[ 0.0 ]
+        cv.rounded_rect[ b.x, b.y, b.w, b.h, 12.0, 12.0, 12.0,
+                         12.0 ]
+        cv.paint[]
+
+    func image [ cv: Canvas, w: Window, item: Bird, b: rect ]
+        if [ !thumbs ] thumbs = map Texture [string] []
+        tex : Texture thumbs[item.code]
+        if [ !tex ]
+            dir : owner.photo_folder[ item ]
+            p : path '{dir}/photo.jpg'
+            if [ !p.exists[] ] return
+            im : Image [ uri: p ]
+            if [ !im || im.width <= 0 || im.height <= 0 ] return
+            tex = Texture [ vk: w.vk, w: w, sampler: im, linear: true ]
+            if [ thumbs.count >= 48 ] thumbs.clear[]
+            thumbs[item.code] = tex
+        ar : f32 [ f32[ tex.width ] / f32[ tex.height ] ]
+        want : f32 [ b.w / b.h ]
+        u : f32 [ max[ 0.0, (1.0 - want / ar) * 0.5 ] ]
+        v : f32 [ max[ 0.0, (1.0 - ar / want) * 0.5 ] ]
+        cv.save[]
+        cv.clip_rounded_rect[ b.x, b.y, b.w, b.h, 12.0, 12.0,
+                              12.0, 12.0 ]
+        cv.draw_image_crop[ tex, b, u, v, 1.0 - u, 1.0 - v ]
+        cv.restore[]
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds || !owner ]
+            return
+        cv : Canvas w.screen
+        cv.save[]
+        cv.clip_rect[ 0.0, 0.0, bounds.w, bounds.h, 0.0, 0.0 ]
+        if [ owner.bird ] detail[ cv, w ]
+        el listing[ cv, w ]
+        cv.restore[]
+
+    func listing [ cv: Canvas, w: Window ]
+        if [ !owner.hits ] return
+        content_h = owner.hits.count * 82.0
+        if [ owner.hits.count == 0 ]
+            status : (owner.birds.count > 0) ? 'No birds found'
+                : 'Bird catalogue unavailable'
+            words[ cv, status, rect [ x: 12.0, y: 12.0,
+                w: bounds.w - 24.0, h: 40.0 ], 18.0, '#c8e0d8' ]
+        at : i32 [ max[ 0, i32[ scroll.y / 82.0 ] ] ]
+        for [ i: i32 at, i < owner.hits.count, i += 1 ]
+            y : f32 [ i * 82.0 - scroll.y ]
+            if [ y > bounds.h ] break
+            item : Bird owner.hits[i]
+            background[ cv, rect [ x: 0.0, y: y,
+                w: bounds.w - 12.0, h: 75.0 ], '#182b28' ]
+            image[ cv, w, item, rect [ x: 4.0, y: y + 4.0,
+                                      w: 92.0, h: 67.0 ] ]
+            words[ cv, item.name, rect [ x: 108.0, y: y + 9.0,
+                w: bounds.w - 124.0, h: 30.0 ], 20.0, '#eff7e8' ]
+            words[ cv, item.sci, rect [ x: 108.0, y: y + 38.0,
+                w: bounds.w - 124.0, h: 23.0 ], 14.0, '#a5bbaf' ]
+
+    func detail [ cv: Canvas, w: Window ]
+        item : Bird owner.bird
+        y : f32 [ -scroll.y ]
+        wide : f32 [ bounds.w - 12.0 ]
+        hero : f32 [ min[ wide * 0.61, 280.0 ] ]
+        background[ cv, rect [ x: 0.0, y: y, w: wide, h: hero ],
+                    '#28443b' ]
+        image[ cv, w, item, rect [ x: 0.0, y: y, w: wide, h: hero ] ]
+        if [ owner.photo ]
+            words[ cv, owner.photo, rect [ x: 10.0, y: y + hero,
+                w: wide - 20.0, h: 19.0 ], 12.0, '#9bb8aa' ]
+        y += hero + 23.0
+        words[ cv, item.name, rect [ x: 10.0, y: y,
+            w: wide - 20.0, h: 39.0 ], 28.0, '#eff7e8' ]
+        words[ cv, item.sci, rect [ x: 10.0, y: y + 40.0,
+            w: wide - 20.0, h: 24.0 ], 16.0, '#a5bbaf' ]
+        y += 72.0
+        visible_calls = vec BirdCall []
+        if [ owner.calls ]
+            for [ call: BirdCall ] in owner.calls
+                if [ owner.tag == 'All' || owner.tag == call.sex ]
+                    visible_calls.push[ call ]
+        status : owner.note
+        if [ (!status || status.count == 0) && !visible_calls.count ]
+            status = 'No recordings for this filter'
+        if [ status && status.count > 0 ]
+            words[ cv, status, rect [ x: 10.0, y: y,
+                w: wide - 20.0, h: 30.0 ], 15.0, '#c8e0d8' ]
+        y += 33.0
+        for [ call: BirdCall ] in visible_calls
+            active : bool [ owner.playing == call ]
+            label : (active) ? '■' : '▶'
+            prefix : (call.sex == 'male') ? 'Male' : 'Female'
+            background[ cv, rect [ x: 0.0, y: y, w: wide, h: 63.0 ],
+                        (active) ? '#2d5849' : '#182b28' ]
+            words[ cv, '{label}   {prefix}  ·  {call.kind}',
+                rect [ x: 12.0, y: y + 5.0, w: wide - 22.0, h: 26.0 ],
+                17.0, '#eff7e8' ]
+            credit : (call.rights.count > 0)
+                ? '{call.author}  ·  {call.rights}' : call.author
+            words[ cv, credit, rect [ x: 33.0, y: y + 32.0,
+                w: wide - 42.0, h: 22.0 ], 13.0, '#a5bbaf' ]
+            y += 69.0
+        content_h = y + scroll.y
+
+    func on_press [ ev: Event ]
+        if [ ev.mouse.button != 0 ] return
+        ev.no_default = true
+        y : ev.mouse.pos.y
+        if [ !owner.bird ]
+            i : i32 [ y / 82.0 ]
+            if [ owner.hits && i >= 0 && i < owner.hits.count ]
+                owner.select[ owner.hits[i] ]
+            return
+        hero : f32 [ min[ (bounds.w - 12.0) * 0.61, 280.0 ] ]
+        pos : f32 [ y - hero - 128.0 ]
+        if [ pos < 0.0 || !visible_calls ] return
+        i : i32 [ pos / 69.0 ]
+        if [ i < visible_calls.count ]
+            owner.play_call[ visible_calls[i] ]

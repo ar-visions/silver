@@ -787,11 +787,11 @@ func dictation_poll [] -> bool
 # speech starts at 4x the room's level and ends after ~0.7 s
 # under 2.5x it (or at 25 s); each span waits its turn for whisper
 func stream_cut [ en: f32 ]
-    if [ !dict.speaking ]
-        if [ dict.floor <= 0.0 || en < dict.floor ]
-            dict.floor = dict.floor * 0.8 + en * 0.2
-        el
-            dict.floor += (en - dict.floor) * 0.002
+    # learned in a take too: else a floor under the room's never ends one
+    if [ dict.floor <= 0.0 || en < dict.floor ]
+        dict.floor = dict.floor * 0.8 + en * 0.2
+    el
+        dict.floor += (en - dict.floor) * 0.002
     on  : f32 [ max[ dict.floor * 4.0, 0.004 ] ]
     act : f32 [ max[ dict.floor * 3.0, 0.0035 ] ]
     off : f32 [ max[ dict.floor * 2.5, 0.003 ] ]

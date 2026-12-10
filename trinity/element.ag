@@ -122,6 +122,14 @@ alias Layers   : map    Layer   [ string ]
 alias astrings : vec string
 alias FRender  : lambda Elements[ Display ]
 
+# what a drag carries: its kind ('files' is paths), its items, the
+# words its ghost shows, the element it left
+class Drag
+    public kind   : string
+    public items  : vec string
+    public label  : string
+    public source : element
+
 # this Au type indicates we do not have an 'init' called
 ielement element
     context vk              : vk_context
@@ -238,12 +246,19 @@ ielement element
             return false
         grab : f32 [
             (sbl.thumb_w > 0.0) ? sbl.thumb_w * 2.0 + 8.0 : 16.0 ]
-        if [ cursor_pos.x * bounds.w < bounds.w - grab ] return false
-        my : f32 [ cursor_pos.y * bounds.h ]
+        ex : f32 [ cursor_pos.x * bounds.w ]
+        if [ ex < bounds.w - grab ] return false
+        ey : f32 [ cursor_pos.y * bounds.h ]
+        # a mark on the track: its owner's, no drag
+        mi : i32 sbl.mark_at[ ex, ey ]
+        if [ mi >= 0 && sbl.on_mark ]
+            sbl.on_mark[ mi ]
+            return true
+        my : f32 sbl.track_y[ ey ]
         sbl.grab_at[ my ]
         sb_drag    = true
         sbl.active = true
-        scroll_to[ sbl.drag_to[ my ] ]
+        scroll_to*[ sbl.drag_to[ my ] ]
         return true
 
     # momentum: 1.8% of the speed left after a second (twice a
@@ -272,26 +287,10 @@ ielement element
         pristine    = false
         if [ ux ] ux.will_animate = true
 
-    public func on_press   [ ev: Event ]
-        scroll_grab[ ev ]
-
-    public func on_release [ ev: Event ]
-        if [ !sb_drag ] return
-        sb_drag = false
-        sbl : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        if [ sbl ]
-            sbl.active = false
-            if [ ux ] ux.will_animate = true
-
-    public func on_move    [ ev: Event ]
-        if [ !sb_drag ] return
-        # dragging its thumb: the move is the scroll's
-        ev.no_default = true
-        sbl : ScrollLayer (layers) ? cast ScrollLayer [
-            layers['scrollbar'] ] : null
-        # the app element's events come in its parent's space
-        if [ sbl ] scroll_to[ sbl.drag_to[ cursor_pos.y * bounds.h ] ]
+    # a scrollbar's press, drag and release are the window's
+    public func on_press   [ ev: Event ] return
+    public func on_release [ ev: Event ] return
+    public func on_move    [ ev: Event ] return
     public func on_wheel [ ev: Event ]
         if [ content_h <= 0.0 ] return
         fling = 0.0
@@ -326,6 +325,23 @@ ielement element
     public func on_pad     [ ev: Event ] return
     public func on_char    [ ev: Event ] return
     public func on_drop    [ ev: Event ] return
+    # a press dragged past 6 px off a draggable element: what it
+    # carries from the press point (ev, its own space); null none
+    public func drag_out    [ ev: Event ] -> Drag
+        return Drag [ kind: 'element', label: (id) ? id : '',
+                      source: a ]
+    # an element under a drag takes it: it is then :accepting_drag
+    public func drag_accepts [ d: Drag, ev: Event ] -> bool
+        return false
+    # the drag moves over it (it lights a part of itself)
+    public func drag_over   [ d: Drag, ev: Event ] return
+    # the drag let go over it: true when it took it
+    public func drag_drop   [ d: Drag, ev: Event ] -> bool
+        return false
+    # the drag left it, or ended
+    public func drag_leave  [ d: Drag ] return
+    # the source: its drag ended, taken by an element or not
+    public func drag_done   [ d: Drag, taken: bool ] return
     public func on_inspect [ hits: vec StyleHit ] return
     public func on_canvas  [ cv: Canvas ] return
     public func on_overlay [ cv: Canvas ] return
@@ -417,6 +433,12 @@ ielement element
     intern blur_snap : bool
     # a take of a part of the window: 'x y w h' in points; '' whole
     public [ Live ] record_rect : string
+    # --rec_fixed: the take steps 1/fps a frame, never by the clock
+    public [ Launch ] rec_fixed : bool
+    # a press dragged off it carries what drag_out gives
+    public draggable : bool
+    # a drag it takes is over it (:accepting_drag in a style)
+    public accepting_drag : bool
 
     func init []
         use_mobile = mobile_on[]

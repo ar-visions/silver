@@ -166,7 +166,8 @@ Integer scalars reject float literals: `14.4ms` is a compile error when `ms : i6
 
 ## Classes
 
-Reference-counted, heap-allocated, single inheritance.
+Reference-counted, heap-allocated. A class's members (fields, methods,
+their types and meta) can be enumerated at run time.
 
 ```
 class Counter

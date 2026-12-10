@@ -1,0 +1,194 @@
+extend earth_terrain
+
+# the cluster library: patches baked a region, each with its look
+# (clusters/<region>/<nn> in the share), the closest one a tile's
+LAND_LIB_N : i32 [ 32 ]
+
+# a number 0..1 from a seed and a draw
+func land_lib_unit [ s: i32, k: i32 ] -> f32
+    h : i64 [ (i64[ s ] * 1103515245 + i64[ k ] * 2654435 + 1013904223)
+              & 2147483647 ]
+    h = (h * 1103515245 + 12345) & 2147483647
+    h = h ^ (h >> 13)
+    h = (h * 69069 + 1) & 2147483647
+    return f32[ h % 1000003 ] / 1000003.0
+
+# a pick grown here: a conifer of pine's book, else a broadleaf of
+# woody's (cacti, palms and agaves have no grower yet)
+func land_lib_grows [ ident: string ] -> bool
+    if [ conifer_kind[ ident ] ] return true
+    for [ w: WoodyKind ] in woody_book_read[].kinds
+        if [ w.ident == ident ] return true
+    for [ w: WoodyKind ] in woody_book_at[ 'broadleaf.agi',
+            '../silver-earth_terrain/broadleaf.agi' ].kinds
+        if [ w.ident == ident ] return true
+    return false
+
+# a pick's plant, grown coarse as a cluster's
+func land_lib_plant [ ident: string, seed: i32 ] -> Plant
+    ck : ConiferKind conifer_kind[ ident ]
+    if [ ck ] return conifer_tree[ ck, seed, 3, true ]
+    w : WoodyPlant woody_plant[ ident, seed, 3, true ]
+    if [ !w || w.kind.ident != ident ] return null
+    w.distant = true
+    return w
+
+# the picks a region can grow
+func land_lib_growable [ ps: vec LandPick ] -> vec LandPick
+    out : vec LandPick []
+    for [ pk: LandPick ] in ps
+        if [ land_lib_grows[ pk.ident ] ] out.push[ pk ]
+    return out
+
+# n of the picks, likelier by their records, none twice
+func land_lib_pick [ ps: vec LandPick, n: i32, s: i32 ] -> vec LandPick
+    out : vec LandPick []
+    used : vec i32 []
+    for [ i: i32 0, i < ps.count, i += 1 ]
+        used.push[ 0 ]
+    for [ j: i32 0, j < n && j < ps.count, j += 1 ]
+        sum : f32 [ 0.0 ]
+        for [ i: i32 0, i < ps.count, i += 1 ]
+            if [ used[ i ] == 0 ] sum += f32[ ps[ i ].records ] + 1.0
+        r : f32 [ land_lib_unit[ s, j ] * sum ]
+        at : i32 [ -1 ]
+        for [ i: i32 0, i < ps.count, i += 1 ]
+            if [ used[ i ] != 0 ] continue
+            at = i
+            r -= f32[ ps[ i ].records ] + 1.0
+            if [ r <= 0.0 ] break
+        used[ at ] = 1
+        out.push[ ps[ at ] ]
+    return out
+
+# one patch of a region, baked and saved as base: its makeup (0 a
+# closed canopy, 1 canopy over shrubs, 2 open canopy over shrubs,
+# 3 shrubs alone) and its seed's draws pick the species, their
+# shares and how many; false when nothing here grows
+func land_lib_patch [ trees: vec LandPick, shrubs: vec LandPick,
+                      v: i32, seed: i32, base: string ] -> bool
+    mk : i32 [ v % 4 ]
+    if [ trees.count == 0 ] mk = 3
+    if [ shrubs.count == 0 && mk == 3 ] mk = 0
+    if [ trees.count == 0 && shrubs.count == 0 ] return false
+    d : f32 [ 0.5 + land_lib_unit[ seed, 20 ] ]
+    ups : vec LandPick []
+    los : vec LandPick []
+    if [ mk != 3 ]
+        nt : i32 [ 1 + i32[ land_lib_unit[ seed, 21 ]
+                            * f32[ min[ 3, trees.count ] ] ] ]
+        ups = land_lib_pick[ trees, nt, seed * 3 + 1 ]
+    if [ mk != 0 && shrubs.count > 0 ]
+        ns : i32 [ 1 + i32[ land_lib_unit[ seed, 22 ]
+                            * f32[ min[ 2, shrubs.count ] ] ] ]
+        los = land_lib_pick[ shrubs, ns, seed * 3 + 2 ]
+    ts : vec Plant []
+    names : vec string []
+    sh : vec f32 []
+    ti : vec i32 []
+    for [ q: i32 0, q < ups.count + los.count, q += 1 ]
+        pk : LandPick null
+        ly : i32 [ 0 ]
+        if [ q < ups.count ] pk = ups[ q ]
+        el
+            pk = los[ q - ups.count ]
+            if [ ups.count > 0 ] ly = 1
+        t : Plant land_lib_plant[ pk.ident, seed + q * 101 ]
+        if [ !t ] continue
+        ts.push[ t ]
+        names.push[ pk.ident ]
+        w : f32 [ 0.2 + land_lib_unit[ seed, 30 + q ] ]
+        sh.push[ w ]
+        ti.push[ ly ]
+    if [ ts.count == 0 ] return false
+    # each layer's most plants by the makeup and the density
+    tn : vec i32 []
+    hi_n : i32 [ 0 ]
+    lo_n : i32 [ 0 ]
+    if [ mk == 0 ] hi_n = i32[ 10.0 * d ] + 2
+    el [ mk == 1 ]
+        hi_n = i32[ 8.0 * d ] + 2
+        lo_n = i32[ 30.0 * d ] + 4
+    el [ mk == 2 ]
+        hi_n = i32[ 3.0 * d ] + 1
+        lo_n = i32[ 40.0 * d ] + 4
+    el
+        hi_n = i32[ 40.0 * d ] + 4
+    tn.push[ hi_n ]
+    if [ lo_n > 0 ] tn.push[ lo_n ]
+    # a layer with no kind left (its species not grown): dropped
+    while [ tn.count > 1 ]
+        has : bool [ false ]
+        for [ l: i32 ] in ti
+            if [ l == tn.count - 1 ] has = true
+        if [ has ] break
+        tn.pop[]
+    # each layer's room: its tallest kind's crown; the patch spaced
+    # by its canopy's commonest kind's
+    tg : vec f32 []
+    up_to : i32 [ 0 ]
+    for [ ly: i32 0, ly < tn.count, ly += 1 ]
+        hi : f32 [ 0.0 ]
+        for [ q: i32 0, q < ts.count, q += 1 ]
+            if [ ti[ q ] == ly ] hi = max[ hi, ts[ q ].tall ]
+        tg.push[ hi * 0.3 ]
+        up_to += tn[ ly ]
+    top : f32 [ ts[ 0 ].tall ]
+    tall : f32 [ 0.0 ]
+    mx : f32 [ 0.0 ]
+    for [ q: i32 0, q < ts.count, q += 1 ]
+        tall += ts[ q ].tall
+        if [ ti[ q ] == 0 && sh[ q ] > mx ]
+            mx = sh[ q ]
+            top = ts[ q ].tall
+    # a dwarf shrub's patch still spans ground a tile can show
+    top = max[ top, 1.5 ]
+    tall = tall / f32[ ts.count ]
+    ac : i32 [ i32[ ceil[ sqrt[ f32[ up_to ] ] ] ] ]
+    cp : ClusterPlant [ trees: ts, shares: sh, across: ac, up_to: up_to,
+                        tier: ti, tier_n: tn, tier_gap: tg,
+                        spacing: top * 0.3, seed: seed, tall: tall,
+                        levels: 1 ]
+    cp.save_as[ base, names, 8, 512 ]
+    return true
+
+# a region's patches (every region's for 'na'), each baked once:
+# one already saved is kept, so a stopped run goes on
+func land_library [ which: string ]
+    rf : path 'regions.agi'
+    rtx : string rf.load[ typeid[ string ], null ]
+    if [ !rtx ]
+        log 'earth_terrain: no regions.agi: run the build first'
+        return
+    regs : LandRegions [ regions: vec LandRegion [] ]
+    Au.parse_agi[ null, rtx.chars, regs ]
+    t0 : i64 Au.epoch_micros[]
+    made : i32 [ 0 ]
+    ri : i32 [ 0 ]
+    for [ rg: LandRegion ] in regs.regions
+        ri += 1
+        slug : string book_swap[ rg.name.lcase[], " ", "_" ]
+        if [ which != 'na' && which != slug && which != rg.name ]
+            continue
+        trees : vec LandPick land_lib_growable[ rg.trees ]
+        shrubs : vec LandPick land_lib_growable[ rg.shrubs ]
+        if [ trees.count == 0 && shrubs.count == 0 ]
+            log 'earth_terrain: {rg.name}: nothing grown here yet'
+            continue
+        dir : path 'clusters/{slug}'
+        dir.make_dir[]
+        for [ v: i32 0, v < LAND_LIB_N, v += 1 ]
+            nn : string [ (v < 10) ? '0{v}' : '{v}' ]
+            base : string 'clusters/{slug}/{nn}'
+            done : path '{base}.agi'
+            if [ done.exists[] ] continue
+            # this patch's temporaries freed at its end
+            mark : i32 [ Au.auto_mark[] ]
+            if [ land_lib_patch[ trees, shrubs, v, ri * 1000 + v,
+                                 base ] ]
+                made += 1
+            mins : i64 [ (Au.epoch_micros[] - t0) / 60000000 ]
+            log 'earth_terrain: library: {rg.name} {v + 1} of {LAND_LIB_N} ({made} made, {mins} min)'
+            Au.auto_free_to[ mark ]
+    log 'earth_terrain: library done: {made} made'
+    land_library_maps[]

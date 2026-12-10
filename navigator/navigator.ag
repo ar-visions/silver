@@ -3,7 +3,7 @@
 # and pins. one module: orbiter imports it for its panes and menu,
 # and the same module is the app the bar starts over the window
 export 0.1.0
-export software ['developer']
+export software ['everyday']
 
 import vec
 import img
@@ -345,6 +345,8 @@ class Navigator
     public pick_cache : vec path
     # the saved lists: the host hands them in and keeps them
     public pins         : vec string
+    # the side column's favorites: files and folders, in its order
+    public favorites    : vec string
     public repo_users   : vec string
     public docked_repos : vec string
     public self_user    : string
@@ -1378,10 +1380,19 @@ class Navigator
     # then ' (copy 2)' ..., before its extension; a folder is never
     # put inside itself. what was made, for the choice
     public func paste_into [ dir: path ] -> vec string
+        if [ !clip || clip.count == 0 || !dir ] return vec string []
+        made : vec string put_into[ clip, dir, clip_cut ]
+        if [ clip_cut ] clip.clear[]
+        return made
+
+    # files and folders into dir, moved (cut) or copied; a taken
+    # name gets ' (copy)'; what was made
+    public func put_into [ srcs: vec string, dir: path, cut: bool ]
+                          -> vec string
         made : vec string []
-        if [ !clip || clip.count == 0 || !dir ] return made
+        if [ !srcs || !dir ] return made
         ds : string '{dir}'
-        for [ src: string ] in clip
+        for [ src: string ] in srcs
             sp : path src
             if [ !sp.exists[] ]
                 log 'navigator: {src} is gone; not pasted'
@@ -1391,19 +1402,18 @@ class Navigator
                 continue
             nm : string sp.filename[]
             dst : string '{ds}/{nm}'
-            if [ dst.compare[ src ] == 0 && clip_cut ] continue
+            if [ dst.compare[ src ] == 0 && cut ] continue
             dp : path dst
             if [ dp.exists[] ] dst = '{ds}/{copy_name[ dir, nm ]}'
-            if [ clip_cut && keeps_project[ src ] ]
+            if [ cut && keeps_project[ src ] ]
                 log 'navigator: {src} holds the project; not moved'
                 continue
-            ln : string [ (clip_cut) ? 'mv -n' : 'cp -a' ]
+            ln : string [ (cut) ? 'mv -n' : 'cp -a' ]
             ln = '{ln} {sh_quote[ src ]} {sh_quote[ dst ]}'
             run : command [ ln ]
             st : i32 run.exec[ false ]
             log 'navigator: {ln}: {st}'
             if [ st == 0 ] made.push[ dst ]
-        if [ clip_cut ] clip.clear[]
         host.research*[]
         return made
 
@@ -1650,6 +1660,43 @@ class Navigator
                 if [ o_ == mp ] seen = true
             if [ !seen ] out.push[ mp ]
         return out
+
+    # the favorites still there; none yet: the pinned folders
+    func side_favorites [] -> vec string
+        if [ !favorites ]
+            favorites = vec string []
+            for [ ps: string ] in side_pinned[]
+                favorites.push[ ps ]
+        out : vec string []
+        for [ fs: string ] in favorites
+            fp : path fs
+            if [ fp.exists[] ] out.push[ fs ]
+        return out
+
+    # a favorite put at place at (past the end: last); one already
+    # there moves
+    public func fav_put [ p: string, at: i32 ]
+        if [ !p ] return
+        if [ !favorites ] side_favorites[]
+        to : i32 [ at ]
+        for [ i: i32 0, i < favorites.count, i += 1 ]
+            if [ favorites[ i ] == p ]
+                favorites.remove[ i ]
+                if [ i < to ] to -= 1
+                break
+        if [ to < 0 || to > favorites.count ] to = favorites.count
+        favorites.insert[ p, to ]
+        host.saved*[]
+        host.changed*[]
+
+    public func fav_remove [ p: string ]
+        if [ !favorites ] return
+        for [ i: i32 0, i < favorites.count, i += 1 ]
+            if [ favorites[ i ] == p ]
+                favorites.remove[ i ]
+                host.saved*[]
+                host.changed*[]
+                return
 
     # the pinned folders the column lists (the dock has the rest)
     func side_pinned [] -> vec string
@@ -2353,6 +2400,7 @@ element navigator : trinity
     # the typed filter, set by the host from its own bar
     public  [ Live ] find : string
     public  [ StatePersist ] pins         : vec string
+    public  [ StatePersist ] favorites    : vec string
     public  [ StatePersist ] repo_users   : vec string
     public  [ StatePersist ] docked_repos : vec string
     public  [ StatePersist ] self_user    : string
@@ -2380,7 +2428,8 @@ element navigator : trinity
         rt : path (folder && folder.count > 0) ? path folder
             : path.path_startup[]
         nav = Navigator [ host: host, ux: ux, storage: 'navigator',
-            project: rt, pins: pins, repo_users: repo_users,
+            project: rt, pins: pins, favorites: favorites,
+            repo_users: repo_users,
             docked_repos: docked_repos, self_user: self_user ]
         host.nav = nav
         nav.start[]
@@ -2421,6 +2470,7 @@ element navigator : trinity
     # the saved lists go with the app's own state
     func saved []
         self_user = nav.self_user
+        favorites = nav.favorites
         save-persistent[ a ]
 
     public func on_unload []

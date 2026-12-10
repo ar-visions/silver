@@ -9,10 +9,109 @@ func orbiter.scene_catalog_revision [] -> i64
     ensure_scenes[]
     return scene_revision
 
-# the chosen scene, 'none' included
+# the chosen scene, 'solid' included
 func orbiter.scene_name [] -> string
-    if [ scene_load && scene_load.count > 0 ] return scene_load
-    return 'none'
+    if [ scene_load && scene_load.count > 0
+         && scene_load != 'none' ] return scene_load
+    return 'solid'
+
+# the solid ground's value, the picker's: 'r, g, b, a' (linear)
+# or 'linear | 0: r, g, b, a | 1: ...'; painted once a change
+func orbiter.solid_paint []
+    if [ !ux ] return
+    if [ !solid_pick && scene_props
+         && scene_props.contains[ 'solid' ] ]
+        solid_pick = '{scene_props[ 'solid' ]}'
+    # none yet, or an older pick by name: the dark grey
+    grad : bool [ solid_pick && (solid_pick.starts_with[ 'linear' ]
+                  || solid_pick.starts_with[ 'radial' ]) ]
+    if [ !solid_pick || solid_pick.count == 0
+         || (!grad && solid_pick.index_of[ ':' ] >= 0) ]
+        solid_pick = '0.0052, 0.0052, 0.007, 1'
+    if [ solid_shown && solid_shown == solid_pick ] return
+    solid_shown = '{solid_pick}'
+    solid_kind  = 0
+    solid_stops = vec f32 []
+    parts : vec string [] [ solid_pick ]
+    if [ solid_pick.index_of[ '|' ] >= 0 ]
+        parts = solid_pick.split[ '|' ]
+        if [ parts[ 0 ].trim[].compare[ 'radial' ] == 0 ]
+            solid_kind = 2
+        el solid_kind = 1
+    for [ k: i32 0, k < parts.count, k += 1 ]
+        p : parts[ k ]
+        off : f32 [ 0.0 ]
+        ci : i32 [ p.index_of[ ':' ] ]
+        if [ solid_kind > 0 ]
+            if [ k == 0 || ci <= 0 ] continue
+            off = p.mid[ 0, ci ].trim[].real_value[]
+            p = p.mid[ ci + 1, p.count - ci - 1 ]
+        nums : vec f32 []
+        for [ w: string ] in p.split[ ',' ]
+            t : w.trim[]
+            if [ t.count > 0 ] nums.push[ f32[ t.real_value[] ] ]
+        if [ nums.count < 3 ] continue
+        solid_stops.push[ off ]
+        for [ j: i32 0, j < 3, j += 1 ]
+            solid_stops.push[ solid_srgb[ nums[ j ] ] ]
+        al : f32 [ (nums.count > 3) ? nums[ 3 ] : 1.0 ]
+        solid_stops.push[ al ]
+    if [ solid_stops.count < 5 ]
+        solid_stops = vec f32 [] [ 0.0, 0.0627, 0.0627, 0.0784, 1.0 ]
+        solid_kind  = 0
+    if [ solid_stops.count < 10 ] solid_kind = 0
+    ux.st.set_theme[ null ]
+    # one colour is the ground; a gradient goes over black
+    ux.solid_color = rgba [ r: 0.0, g: 0.0, b: 0.0, a: 1.0 ]
+    if [ solid_kind == 0 ]
+        ux.solid_color = rgba [ r: solid_stops[ 1 ],
+            g: solid_stops[ 2 ], b: solid_stops[ 3 ],
+            a: solid_stops[ 4 ] ]
+    ux.apply_solid[]
+    ux.restyle = true
+
+# a linear 0..1 colour channel as sRGB
+func orbiter.solid_srgb [ c: f32 ] -> f32
+    v : f32 [ clamp[ c, 0.0, 1.0 ] ]
+    if [ v <= 0.0031308 ] return v * 12.92
+    return 1.055 * pow[ v, 1.0 / 2.4 ] - 0.055
+
+# a gradient ground over the flat colour, under everything
+func orbiter.solid_ground [ cv: Canvas ]
+    if [ !ux || cv != ux.screen || solid_kind == 0 ] return
+    if [ scene_loaded[].count > 0 || ux.ground_image[] ] return
+    sw : f32 [ ux.width ]
+    sh : f32 [ ux.height ]
+    g : Gradient [ null ]
+    if [ solid_kind == 2 ]
+        g = radial_gradient[ sw * 0.5, sh * 0.5, 0.0,
+                             0.5 * sqrt[ sw * sw + sh * sh ] ]
+    el g = linear_gradient[ 0.0, 0.0, 0.0, sh ]
+    n : i32 [ solid_stops.count / 5 ]
+    for [ i: i32 0, i < n, i += 1 ]
+        b : i32 [ i * 5 ]
+        g.add_stop[ solid_stops[ b ], color_pack[
+            u8[ solid_stops[ b + 1 ] * 255.0 ],
+            u8[ solid_stops[ b + 2 ] * 255.0 ],
+            u8[ solid_stops[ b + 3 ] * 255.0 ],
+            u8[ solid_stops[ b + 4 ] * 255.0 ] ] ]
+    cv.set_fill_gradient[ g ]
+    cv.rect_to[ 0.0, 0.0, sw, sh ]
+    cv.paint[]
+    cv.clear_fill_gradient[]
+
+# the picker's value: shown at once, kept once let go
+func orbiter.solid_take [ v: string, keep: bool ]
+    if [ !v ] return
+    if [ !solid_pick || v != solid_pick ]
+        solid_pick = '{v}'
+        solid_paint[]
+    if [ !keep ] return
+    if [ !scene_props ] scene_props = map string [string] []
+    if [ scene_props.contains[ 'solid' ]
+         && scene_props[ 'solid' ] == solid_pick ] return
+    scene_props[ 'solid' ] = '{solid_pick}'
+    save_session[]
 
 # scenes compile separately; load the lib only if it is available
 func orbiter.scene_module_ensure [ nm: string ]
@@ -34,6 +133,7 @@ func orbiter.scene_element [] -> element
             ux.element_targets.rm[ scene_el.id ]
         scene_el    = null
         scene_el_nm = null
+        solid_paint[]
         return null
     if [ scene_el && scene_el_nm && scene_el_nm.compare[ nm ] == 0 ]
         return scene_el
@@ -59,6 +159,7 @@ func orbiter.scene_element [] -> element
     if [ scene_kept.contains[ nm ] ]
         # kept: its picture back on the window, nothing rebuilt
         e = scene_kept[ nm ]
+        solid_shown = null
         if [ e.id && ux && scene_rts.contains[ nm ] ]
             ux.element_targets[ e.id ] = scene_rts[ nm ]
         scene_el    = e
@@ -82,6 +183,7 @@ func orbiter.scene_element [] -> element
         # the stores own the scene and its name
         scene_el    = e
         scene_el_nm = string [ nm ]
+        solid_shown = null
         scene_kept[ nm ] = e
         scene_props_restore[ e, nm ]
         log 'scene: built {nm}'
@@ -101,10 +203,11 @@ func orbiter.scene_element [] -> element
 # the mounted scene; the label click sets it from the browsed one
 func orbiter.scene_loaded [] -> string
     if [ !show_scene ] return ''
-    # 'none' is a real selection, not a scene: nothing mounts for it
+    # 'solid' is a real selection, not a scene: nothing mounts for
+    # it ('none' is its old name, in older sessions)
     if [
         scene_load && scene_load.count > 0
-        && scene_load.compare[ 'none' ] != 0 ]
+        && scene_load != 'solid' && scene_load != 'none' ]
         return scene_load
     return ''
 
@@ -118,14 +221,17 @@ func orbiter.scene_choose [ nm: string ]
 # the live scene's props as agi: the panel under the cards
 func orbiter.scene_spec [] -> string
     e : element scene_el
-    if [ !e ] return ''
+    if [ !e ]
+        # solid: its colour is the picker under the cards
+        return ''
     all : LaunchProps [ module: 'scenes' ]
     props_of[ typeid[ e ], e, all ]
-    # the scene's own; the element base's (trinity) are not its
+    # what its class has: its own and the Backdrop's stage; the
+    # element base's (trinity) are not its
     ps : LaunchProps [ module: 'scenes' ]
     ps.props = vec Prop []
     for [ p: Prop ] in all.props
-        if [ p.module && p.module == 'scenes' ] ps.props.push[ p ]
+        if [ p.module && p.module != 'trinity' ] ps.props.push[ p ]
     return Au.string_agi[ ps ]
 
 # one prop by name onto the live scene
@@ -165,3 +271,64 @@ func orbiter.scene_props_restore [ e: element, nm: string ]
     for [ p: Prop ] in ps.props
         if [ p.ident && p.value ]
             scene_prop_apply[ e, p.ident, p.value ]
+
+# the scene's settings in one drawer: each a heading, its choices
+# under it, the current one checked
+func orbiter.scene_menu []
+    rows : vec string []
+    values : vec string []
+    sp : string scene_spec[]
+    ps : LaunchProps []
+    if [ sp.count > 0 ] Au.parse_agi[ null, sp.chars, ps ]
+    if [ ps.props ]
+        for [ p: Prop ] in ps.props
+            if [ !p.stops || p.stops.count == 0 ] continue
+            rows.push[ ui_word[ p.ident, display_language ] ]
+            values.push[ string '' ]
+            for [ k: i32 0, k < p.stops.count, k += 1 ]
+                rows.push[ p.stops[ k ] ]
+                values.push[ '{p.ident}={k}' ]
+    popup[ 'Scene', 'scene', rows, values ]
+    marks : vec string scene_marks[]
+    for [ i: i32 1, i < popup_items.count, i += 1 ]
+        pe : TrayEntry popup_items[ i ]
+        if [ pe.target && pe.target.count > 0 ]
+            pe.check = (marks.index_of[ pe.target ] >= 0) ? 1 : -1
+
+# each setting's current choice as 'name=k'
+func orbiter.scene_marks [] -> vec string
+    out : vec string []
+    sp : string scene_spec[]
+    if [ sp.count == 0 ] return out
+    ps : LaunchProps []
+    Au.parse_agi[ null, sp.chars, ps ]
+    if [ !ps.props ] return out
+    for [ p: Prop ] in ps.props
+        if [ !p.stops ] continue
+        for [ k: i32 0, k < p.stops.count, k += 1 ]
+            if [ p.value && p.stops[ k ] == p.value ]
+                out.push[ '{p.ident}={k}' ]
+    return out
+
+# a row of it: the scene takes it, the drawer stays out
+func orbiter.scene_menu_pick [ i: i32 ]
+    if [ !popup_items || i <= 0 || i >= popup_items.count ] return
+    act : string popup_items[ i ].target
+    q : i32 [ (act) ? act.index_of[ '=' ] : -1 ]
+    if [ q <= 0 ] return
+    nm : act.mid[ 0, q ]
+    k : i32 [ i32[ act.mid[ q + 1, act.count - q - 1 ].integer_value[] ] ]
+    ps : LaunchProps []
+    sp : string scene_spec[]
+    if [ sp.count > 0 ] Au.parse_agi[ null, sp.chars, ps ]
+    if [ ps.props ]
+        for [ p: Prop ] in ps.props
+            if [ p.ident == nm && p.stops && k >= 0
+                 && k < p.stops.count ]
+                scene_prop_set[ p.ident, p.stops[ k ] ]
+    marks : vec string scene_marks[]
+    for [ j: i32 1, j < popup_items.count, j += 1 ]
+        pe : TrayEntry popup_items[ j ]
+        if [ pe.target && pe.target.count > 0 ]
+            pe.check = (marks.index_of[ pe.target ] >= 0) ? 1 : -1
+    if [ ux ] ux.restyle = true

@@ -1,0 +1,247 @@
+extend earth_terrain
+
+# North America's 15 regions and the plants each grows
+
+# one species picked for a region
+class LandPick
+    public ident   : string
+    public taxon   : string
+    public common  : string
+    public family  : string
+    public sym     : string
+    public article : string
+    public records : i32
+    public source  : string
+
+class LandRegion
+    public name    : string
+    # the sampled box: south, north, west, east (degrees)
+    public box     : vec f64
+    public trees   : vec LandPick
+    public shrubs  : vec LandPick
+    public grasses : vec LandPick
+
+class LandRegions
+    public regions : vec LandRegion
+
+# each region: its name, then the box sampled inside it
+func land_region_list [] -> vec string
+    return vec string [] [
+        'Arctic Cordillera|70|80|-80|-62',
+        'Tundra|64|71|-165|-120',
+        'Taiga|58|66|-130|-105',
+        'Hudson Plain|52|57|-92|-82',
+        'Northern Forests|45|52|-90|-65',
+        'Northwestern Forested Mountains|40|55|-122|-108',
+        'Marine West Coast Forest|44|56|-130|-122.5',
+        'Eastern Temperate Forests|32|42|-90|-76',
+        'Great Plains|35|50|-104|-96',
+        'North American Deserts|31|42|-116|-108',
+        'Mediterranean California|33|39|-122.5|-117',
+        'Southern Semiarid Highlands|20|27|-104|-98',
+        'Temperate Sierras|22|28|-108|-104.5',
+        'Tropical Dry Forests|20.3|21.6|-90.4|-88',
+        'Tropical Wet Forests|16.5|18.5|-93.5|-90.5' ]
+
+# a region's picks: trees, shrubs, grasses
+func land_quota [ kind: i32 ] -> i32
+    if [ kind == 0 ] return 4
+    if [ kind == 1 ] return 3
+    return 4
+
+# a written number
+func land_read_num [ a: Au ] -> f64
+    s : string [ a ]
+    return s.real_value[]
+
+# a Wikipedia article's text, fetched once
+func land_wiki [ art: string, dir: path ] -> string
+    url : string 'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&redirects=1&titles={art}'
+    wf : path '{dir}/wiki-{art}.json'
+    wj : map book_json[ book_fetch[ url, wf ] ]
+    if [ !wj || !wj.contains[ 'query' ] ] return null
+    qm : map wj[ 'query' ]
+    pages : map qm[ 'pages' ]
+    if [ !pages ] return null
+    for [ pv: Au, pk: string ] in pages
+        pm : map pv
+        return book_str[ pm, 'extract' ]
+    return null
+
+# its mature height by USDA's traits (m; 0 unsaid)
+func land_usda_tall [ pr: map, dir: path ] -> f64
+    pid : string book_str[ pr, 'Id' ]
+    if [ pid.count == 0 ] return 0.0
+    trait_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantCharacteristics/{pid}'
+    trait_file : path '{dir}/usda-c-{pid}.json'
+    cs : array book_json[ book_fetch[ trait_url, trait_file ] ]
+    if [ !cs ] return 0.0
+    for [ c: Au ] in cs
+        cm : map c
+        if [ book_str[ cm, 'PlantCharacteristicName' ]
+             == 'Height, Mature (feet)' ]
+            v : string book_str[ cm, 'PlantCharacteristicValue' ]
+            return v.real_value[] * 0.3048
+    return 0.0
+
+# its habit by its opening: 0 tree, 1 shrub, -1 unsaid
+func land_text_habit [ t: string ] -> i32
+    if [ !t ] return -1
+    # its first sentence only (what it is, not what it grows on)
+    s : string t.lcase[]
+    dot : i32 [ i32[ s.index_of[ '. ' ] ] ]
+    if [ dot > 0 ] s = s.mid[ 0, dot ]
+    if [ book_any[ s, 'epiphyt|parasit|vine|climb|herb' ] ] return -1
+    if [ book_any[ s, ' shrub| bush' ] ] return 1
+    if [ book_any[ s, 'a tree|of tree| tree native|evergreen tree' ]
+         || book_any[ s, 'deciduous tree|small tree|large tree' ]
+         || book_has[ s, 'tall tree' ] ]
+        return 0
+    return -1
+
+# every region's picks into regions.agi in the share
+export func land_regions []
+    dir : path.path_storage[ 'grass' ]
+    dir.make_dir[]
+    out : path 'regions.agi'
+    t0 : i64 [ Au.epoch_micros[] ]
+    book : LandRegions [ regions: vec LandRegion [] ]
+    for [ ln: string ] in land_region_list[]
+        ps : array ln.split[ "|" ]
+        rg : LandRegion [ name: string [ ps[ 0 ] ],
+            box: vec f64 [] [ land_read_num[ ps[ 1 ] ],
+                land_read_num[ ps[ 2 ] ], land_read_num[ ps[ 3 ] ],
+                land_read_num[ ps[ 4 ] ] ],
+            trees: vec LandPick [], shrubs: vec LandPick [],
+            grasses: vec LandPick [] ]
+        land_region_fill[ rg, dir ]
+        book.regions.push[ rg ]
+    out.save[ Au.string_agi[ book ], null ]
+    # what is read from the picks follows them
+    land_conifers[]
+    land_broadleaf[]
+    log 'earth_terrain: {book.regions.count} regions picked in {(Au.epoch_micros[] - t0) / 1000000} s'
+
+# its records commonest first, until its picks are full
+func land_region_fill [ rg: LandRegion, dir: path ]
+    b : vec f64 rg.box
+    # its list named by its box too (a new box, a new list)
+    nm : string book_swap[ rg.name.lcase[], " ", "_" ]
+    tag : string '{nm}-{b[ 0 ]}-{b[ 1 ]}-{b[ 2 ]}-{b[ 3 ]}'
+    list_url : string 'https://api.gbif.org/v1/occurrence/search?phylumKey=7707728&decimalLatitude={b[ 0 ]},{b[ 1 ]}&decimalLongitude={b[ 2 ]},{b[ 3 ]}&facet=speciesKey&facetLimit=1000&limit=0'
+    list_file : path '{dir}/gbif-region-{tag}.json'
+    gm : map book_json[ book_fetch[ list_url, list_file ] ]
+    if [ !gm || !gm.contains[ 'facets' ] ]
+        log 'earth_terrain: {rg.name}: no species list from GBIF'
+        return
+    fa : array gm[ 'facets' ]
+    first : map fa[ 0 ]
+    counts : array first[ 'counts' ]
+    # Mexico's boxes: no USDA native status there
+    mexico : bool [ b[ 1 ] <= 32.0 ]
+    # few records there (under 1/500 the top's): misplaced
+    fewest : i32 [ 0 ]
+    looked : i32 [ 0 ]
+    for [ ce: Au ] in counts
+        if [ rg.trees.count >= land_quota[ 0 ]
+             && rg.shrubs.count >= land_quota[ 1 ]
+             && rg.grasses.count >= land_quota[ 2 ] ]
+            break
+        if [ looked >= 600 ] break
+        cm : map ce
+        key : string book_str[ cm, 'name' ]
+        recs : i32 [ i32[ book_str[ cm, 'count' ].integer_value[] ] ]
+        if [ fewest == 0 ] fewest = max[ 5, recs / 500 ]
+        if [ recs < fewest ] break
+        sp_url : string 'https://api.gbif.org/v1/species/{key}'
+        sp_file : path '{dir}/gbif-{key}.json'
+        sp : map book_json[ book_fetch[ sp_url, sp_file ] ]
+        name : string book_str[ sp, 'canonicalName' ]
+        fam : string book_str[ sp, 'family' ]
+        cls : string book_str[ sp, 'class' ]
+        if [ name.count == 0 || book_str[ sp, 'rank' ] != 'SPECIES' ]
+            continue
+        # seed plants only (no ferns or mosses)
+        if [ cls != 'Pinopsida' && cls != 'Magnoliopsida'
+             && cls != 'Liliopsida' ]
+            continue
+        looked += 1
+        # a grass: its family says
+        habit : i32 [ (fam == 'Poaceae') ? 2 : -1 ]
+        native : bool [ mexico ]
+        src : string [ 'gbif' ]
+        common : string [ '' ]
+        sym : string [ '' ]
+        # USDA's habits, when it has them, are the word
+        said : bool [ false ]
+        uf : vec string usda_find[ dir, key, name ]
+        if [ uf ]
+            sym = uf[ 0 ]
+            common = uf[ 2 ]
+            prof_url : string 'https://plantsservices.sc.egov.usda.gov/api/PlantProfile?symbol={sym}'
+            prof_file : path '{dir}/usda-p-{sym}.json'
+            pr : map book_json[ book_fetch[ prof_url, prof_file ] ]
+            if [ pr ]
+                src = '{src} usda'
+                # native where its box lies: L48, CAN or AK by place
+                ns : array pr[ 'NativeStatuses' ]
+                # never also introduced there (smooth brome is both)
+                if [ ns && ns.count > 0 ]
+                    native = false
+                    brought : bool [ false ]
+                    for [ s: Au ] in ns
+                        sm : map s
+                        rc : string book_str[ sm, 'Region' ]
+                        st : string book_str[ sm, 'Status' ]
+                        here : bool [ (rc == 'L48' && b[ 0 ] < 49.0)
+                            || (rc == 'CAN' && b[ 1 ] > 49.0)
+                            || (rc == 'AK' && b[ 2 ] < -141.0) ]
+                        if [ here && st == "N" ] native = true
+                        if [ here && st == "I" ] brought = true
+                    if [ brought ] native = false
+                # both tree and shrub: a tree from 8 m
+                gh : array pr[ 'GrowthHabits' ]
+                # a shrub never also a herb or vine (poison ivy)
+                if [ gh && gh.count > 0 ] said = true
+                if [ gh && habit < 0 ]
+                    is_tree : bool [ false ]
+                    is_shrub : bool [ false ]
+                    is_herb : bool [ false ]
+                    for [ h: Au ] in gh
+                        hs : string [ h ]
+                        if [ hs == 'Tree' ] is_tree = true
+                        if [ hs == 'Shrub' ] is_shrub = true
+                        if [ hs == 'Forb/herb' || hs == 'Vine' ]
+                            is_herb = true
+                    if [ is_tree && is_shrub ]
+                        # a tree from 8 m (bur oak, alder)
+                        habit = (land_usda_tall[ pr, dir ] >= 8.0)
+                            ? 0 : 1
+                    el [ is_shrub && !is_herb ] habit = 1
+                    el [ is_tree ] habit = 0
+        if [ !native ] continue
+        art : string book_swap[ name, " ", "_" ]
+        if [ habit < 0 && !said ]
+            habit = land_text_habit[ land_wiki[ art, dir ] ]
+            if [ habit >= 0 ] src = '{src} text'
+        if [ habit < 0 ] continue
+        pk : LandPick [ ident: book_swap[ name.lcase[], " ", "_" ],
+                        taxon: name, common: common, family: fam,
+                        sym: sym, article: art, records: recs,
+                        source: src ]
+        if [ habit == 0 && rg.trees.count < land_quota[ 0 ] ]
+            rg.trees.push[ pk ]
+        el [ habit == 1 && rg.shrubs.count < land_quota[ 1 ] ]
+            rg.shrubs.push[ pk ]
+        el [ habit == 2 && rg.grasses.count < land_quota[ 2 ] ]
+            rg.grasses.push[ pk ]
+    tn : string [ '' ]
+    for [ p: LandPick ] in rg.trees
+        tn = '{tn} {p.taxon};'
+    sn : string [ '' ]
+    for [ p: LandPick ] in rg.shrubs
+        sn = '{sn} {p.taxon};'
+    gn : string [ '' ]
+    for [ p: LandPick ] in rg.grasses
+        gn = '{gn} {p.taxon};'
+    log 'earth_terrain: {rg.name}: trees{tn} shrubs{sn} grasses{gn} ({looked} looked at)'

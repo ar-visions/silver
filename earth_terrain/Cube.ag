@@ -1,0 +1,604 @@
+extend earth_terrain
+
+# the cube the ground is drawn on: a face's side (m, a quarter of
+# the equator); the finest level baked from 30 m data (its posts
+# about 38 m apart); a pack file's tiles a side
+LAND_FACE_M  : f64 [ 10007543.0 ]
+LAND_PACK_LV : i32 [ 11 ]
+LAND_PACK_N  : i32 [ 64 ]
+# a pack's height step (m): finer than the 30 m data holds (it is
+# good to a metre or so), coarse enough that its differences pack
+LAND_PACK_STEP : f32 [ 0.25 ]
+
+# a cube face's point at (s, t), each -1..1 along its axes (the
+# faces' t is north on the four round the equator): the unit way
+# from the Earth's middle (ECEF), equal angles across
+func land_face_dir [ f: i32, s: f64, t: f64 ] -> Dvec
+    a : f64 [ tan[ s * 0.7853981633974483 ] ]
+    b : f64 [ tan[ t * 0.7853981633974483 ] ]
+    d : Dvec [ 0.0, 0.0, 1.0 ]
+    if [ f == 0 ] d = Dvec [ 1.0, a, b ]
+    el [ f == 1 ] d = Dvec [ -1.0, 0.0 - a, b ]
+    el [ f == 2 ] d = Dvec [ 0.0 - a, 1.0, b ]
+    el [ f == 3 ] d = Dvec [ a, -1.0, b ]
+    el [ f == 4 ] d = Dvec [ 0.0 - b, a, 1.0 ]
+    el d = Dvec [ b, a, -1.0 ]
+    return dv_scale[ d, 1.0 / dv_len[ d ] ]
+
+# the ellipsoid's place along a way from the Earth's middle: its
+# latitude and longitude (radians)
+func land_geo_of [ d: Dvec ] -> Dvec
+    e2 : f64 [ EARTH_F * (2.0 - EARTH_F) ]
+    hz : f64 [ sqrt[ d.x * d.x + d.y * d.y ] ]
+    return Dvec [ atan2[ d.z, hz * (1.0 - e2) ], atan2[ d.y, d.x ], 0.0 ]
+
+# a cube tile's place at (x, y) across it (0..1 east, north)
+func land_cube_geo [ f: i32, lv: i32, c: i32, r: i32, x: f64,
+                     y: f64 ] -> Dvec
+    n : f64 [ 1 << lv ]
+    return land_geo_of[ land_face_dir[ f, 2.0 * (c + x) / n - 1.0,
+                                       2.0 * (r + y) / n - 1.0 ] ]
+
+# a place (latitude, longitude radians) on the cube: its face (z)
+# and its s, t (x, y; -1..1)
+func land_geo_face [ lat: f64, lon: f64 ] -> Dvec
+    p : Dvec geodetic_to_ecef[ lat, lon, 0.0 ]
+    ax : f64 [ abs[ p.x ] ]
+    ay : f64 [ abs[ p.y ] ]
+    az : f64 [ abs[ p.z ] ]
+    k : f64 [ 1.2732395447351628 ]
+    if [ az >= ax && az >= ay ]
+        if [ p.z > 0.0 ]
+            return Dvec [ atan[ p.y / p.z ] * k, atan[ 0.0 - p.x / p.z ] * k,
+                          4.0 ]
+        return Dvec [ atan[ 0.0 - p.y / p.z ] * k,
+                      atan[ 0.0 - p.x / p.z ] * k, 5.0 ]
+    if [ ax >= ay ]
+        if [ p.x > 0.0 ]
+            return Dvec [ atan[ p.y / p.x ] * k, atan[ p.z / p.x ] * k,
+                          0.0 ]
+        return Dvec [ atan[ p.y / p.x ] * k, atan[ 0.0 - p.z / p.x ] * k,
+                      1.0 ]
+    if [ p.y > 0.0 ]
+        return Dvec [ atan[ 0.0 - p.x / p.y ] * k, atan[ p.z / p.y ] * k,
+                      2.0 ]
+    return Dvec [ atan[ 0.0 - p.x / p.y ] * k, atan[ 0.0 - p.z / p.y ] * k,
+                  3.0 ]
+
+# a level's tiles a pack file holds a side (64, or the whole face
+# when it has fewer)
+func land_pack_span [ lv: i32 ] -> i32
+    return min[ LAND_PACK_N, 1 << lv ]
+
+func land_pack_file [ lv: i32, f: i32, px: i32, py: i32 ] -> path
+    return path '{land_dir[]}/cube/L{lv}/{f}_{px}_{py}.pk'
+
+# the packs read: tiles (129 x 129 heights, row 0 north) kept
+# decoded, 384 of them; a tile none bakes (the open sea, off North
+# America) reads as an empty vec
+class LandPacks
+    mutable keys  : vec i64
+    mutable tiles : vec Au
+    mutable next  : i32
+    mutable last  : i32
+    mutable qs    : vec u16
+    mutable zb    : vec u8
+    mutable none  : vec f32
+
+    func init []
+        keys  = vec i64 []
+        tiles = vec Au []
+        qs    = land_zeros_u16[ 129 * 129 ]
+        zb    = land_zeros_u8[ 129 * 129 * 3 ]
+        none  = vec f32 []
+
+    func tile [ f: i32, lv: i32, c: i32, r: i32 ] -> vec f32
+        key : i64 [ ((lv * 8 + f) << 48) | (c << 24) | r ]
+        if [ last < keys.count && keys[ last ] == key ]
+            lt : vec f32 tiles[ last ]
+            return lt
+        for [ i: i32 0, i < keys.count, i += 1 ]
+            if [ keys[ i ] == key ]
+                last = i
+                ht : vec f32 tiles[ i ]
+                return ht
+        t : vec f32 read[ f, lv, c, r ]
+        i : i32 [ keys.count ]
+        if [ i >= 384 ]
+            i = next
+            next = (next + 1) % 384
+            keys[ i ] = key
+            tiles[ i ] = t
+        el
+            keys.push[ key ]
+            tiles.push[ t ]
+        last = i
+        return t
+
+    func read [ f: i32, lv: i32, c: i32, r: i32 ] -> vec f32
+        sp : i32 land_pack_span[ lv ]
+        fp : handle [ fopen[ '{land_pack_file[ lv, f, c / sp, r / sp ]}'.chars,
+                             'rb' ] ]
+        if [ !fp ] return none
+        ix : i32 [ (r % sp) * LAND_PACK_N + (c % sp) ]
+        off : vec i64 [] [ -1 ]
+        lh : vec f32 [] [ 0.0, 0.0 ]
+        fseek[ fp, ix * 8, 0 ]
+        fread[ @off[ 0 ], 8, 1, fp ]
+        fseek[ fp, LAND_PACK_N * LAND_PACK_N * 8 + ix * 8, 0 ]
+        fread[ @lh[ 0 ], 4, 2, fp ]
+        if [ off[ 0 ] < 0 ]
+            fclose[ fp ]
+            return none
+        nb : vec i32 [] [ 0 ]
+        fseek[ fp, off[ 0 ], 0 ]
+        fread[ @nb[ 0 ], 4, 1, fp ]
+        n : i32 [ nb[ 0 ] ]
+        if [ n <= 0 || n > zb.count ]
+            fclose[ fp ]
+            return none
+        got : i64 [ fread[ @zb[ 0 ], 1, n, fp ] ]
+        fclose[ fp ]
+        if [ got != n ] return none
+        dl : vec u64 [] [ 129 * 129 * 2 ]
+        if [ uncompress[ @qs[ 0 ], @dl[ 0 ], @zb[ 0 ], n ] != 0 ]
+            return none
+        t : vec f32 land_zeros_f32[ 129 * 129 ]
+        q : i32 [ 0 ]
+        for [ k: i32 0, k < 129 * 129, k += 1 ]
+            q = (q + qs[ k ]) & 65535
+            t[ k ] = lh[ 0 ] + q * LAND_PACK_STEP
+        return t
+
+    # a post of level lv by its column and row over its face (from
+    # its south-west corner), held to the face
+    func post [ f: i32, lv: i32, gx: i32, gy: i32 ] -> f32
+        n : i32 [ 1 << lv ]
+        x : i32 [ clamp[ gx, 0, n * 128 ] ]
+        y : i32 [ clamp[ gy, 0, n * 128 ] ]
+        c : i32 [ min[ x / 128, n - 1 ] ]
+        r : i32 [ min[ y / 128, n - 1 ] ]
+        t : vec f32 tile[ f, lv, c, r ]
+        if [ t.count == 0 ] return 0.0
+        return t[ (128 - (y - r * 128)) * 129 + (x - c * 128) ]
+
+    # a height at a place of level lv's posts (x, y: posts from the
+    # face's south-west corner), between them; finer than the packs:
+    # the finest's
+    func height [ f: i32, lv: i32, x: f64, y: f64 ] -> f32
+        l : i32 [ min[ lv, LAND_PACK_LV ] ]
+        sc : f64 [ 1 << (lv - l) ]
+        gx : f64 [ x / sc ]
+        gy : f64 [ y / sc ]
+        x0 : i32 [ floor[ gx ] ]
+        y0 : i32 [ floor[ gy ] ]
+        fx : f32 [ gx - x0 ]
+        fy : f32 [ gy - y0 ]
+        # a curve through 4 x 4 posts, so the slope runs on across a
+        # post's square (a straight blend gave each square one slope:
+        # the ground finer than the packs drew in squares)
+        rows : vec f32 [] [ 0.0, 0.0, 0.0, 0.0 ]
+        for [ j: i32 0, j < 4, j += 1 ]
+            p0 : f32 post[ f, l, x0 - 1, y0 + j - 1 ]
+            p1 : f32 post[ f, l, x0, y0 + j - 1 ]
+            p2 : f32 post[ f, l, x0 + 1, y0 + j - 1 ]
+            p3 : f32 post[ f, l, x0 + 2, y0 + j - 1 ]
+            rows[ j ] = land_cubic[ p0, p1, p2, p3, fx ]
+        return land_cubic[ rows[ 0 ], rows[ 1 ], rows[ 2 ], rows[ 3 ],
+                           fy ]
+
+# Catmull-Rom between b and c (t 0..1), a and d beside them
+func land_cubic [ a: f32, b: f32, c: f32, d: f32, t: f32 ] -> f32
+    return b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d
+                          + t * (3.0 * (b - c) + d - a)))
+
+# one tile's heights put in the open pack (after its header): its
+# offset, or -2 for flat sea (none written); lo and hi into lh
+func land_pack_put [ fp: handle, hs: vec f32, lh: @f32, qs: vec u16,
+                     zb: vec u8 ] -> i64
+    lo : f32 [ 1e9 ]
+    hi : f32 [ -1e9 ]
+    for [ k: i32 0, k < 129 * 129, k += 1 ]
+        lo = min[ lo, hs[ k ] ]
+        hi = max[ hi, hs[ k ] ]
+    lh[ 0 ] = lo
+    lh[ 1 ] = hi
+    if [ hi < 0.4 && lo > -0.4 ] return -2
+    prev : i32 [ 0 ]
+    for [ k: i32 0, k < 129 * 129, k += 1 ]
+        q : i32 [ min[ (hs[ k ] - lo) / LAND_PACK_STEP + 0.5, 65535.0 ] ]
+        qs[ k ] = (q - prev) & 65535
+        prev = q
+    zl : vec u64 [] [ zb.count ]
+    if [ compress2[ @zb[ 0 ], @zl[ 0 ], @qs[ 0 ], 129 * 129 * 2, 6 ] != 0 ]
+        return -2
+    fseek[ fp, 0, 2 ]
+    o : i64 [ ftell[ fp ] ]
+    nb : vec i32 [] [ zl[ 0 ] ]
+    fwrite[ @nb[ 0 ], 4, 1, fp ]
+    fwrite[ @zb[ 0 ], 1, nb[ 0 ], fp ]
+    return o
+
+# a pack written: its header (offsets, then lo and hi) after its
+# tiles, then renamed whole
+func land_pack_close [ fp: handle, part: path, out: path, offs: vec i64,
+                       lhs: vec f32 ]
+    fseek[ fp, 0, 0 ]
+    fwrite[ @offs[ 0 ], 8, offs.count, fp ]
+    fwrite[ @lhs[ 0 ], 4, lhs.count, fp ]
+    fclose[ fp ]
+    rename[ '{part}'.chars, '{out}'.chars ]
+
+func land_pack_open [ part: path ] -> handle
+    fp : handle [ fopen[ '{part}'.chars, 'wb' ] ]
+    if [ !fp ] return fp
+    zeros : vec u8 land_zeros_u8[ LAND_PACK_N * LAND_PACK_N * 16 ]
+    fwrite[ @zeros[ 0 ], 1, zeros.count, fp ]
+    return fp
+
+# a Copernicus cell: its heights (w across, h down from its north
+# edge), its west and north edges and its steps (degrees)
+class LandCell
+    public w    : i32
+    public h    : i32
+    public lon0 : f64
+    public lat0 : f64
+    public dx   : f64
+    public dy   : f64
+    public hs   : vec f32
+
+# a Copernicus GeoTIFF read: float heights in deflated tiles with
+# the floating point predictor (each row's bytes differenced, the
+# floats' bytes grouped high to low)
+func land_cop_cell [ f: path ] -> LandCell
+    fp : handle [ fopen[ '{f}'.chars, 'rb' ] ]
+    if [ !fp ] return null
+    fseek[ fp, 0, 2 ]
+    size : i64 [ ftell[ fp ] ]
+    fseek[ fp, 0, 0 ]
+    if [ size < 64 ]
+        fclose[ fp ]
+        return null
+    bytes : vec u8 [ size ]
+    got : i64 [ fread[ @bytes[ 0 ], 1, size, fp ] ]
+    fclose[ fp ]
+    if [ got != size ] return null
+    b : @u8 [ @bytes[ 0 ] ]
+    ifd : i64 land_u32[ b, 4 ]
+    count : i64 land_u16[ b, ifd ]
+    width : i64 [ 0 ]
+    height : i64 [ 0 ]
+    tw : i64 [ 0 ]
+    th : i64 [ 0 ]
+    offs : i64 [ 0 ]
+    offs_n : i64 [ 0 ]
+    lens : i64 [ 0 ]
+    packed : i64 [ 0 ]
+    scl : i64 [ 0 ]
+    tie : i64 [ 0 ]
+    for [ i: i64 0, i < count, i += 1 ]
+        e : i64 [ ifd + 2 + i * 12 ]
+        tag : i64 land_u16[ b, e ]
+        kind : i64 land_u16[ b, e + 2 ]
+        many : i64 land_u32[ b, e + 4 ]
+        val : i64 [ (kind == 3 && many == 1) ? land_u16[ b, e + 8 ]
+                    : land_u32[ b, e + 8 ] ]
+        if [ tag == 256 ] width = val
+        if [ tag == 257 ] height = val
+        if [ tag == 259 ] packed = val
+        if [ tag == 322 ] tw = val
+        if [ tag == 323 ] th = val
+        if [ tag == 324 ]
+            offs = val
+            offs_n = many
+        if [ tag == 325 ] lens = val
+        if [ tag == 33550 ] scl = val
+        if [ tag == 33922 ] tie = val
+    if [ packed != 8 || tw == 0 || th == 0 || scl == 0 || tie == 0 ]
+        return null
+    pd : @f64 [ @b[ scl ] ]
+    pt : @f64 [ @b[ tie ] ]
+    c : LandCell [ w: width, h: height, dx: pd[ 0 ], dy: pd[ 1 ],
+                   lon0: pt[ 3 ], lat0: pt[ 4 ] ]
+    c.hs = land_zeros_f32[ width * height ]
+    across : i64 [ (width + tw - 1) / tw ]
+    rb : i64 [ tw * 4 ]
+    raw : vec u8 land_zeros_u8[ rb * th ]
+    out : vec u8 land_zeros_u8[ rb * th ]
+    pf : @f32 [ @out[ 0 ] ]
+    for [ k: i64 0, k < offs_n, k += 1 ]
+        at : i64 [ (offs_n == 1) ? offs : land_u32[ b, offs + k * 4 ] ]
+        n : i64 [ (offs_n == 1) ? lens : land_u32[ b, lens + k * 4 ] ]
+        dl : vec u64 [] [ rb * th ]
+        if [ uncompress[ @raw[ 0 ], @dl[ 0 ], @b[ at ], n ] != 0 ]
+            return null
+        for [ y: i64 0, y < th, y += 1 ]
+            row : i64 [ y * rb ]
+            for [ i: i64 1, i < rb, i += 1 ]
+                s : i32 [ raw[ row + i ] ]
+                s += raw[ row + i - 1 ]
+                raw[ row + i ] = s & 255
+            for [ i: i64 0, i < tw, i += 1 ]
+                o : i64 [ row + i * 4 ]
+                out[ o ]     = raw[ row + 3 * tw + i ]
+                out[ o + 1 ] = raw[ row + 2 * tw + i ]
+                out[ o + 2 ] = raw[ row + tw + i ]
+                out[ o + 3 ] = raw[ row + i ]
+        ty : i64 [ k / across ]
+        tx : i64 [ k % across ]
+        for [ y: i64 0, y < th, y += 1 ]
+            gy : i64 [ ty * th + y ]
+            if [ gy >= height ] break
+            for [ x: i64 0, x < tw, x += 1 ]
+                gx : i64 [ tx * tw + x ]
+                if [ gx >= width ] break
+                v : f32 [ pf[ y * tw + x ] ]
+                if [ !(v > -500.0 && v < 9000.0) ] v = 0.0
+                c.hs[ gy * width + gx ] = v
+    return c
+
+func land_zeros_u16 [ n: i64 ] -> vec u16
+    v : vec u16 []
+    for [ i: i64 0, i < n, i += 1 ] v.push[ 0 ]
+    return v
+
+func land_zeros_f64 [ n: i64 ] -> vec f64
+    v : vec f64 []
+    for [ i: i64 0, i < n, i += 1 ] v.push[ 0.0 ]
+    return v
+
+# a number as d digits (0 in front)
+func land_pad [ v: i64, d: i32 ] -> string
+    s : string '{v}'
+    while [ s.count < d ] s = '0{s}'
+    return s
+
+# the Copernicus cells on the disk, 16 kept read
+class LandCells
+    public dir    : path
+    mutable keys  : vec i64
+    mutable cells : vec Au
+    mutable next  : i32
+    mutable last  : i32
+
+    func init []
+        keys  = vec i64 []
+        cells = vec Au []
+
+    # the cell whose south-west corner is (la, lo) degrees; null on
+    # the sea (no cell)
+    func cell [ la: i32, lo: i32 ] -> LandCell
+        key : i64 [ (la + 90) * 1000 + lo + 180 ]
+        if [ last < keys.count && keys[ last ] == key ]
+            lc : LandCell cells[ last ]
+            return lc
+        for [ i: i32 0, i < keys.count, i += 1 ]
+            if [ keys[ i ] == key ]
+                last = i
+                hc : LandCell cells[ i ]
+                return hc
+        ns : string (la >= 0) ? 'N' : 'S'
+        ew : string (lo >= 0) ? 'E' : 'W'
+        a2 : string land_pad[ abs[ la ], 2 ]
+        o3 : string land_pad[ abs[ lo ], 3 ]
+        nm : string 'Copernicus_DSM_COG_10_{ns}{a2}_00_{ew}{o3}_00_DEM.tif'
+        c : LandCell land_cop_cell[ path '{dir}/{nm}' ]
+        i : i32 [ keys.count ]
+        if [ i >= 16 ]
+            i = next
+            next = (next + 1) % 16
+            keys[ i ] = key
+            cells[ i ] = c
+        el
+            keys.push[ key ]
+            cells.push[ c ]
+        last = i
+        return c
+
+    # a height (m) at a place (degrees), between its cell's posts
+    func height [ la: f64, lo: f64 ] -> f32
+        c : LandCell cell[ floor[ la ], floor[ lo ] ]
+        if [ !c ] return 0.0
+        px : f64 [ (lo - c.lon0) / c.dx ]
+        py : f64 [ (c.lat0 - la) / c.dy ]
+        x0 : i32 [ clamp[ i32[ floor[ px ] ], 0, c.w - 2 ] ]
+        y0 : i32 [ clamp[ i32[ floor[ py ] ], 0, c.h - 2 ] ]
+        fx : f32 [ clamp[ px - x0, 0.0, 1.0 ] ]
+        fy : f32 [ clamp[ py - y0, 0.0, 1.0 ] ]
+        o : i32 [ y0 * c.w + x0 ]
+        a : f32 [ c.hs[ o ] ]
+        b : f32 [ c.hs[ o + 1 ] ]
+        d : f32 [ c.hs[ o + c.w ] ]
+        q : f32 [ c.hs[ o + c.w + 1 ] ]
+        return (a + (b - a) * fx) * (1.0 - fy) + (d + (q - d) * fx) * fy
+
+# North America's box (degrees, a little out)
+func land_in_na [ g: Dvec ] -> bool
+    la : f64 [ g.x * 57.29577951308232 ]
+    lo : f64 [ g.y * 57.29577951308232 ]
+    return la > 6.5 && la < 84.5 && lo > -170.5 && lo < -49.5
+
+func land_in_sa [ g: Dvec ] -> bool
+    la : f64 [ g.x * 57.29577951308232 ]
+    lo : f64 [ g.y * 57.29577951308232 ]
+    return la > -57.5 && la < 13.5 && lo > -93.5 && lo < -32.5
+
+# a place in either America (the packs one ground)
+func land_in_am [ g: Dvec ] -> bool
+    return land_in_na[ g ] || land_in_sa[ g ]
+
+# the finest level's packs from the Copernicus cells (each pack
+# whole once, so a rerun goes on), then each coarser level from its
+# children's even posts
+func land_pack_na30 []
+    land_pack_cop30[ 'na' ]
+
+# a box's packs ('na', 'sa'): the finest level's from its cells,
+# then the coarser; a pack already made is kept, but one also in
+# the other America is made again once (its other half was sea)
+func land_pack_cop30 [ box: string ]
+    src : path '{land_dir[]}/cop30'
+    lf : path land_cop_list[ box ]
+    nm : string [ (box == 'sa') ? 'South America' : 'North America' ]
+    tx : string lf.load[ typeid[ string ], null ]
+    if [ !tx ]
+        log 'earth_terrain: no {nm} cells: run --fetch {box}30 first'
+        return
+    listed : i64 [ lf.modified_time[] ]
+    want : i32 [ 0 ]
+    have : i32 [ 0 ]
+    for [ k: string ] in tx.split[ '\n' ]
+        if [ k.count == 0 ] continue
+        want += 1
+        p : path '{src}/{k}.tif'
+        if [ p.exists[] ] have += 1
+    if [ have < want ]
+        log 'earth_terrain: {have} of {want} cells downloaded: finish --fetch {box}30 first'
+        return
+    cells : LandCells [ dir: src ]
+    lv : i32 LAND_PACK_LV
+    sp : i32 land_pack_span[ lv ]
+    nch : i32 [ (1 << lv) / sp ]
+    ld : path '{land_dir[]}/cube/L{lv}'
+    ld.make_dir[]
+    hs : vec f32 land_zeros_f32[ 129 * 129 ]
+    qs : vec u16 land_zeros_u16[ 129 * 129 ]
+    zb : vec u8 land_zeros_u8[ 129 * 129 * 3 ]
+    la : vec f64 land_zeros_f64[ 289 ]
+    lo : vec f64 land_zeros_f64[ 289 ]
+    t0 : i64 Au.epoch_micros[]
+    made : i32 [ 0 ]
+    for [ f: i32 0, f < 6, f += 1 ]
+        for [ py: i32 0, py < nch, py += 1 ]
+            for [ px: i32 0, px < nch, px += 1 ]
+                out : path land_pack_file[ lv, f, px, py ]
+                # its 9 x 9 places: in this box, in the other
+                near : bool [ false ]
+                both : bool [ false ]
+                for [ k: i32 0, k < 81, k += 1 ]
+                    gk : Dvec land_cube_geo[ f, lv, px * sp, py * sp,
+                        sp * (k % 9) / 8.0, sp * (k / 9) / 8.0 ]
+                    ina : bool land_in_na[ gk ]
+                    isa : bool land_in_sa[ gk ]
+                    if [ (box == 'sa') ? isa : ina ] near = true
+                    if [ (box == 'sa') ? ina : isa ] both = true
+                if [ !near ] continue
+                if [ out.exists[] && (!both
+                     || out.modified_time[] > listed) ] continue
+                # this pack's temporaries freed at its end (in init
+                # nothing drains the pool)
+                mark : i32 [ Au.auto_mark[] ]
+                part : path '{out}.part'
+                fp : handle land_pack_open[ part ]
+                offs : vec i64 []
+                lhs : vec f32 []
+                for [ i: i32 0, i < sp * sp, i += 1 ]
+                    offs.push[ -1 ]
+                    lhs.push[ 0.0 ]
+                    lhs.push[ 0.0 ]
+                for [ tr: i32 0, tr < sp, tr += 1 ]
+                    for [ tc: i32 0, tc < sp, tc += 1 ]
+                        c : i32 [ px * sp + tc ]
+                        r : i32 [ py * sp + tr ]
+                        gm : Dvec land_cube_geo[ f, lv, c, r, 0.5, 0.5 ]
+                        if [ !land_in_am[ gm ] ] continue
+                        # 17 x 17 places, the posts between them
+                        for [ k: i32 0, k < 289, k += 1 ]
+                            gk : Dvec land_cube_geo[ f, lv, c, r,
+                                (k % 17) / 16.0, (k / 17) / 16.0 ]
+                            la[ k ] = gk.x * 57.29577951308232
+                            lo[ k ] = gk.y * 57.29577951308232
+                        for [ y: i32 0, y < 129, y += 1 ]
+                            gy : f64 [ (128 - y) / 8.0 ]
+                            j0 : i32 [ min[ i32[ gy ], 15 ] ]
+                            wy : f64 [ gy - j0 ]
+                            for [ x: i32 0, x < 129, x += 1 ]
+                                gx : f64 [ x / 8.0 ]
+                                i0 : i32 [ min[ i32[ gx ], 15 ] ]
+                                wx : f64 [ gx - i0 ]
+                                o : i32 [ j0 * 17 + i0 ]
+                                pla : f64 [ (la[ o ] * (1.0 - wx)
+                                    + la[ o + 1 ] * wx) * (1.0 - wy)
+                                    + (la[ o + 17 ] * (1.0 - wx)
+                                    + la[ o + 18 ] * wx) * wy ]
+                                plo : f64 [ (lo[ o ] * (1.0 - wx)
+                                    + lo[ o + 1 ] * wx) * (1.0 - wy)
+                                    + (lo[ o + 17 ] * (1.0 - wx)
+                                    + lo[ o + 18 ] * wx) * wy ]
+                                hs[ y * 129 + x ] = cells.height[ pla, plo ]
+                        ix : i32 [ tr * LAND_PACK_N + tc ]
+                        offs[ ix ] = land_pack_put[ fp, hs, @lhs[ ix * 2 ],
+                                                    qs, zb ]
+                land_pack_close[ fp, part, out, offs, lhs ]
+                made += 1
+                now : i64 Au.epoch_micros[]
+                mins : i64 [ (now - t0) / 60000000 ]
+                log 'earth_terrain: level {lv}: face {f}, pack {px} {py} of {nch} {nch} ({made} made, {mins} min)'
+                Au.auto_free_to[ mark ]
+    for [ l: i32 lv - 1, l >= 0, l -= 1 ]
+        land_pack_coarsen[ l ]
+    log 'earth_terrain: {nm} 30 m packed'
+
+# level lv's packs from level lv + 1's: each tile its four
+# children's even posts (a child none: sea level)
+func land_pack_coarsen [ lv: i32 ]
+    packs : LandPacks []
+    sp : i32 land_pack_span[ lv ]
+    nch : i32 [ (1 << lv) / sp ]
+    csp : i32 land_pack_span[ lv + 1 ]
+    ld : path '{land_dir[]}/cube/L{lv}'
+    ld.make_dir[]
+    hs : vec f32 land_zeros_f32[ 129 * 129 ]
+    qs : vec u16 land_zeros_u16[ 129 * 129 ]
+    zb : vec u8 land_zeros_u8[ 129 * 129 * 3 ]
+    made : i32 [ 0 ]
+    for [ f: i32 0, f < 6, f += 1 ]
+        for [ py: i32 0, py < nch, py += 1 ]
+            for [ px: i32 0, px < nch, px += 1 ]
+                out : path land_pack_file[ lv, f, px, py ]
+                # its children's packs, any there, and the newest
+                found : bool [ false ]
+                newest : i64 [ 0 ]
+                for [ q: i32 0, q < 4, q += 1 ]
+                    cx : i32 [ (px * sp * 2 + (q & 1) * sp) / csp ]
+                    cy : i32 [ (py * sp * 2 + (q >> 1) * sp) / csp ]
+                    cf : path land_pack_file[ lv + 1, f, cx, cy ]
+                    if [ cf.exists[] ]
+                        found = true
+                        newest = max[ newest, cf.modified_time[] ]
+                if [ !found ] continue
+                # kept while newer than every child (a new America's
+                # children make it again)
+                if [ out.exists[] && out.modified_time[] >= newest ]
+                    continue
+                mark : i32 [ Au.auto_mark[] ]
+                part : path '{out}.part'
+                fp : handle land_pack_open[ part ]
+                offs : vec i64 []
+                lhs : vec f32 []
+                for [ i: i32 0, i < LAND_PACK_N * LAND_PACK_N, i += 1 ]
+                    offs.push[ -1 ]
+                    lhs.push[ 0.0 ]
+                    lhs.push[ 0.0 ]
+                for [ tr: i32 0, tr < sp, tr += 1 ]
+                    for [ tc: i32 0, tc < sp, tc += 1 ]
+                        c : i32 [ px * sp + tc ]
+                        r : i32 [ py * sp + tr ]
+                        some : bool [ false ]
+                        for [ q: i32 0, q < 4, q += 1 ]
+                            kt : vec f32 packs.tile[ f, lv + 1,
+                                c * 2 + (q & 1), r * 2 + (q >> 1) ]
+                            if [ kt.count > 0 ] some = true
+                        if [ !some ] continue
+                        for [ y: i32 0, y < 129, y += 1 ]
+                            for [ x: i32 0, x < 129, x += 1 ]
+                                hs[ y * 129 + x ] = packs.post[ f, lv + 1,
+                                    (c * 128 + x) * 2,
+                                    (r * 128 + 128 - y) * 2 ]
+                        ix : i32 [ tr * LAND_PACK_N + tc ]
+                        offs[ ix ] = land_pack_put[ fp, hs, @lhs[ ix * 2 ],
+                                                    qs, zb ]
+                land_pack_close[ fp, part, out, offs, lhs ]
+                made += 1
+                Au.auto_free_to[ mark ]
+    log 'earth_terrain: level {lv}: {made} packs'

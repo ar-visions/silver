@@ -57,6 +57,13 @@ NavHost OrbNavHost
 
     func focus_title [ text: string ]
         orb.finder_off = false
+        # the bar's search up: it keeps the keys and shows the words
+        be : element (orb.bar_find) ? orb.find_el[ orb, 'bar_find' ] : null
+        if [ be ]
+            be.edit = text
+            be.pristine = false
+            be.set_focus[]
+            return
         te : element orb.title_at[ orb.active_pane ]
         if [ te ]
             te.edit = text
@@ -73,6 +80,7 @@ NavHost OrbNavHost
 
     func saved []
         orb.self_user = orb.nav.self_user
+        orb.favorites = orb.nav.favorites
         orb.save_session[]
 
     # the aggregate's files are absolute
@@ -410,6 +418,24 @@ func orbiter.nav_app_line [ line: string ]
     if [ word == 'hide' ]
         nav_app_hide[]
         return
+    # a navigator the user runs in a window stays: what it opens
+    # goes to another window, a new one docked beside if none
+    opens : bool [ word == 'open' || word == 'module' || word == 'url'
+                   || word == 'run' || word == 'line'
+                   || word == 'instance' ]
+    if [ opens && !nav_app && nav_in_pane[ active_pane ] ]
+        tp : i32 nav_target[]
+        if [ tp < 0 ]
+            editor_slots += -1
+            pane_console += ''
+            nw : i32 [ i32[ editor_slots.count ] - 1 ]
+            dock_edge[ nw, 2 ]
+            launch_tab = nw
+            nav_wait   = line
+            force_update[]
+            return
+        active_pane = tp
+        set_active[ tp ]
     if [ word == 'open' ]          h.open_file*[ path rest ]
     el [ word == 'module' ]        h.open_module*[ path rest ]
     el [ word == 'url' ]           h.open_url*[ rest ]
@@ -426,6 +452,36 @@ func orbiter.nav_app_line [ line: string ]
             fp : path rest.mid[ at + 1, rest.count - at - 1 ]
             h.open_line*[ fp, ln ]
     nav_app_hide[]
+
+# the pane shows a navigator app the user runs
+func orbiter.nav_in_pane [ pi: i32 ] -> bool
+    if [ pi < 0 || !pane_live[ pi ] ] return false
+    rv : AppView pane_av[ pi ]
+    return rv && !rv.ended && rv.app_mod == 'navigator'
+
+# where a pane's navigator opens: an empty docked window, else one
+# showing code; -1 none
+func orbiter.nav_target [] -> i32
+    for [ q: i32 0, q < editor_slots.count, q += 1 ]
+        if [ q != active_pane && pane_empty[ q ] && !pane_floats[ q ]
+             && !pane_out[ q ] && !pane_hidden[ q ] ]
+            return q
+    for [ q: i32 0, q < editor_slots.count, q += 1 ]
+        if [ q != active_pane && !pane_floats[ q ] && !pane_out[ q ]
+             && !pane_hidden[ q ] && pane_at[ q ] && !pane_live[ q ] ]
+            return q
+    return -1
+
+# a pick held for its new window: done once that window's editor
+# is up
+func orbiter.nav_wait_frame []
+    if [ !nav_wait || launch_tab < 0 || !pane_at[ launch_tab ] ]
+        return
+    ln : string nav_wait
+    nav_wait    = null
+    active_pane = launch_tab
+    launch_tab  = -1
+    nav_app_line[ ln ]
 
 # a path as one word of a launch line: quoted when it has spaces
 func orbiter.arg_word [ s: string ] -> string
@@ -449,6 +505,8 @@ func orbiter.list_focused [] -> bool
     win : ux
     if [ !win || !win.focus ] return false
     if [ win.focus inherits CommitView ] return true
+    # the bar's search holds the list as the title does
+    if [ bar_find && win.focus.id == 'bar_find' ] return true
     if [ !(win.focus inherits Editor) ] return false
     ed : Editor win.focus
     return ed.show_hits || ed.finder_list
@@ -730,3 +788,52 @@ func orbiter.source_word [ tx: string, key: string ] -> string
 # the navigator as thumbnails: chosen, or always on a phone
 func orbiter.nav_thumbs [] -> bool
     return nav_icons || use_mobile
+
+# the magnifier left of back and forward; its field left of it
+# while shown; the x left of them back
+func orbiter.bar_find_el [ t: Elements, xr: f32 ] -> f32
+    if [ use_mobile ] return xr
+    w : f32 [ 1.33 * unit_px[] ]
+    t['bar_find_btn'] = bar_icon[ 'magnify', 0.45, bar_find, false,
+        xr - w, w ]
+    if [ !bar_find ] return xr - w
+    fw : f32 [ 12.0 * unit_px[] ]
+    t['bar_find'] = BarFind [ topmost: true,
+        area: Region [ 'l{xr - w - fw}px t0 w{fw}px b0' ] ]
+    return xr - w - fw
+
+func orbiter.bar_find_toggle []
+    if [ bar_find ]
+        bar_find_end[]
+        return
+    bar_find = true
+    if [ ux ]
+        ux.focus_id = 'bar_find'
+        ux.restyle = true
+
+func orbiter.bar_find_end []
+    bar_find = false
+    fe : element find_el[ a, 'bar_find' ]
+    if [ fe && fe.ux ] fe.ux.release_focus[ fe ]
+    if [ ux ] ux.restyle = true
+
+# words typed: the navigator shown finds them (the app's, or the
+# pane's own); editing, the pane's own opens for them (at once: the
+# app would start over the window, blank while it loads)
+func orbiter.bar_find_changed [ tx: string ]
+    nav.find_text = (tx) ? tx : ''
+    # the navigator app shown: it takes 'set find' (the pane's own
+    # field is left alone: a change there would close the app)
+    if [ nav_driven[] ]
+        if [ ux ] ux.restyle = true
+        return
+    # the pane's own: its field holds the words too (it is read back)
+    te : element title_at[ active_pane ]
+    if [ te ] te.edit = nav.find_text
+    if [ !pane_browsing[ active_pane ] ]
+        finder_off    = false
+        title_find_on = false
+        nav_req       = true
+    run_search[]
+    if [ ux ] ux.restyle = true
+    force_update[]

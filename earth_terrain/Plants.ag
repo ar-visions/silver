@@ -930,12 +930,10 @@ class LandFlora
                     gr : f64 [ grass_r * f64[ r[ o + 21 ] ] ]
                     if [ me * me + mn * mn >= gr * gr ] continue
                     if [ grass_size[ cx, cy, e, n ] != l ] continue
-                # the level the terrain draws at its distance (the
-                # finest whose morph is not done there)
+                # the square's level the drawn ground reads at its
+                # distance
                 dh : f64 [ sqrt[ me * me + mn * mn ] ]
-                lv : i32 [ g.deepest ]
-                while [ lv > 0 && dh >= 0.97 * g.reach_of[ lv ] ]
-                    lv -= 1
+                lv : i32 g.plant_level[ dh ]
                 if [ i32[ r[ o + 22 ] ] != lv ]
                     hh : f64 g.post_h[ pe, pn, lv ]
                     dp : f64 [ 0.0 ]

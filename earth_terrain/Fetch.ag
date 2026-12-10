@@ -1,0 +1,192 @@
+extend earth_terrain
+
+# Alaska's ground as USGS publishes it in bulk: 3DEP's 5 m bare
+# ground heights (IfSAR DTM), 2,544 GeoTIFF cells; listed by The
+# National Map's products service, fetched from its own bucket
+LAND_TNM_LIST : string [ 'https://tnmaccess.nationalmap.gov/api/v1/products?datasets=Alaska+IFSAR+5+meter+DEM&bbox=-180,51,-129,72&max=1000&outputFormat=JSON' ]
+
+# one file fetched by a worker (it makes nothing the main thread
+# reads but its flags)
+class LandDl
+    public url  : string
+    public file : path
+    public part : path
+    public ok   : bool
+
+func land_dl_run [ arg: object :: d: LandDl ]
+    j : LandDl [ arg ]
+    # Http writes <file>.part and renames it once whole
+    got : i64 [ Http.download[ j.url, j.file ] ]
+    j.ok = got > 0
+
+# a file's size on the disk (-1: none)
+func land_file_size [ f: path ] -> i64
+    fp : handle [ fopen[ '{f}'.chars, 'rb' ] ]
+    if [ !fp ] return -1
+    fseek[ fp, 0, 2 ]
+    n : i64 [ i64[ ftell[ fp ] ] ]
+    fclose[ fp ]
+    return n
+
+# Alaska's cells listed (kept as list-*.json), then fetched
+func land_fetch_alaska []
+    dir : path '{land_dir[]}/ak5m'
+    dir.make_dir[]
+    urls : vec string []
+    files : vec string []
+    sizes : vec i64 []
+    for [ off: i32 0, off < 3000, off += 1000 ]
+        lf : path '{dir}/list-{off}.json'
+        lm : map book_json[ book_fetch[ '{LAND_TNM_LIST}&offset={off}',
+                                        lf ] ]
+        if [ !lm || !lm.contains[ 'items' ] ]
+            log 'earth_terrain: no list from The National Map ({off})'
+            lf.remove[]
+            return
+        items : array lm[ 'items' ]
+        for [ ie: Au ] in items
+            im : map ie
+            u : string book_str[ im, 'downloadURL' ]
+            if [ u.count == 0 ] continue
+            parts : vec string u.split[ '/' ]
+            urls.push[ u ]
+            files.push[ parts[ parts.count - 1 ] ]
+            sizes.push[ book_str[ im, 'sizeInBytes' ].integer_value[] ]
+    land_fetch_files[ 'Alaska 5 m', dir, urls, files, sizes ]
+
+# Copernicus GLO-30 (ESA, from Airbus's TanDEM-X; 30 m, the top
+# of the ground's cover) over North America (7 to 84 N, 170 to 50
+# W): 1 degree cells from its open bucket, listed once into
+# list.txt (its name a line)
+LAND_COP30 : string [ 'https://copernicus-dem-30m.s3.amazonaws.com' ]
+
+func land_fetch_na30 []
+    land_fetch_cop30[ 'na' ]
+
+# Copernicus' 30 m cells of a box ('na' North America, 'sa' South
+# America; one folder, a list a box), listed from the bucket once
+func land_fetch_cop30 [ box: string ]
+    dir : path '{land_dir[]}/cop30'
+    dir.make_dir[]
+    nm : string [ (box == 'sa') ? 'South America' : 'North America' ]
+    lf : path land_cop_list[ box ]
+    if [ !lf.exists[] ]
+        names : string [ '' ]
+        # pages after the last name had (a name is plain letters,
+        # digits and _, so it goes in the address as it is)
+        after : string [ '' ]
+        pages : i32 [ 0 ]
+        while [ pages < 100 ]
+            u : string '{LAND_COP30}/?list-type=2&delimiter=/'
+            if [ after.count > 0 ] u = '{u}&start-after={after}/'
+            pf : path '{dir}/page.xml'
+            pf.remove[]
+            if [ Http.download[ u, pf ] <= 0 ]
+                log 'earth_terrain: no list from the Copernicus bucket'
+                return
+            px : string pf.load[ typeid[ string ], null ]
+            for [ part: string ] in px.split[ '<Prefix>' ]
+                e : i32 part.index_of[ '/</Prefix>' ]
+                if [ e <= 0 ] continue
+                k : string part.mid[ 0, e ]
+                if [ land_cop_in[ k, box ] ] names = '{names}{k}\n'
+                after = k
+            if [ px.index_of[ '<IsTruncated>true' ] < 0 ] break
+            pages += 1
+        pf2 : path '{dir}/page.xml'
+        pf2.remove[]
+        lf.save[ names, null ]
+        log 'earth_terrain: listed {nm}\'s 30 m cells'
+    tx : string lf.load[ typeid[ string ], null ]
+    urls : vec string []
+    files : vec string []
+    sizes : vec i64 []
+    for [ k: string ] in tx.split[ '\n' ]
+        if [ k.count == 0 ] continue
+        urls.push[ '{LAND_COP30}/{k}/{k}.tif' ]
+        files.push[ '{k}.tif' ]
+        sizes.push[ -1 ]
+    land_fetch_files[ '{nm} 30 m', dir, urls, files, sizes ]
+
+# a box's list of cells (North America's the first, list.txt)
+func land_cop_list [ box: string ] -> path
+    nm : string [ (box == 'sa') ? 'list-sa.txt' : 'list.txt' ]
+    return path '{land_dir[]}/cop30/{nm}'
+
+# a cell's name in a box
+func land_cop_in [ k: string, box: string ] -> bool
+    ws : vec string k.split[ '_' ]
+    # Copernicus_DSM_COG_10_N08_00_W070_00_DEM
+    if [ ws.count < 9 ] return false
+    la : string ws[ 4 ]
+    lo : string ws[ 6 ]
+    if [ la.count < 3 || lo.count < 4 ] return false
+    lat : i64 la.mid[ 1, la.count - 1 ].integer_value[]
+    lon : i64 lo.mid[ 1, lo.count - 1 ].integer_value[]
+    if [ la.mid[ 0, 1 ] == 'S' ] lat = 0 - lat
+    if [ lo.mid[ 0, 1 ] == 'W' ] lon = 0 - lon
+    if [ box == 'sa' ]
+        return lat >= -57 && lat < 13 && lon >= -93 && lon < -33
+    return lat >= 7 && lat < 84 && lon >= -170 && lon < -50
+
+# the files on the disk once (a size under 0: not known ahead, any
+# whole file kept); those there are kept, so a rerun goes on where
+# the last stopped; six fetched at a time, a line after each round
+func land_fetch_files [ name: string, dir: path, urls: vec string,
+                        files: vec string, sizes: vec i64 ]
+    n : i32 [ urls.count ]
+    total : i64 [ 0 ]
+    # an unknown size counted as 20 MB (Copernicus's cells' mean)
+    for [ i: i32 0, i < n, i += 1 ]
+        total += (sizes[ i ] >= 0) ? sizes[ i ] : 20000000
+    got_n : i32 [ 0 ]
+    got_b : i64 [ 0 ]
+    todo : vec i32 []
+    for [ i: i32 0, i < n, i += 1 ]
+        fz : i64 land_file_size[ path '{dir}/{files[ i ]}' ]
+        if [ (sizes[ i ] >= 0 && fz == sizes[ i ])
+             || (sizes[ i ] < 0 && fz > 0) ]
+            got_n += 1
+            got_b += fz
+        el
+            todo.push[ i ]
+    gb : i64 [ 1073741824 ]
+    tg : i64 [ total / gb ]
+    log 'earth_terrain: {name}: {n} files, {tg} GB; {got_n} already here, {todo.count} to fetch'
+    t0 : i64 Au.epoch_micros[]
+    run_b : i64 [ 0 ]
+    fails : i32 [ 0 ]
+    for [ k: i32 0, k < todo.count, k += 6 ]
+        jobs : vec Au []
+        idx : vec i32 []
+        for [ q: i32 k, q < min[ k + 6, i32[ todo.count ] ], q += 1 ]
+            i : i32 [ todo[ q ] ]
+            f : path '{dir}/{files[ i ]}'
+            jobs.push[ LandDl [ url: urls[ i ], file: f,
+                                part: path '{f}.part' ] ]
+            idx.push[ i ]
+        j0 : LandDl jobs[ 0 ]
+        t : async [ work_fn: lambda land_dl_run[ j0 ], work: jobs ]
+        t.sync[ null ]
+        for [ q: i32 0, q < jobs.count, q += 1 ]
+            j : LandDl jobs[ q ]
+            i : i32 [ idx[ q ] ]
+            fz : i64 land_file_size[ j.file ]
+            if [ j.ok && (sizes[ i ] < 0 || fz == sizes[ i ]) ]
+                got_n += 1
+                got_b += fz
+                run_b += fz
+            el
+                fails += 1
+                j.part.remove[]
+                log 'earth_terrain: failed {files[ i ]} (a rerun tries it again)'
+        now : i64 Au.epoch_micros[]
+        secs : f64 [ max[ f64[ now - t0 ] / 1000000.0, 0.001 ] ]
+        mbs : f64 [ run_b / 1048576.0 / secs ]
+        rest : f64 [ (total - got_b) / 1048576.0 ]
+        left : i64 [ (mbs > 0.0) ? i64[ rest / mbs / 60.0 ] : 0 ]
+        gd : i64 [ got_b * 10 / gb ]
+        gt : i64 [ total / gb ]
+        rate : i64 [ mbs ]
+        log 'earth_terrain: {got_n} of {n} files, {gd / 10}.{gd % 10} of {gt} GB, {rate} MB/s, about {left} min left'
+    log 'earth_terrain: {name} done: {got_n} of {n} files ({fails} failed: run again for them)'

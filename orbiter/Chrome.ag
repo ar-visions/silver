@@ -994,19 +994,37 @@ func orbiter.drawer_els [] -> Elements
         # address, connected to as it is (none of devices.agi's)
         if [ popup_for == 'device' && popup_items ]
             y : f32 [ f32[ popup_items.count - 1 ] * 1.05 + 0.9 ]
+            # the shown device: its state, then what can be done
+            if [ device_on && device_on.count > 0
+                 && device_host[ device_on ].count == 0 ]
+                # a phone: what silver knows of it, no ssh
+                for [ l: string ] in device_info_lines[]
+                    t['dev_st_{y}'] = PageNote [ label: l,
+                        area: Region [ 'l0.7 t{y} r0.7 h1.1' ] ]
+                    y += 1.05
+                if [ device_block[ device_on ].ends_with[
+                         '/devices.agi' ] ]
+                    t['dev_remove'] = dev_button[ 'dev_remove',
+                        'l2% t{y} w31% h1.1' ]
+                    y += 1.6
+            el [ device_on && device_on.count > 0 ]
+                for [ l: string ] in device_status_lines[]
+                    t['dev_st_{y}'] = PageNote [ label: l,
+                        area: Region [ 'l0.7 t{y} r0.7 h1.1' ] ]
+                    y += 1.05
+                acts : vec string [] [ 'dev_restart', 'dev_off',
+                    'dev_orbiter', 'dev_log', 'dev_remove' ]
+                for [ i: i32 0, i < acts.count, i += 1 ]
+                    x : f32 [ 2.0 + f32[ i % 3 ] * 32.5 ]
+                    t[ acts[ i ] ] = dev_button[ acts[ i ],
+                        'l{x}% t{y + f32[ i / 3 ] * 1.3} w31% h1.1' ]
+                y += 2.9
             t['dev_addr'] = PageField [ label: 'host: name, IPv4 or IPv6',
                 area: Region [ 'l0.6 t{y} r0.6 h1.2' ] ]
-            un : f32 unit_px[]
-            ch : f32 [ round[ 1.1 * un ] ]
-            t['dev_connect'] = RoundTab [
-                buttons: vec string [] [ 'dev_connect' ],
-                icon_ids: vec string [] [ '_text' ],
-                labels: vec string [] [ 'Connect' ],
-                label_font: 'fonts/BarlowCondensed-Regular.ttf',
-                label_px: 0.5 * ch, manual: true,
-                seg_radius: ch * 0.5, use_spacing: false,
-                rest_fill: rgba [ '#00000026' ],
-                area: Region [ 'l0.6 t{y + 1.45} r0.6 h1.1' ] ]
+            t['dev_connect'] = dev_button[ 'dev_connect',
+                'l2% t{y + 1.45} w47% h1.1' ]
+            t['dev_add'] = dev_button[ 'dev_add',
+                'l51% t{y + 1.45} w47% h1.1' ]
             if [ dev_problem && dev_problem.count > 0 ]
                 t['dev_note'] = PageNote [ label: dev_problem,
                     wrong: true,
@@ -1405,6 +1423,9 @@ func orbiter.menu_pick_side [ i: i32 ]
 
 func orbiter.menu_pick [ i: i32 ]
     # an anonymous menu: its setting takes the row's value
+    if [ menu_kind == 'popup' && popup_for == 'scene' ]
+        scene_menu_pick[ i ]
+        return
     if [ menu_kind == 'popup' ]
         if [ popup_items && i > 0 && i < popup_items.count ]
             setting_set[ popup_for, popup_items[ i ].target ]
@@ -2454,14 +2475,6 @@ func orbiter.own_pick [ e: TrayEntry ]
         con_flip[ active_pane ]
         if [ ux ] ux.restyle = true
         return
-    if [ e.action == 'orb.git' && ed ]
-        ed.git_on = !ed.git_on
-        if [ ed.git_on ] set_pane_view[ ed, 'git' ]
-        el [ ed.view_name == 'git' ] set_pane_view[ ed, '' ]
-        ed.ghost_hunk = -1
-        ed.pristine   = false
-        force_update[]
-        return
     # the switch: the pane's code, or one of its app's instances
     # an instance's Code: its source in the pane, the instance
     # its own (its debug session), not its window
@@ -2501,10 +2514,9 @@ func orbiter.own_pick [ e: TrayEntry ]
             e.action.count - 9 ] ], active_pane ]
         force_update[]
         return
+    # one of the file's views (the menu's), git's included
     if [ e.action.starts_with[ 'orb.pview:' ] && ed ]
-        vn : string e.action.mid[ 10, e.action.count - 10 ]
-        set_pane_view[ ed, (vn == ed.resolve_view[]) ? '' : vn ]
-        force_update[]
+        pane_view_press[ ed, e.action.mid[ 10, e.action.count - 10 ] ]
         return
     # in the pane, as at startup: an app never run has no instance
     if [ e.action == 'orb.run' ]
@@ -2722,63 +2734,10 @@ func orbiter.system_els [] -> Elements
         dw : f32 [ 1.33 * unit_px[] ]
         t['desk_side'] = bar_icon[ 'right_panel', 0.605, !desk_hide,
             false, re - dw, dw ]
-    if [ !up && ((pv && pane_browsing[ pi ]) || nav_on_bar[ pi ]) ]
-        # the navigator's own back and forward, over the folders
-        # it has been in, by its close; the views left of them
-        cw : f32 [ 1.33 * unit_px[] ]
-        if [ !use_mobile ]
-            # a square slot, as a window's close
-            ch : f32 [ bar_units[] * unit_px[] ]
-            if [ !up ]
-                t['finder_close'] = PaneBox [
-                    area: Region [ 'l{re - ch}px t0 w{ch}px b0' ] ]
-            re -= cw
-        # a phone shows no back / forward arrows
-        aw : f32 [ (use_mobile) ? 0.0 : 2.39 * unit_px[] ]
-        dm : i32 [ ((nav.nav_can[ -1 ]) ? 0 : 1)
-                   | ((nav.nav_can[ 1 ]) ? 0 : 2) ]
-        if [ !use_mobile ]
-            t['finder_back'] = bar_icon[ 'left', 0.30, false,
-                (dm & 1) != 0, re - aw, aw * 0.5 ]
-            t['finder_fwd'] = bar_icon[ 'right', 0.30, false,
-                (dm & 2) != 0, re - aw * 0.5, aw * 0.5 ]
-        vx : f32 pane_views_el[ t, pi, re - aw ]
-        ce : f32 crumbs_el[ t,
-            (nav.nav_root) ? '{nav.nav_root.absolute[]}' : '', '', -1,
-            false, x + 8.0 * uu, vx - 8.0 * uu, uu ]
-        # past the path, the window's title still: pulled, it frees
-        if [ !use_mobile && !pane_empty[ pi ] && vx > ce ]
-            t['bar_grab'] = BarGrab [ pane: pi,
-                area: Region [ 'l{ce}px t0 w{vx - ce}px b0' ] ]
-    el [ pv && bounds && !pane_empty[ pi ] && !up ]
-        # the close at the right end, the arrows left of it
-        rx : f32 [ re - 1.33 * unit_px[] ]
-        if [ !up ] rx = pane_close_el[ t, pi, re ]
-        vx : f32 nav_arrows_el[ t, pi, rx ]
-        # a URL app's address: up to the arrows; a press edits
-        url : bool [ pi == active_pane && bar_url_on[] ]
-        if [ url ]
-            # under it, the bar's drag: its press is passed on
-            if [ !bar_typing && vx > x ]
-                t['bar_grab'] = BarGrab [ pane: pi, url: true,
-                    area: Region [ 'l{x}px t0 w{vx - x}px b0' ] ]
-            bar_title_el[ t, bar_title[], x, vx ]
-        el [ pane_app_on[ pi ] ]
-            x = pane_outline_el[ t, pi, x, '' ]
-            bar_load_el[ t, x, vx, '', pi ]
-        # a pane showing code (an app's own, a debugger's stop in
-        # another file, any file): the file after the menu's name
-        el [ pane_code_file[ pi ].count > 0 ]
-            ed : Editor pane_at[ pi ]
-            x = crumbs_el[ t, '{ed.src.absolute[]}', '', pi, true,
-                           x, vx, uu ]
-        # the bar is its docked window's title: pulled down, the
-        # window comes free; it stops short of the load mark
-        ge : f32 [ vx ]
-        if [ t.contains[ 'bar_load' ] ] ge = vx - 1.33 * unit_px[]
-        if [ !url && ge > x ]
-            t['bar_grab'] = BarGrab [ pane: pi,
-                area: Region [ 'l{x}px t0 w{ge - x}px b0' ] ]
+    # the docked window's own part: as a free window's strip
+    navc : bool [ (pv && pane_browsing[ pi ]) || nav_on_bar[ pi ] ]
+    if [ !up && (navc || (pv && bounds && !pane_empty[ pi ])) ]
+        x = win_title_els[ t, pi, x, re, '', navc ]
     if [ grab_pane >= 0 && !t.contains[ 'bar_grab' ] ]
         gw : f32 [ max[ re - x, 8.0 ] ]
         t['bar_grab'] = BarGrab [ pane: grab_pane,
@@ -2940,12 +2899,77 @@ func orbiter.menu_group_els [ t: Elements, x0: f32, uu: f32, pi: i32,
 
 # the load mark at the right: browse for what the app loads, for
 # one whose argument is a resource it takes live
-func orbiter.bar_load_el [ t: Elements, x: f32, xr: f32, key: string,
-                   pi: i32 ]
+# a window's own title row, on the system bar (pre '') or its strip
+# (pre 's<pane>_'): from x after its menus to its right end re; the
+# x after its left part. navc: a navigator (or a dialog) shows in it
+func orbiter.win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
+                     pre: string, navc: bool ] -> f32
+    x  : f32 [ x0 ]
+    uu : f32 ux_unit[ ux ]
     lw : f32 [ 1.33 * unit_px[] ]
-    if [ xr - lw > x && pane_loads[ pi ] ]
-        t['bar_load{key}'] = bar_icon[ 'eject', 0.5, false, false,
-            xr - lw, lw ]
+    bar : bool [ pre.count == 0 ]
+    vx : f32 [ re ]
+    # a navigator's close: its window's, or the finder's own
+    if [ navc ]
+        own : bool [ !pane_empty[ pi ] && !(nav_app && nav_view) ]
+        if [ own ] vx = pane_close_el[ t, pi, vx ]
+        el [ !use_mobile ]
+            ch : f32 [ bar_units[] * unit_px[] ]
+            t['finder_close'] = PaneBox [
+                area: Region [ 'l{vx - ch}px t0 w{ch}px b0' ] ]
+            vx -= lw
+        # back and forward over the folders it has been in
+        if [ !use_mobile ]
+            aw : f32 [ 2.39 * unit_px[] ]
+            dm : i32 [ ((nav.nav_can[ -1 ]) ? 0 : 1)
+                       | ((nav.nav_can[ 1 ]) ? 0 : 2) ]
+            t['finder_back'] = bar_icon[ 'left', 0.30, false,
+                (dm & 1) != 0, vx - aw, aw * 0.5 ]
+            t['finder_fwd'] = bar_icon[ 'right', 0.30, false,
+                (dm & 2) != 0, vx - aw * 0.5, aw * 0.5 ]
+            vx -= aw
+    el
+        vx = nav_arrows_el[ t, pi, pane_close_el[ t, pi, vx ] ]
+    # the magnifier: the selected window's; the bar's for the
+    # navigator over the window
+    if [ pi == active_pane || (bar && nav_app && nav_view) ]
+        vx = bar_find_el[ t, vx ]
+    if [ navc ]
+        ce : f32 crumbs_el[ t,
+            (nav.nav_root) ? '{nav.nav_root.absolute[]}' : '', pre,
+            -1, false, x + 8.0 * uu, vx - 8.0 * uu, uu ]
+        # past the path, the window's title still: pulled, it frees
+        if [ bar && !use_mobile && !pane_empty[ pi ] && vx > ce ]
+            t['bar_grab'] = BarGrab [ pane: pi,
+                area: Region [ 'l{ce}px t0 w{vx - ce}px b0' ] ]
+        return x
+    x = pane_outline_el[ t, pi, x, pre ]
+    # a URL app's address: up to the arrows; a press edits, under
+    # it the drag
+    if [ pi == active_pane && bar_url_on[] ]
+        if [ !bar_typing && vx > x ]
+            t['bar_grab'] = BarGrab [ pane: pi, url: true,
+                area: Region [ 'l{x}px t0 w{vx - x}px b0' ] ]
+        bar_title_el[ t, bar_title[], x, vx ]
+        return x
+    # an app's load mark left of the arrows
+    if [ pane_app_on[ pi ] ]
+        if [ pane_loads[ pi ] && vx - lw > x ]
+            t['bar_load_{pi}'] = bar_icon[ 'eject', 0.5, false, false,
+                vx - lw, lw ]
+            vx -= lw
+    # code in it (an app's own, a debugger's stop, any file): its
+    # file's path as pieces
+    el [ pane_code_file[ pi ].count > 0 && vx - x > 10.0 * uu ]
+        ed : Editor pane_at[ pi ]
+        x = crumbs_el[ t, '{ed.src.absolute[]}', pre, pi, true,
+                       x, vx, uu ]
+    # the bar is its docked window's title: pulled down, the
+    # window comes free
+    if [ bar && vx > x ]
+        t['bar_grab'] = BarGrab [ pane: pi,
+            area: Region [ 'l{x}px t0 w{vx - x}px b0' ] ]
+    return x
 
 # a bar button with an icon in place of a name
 func orbiter.bar_icon [ icon: string, fit: f32, lit: bool, off: bool,
@@ -3060,18 +3084,42 @@ func orbiter.side_view [ tab: string, body: string ] -> Elements
         sp : string scene_spec[]
         ps : LaunchProps []
         if [ sp.count > 0 ] Au.parse_agi[ null, sp.chars, ps ]
-        chips : Elements chip_grid[ ps.props, scene_open, 's' ]
-        ph : f32 [ chips_h ]
+        # one button opens the menu of every setting
+        un : f32 unit_px[]
+        ch : f32 [ round[ 1.1 * un ] ]
+        pad : f32 [ round[ 0.3 * un ] ]
+        chips : Elements []
+        ph : f32 [ 0.0 ]
+        if [ ps.props && ps.props.count > 0 ]
+            ph = ch + pad * 2.0
+            vs : string [ '' ]
+            for [ p: Prop ] in ps.props
+                if [ p.value && p.value.count > 0 ]
+                    vs = (vs.count > 0) ? '{vs} · {p.value}' : p.value
+            chips['schip_menu'] = PropChip [ name: 'settings',
+                value: vs, open: drawer_open && menu_kind == 'popup'
+                    && popup_for == 'scene',
+                area: Region [ 'l{pad}px t{pad}px r{pad}px h{ch}px' ] ]
         grid : Elements []
         grid['scene_grid'] = SceneGrid [ scroll_fade: 24.0,
             area: Region [ 'l0 t0 r0 b{ph}px' ] ]
         grid['scene_props'] = element [ elements: chips,
             area: Region [ 'l0 b{ph}px r0 h{ph}px' ] ]
+        # solid: aeon's paint picker for its colour or gradient
+        if [ !scene_el && scene_loaded[].count == 0 ]
+            solid_paint[]
+            ch : f32 [ 116.0 * ux_unit[ ux ] ]
+            grid['scene_grid'] = SceneGrid [ scroll_fade: 24.0,
+                area: Region [ 'l0 t0 r0 b{ch}px' ] ]
+            pk : f32 [ ch - 8.0 ]
+            grid['scene_solid'] = SolidPick [ paint: true,
+                edit: solid_pick,
+                area: Region [ 'l8px b{pk}px r8px h{pk}px' ] ]
         t['scene_body'] = element [
             area: Region [ body ], elements: grid ]
     el [ tab == 'widgets' ]
-        t['set_body'] = element [ area: Region [ body ],
-            elements: widgets_body[] ]
+        t['menu_widget_catalog'] = WidgetCatalog [
+            scroll_fade: 24.0, area: Region [ body ] ]
     el [ tab == 'wifi' ]
         t['wifi_panel'] = WifiPanel [ area: Region [ body ] ]
     el [ tab == 'bluetooth' ]

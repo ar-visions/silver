@@ -1,0 +1,763 @@
+extend clouds
+
+# the sea as an FFT ocean (Tessendorf 2001): the wind's spectrum in
+# three cascades of 256 x 256, each a tile of its own size, made into
+# heights, sideways moves, slopes and folding on the GPU each frame
+
+enum OceanMap
+    h0    : 0
+    fd    : 1
+    foam  : 2
+    disp0 : 3
+    disp1 : 4
+    disp2 : 5
+    slope0 : 6
+    slope1 : 7
+    slope2 : 8
+    drift  : 9
+    ftex   : 10
+
+# the spectrum at this time: h0 turned by each wave's own speed, as
+# the eight fields the surface needs, two to a complex number
+shader OceanSpec
+    mutable t    : f32
+    mutable n    : i32
+    mutable len0 : f32
+    mutable len1 : f32
+    mutable len2 : f32
+    attrib h0 : StorageBuffer [ type:typeid[ OceanMap ],
+        id:OceanMap.h0, count:1, format: typeid[ vec4f ] ]
+    attrib fd : StorageBuffer [ type:typeid[ OceanMap ],
+        id:OceanMap.fd, count:1, format: typeid[ vec4f ],
+        writable: true ]
+
+    func compute [] -> GLSL none {
+        int x = int(gl_GlobalInvocationID.x);
+        int y = int(gl_GlobalInvocationID.y);
+        int c = int(gl_GlobalInvocationID.z);
+        int N = ubo.n;
+        if (x >= N || y >= N) return;
+        float L = (c == 0) ? ubo.len0 : ((c == 1) ? ubo.len1
+                                                  : ubo.len2);
+        int   i  = (c * N + y) * N + x;
+        vec2  k  = vec2(float(x - N / 2), float(y - N / 2))
+                 * (6.2831853 / L);
+        float kl = max(length(k), 1e-6);
+        // deep water, with the ripples' surface tension
+        float om = sqrt(9.81 * kl * (1.0 + kl * kl * 7.4e-5));
+        vec4  a  = h0[i];
+        float cs = cos(om * ubo.t);
+        float sn = sin(om * ubo.t);
+        // h = h0 e^(i w t) + conj(h0(-k)) e^(-i w t); zw holds
+        // conj(h0(-k)) already
+        vec2  h  = vec2(a.x * cs - a.y * sn, a.x * sn + a.y * cs)
+                 + vec2(a.z * cs + a.w * sn, a.w * cs - a.z * sn);
+        vec2  ih = vec2(-h.y, h.x);
+        vec2  dx = -ih * (k.x / kl);
+        vec2  dz = -ih * (k.y / kl);
+        vec2  sx = ih * k.x;
+        vec2  sz = ih * k.y;
+        vec2  xx = h * (k.x * k.x / kl);
+        vec2  zz = h * (k.y * k.y / kl);
+        vec2  xz = h * (k.x * k.y / kl);
+        // two real fields in one transform: f + i g
+        vec2  p1 = dx + vec2(-h.y, h.x);
+        vec2  p2 = dz + vec2(-sx.y, sx.x);
+        vec2  p3 = sz + vec2(-xx.y, xx.x);
+        vec2  p4 = zz + vec2(-xz.y, xz.x);
+        fd[i * 2]     = vec4(p1, p2);
+        fd[i * 2 + 1] = vec4(p3, p4);
+    }
+
+# one line of every cascade per workgroup: the inverse transform of
+# its four complex fields, in shared memory (radix 2, bit reversed)
+shader OceanFft
+    mutable n    : i32
+    mutable cols : i32
+    attrib fd : StorageBuffer [ type:typeid[ OceanMap ],
+        id:OceanMap.fd, count:1, format: typeid[ vec4f ],
+        writable: true ]
+    attrib sr0 : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib si0 : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib sr1 : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib si1 : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib sr2 : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib si2 : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib sr3 : SharedArray [ count: 256, format: typeid[ f32 ] ]
+    attrib si3 : SharedArray [ count: 256, format: typeid[ f32 ] ]
+
+    func compute [] -> GLSL none {
+        int lid  = int(gl_LocalInvocationIndex);
+        int line = int(gl_WorkGroupID.x);
+        int c    = int(gl_WorkGroupID.z);
+        int N    = ubo.n;
+        int at   = (ubo.cols != 0) ? (lid * N + line)
+                                     : (line * N + lid);
+        int i    = c * N * N + at;
+        int r    = int(bitfieldReverse(uint(lid)) >> 24u);
+        vec4 a = fd[i * 2];
+        vec4 b = fd[i * 2 + 1];
+        sr0[r] = a.x; si0[r] = a.y; sr1[r] = a.z; si1[r] = a.w;
+        sr2[r] = b.x; si2[r] = b.y; sr3[r] = b.z; si3[r] = b.w;
+        barrier();
+        for (int len = 2; len <= 256; len <<= 1) {{
+            int half_ = len >> 1;
+            if (lid < 128) {{
+                int   pos = lid % half_;
+                int   p   = (lid / half_) * len + pos;
+                int   q   = p + half_;
+                float an  = 6.2831853 * float(pos) / float(len);
+                vec2  w   = vec2(cos(an), sin(an));
+                vec2  v;
+                vec2  u;
+                u = vec2(sr0[p], si0[p]);
+                v = vec2(sr0[q], si0[q]);
+                v = vec2(v.x * w.x - v.y * w.y, v.x * w.y + v.y * w.x);
+                sr0[p] = u.x + v.x; si0[p] = u.y + v.y;
+                sr0[q] = u.x - v.x; si0[q] = u.y - v.y;
+                u = vec2(sr1[p], si1[p]);
+                v = vec2(sr1[q], si1[q]);
+                v = vec2(v.x * w.x - v.y * w.y, v.x * w.y + v.y * w.x);
+                sr1[p] = u.x + v.x; si1[p] = u.y + v.y;
+                sr1[q] = u.x - v.x; si1[q] = u.y - v.y;
+                u = vec2(sr2[p], si2[p]);
+                v = vec2(sr2[q], si2[q]);
+                v = vec2(v.x * w.x - v.y * w.y, v.x * w.y + v.y * w.x);
+                sr2[p] = u.x + v.x; si2[p] = u.y + v.y;
+                sr2[q] = u.x - v.x; si2[q] = u.y - v.y;
+                u = vec2(sr3[p], si3[p]);
+                v = vec2(sr3[q], si3[q]);
+                v = vec2(v.x * w.x - v.y * w.y, v.x * w.y + v.y * w.x);
+                sr3[p] = u.x + v.x; si3[p] = u.y + v.y;
+                sr3[q] = u.x - v.x; si3[q] = u.y - v.y;
+            }}
+            barrier();
+        }}
+        fd[i * 2]     = vec4(sr0[lid], si0[lid], sr1[lid], si1[lid]);
+        fd[i * 2 + 1] = vec4(sr2[lid], si2[lid], sr3[lid], si3[lid]);
+    }
+
+# the foam's look, baked once and tiling (after web-ocean, MIT,
+# Maksymilian Dendura): r torn sheets with ragged holes, g finer
+# bubbly lace, b a soft density, a streaks drawn along the wind
+shader OceanFoamTex
+    mutable size : i32
+    attrib ftex : StorageImage [ type:typeid[ OceanMap ],
+        id:OceanMap.ftex, count:1, format: typeid[ rgbaf ] ]
+
+    func pcg [ v: @u32 ] -> GLSL u32 {
+        uint s = v * 747796405u + 2891336453u;
+        uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+        return (w >> 22u) ^ w;
+    }
+
+    func grad_at [ x: @i32, y: @i32 ] -> GLSL vec2f {
+        uint  h = pcg(uint(x) * 1664525u + pcg(uint(y) + 1013904223u));
+        float a = float(h) * (6.28318530718 / 4294967296.0);
+        return vec2(cos(a), sin(a));
+    }
+
+    # gradient noise that repeats every period cells
+    func pnoise [ p: @vec2f, per: @i32 ] -> GLSL f32 {
+        vec2  i  = floor(p);
+        vec2  f  = p - i;
+        vec2  u  = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        int   x0 = ((int(i.x) % per) + per) % per;
+        int   y0 = ((int(i.y) % per) + per) % per;
+        int   x1 = (x0 + 1) % per;
+        int   y1 = (y0 + 1) % per;
+        float a  = dot(grad_at(x0, y0), f);
+        float b  = dot(grad_at(x1, y0), f - vec2(1.0, 0.0));
+        float c  = dot(grad_at(x0, y1), f - vec2(0.0, 1.0));
+        float d  = dot(grad_at(x1, y1), f - vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    }
+
+    func pfbm [ p: @vec2f, per: @i32, oct: @i32 ] -> GLSL f32 {
+        float s = 0.0;
+        float a = 0.5;
+        vec2  q = p;
+        int   r = per;
+        for (int o = 0; o < oct; o++) {{
+            s += a * pnoise(q, r);
+            q *= 2.0;
+            r *= 2;
+            a *= 0.5;
+        }}
+        return s;
+    }
+
+    func cell_hash [ x: @i32, y: @i32, salt: @u32 ] -> GLSL vec2f {
+        uint h = pcg((uint(x) * 73856093u) ^ pcg(uint(y) * 19349663u + salt));
+        uint g = pcg(h + 0x9e3779b9u);
+        return vec2(float(h >> 8u), float(g >> 8u)) / 16777216.0;
+    }
+
+    # swiss cheese: 1 in the foam, 0 inside its bubbles, each
+    # bubble its own size
+    func bubbles [ uv: @vec2f, per: @i32, salt: @u32, rmin: @f32,
+                   rmax: @f32 ] -> GLSL f32 {
+        vec2  w  = vec2(pfbm(uv * float(per) * 0.5, per / 2, 3),
+                        pfbm(uv * float(per) * 0.5 + 17.0, per / 2, 3));
+        vec2  p  = uv * float(per) + w * 0.9;
+        vec2  ip = floor(p);
+        vec2  fp = p - ip;
+        float v  = 9.0;
+        for (int j = -1; j <= 1; j++) {{
+            for (int i = -1; i <= 1; i++) {{
+                int  cx = (((int(ip.x) + i) % per) + per) % per;
+                int  cy = (((int(ip.y) + j) % per) + per) % per;
+                vec2 hh = cell_hash(cx, cy, salt);
+                vec2 r  = vec2(float(i), float(j)) + hh * 0.9 + 0.05 - fp;
+                float rad = mix(rmin, rmax, cell_hash(cx, cy, salt + 7u).x);
+                v = min(v, length(r) / rad);
+            }}
+        }}
+        return smoothstep(0.8, 1.25, v);
+    }
+
+    func compute [] -> GLSL none {
+        int x = int(gl_GlobalInvocationID.x);
+        int y = int(gl_GlobalInvocationID.y);
+        if (x >= ubo.size || y >= ubo.size) return;
+        vec2  uv = (vec2(float(x), float(y)) + 0.5) / float(ubo.size);
+        vec2  w1 = vec2(pfbm(uv * 5.0, 5, 3),
+                        pfbm(uv * 5.0 + vec2(3.7, 9.1), 5, 3));
+        float m1 = smoothstep(-0.14, 0.06, pfbm(uv * 10.0 + w1 * 1.4, 10, 5));
+        vec2  w2 = vec2(pfbm(uv * 12.0 + 1.3, 12, 2),
+                        pfbm(uv * 12.0 + 7.9, 12, 2));
+        float m2 = smoothstep(-0.16, 0.04, pfbm(uv * 27.0 + w2 * 0.9, 27, 4));
+        float b3 = bubbles(uv, 29, 37u, 0.06, 0.45);
+        float b4 = bubbles(uv, 61, 53u, 0.05, 0.42);
+        float dens  = pfbm(uv * 4.0, 4, 5) * 0.5 + 0.5;
+        float fined = pfbm(uv * 16.0, 16, 3) * 0.5 + 0.5;
+        float big   = m1 * (0.55 + 0.45 * m2) * (0.75 + 0.25 * b3);
+        float fine  = 0.45 + 0.55 * b3 * (0.7 + 0.3 * b4);
+        float strk  = pfbm(uv * vec2(4.0, 16.0), 4, 5) * 0.5 + 0.5;
+        imageStore(ftex, ivec2(x, y),
+            vec4(clamp(big * 0.6 + dens * 0.4, 0.0, 1.0),
+                 clamp(fine * 0.8 + fined * 0.2, 0.0, 1.0), dens, strk));
+    }
+
+# the foam left behind moves: it drifts downwind with the surface
+# and is drawn out along the wind into streaks as it ages (the foam
+# of a force 7 sea and up, blown into streaks along the wind)
+shader OceanDrift
+    mutable n      : i32
+    mutable len0   : f32
+    mutable len1   : f32
+    mutable len2   : f32
+    # the move this frame (m, x z) and how much it streaks
+    mutable sx     : f32
+    mutable sz     : f32
+    mutable streak : f32
+    attrib foam : StorageBuffer [ type:typeid[ OceanMap ],
+        id:OceanMap.foam, count:1, format: typeid[ f32 ] ]
+    attrib drift : StorageBuffer [ type:typeid[ OceanMap ],
+        id:OceanMap.drift, count:1, format: typeid[ f32 ],
+        writable: true ]
+
+    # the foam at a place between texels, the tile wrapping
+    func foam_at [ c: @i32, q: @vec2f ] -> GLSL f32 {
+        int   N  = ubo.n;
+        vec2  f  = floor(q);
+        vec2  t  = q - f;
+        int   x0 = int(mod(f.x, float(N)));
+        int   y0 = int(mod(f.y, float(N)));
+        int   x1 = (x0 + 1) % N;
+        int   y1 = (y0 + 1) % N;
+        int   b  = c * N * N;
+        float a0 = mix(foam[b + y0 * N + x0], foam[b + y0 * N + x1], t.x);
+        float a1 = mix(foam[b + y1 * N + x0], foam[b + y1 * N + x1], t.x);
+        return mix(a0, a1, t.y);
+    }
+
+    func compute [] -> GLSL none {
+        int x = int(gl_GlobalInvocationID.x);
+        int y = int(gl_GlobalInvocationID.y);
+        int c = int(gl_GlobalInvocationID.z);
+        int N = ubo.n;
+        if (x >= N || y >= N) return;
+        float L  = (c == 0) ? ubo.len0 : ((c == 1) ? ubo.len1
+                                                   : ubo.len2);
+        vec2  mv = vec2(ubo.sx, ubo.sz) * (float(N) / L);
+        vec2  w  = normalize(vec2(ubo.sx, ubo.sz) + vec2(1e-9, 0.0));
+        vec2  q  = vec2(float(x), float(y)) - mv;
+        float f0 = foam_at(c, q);
+        float fa = foam_at(c, q - w * 1.5);
+        float fb = foam_at(c, q + w * 1.5);
+        float st = mix(f0, 0.5 * f0 + 0.25 * (fa + fb), ubo.streak);
+        drift[(c * N + y) * N + x] = st;
+    }
+
+# the transforms into the maps the sea reads: the move (x, height,
+# z) with the folding, the slopes with the foam that lingers
+shader OceanAssemble
+    mutable n     : i32
+    mutable chop  : f32
+    mutable decay : f32
+    # each cascade's folding past which it breaks
+    mutable fold0 : f32
+    mutable fold1 : f32
+    mutable fold2 : f32
+    attrib fd : StorageBuffer [ type:typeid[ OceanMap ],
+        id:OceanMap.fd, count:1, format: typeid[ vec4f ] ]
+    attrib foam : StorageBuffer [ type:typeid[ OceanMap ],
+        id:OceanMap.foam, count:1, format: typeid[ f32 ],
+        writable: true ]
+    attrib drift : StorageBuffer [ type:typeid[ OceanMap ],
+        id:OceanMap.drift, count:1, format: typeid[ f32 ] ]
+    attrib disp0 : StorageImage [ type:typeid[ OceanMap ],
+        id:OceanMap.disp0, count:1, format: typeid[ rgbaf ] ]
+    attrib disp1 : StorageImage [ type:typeid[ OceanMap ],
+        id:OceanMap.disp1, count:1, format: typeid[ rgbaf ] ]
+    attrib disp2 : StorageImage [ type:typeid[ OceanMap ],
+        id:OceanMap.disp2, count:1, format: typeid[ rgbaf ] ]
+    attrib slope0 : StorageImage [ type:typeid[ OceanMap ],
+        id:OceanMap.slope0, count:1, format: typeid[ rgbaf ] ]
+    attrib slope1 : StorageImage [ type:typeid[ OceanMap ],
+        id:OceanMap.slope1, count:1, format: typeid[ rgbaf ] ]
+    attrib slope2 : StorageImage [ type:typeid[ OceanMap ],
+        id:OceanMap.slope2, count:1, format: typeid[ rgbaf ] ]
+
+    func compute [] -> GLSL none {
+        int x = int(gl_GlobalInvocationID.x);
+        int y = int(gl_GlobalInvocationID.y);
+        int c = int(gl_GlobalInvocationID.z);
+        int N = ubo.n;
+        if (x >= N || y >= N) return;
+        int   i  = (c * N + y) * N + x;
+        // the spectrum was centred: every other point turns over
+        float sg = (((x + y) & 1) == 0) ? 1.0 : -1.0;
+        vec4  a  = fd[i * 2] * sg;
+        vec4  b  = fd[i * 2 + 1] * sg;
+        // the ripples are barely pinched: sharpened, they are peel
+        float l  = ubo.chop * ((c == 2) ? 0.25 : 1.0);
+        float jx = 1.0 + l * b.y;
+        float jz = 1.0 + l * b.z;
+        float jc = l * b.w;
+        float J  = jx * jz - jc * jc;
+        // foam where the surface folds now, else what was left
+        // (drifted and streaked) fading as the crest passes
+        float fo = (c == 0) ? ubo.fold0 : ((c == 1) ? ubo.fold1
+                                                    : ubo.fold2);
+        float f  = max(drift[i] * ubo.decay,
+                       clamp((fo - J) * 4.0, 0.0, 1.0));
+        foam[i] = f;
+        vec4  d  = vec4(l * a.x, a.y, l * a.z, J);
+        // the slope where the point moved to, not where it started;
+        // near a fold it is held, or the crests crease into wrinkles
+        float sx = a.w / max(jx, 0.5);
+        float sz = b.x / max(jz, 0.5);
+        // w the slope squared: its mean over a mip less the mean
+        // slope squared is what the pixel's waves vary by
+        vec4  s  = vec4(sx, sz, f, sx * sx + sz * sz);
+        ivec2 p  = ivec2(x, y);
+        if (c == 0) {{
+            imageStore(disp0, p, d);
+            imageStore(slope0, p, s);
+        }}
+        if (c == 1) {{
+            imageStore(disp1, p, d);
+            imageStore(slope1, p, s);
+        }}
+        if (c == 2) {{
+            imageStore(disp2, p, d);
+            imageStore(slope2, p, s);
+        }}
+    }
+
+# a buffer in GPU memory, filled once from the host
+func ocean_upload [ vk: vk_context, bytes: i64, from: ARef ] -> Buffer
+    buf : Buffer [ vk: vk, size: bytes, u_storage: true, u_dst: true,
+                   m_device_local: true ]
+    stage : Buffer [ vk: vk, size: bytes, u_src: true,
+                     m_host_visible: true, m_host_coherent: true,
+                     data: from ]
+    cmd : Command [ vk: vk ]
+    cmd.begin
+    rec : cmd.buffer[]
+    region : VkBufferCopy [ srcOffset: 0, dstOffset: 0, size: bytes ]
+    vkCmdCopyBuffer[ rec, stage.buffer_handle[], buf.buffer_handle[], 1,
+                     @region ]
+    cmd.submit
+    cmd.finish[]
+    vk.defer_buffer[ stage ]
+    return buf
+
+# where a normal spread leaves share p of its points below
+# (Abramowitz and Stegun 26.2.23, within 4.5e-4)
+func normal_quantile [ p: f32 ] -> f32
+    q : f32 [ clamp[ p, 1.0e-6, 1.0 - 1.0e-6 ] ]
+    lo : bool [ q < 0.5 ]
+    r : f32 [ (lo) ? q : 1.0 - q ]
+    t : f32 [ sqrt[ -2.0 * log[ r ] ] ]
+    z : f32 [ t - (2.515517 + 0.802853 * t + 0.010328 * t * t)
+              / (1.0 + 1.432788 * t + 0.189269 * t * t
+                 + 0.001308 * t * t * t) ]
+    return (lo) ? -z : z
+
+# the sea's maps and the passes that make them
+class Ocean
+    public n       : i32 [ 256 ]
+    # each cascade's tile (m): long swell, the waves, the ripples
+    public len0    : f32 [ 1031.0 ]
+    public len1    : f32 [ 149.0 ]
+    public len2    : f32 [ 40.0 ]
+    public chop    : f32 [ 0.8 ]
+    # below this the surface folds enough to break white: higher as
+    # the wind rises (Monahan: 1% of the sea white at 10 m/s, a
+    # quarter at 26)
+    # the open ocean's fetch (m): the sea fully grown for its wind
+    public fetch   : f32 [ 1000000.0 ]
+    public wind    : f32 [ -1.0 ]
+    public seed    : u32 [ 4099 ]
+    public disp    : vec Texture
+    public slope   : vec Texture
+    # the foam's look (OceanFoamTex), with its mips
+    public foam_tex : Texture
+    mutable raw_f  : Texture
+    intern ftx     : OceanFoamTex
+    intern m_ftx   : vec Model
+    intern baked   : bool
+    mutable raw_d  : vec Texture
+    mutable raw_s  : vec Texture
+    # the highest crest to expect (m): the band the eye marches
+    public crest   : f32
+    # the long waves for the host: kx kz, h0, h0(-k) a term each
+    intern terms   : vec f32
+    intern h0      : Buffer
+    intern fd      : Buffer
+    intern foam    : Buffer
+    intern drift   : Buffer
+    intern dft     : OceanDrift
+    intern m_dft   : vec Model
+    # the spread of each cascade's folding about 1
+    intern jsd     : vec f32
+    intern spec    : OceanSpec
+    intern fft     : OceanFft
+    intern asm_    : OceanAssemble
+    intern m_spec  : vec Model
+    intern m_fft   : vec Model
+    intern m_asm   : vec Model
+    intern r       : Render
+    intern last_t  : f32 [ -1.0 ]
+
+    func rnd [] -> f32
+        seed = seed * 1664525 + 1013904223
+        return (f32[ seed >> 8 ] + 0.5) / 16777216.0
+
+    # the peak frequency and the JONSWAP level for a wind over the
+    # fetch, held at the fully grown sea (Pierson-Moskowitz)
+    func peak [ U: f32 ] -> f32
+        om : f32 [ 22.0 * pow[ 9.81 * 9.81 / (U * fetch), 0.33333 ] ]
+        return max[ om, 0.855 * 9.81 / U ]
+
+    func level [ U: f32 ] -> f32
+        al : f32 [ 0.076 * pow[ U * U / (fetch * 9.81), 0.22 ] ]
+        return max[ al, 0.0081 ]
+
+    func jonswap [ om: f32, U: f32 ] -> f32
+        omp : f32 peak[ U ]
+        sg : f32 [ (om <= omp) ? 0.07 : 0.09 ]
+        dd : f32 [ om - omp ]
+        rr : f32 [ exp[ 0.0 - dd * dd / (2.0 * sg * sg * omp * omp) ] ]
+        return level[ U ] * 9.81 * 9.81 / pow[ om, 5.0 ]
+            * exp[ 0.0 - 1.25 * pow[ omp / om, 4.0 ] ] * pow[ 3.3, rr ]
+
+    # Donelan-Banner: how tightly a frequency keeps the wind's way
+    func spread [ th: f32, om: f32, U: f32 ] -> f32
+        rw : f32 [ om / peak[ U ] ]
+        bs : f32 [ 0.0 ]
+        if [ rw < 0.95 ] bs = 2.61 * pow[ rw, 1.3 ]
+        el [ rw < 1.6 ] bs = 2.28 * pow[ rw, -1.3 ]
+        el
+            ep : f32 [ 0.8393 * exp[ -0.567 * log[ rw * rw ] ] - 0.4 ]
+            bs = pow[ 10.0, ep ]
+        # the shortest waves keep to the wind: by the formula alone
+        # they run every way, and crossing they dimple like peel
+        bs = max[ bs, 1.4 ]
+        x : f32 [ bs * th ]
+        if [ x > 12.0 || x < -12.0 ] return 0.0
+        e : f32 [ exp[ x ] ]
+        ch : f32 [ (e + 1.0 / e) * 0.5 ]
+        e2 : f32 [ exp[ 2.0 * bs * 3.14159265 ] ]
+        tn : f32 [ (e2 - 1.0) / (e2 + 1.0) ]
+        return 0.5 * bs / (ch * ch) / tn
+
+    # the starting amplitudes of every cascade for the wind U (m/s)
+    func build_spectrum [ vk: vk_context, U: f32 ]
+        N : i32 [ n ]
+        nn : i32 [ N * N ]
+        # the same draws every time: a new wind scales the same sea
+        seed = 4099
+        gn : i32 [ nn * 6 ]
+        gs : new f32 [ gn ]
+        for [ i: i32 0, i < nn * 3, i += 1 ]
+            u1 : f32 rnd[]
+            u2 : f32 rnd[]
+            mag : f32 [ sqrt[ -2.0 * log[ u1 ] ] ]
+            gs[ i * 2 ]     = mag * cos[ 6.2831853 * u2 ]
+            gs[ i * 2 + 1 ] = mag * sin[ 6.2831853 * u2 ]
+        lens : vec f32 [] [ len0, len1, len2 ]
+        # each cascade its band: up to the next one's twelfth wave.
+        # at its fourth the finer one's few longest waves carried
+        # its whole band, and their crossings read as a weave
+        lo : vec f32 [] [ 0.0, 6.2831853 * 12.0 / len1,
+                          6.2831853 * 12.0 / len2 ]
+        hi : vec f32 [] [ 6.2831853 * 12.0 / len1,
+                          6.2831853 * 12.0 / len2, 1.0e9 ]
+        Uw : f32 [ max[ U, 0.5 ] ]
+        th0 : f32 [ atan2[ 0.6, 0.8 ] ]
+        an : i32 [ nn * 3 ]
+        amp : new f32 [ an ]
+        for [ c: i32 0, c < 3, c += 1 ]
+            L : f32 lens[ c ]
+            dk : f32 [ 6.2831853 / L ]
+            for [ y: i32 0, y < N, y += 1 ]
+                for [ x: i32 0, x < N, x += 1 ]
+                    kx : f32 [ f32[ x - N / 2 ] * dk ]
+                    kz : f32 [ f32[ y - N / 2 ] * dk ]
+                    k : f32 [ sqrt[ kx * kx + kz * kz ] ]
+                    s : f32 [ 0.0 ]
+                    if [ k >= lo[ c ] && k < hi[ c ] && k > 0.0
+                         && x > 0 && y > 0 ]
+                        om : f32 [ sqrt[ 9.81 * k ] ]
+                        th : f32 [ atan2[ kz, kx ] - th0 ]
+                        while [ th > 3.14159265 ] th -= 6.2831853
+                        while [ th < -3.14159265 ] th += 6.2831853
+                        # S(k, th) dk dth over a cell of dk x dk
+                        sk : f32 [ jonswap[ om, Uw ] * 9.81 / (2.0 * om)
+                                   * spread[ th, om, Uw ] / k ]
+                        # h(k) and h(-k) both carry it: a quarter
+                        s = sqrt[ sk * dk * dk * 0.25 ]
+                    amp[ (c * N + y) * N + x ] = s
+        dn : i32 [ nn * 12 ]
+        data : new f32 [ dn ]
+        terms = vec f32 []
+        var : f32 [ 0.0 ]
+        jv : vec f32 [] [ 0.0, 0.0, 0.0 ]
+        for [ c: i32 0, c < 3, c += 1 ]
+            for [ y: i32 0, y < N, y += 1 ]
+                for [ x: i32 0, x < N, x += 1 ]
+                    i : i32 [ (c * N + y) * N + x ]
+                    # its partner at -k
+                    mx : i32 [ (N - x) % N ]
+                    my : i32 [ (N - y) % N ]
+                    j : i32 [ (c * N + my) * N + mx ]
+                    a : f32 amp[ i ]
+                    b : f32 amp[ j ]
+                    data[ i * 4 ]     = gs[ i * 2 ] * a
+                    data[ i * 4 + 1 ] = gs[ i * 2 + 1 ] * a
+                    data[ i * 4 + 2 ] = gs[ j * 2 ] * b
+                    data[ i * 4 + 3 ] = -gs[ j * 2 + 1 ] * b
+                    var += 4.0 * a * a
+                    # the folding moves by chop k h about 1
+                    dkc : f32 [ 6.2831853 / lens[ c ] ]
+                    kxc : f32 [ f32[ x - N / 2 ] * dkc ]
+                    kzc : f32 [ f32[ y - N / 2 ] * dkc ]
+                    k2 : f32 [ kxc * kxc + kzc * kzc ]
+                    cl : f32 [ (c == 2) ? chop * 0.25 : chop ]
+                    jv[ c ] = jv[ c ] + 4.0 * a * a * k2 * cl * cl
+                    # the swell and the waves, for the surface
+                    # under the eye
+                    if [ c < 2 && a > 0.0 ]
+                        dk : f32 [ 6.2831853 / lens[ c ] ]
+                        terms += f32[ x - N / 2 ] * dk
+                        terms += f32[ y - N / 2 ] * dk
+                        terms += data[ i * 4 ]
+                        terms += data[ i * 4 + 1 ]
+                        terms += data[ i * 4 + 2 ]
+                        terms += data[ i * 4 + 3 ]
+        # significant height 4 sigma; the crests reach past it
+        crest = 1.0 + 1.5 * 4.0 * sqrt[ var ]
+        jsd = vec f32 [] [ sqrt[ jv[ 0 ] ], sqrt[ jv[ 1 ] ],
+                           sqrt[ jv[ 2 ] ] ]
+        log 'ocean: wind {U} m/s, waves {4.0 * sqrt[ var ]} m'
+        bytes : i64 [ i64[ nn * 3 ] * 16 ]
+        h0 = ocean_upload[ vk, bytes, data ]
+        wind = U
+        if [ m_spec ]
+            m_spec[ 0 ].samplers[ 'h0' ] = h0
+            m_spec[ 0 ].rebind_model[]
+
+    # the passes and the maps, once
+    public func make [ vk: vk_context, w: Window, U: f32 ]
+        N : i32 [ n ]
+        nn : i32 [ N * N ]
+        build_spectrum[ vk, U ]
+        fd = Buffer [ vk: vk, size: i64[ nn * 3 * 2 ] * 16,
+                      u_storage: true, m_device_local: true ]
+        zn : i32 [ nn * 3 ]
+        zero : new f32 [ zn ]
+        for [ i: i32 0, i < zn, i += 1 ] zero[ i ] = 0.0
+        foam = ocean_upload[ vk, i64[ zn ] * 4, zero ]
+        drift = ocean_upload[ vk, i64[ zn ] * 4, zero ]
+        raw_d = vec Texture []
+        raw_s = vec Texture []
+        disp  = vec Texture []
+        slope = vec Texture []
+        # the compute writes the raw maps; the sea reads filtered
+        # copies with a mip chain, made again each frame
+        lv : i32 [ i32[ log2[ f32[ N ] ] ] + 1 ]
+        for [ c: i32 0, c < 3, c += 1 ]
+            raw_d += Texture [ vk: vk, w: w, width: N, height: N,
+                pixel_format: Pixel.rgbaf32, surface: Surface.color,
+                is_storage: true, linear: true, wrap_u: true,
+                wrap_v: true, tag: 'ocean-disp' ]
+            raw_s += Texture [ vk: vk, w: w, width: N, height: N,
+                pixel_format: Pixel.rgbaf32, surface: Surface.color,
+                is_storage: true, linear: true, wrap_u: true,
+                wrap_v: true, tag: 'ocean-slope' ]
+            disp += Texture [ vk: vk, w: w, width: N, height: N,
+                pixel_format: Pixel.rgbaf32,
+                vk_format: VK_FORMAT_R16G16B16A16_SFLOAT,
+                surface: Surface.color, mip_levels: lv,
+                anisotropy: 16, linear: true, wrap_u: true,
+                wrap_v: true, tag: 'ocean-disp-mip' ]
+            slope += Texture [ vk: vk, w: w, width: N, height: N,
+                pixel_format: Pixel.rgbaf32,
+                vk_format: VK_FORMAT_R16G16B16A16_SFLOAT,
+                surface: Surface.color, mip_levels: lv,
+                anisotropy: 16, linear: true, wrap_u: true,
+                wrap_v: true, tag: 'ocean-slope-mip' ]
+        raw_f = Texture [ vk: vk, w: w, width: 512, height: 512,
+            pixel_format: Pixel.rgbaf32, surface: Surface.color,
+            is_storage: true, linear: true, wrap_u: true,
+            wrap_v: true, tag: 'ocean-foam-raw' ]
+        foam_tex = Texture [ vk: vk, w: w, width: 512, height: 512,
+            pixel_format: Pixel.rgbaf32,
+            vk_format: VK_FORMAT_R16G16B16A16_SFLOAT,
+            surface: Surface.color, mip_levels: 10, anisotropy: 16,
+            linear: true, wrap_u: true, wrap_v: true,
+            tag: 'ocean-foam-tex' ]
+        ftx = OceanFoamTex [ vk: vk ]
+        mt : Model [ vk: vk, w: w, s: ftx,
+            samplers: map Au[string] [ 'ftex': raw_f ] ]
+        m_ftx = vec Model []
+        m_ftx.push[ mt ]
+        spec = OceanSpec [ vk: vk ]
+        fft  = OceanFft [ vk: vk ]
+        asm_ = OceanAssemble [ vk: vk ]
+        dft  = OceanDrift [ vk: vk ]
+        md : Model [ vk: vk, w: w, s: dft,
+            samplers: map Au[string] [ 'foam': foam, 'drift': drift ] ]
+        ms : Model [ vk: vk, w: w, s: spec,
+            samplers: map Au[string] [ 'h0': h0, 'fd': fd ] ]
+        mf : Model [ vk: vk, w: w, s: fft,
+            samplers: map Au[string] [ 'fd': fd ] ]
+        ma : Model [ vk: vk, w: w, s: asm_,
+            samplers: map Au[string] [ 'fd': fd, 'foam': foam,
+                'drift': drift, 'disp0': raw_d[ 0 ], 'disp1': raw_d[ 1 ],
+                'disp2': raw_d[ 2 ], 'slope0': raw_s[ 0 ],
+                'slope1': raw_s[ 1 ], 'slope2': raw_s[ 2 ] ] ]
+        m_spec = vec Model []
+        m_spec.push[ ms ]
+        m_fft = vec Model []
+        m_fft.push[ mf ]
+        m_asm = vec Model []
+        m_asm.push[ ma ]
+        m_dft = vec Model []
+        m_dft.push[ md ]
+        r = Render [ vk: vk, w: w, width: 16, height: 16, wscale: 0.0,
+                     tag: 'ocean',
+                     clear_color: vec4f [ 0.0, 0.0, 0.0, 0.0 ],
+                     models: [ mt, ms, mf, md, ma ] ]
+
+    # the height of the swell and the waves at x, z (m) at time t:
+    # where the eye rides
+    public func surface [ x: f32, z: f32, t: f32 ] -> f32
+        if [ !terms ] return 0.0
+        h : f32 [ 0.0 ]
+        n6 : i32 [ terms.count / 6 ]
+        for [ i: i32 0, i < n6, i += 1 ]
+            kx : f32 terms[ i * 6 ]
+            kz : f32 terms[ i * 6 + 1 ]
+            k : f32 [ sqrt[ kx * kx + kz * kz ] ]
+            om : f32 [ sqrt[ 9.81 * k * (1.0 + k * k * 7.4e-5) ] ]
+            ph : f32 [ kx * x + kz * z ]
+            # Re of (h0 e^(iwt) + conj(h0m) e^(-iwt)) e^(i ph)
+            ca : f32 [ cos[ om * t + ph ] ]
+            sa : f32 [ sin[ om * t + ph ] ]
+            cb : f32 [ cos[ ph - om * t ] ]
+            sb : f32 [ sin[ ph - om * t ] ]
+            h += terms[ i * 6 + 2 ] * ca - terms[ i * 6 + 3 ] * sa
+               + terms[ i * 6 + 4 ] * cb - terms[ i * 6 + 5 ] * sb
+        return h
+
+    # the sea at time t (s), its wind U: the maps made again
+    public func step [ vk: vk_context, w: Window, t: f32, U: f32 ]
+        if [ !r ] make[ vk, w, U ]
+        dw : f32 [ U - wind ]
+        if [ dw > 0.5 || dw < -0.5 ] build_spectrum[ vk, U ]
+        if [ t == last_t ] return
+        dt : f32 [ (last_t < 0.0) ? 0.0 : abs[ t - last_t ] ]
+        last_t = t
+        N : i32 [ n ]
+        g : i32 [ N / 16 ]
+        r.update[]
+        if [ !baked ]
+            ftx.size = 512
+            for [ pp: Pipeline ] in m_ftx[ 0 ].pipelines
+                pp.dispatch_x = 32
+                pp.dispatch_y = 32
+                pp.dispatch_z = 1
+            r.draw_with[ m_ftx ]
+            render_mips[ r, raw_f, foam_tex ]
+            baked = true
+        spec.t = t
+        spec.n = N
+        spec.len0 = len0
+        spec.len1 = len1
+        spec.len2 = len2
+        for [ pp: Pipeline ] in m_spec[ 0 ].pipelines
+            pp.dispatch_x = g
+            pp.dispatch_y = g
+            pp.dispatch_z = 3
+        r.draw_with[ m_spec ]
+        fft.n = N
+        for [ pass: i32 0, pass < 2, pass += 1 ]
+            fft.cols = pass
+            for [ pp: Pipeline ] in m_fft[ 0 ].pipelines
+                pp.dispatch_x = N
+                pp.dispatch_y = 1
+                pp.dispatch_z = 3
+            r.draw_with[ m_fft ]
+        # the foam drifts at about 3% of the wind (the surface's
+        # own drift), along it; it streaks the more, the longer
+        th0 : f32 [ atan2[ 0.6, 0.8 ] ]
+        dv : f32 [ 0.035 * wind * dt ]
+        dft.n = N
+        dft.len0 = len0
+        dft.len1 = len1
+        dft.len2 = len2
+        dft.sx = cos[ th0 ] * dv
+        dft.sz = sin[ th0 ] * dv
+        dft.streak = clamp[ dt * 3.0, 0.0, 0.5 ]
+        for [ pp: Pipeline ] in m_dft[ 0 ].pipelines
+            pp.dispatch_x = g
+            pp.dispatch_y = g
+            pp.dispatch_z = 3
+        r.draw_with[ m_dft ]
+        asm_.n = N
+        asm_.chop = chop
+        # how much of the sea is white by the wind: Monahan and
+        # O'Muircheartaigh's measured law; the breaking share of it
+        # set where each cascade's folding crosses that many points
+        cov : f32 [ clamp[ 3.84e-6 * pow[ max[ wind, 0.0 ], 3.41 ],
+                           1.0e-5, 0.6 ] ]
+        zc : f32 normal_quantile[ cov * 0.8 ]
+        asm_.fold0 = 1.0 + jsd[ 0 ] * zc
+        asm_.fold1 = 1.0 + jsd[ 1 ] * zc
+        asm_.fold2 = 1.0 + jsd[ 2 ] * zc
+        # white water lingers about four seconds
+        asm_.decay = exp[ -dt / 4.0 ]
+        for [ pp: Pipeline ] in m_asm[ 0 ].pipelines
+            pp.dispatch_x = g
+            pp.dispatch_y = g
+            pp.dispatch_z = 3
+        r.draw_with[ m_asm ]
+        for [ c: i32 0, c < 3, c += 1 ]
+            render_mips[ r, raw_d[ c ], disp[ c ] ]
+            render_mips[ r, raw_s[ c ], slope[ c ] ]
+        r.seal[]

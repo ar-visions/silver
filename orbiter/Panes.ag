@@ -755,15 +755,11 @@ element EditorView
                 if [ !same ]
                     if [ ux ] ux.restyle = true
 
-    # the pane's views as a column at the nav list's right: git, then
-    # the registered views, each the finder close's size, edge to edge
-    # row: a button's height in px; each overlaps the last by 1px,
-    # so two borders never sit side by side
+    # a pane added, this one closed: a column at the nav list's
+    # right, each the finder close's size, edge to edge; row: a
+    # button's height in px; each overlaps the last by 1px
     func view_bar [ row: f32 ] -> Elements
-        o : orb[]
-        ed : Editor text_of[]
         bar : Elements []
-        # first a pane added, this one closed; then the views
         bar['pane_add'] = ViewTab [
             buttons: vec string [] [ 'pane_add' ],
             icon_ids: vec string [] [ 'plus' ], manual: true,
@@ -776,28 +772,6 @@ element EditorView
             rest_glow: rgba [ '#ccf2' ], rest_px: 8.0,
             seg_radius: 0.0, use_spacing: false,
             area: Region [ 'l0 t{row - 1.0}px r0 h{row}px' ] ]
-        if [ o && ed && ed.src ]
-            cur : string ed.resolve_view[]
-            y : f32 [ row * 2.0 - 2.0 ]
-            if [ o.nav.checkout_root[ ed.src.directory[] ] ]
-                bar['git'] = ViewTab [ buttons: vec string [] [ 'git' ],
-                    icon_ids: vec string [] [ 'git' ], manual: true,
-                    sel_mask: (ed.git_on) ? 1 : 0,
-                    rest_glow: rgba [ '#ccf2' ], rest_px: 8.0,
-                    seg_radius: 0.0, use_spacing: false,
-                    area: Region [ 'l0 t{y}px r0 h{row}px' ] ]
-                y += row - 1.0
-            for [ v: string ] in o.views_for[ ed ]
-                if [ v == 'git' ] continue
-                ci : string o.console_icon[ v ]
-                bar['view_{v}'] = ViewTab [
-                    buttons: vec string [] [ 'view_{v}' ],
-                    icon_ids: vec string [] [ (ci) ? ci : v ],
-                    manual: true, sel_mask: (v == cur) ? 1 : 0,
-                    rest_glow: rgba [ '#ccf2' ], rest_px: 8.0,
-                    seg_radius: 0.0, use_spacing: false,
-                    area: Region [ 'l0 t{y}px r0 h{row}px' ] ]
-                y += row - 1.0
         return bar
 
     # the pane's title bar height, px: 1.3 units; the one place it is
@@ -2776,31 +2750,6 @@ func orbiter.pane_browsing [ pi: i32 ] -> bool
 
 # a file's views (git, B16 ...) as buttons ending at xr, lit while
 # shown; the x where they start (xr when none)
-func orbiter.pane_views_el [ t: Elements, pi: i32, xr: f32 ] -> f32
-    ed : Editor pane_at[ pi ]
-    if [ !ed || pane_live[ pi ] ] return xr
-    vs : vec string file_views[ ed ]
-    if [ vs.count == 0 ] return xr
-    cur : string ed.resolve_view[]
-    vw : f32 [ 1.33 * unit_px[] ]
-    bw : f32 [ vw * f32[ vs.count ] ]
-    for [ i: i32 0, i < vs.count, i += 1 ]
-        v : string vs[ i ]
-        ci : string console_icon[ v ]
-        ic : string [ (ci) ? ci : v ]
-        lit : bool [ (v == 'git') ? ed.git_on : v == cur ]
-        vx : f32 [ xr - bw + vw * f32[ i ] ]
-        svg : path 'images/{ic}.svg'
-        # a view with no icon file shows its name
-        if [ svg.exists[] ]
-            t['pview:{pi}:{v}'] = bar_icon[ ic, 0.5, lit, false,
-                vx, vw ]
-        el
-            t['pview:{pi}:{v}'] = BarButton [ label: v,
-                selected: lit, use_spacing: false,
-                area: Region [ 'l{vx}px t0 w{vw}px b0' ] ]
-    return xr - bw
-
 # a window's left edge in the root's space: its place in the
 # panes' area plus that area's own (the dock)
 func orbiter.win_left [ pi: i32 ] -> f32
@@ -2821,37 +2770,10 @@ func orbiter.strip_els [ pi: i32, w: f32 ] -> Elements
     uu : f32 ux_unit[ ux ]
     # end to end: the window's mask rounds the corner buttons
     x : f32 menu_group_els[ t, 0.0, uu, pi, 's{pi}_' ]
-    rx : f32 pane_close_el[ t, pi, w ]
-    vx : f32 nav_arrows_el[ t, pi, rx ]
-    x = pane_outline_el[ t, pi, x, 's{pi}_' ]
-    # the load mark left of the arrows, as on the bar; a navigator
-    # (or a dialog up in it) picks its folder by its path's pieces
+    # a navigator (or a dialog up in it) shows its folder's path
     navc : bool [ (pi == active_pane && nav_driven[] && !nav_app)
                   || pane_browsing[ pi ] ]
-    lw : f32 [ 1.33 * unit_px[] ]
-    if [ !navc && pane_app_on[ pi ] && pane_loads[ pi ]
-         && vx - lw > x ]
-        t['bar_load_{pi}'] = bar_icon[ 'eject', 0.5, false, false,
-            vx - lw, lw ]
-        vx -= lw
-    pad : f32 [ 10.0 * uu ]
-    # code in it: its file's path as pieces, as on the bar
-    sed : Editor pane_at[ pi ]
-    # a navigator in it (the selected one): its folder's pieces
-    if [ navc && vx - x > pad ]
-        x = crumbs_el[ t,
-            (nav.nav_root) ? '{nav.nav_root.absolute[]}' : '',
-            's{pi}_', -1, false, x + 8.0 * uu, vx - 8.0 * uu, uu ]
-    el [ pane_code_file[ pi ].count > 0 && sed && vx - x > pad ]
-        x = crumbs_el[ t, '{sed.src.absolute[]}', 's{pi}_', pi,
-                       true, x, vx, uu ]
-    # the selected window's address (a URL app): the bar's field
-    # and the grab under it, a click edits it as on the bar
-    el [ pi == active_pane && bar_url_on[] && vx > x ]
-        if [ !bar_typing ]
-            t['bar_grab'] = BarGrab [ pane: pi, url: true,
-                area: Region [ 'l{x}px t0 w{vx - x}px b0' ] ]
-        bar_title_el[ t, bar_title[], x, vx ]
+    win_title_els[ t, pi, x, w, 's{pi}_', navc ]
     return t
 
 # a pane on its Open page: no file, no app running in it
@@ -2883,7 +2805,7 @@ func orbiter.pane_entry [ act: string ] -> bool
     return act == 'orb.shot'
         || act.starts_with[ 'orb.code:' ]
         || act.starts_with[ 'orb.inst:' ] || act == 'orb.inst_new'
-        || act == 'orb.git' || act == 'orb.prule'
+        || act == 'orb.prule'
         || act == 'orb.paneroot' || act.starts_with[ 'orb.pview:' ]
         || act == 'orb.build' || act == 'orb.clean'
         || act == 'orb.con'
@@ -2955,6 +2877,23 @@ func orbiter.pane_menu []
         add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
             action: 'orb.prule' ] ]
     ed : Editor pane_at[ active_pane ]
+    # the file's views (git, its handlers' views), the shown one
+    # checked; not over a running app
+    vs : vec string [ (pane_live[ active_pane ]) ? vec string []
+                      : file_views[ ed ] ]
+    if [ vs.count > 0 ]
+        cur : string ed.resolve_view[]
+        for [ v: string ] in vs
+            ve : TrayEntry own_entry[ menu_words[ v ],
+                'orb.pview:{v}', 1 ]
+            ve.check = (v == cur) ? 1 : 0
+            # git: the dialog choosing what the file is compared to
+            if [ v == 'git' ]
+                ve.label = 'Compare to…'
+                ve.check = 0
+            add.push[ ve ]
+        add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
+            action: 'orb.prule' ] ]
     # its app's picture to the clipboard
     if [ pane_av[ active_pane ] ]
         add.push[ own_entry[ 'Screenshot', 'orb.shot', 1 ] ]
@@ -2971,14 +2910,18 @@ func orbiter.pane_menu []
     for [ k: i32 add.count - 1, k >= 0, k -= 1 ]
         menu_items.insert[ add[ k ], at ]
 
-# a view's button pressed: git toggles its reference, another view
-# shows (again: the file as it is); the navigator gives way to it
+# a view chosen in the menu: git toggles its reference, another
+# view shows (again: the file as it is); the navigator gives way
 func orbiter.pane_view_press [ ed: Editor, v: string ]
     if [ !ed ] return
     if [ v == 'git' ]
-        own_pick[ own_entry[ '', 'orb.git', 1 ] ]
+        ed.git_on = !ed.git_on
+        if [ ed.git_on ] set_pane_view[ ed, 'git' ]
+        el [ ed.view_name == 'git' ] set_pane_view[ ed, '' ]
+        ed.ghost_hunk = -1
+        ed.pristine   = false
     el
-        own_pick[ own_entry[ '', 'orb.pview:{v}', 1 ] ]
+        set_pane_view[ ed, (v == ed.resolve_view[]) ? '' : v ]
     exit_finder[]
     nav_showing  = false
     find_showing = false
@@ -4189,11 +4132,7 @@ func orbiter.close_box [ box: element ]
     el [ id == 'finder_close' ]
         if [ nav_app ] nav_app_hide[]
         # a pane's navigator app steps aside (it keeps running)
-        el [ nav_driven[] ]
-            ed : Editor pane_at[ active_pane ]
-            if [ ed ]
-                ed.win_front[ false ]
-                ed.pristine = false
+        el [ nav_driven[] ] pane_drop_app[ active_pane ]
         el exit_find_mode[]
         force_update[]
     el [ id == 'sys_close' ]

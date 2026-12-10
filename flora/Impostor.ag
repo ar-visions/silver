@@ -351,13 +351,19 @@ class ImpostorBake
         sxy : f32 [ a1x * a1y + a2x * a2y + a3x * a3y ]
         syy : f32 [ a1y * a1y + a2y * a2y + a3y * a3y ]
         d0 : f32 [ max[ sxx * syy - sxy * sxy, 1e-8 ] ]
+        # its narrowest spread on the picture (px squared)
+        hs : f32 [ (sxx - syy) * 0.5 ]
+        thin : f32 [ (sxx + syy) * 0.5 - sqrt[ hs * hs + sxy * sxy ] ]
         sxx += 0.3
         syy += 0.3
         d1 : f32 [ sxx * syy - sxy * sxy ]
         kind : f32 [ sr[ o + 19 ] ]
-        wood : bool [ kind > 0.5 ]
+        # wood under a pixel across is its coverage, as a leaf: a
+        # solid hit at the pixel's middle is all or nothing (noise)
+        wood : bool [ kind > 0.5 && thin >= 1.0 ]
         op : f32 [ sr[ o + 3 ] * sqrt[ d0 / d1 ] ]
-        if [ !wood && op < 0.004 ] return
+        # faint ones add up: a crown of leaves under a pixel each
+        if [ !wood && op < 0.00002 ] return
         # the box: 3 sigma along each picture axis
         bx : i32 [ i32[ 3.0 * sqrt[ sxx ] ] + 1 ]
         by : i32 [ i32[ 3.0 * sqrt[ syy ] ] + 1 ]
@@ -436,7 +442,7 @@ class ImpostorBake
                                + ic * dy * dy ]
                     if [ pw > 9.0 ] continue
                     al = min[ op * exp[ -0.5 * pw ], 0.99 ]
-                    if [ al < 0.004 ] continue
+                    if [ al < 0.00002 ] continue
                 w : f32 [ T * al ]
                 ar[ k ] += rr * w
                 ag[ k ] += rg * w

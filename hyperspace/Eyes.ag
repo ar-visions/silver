@@ -155,6 +155,14 @@ CameraView EyeView
         cv.rect_to[ x - size / 2.0, y - size / 2.0, size, size ]
         cv.paint[]
 
+    # no GPU (text mode): nothing draws, so the service reads here
+    func render [] -> Elements
+        if [ camera && !camera.image && paint_off ]
+            camera.update[]
+            if [ (hub && hub.reads[ slot ]) || slot == 0 ] feed[]
+            if [ slot == 0 ] head_read[]
+        return null
+
     # the camera pumped; its picture drawn only before the first
     # answer: then each answer over the frame it came from
     func draw [ w: Window ]

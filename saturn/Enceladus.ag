@@ -1,23 +1,7 @@
-# enceladus: a planet module over the scenes utilities
-export 0.1.0
-export scenes ['Enceladus']
-export dependencies ['orbiter']
-import vec
-import img
-import gltf
-import trinity
-import tls
-import scenes
+extend saturn
 
-import <stdio.h>
-import <stdlib.h>
-# posix.h carries unistd where the header does not exist
-ifdef [ windows ]
-    import <posix.h>
-ifndef [ windows ]
-    import <unistd.h>
-        +_DEFAULT_SOURCE
-        +_XOPEN_SOURCE=500
+# enceladus: saturn's moon, its ice and geysers, saturn over the
+# limb. a vantage of the Saturn scene
 
 # enceladus geysers: procedural jets fanning off the south cone
 # into a soft veil — a shell around the moon, nothing textured
@@ -495,7 +479,7 @@ ModelViewProject EnceladusShader
         // darken away, handing the silhouette to the horizon light
         col *= 0.30 + 0.70 * smoothstep(0.0, 0.12, mu);
         // the vents glow onto the ice around them, night side included
-        float gl_ = 0.0;
+        float vglow = 0.0;
         for (int i = 0; i < 48; i++) {{
             float cl = cos(LAT[i]);
             vec3  p0 = vec3(cl * sin(AZ[i]), sin(LAT[i]), cl * cos(AZ[i]));
@@ -503,16 +487,24 @@ ModelViewProject EnceladusShader
             float pv = e_gnoise(p0 * 2.2 + vec3(5.0, 11.0, 3.0));
             float vw = 1.0 - smoothstep(0.30, 0.70, pv);
             vec3  dv = v_world_pos.xyz - p0;
-            gl_ += exp(-dot(dv, dv) / 0.0064) * (0.15 + 0.85 * vw * vw);
+            vglow += exp(-dot(dv, dv) / 0.0064) * (0.15 + 0.85 * vw * vw);
         }}
-        col += vec3(0.55, 0.70, 0.95) * gl_ * 0.55;
+        col += vec3(0.55, 0.70, 0.95) * vglow * 0.55;
         // opaque to the edge: the marched horizon owns the softness —
         // an alpha fade here reads as a dark ring against space
         fragColor = vec4(col, 1.0);
     }
 
 Backdrop Enceladus
+    # the settings it uses
+    public [ Live ] vantage : OrbitView [ OrbitView.high ]
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
+    public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     frost : true
+    # its speed paces the window
+    public func pace [] -> i32
+        return i32[ speed ]
+
     public func bg_color [ ] -> rgba
         return color
     frost_sharp : true
@@ -771,9 +763,3 @@ Backdrop Enceladus
         # shader: D-ring inner 74500 over F-ring outer 140220, and
         # the ball's 60268 over that same outer
         rings.rgeo    = vec4f [ 0.531, 0.430, 0.0, 0.0 ]
-
-# the pictures for orbiter's scene picker; last, after the bakes
-export func enceladus_thumbs []
-    names : vec string [] [ 'Enceladus' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]

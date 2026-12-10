@@ -1,9 +1,13 @@
 export software ['developer']
 # a service: the gaze on, for every app that says export gaze
 export serves ['--view gaze']
+export provides ['gaze', 'head']
 export panels ['HyperspacePanel']
 export menus ['HyperspaceApps']
 export contains ['.local/state/hyperspace']
+# what a device running the service needs from this one's state:
+# the trained nets and the cameras (by serial and stream)
+export carry ['models', 'mounts.agi']
 export cameras ['v4l2']
 # its training, run by name from this folder (in orbiter, orbiter
 # runs the line)
@@ -121,6 +125,9 @@ element hyperspace : trinity
     # ends, so does this
     public [ Launch ] owner : i32
     intern owner_seen : i64
+    # run by the service command for apps that sense it: since when
+    # no one has (0 someone does); it ends after 15 s of that
+    intern alone_at : i64
     # other apps alone using this one ('join <pid> <socket>'): each
     # gets the gaze; it ends once the owner and all of them have
     intern joined : vec string
@@ -801,7 +808,8 @@ element hyperspace : trinity
         cv.arc[ x, y, 5.0, 0.0, 6.2832 ]
         cv.paint[]
 
-    # another app alone uses this one: 'join <pid> <its socket>'
+    # another app alone uses this one: 'join <pid> <its socket>';
+    # pid 0 (another machine's orbiter): kept while its socket takes
     public func on_agent [ s: string ]
         ws : vec string s.trim[].split[ ' ' ]
         if [ ws.count < 3 || ws[ 0 ] != 'join' ] return
@@ -815,8 +823,16 @@ element hyperspace : trinity
     # the apps using this one gone (checked each second): the
     # cameras go with the last of them
     func owner_check []
-        if [ owner <= 0 ] return
         now : i64 epoch_millis[]
+        if [ getenv[ 'SILVER_SENSED' ] ]
+            if [ joined && joined.count > 0 ]
+                alone_at = 0
+            el [ alone_at == 0 ]
+                alone_at = now
+            el [ now - alone_at > 15000 ]
+                log 'hyperspace: no app senses it: it ends'
+                exit[ 0 ]
+        if [ owner <= 0 ] return
         if [ now - owner_seen < 1000 ] return
         owner_seen = now
         ifndef [ windows ]
@@ -832,12 +848,17 @@ element hyperspace : trinity
                 log 'hyperspace: its apps ended: so does this'
                 exit[ 0 ]
 
-    # a line to each app that joined
+    # a line to each app that joined; a pid 0 one that refuses goes
     func joined_send [ ln: string ]
         if [ !joined ] return
+        keep : vec string []
         for [ jn: string ] in joined
             ws : vec string jn.split[ ' ' ]
-            if [ ws.count >= 2 ] agent_path_send[ ws[ 1 ].chars, ln.chars ]
+            if [ ws.count < 2 ] continue
+            ok : bool [ agent_path_send[ ws[ 1 ].chars, ln.chars ] != 0 ]
+            if [ ok || ws[ 0 ] != '0' ] keep.push[ jn ]
+            el log 'hyperspace: {ws[ 1 ]} is gone'
+        joined = keep
 
     # the gaze to the opener ('x y' from the monitor's middle in
     # -0.5..0.5, or 'none'): orbiter hands it on to the apps that take
@@ -845,7 +866,8 @@ element hyperspace : trinity
     # a change, again every 2 s; the gaze service ends when no one is
     # there to take it
     func gaze_send [ words: string ]
-        if [ !opener || opener.count == 0 ] return
+        has_op : bool [ opener && opener.count > 0 ]
+        if [ !has_op && (!joined || joined.count == 0) ] return
         now : i64 epoch_millis[]
         if [ gaze_sent && gaze_sent == words
              && now - gaze_sent_at < 2000 ] return
@@ -853,6 +875,8 @@ element hyperspace : trinity
         gaze_sent_at = now
         ln : string 'app system hyperspace {hs_slot[]} gaze {words}\n'
         joined_send[ ln ]
+        # no opener (run alone on a machine): the joined take it
+        if [ !has_op ] return
         if [ agent_path_send[ opener.chars, ln.chars ] != 0 ]
             gaze_lost_at = 0
             return
@@ -872,14 +896,15 @@ element hyperspace : trinity
     # the head's place from the top camera ('x y gap', each answer
     # once): orbiter hands it on to the apps that say export head
     func head_send []
-        if [ !opener || opener.count == 0 ] return
+        has_op : bool [ opener && opener.count > 0 ]
+        if [ !has_op && (!joined || joined.count == 0) ] return
         ev : EyeView [ cast EyeView [ camera_view[ 0 ] ] ]
         if [ !ev || ev.head_seen == head_sent ] return
         head_sent = ev.head_seen
         ln : string 'app system hyperspace {hs_slot[]} head '
             + '{ev.head_x} {ev.head_y} {ev.head_gap}\n'
         joined_send[ ln ]
-        agent_path_send[ opener.chars, ln.chars ]
+        if [ has_op ] agent_path_send[ opener.chars, ln.chars ]
 
     # where the hand points (the bottom camera's point model), a
     # yellow dot on the screen

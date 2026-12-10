@@ -23,13 +23,93 @@ element woody : trinity
     public title : string [ 'woody' ]
     public [ Launch ] species : string [ 'betula_papyrifera' ]
     public [ Launch ] seed    : i32 [ 7 ]
-    mutable plant : WoodyPlant
+    # 1: the baked views in place of the trees (2 every other one)
+    public [ Launch ] bakes   : i32 [ 0 ]
+    # a cluster: this many a side of the species (several by
+    # commas, mixed), one patch baked as one (0: the plant alone)
+    public [ Launch ] cluster : i32 [ 0 ]
+    # scattered, up to this many in the cluster's tile, thick and
+    # thin (0: the grid)
+    public [ Launch ] scatter : i32 [ 0 ]
+    # each species' share of a cluster, by commas (none: alike)
+    public [ Launch ] shares  : string [ '' ]
+    # in layers: each species' layer, by commas (0 the canopy), and
+    # each layer's most plants (none: one layer of scatter)
+    public [ Launch ] tiers   : string [ '' ]
+    public [ Launch ] counts  : string [ '' ]
+    # bake the cluster and save it with its look as this name
+    # (clusters/<name> in the share), then show it
+    public [ Launch ] save    : string [ '' ]
+    # the view's look down at the start (degrees; 80 from above)
+    public [ Launch ] tilt    : f32 [ 17.0 ]
+    mutable plant : Plant
+
+    # the species alone, else a cluster of them, mixed and spaced
+    # by their crowns
+    func woody_or_cluster [] -> Plant
+        if [ cluster <= 0 && scatter <= 0 ]
+            return woody_plant[ species, seed, 1, false ]
+        ts : vec Plant []
+        tall : f32 [ 0.0 ]
+        for [ id: string ] in species.split[ "," ]
+            t : WoodyPlant woody_plant[ id.trim[], seed, 3, true ]
+            if [ !t ] continue
+            t.distant = true
+            ts.push[ t ]
+            tall += t.tall
+        if [ ts.count == 0 ] return null
+        tall = tall / f32[ ts.count ]
+        sh : vec f32 []
+        if [ shares.count > 0 ]
+            for [ w: string ] in shares.split[ "," ]
+                sh.push[ f32[ w.trim[].real_value[] ] ]
+        # closed: spaced by the commonest kind's crown
+        top : f32 [ ts[ 0 ].tall ]
+        if [ sh.count == ts.count ]
+            mx : f32 [ 0.0 ]
+            for [ q: i32 0, q < sh.count, q += 1 ]
+                if [ sh[ q ] > mx ]
+                    mx = sh[ q ]
+                    top = ts[ q ].tall
+        ac : i32 [ (scatter > 0) ? i32[ ceil[ sqrt[ f32[ scatter ] ] ] ]
+                   : cluster ]
+        # each layer's room: its tallest kind's crown
+        ti : vec i32 []
+        tn : vec i32 []
+        tg : vec f32 []
+        if [ tiers.count > 0 && counts.count > 0 ]
+            for [ w: string ] in tiers.split[ "," ]
+                ti.push[ i32[ w.trim[].integer_value[] ] ]
+            for [ w: string ] in counts.split[ "," ]
+                tn.push[ i32[ w.trim[].integer_value[] ] ]
+            for [ ly: i32 0, ly < tn.count, ly += 1 ]
+                hi : f32 [ 0.0 ]
+                for [ q: i32 0, q < ti.count && q < ts.count, q += 1 ]
+                    if [ ti[ q ] == ly ]
+                        hi = max[ hi, ts[ q ].tall ]
+                tg.push[ hi * 0.3 ]
+        cp : ClusterPlant [ trees: ts, shares: sh, across: ac,
+                            up_to: scatter, tier: ti, tier_n: tn,
+                            tier_gap: tg,
+                            spacing: top * 0.3, seed: seed,
+                            tall: tall, levels: 1 ]
+        if [ save.count > 0 ]
+            dir : path 'clusters'
+            dir.make_dir[]
+            nm : vec string []
+            for [ id: string ] in species.split[ "," ]
+                nm.push[ id.trim[] ]
+            cp.save_as[ 'clusters/{save}', nm, 8, 512 ]
+        return cp
 
     public func render [] -> Elements
-        if [ !plant ] plant = woody_plant[ species, seed, 1, false ]
+        if [ !plant ] plant = woody_or_cluster[]
         e : Elements [ ]
         e['view'] = PlantView [ plant: plant, wind: 0.0, detail: 0,
-            look: plant.tall * 1.8 ]
+            look: max[ plant.tall * 1.8, f32[ max[ cluster, i32[
+                ceil[ sqrt[ f32[ scatter ] ] ] ] ] ] * plant.tall
+                                             * 0.9 ],
+            bakes: bakes, tilt: radians[ tilt ] ]
         return e
 
 Plant WoodyPlant
@@ -43,6 +123,13 @@ Plant WoodyPlant
     mutable clear  : f32
     # the finest order (the twigs): 4 a tree's, 3 a shrub's
     mutable top    : i32 [ 4 ]
+    # its size against a 6 m tree's: a small shrub's steps finer
+    mutable sz     : f32 [ 1.0 ]
+    # grown coarse (a cluster's, seen from far): a tall one's steps,
+    # leaves and the gaps between them grow with it (a 60 m tree a
+    # 6 m one ten times over); else a tall one keeps a 6 m one's
+    public distant : bool
+    mutable lsc    : f32 [ 1.0 ]
 
     # the light a point gets under the crown: low and in by the
     # stems darker
@@ -71,8 +158,8 @@ Plant WoodyPlant
     # one leaf at p off its twig: its way out (d), its face (nm)
     func leaf [ p: vec3f, d: vec3f, nm: vec3f, sd: f32 ]
         k : WoodyKind kind
-        L : f32 [ k.leaf_l * 0.01 * (0.75 + 0.5 * rnd[]) ]
-        W : f32 [ k.leaf_w * 0.01 * (0.75 + 0.5 * rnd[]) ]
+        L : f32 [ k.leaf_l * 0.01 * lsc * (0.75 + 0.5 * rnd[]) ]
+        W : f32 [ k.leaf_w * 0.01 * lsc * (0.75 + 0.5 * rnd[]) ]
         if [ k.outline == 'round' ] W = L
         sv : vec3f unit[ cross3[ nm, d ] ]
         # its blade beyond a short stalk
@@ -85,10 +172,90 @@ Plant WoodyPlant
                       k.leaf_g * br,
                       k.leaf_b * br * (1.15 - 0.3 * hv) ]
         solid = 0.3
-        put[ c, 0.95, sc[ d, L * 0.42 ], sc[ sv, W * 0.42 ],
-             sc[ nm, 0.0006 ], col ]
+        if [ k.leaflets > 1 ]
+            compound[ p, d, sv, nm, L, W, col ]
+        el [ k.lobes > 1 || k.lobes < -1 ]
+            lobed[ p, d, sv, nm, st, L, W, col ]
+        el
+            put[ c, 0.95, sc[ d, L * 0.42 ], sc[ sv, W * 0.42 ],
+                 sc[ nm, 0.0006 ], col ]
         solid = 0.0
         leaves += 1
+
+    # a compound leaf: leaflets in pairs up its rachis
+    func compound [ p: vec3f, d: vec3f, sv: vec3f, nm: vec3f, L: f32,
+                    W: f32, col: vec3f ]
+        k : WoodyKind kind
+        n : i32 [ min[ k.leaflets, 9 ] ]
+        pairs : i32 [ n / 2 ]
+        # each leaflet a share of the leaf, more when fewer
+        ll : f32 [ L * 1.6 / f32[ max[ pairs + 1, 2 ] ] ]
+        lw : f32 [ min[ W, ll * 0.5 ] ]
+        for [ i: i32 0, i < pairs, i += 1 ]
+            t : f32 [ 0.25 + 0.7 * f32[ i ] / f32[ max[ pairs, 1 ] ] ]
+            for [ sd: i32 0, sd < 2, sd += 1 ]
+                sg : f32 [ (sd == 0) ? 1.0 : -1.0 ]
+                ld : vec3f unit[ vec3f [ d.x * 0.5 + sv.x * sg,
+                                         d.y * 0.5 + sv.y * sg,
+                                         d.z * 0.5 + sv.z * sg ] ]
+                ls : vec3f unit[ cross3[ nm, ld ] ]
+                c : vec3f [ p.x + d.x * L * t + ld.x * ll * 0.5,
+                            p.y + d.y * L * t + ld.y * ll * 0.5,
+                            p.z + d.z * L * t + ld.z * ll * 0.5 ]
+                put[ c, 0.95, sc[ ld, ll * 0.42 ], sc[ ls, lw * 0.42 ],
+                     sc[ nm, 0.0006 ], col ]
+        if [ (n % 2) == 1 || pairs == 0 ]
+            c : vec3f [ p.x + d.x * (L + ll * 0.4),
+                        p.y + d.y * (L + ll * 0.4),
+                        p.z + d.z * (L + ll * 0.4) ]
+            put[ c, 0.95, sc[ d, ll * 0.42 ], sc[ sv, lw * 0.42 ],
+                 sc[ nm, 0.0006 ], col ]
+
+    # a lobed leaf: fanned (a maple's) or along it (an oak's)
+    func lobed [ p: vec3f, d: vec3f, sv: vec3f, nm: vec3f, st: f32,
+                 L: f32, W: f32, col: vec3f ]
+        k : WoodyKind kind
+        n : i32 [ min[ (k.lobes > 0) ? k.lobes : 0 - k.lobes, 9 ] ]
+        b : vec3f [ p.x + d.x * st, p.y + d.y * st, p.z + d.z * st ]
+        if [ k.lobes > 0 ]
+            # fanned: up to 75 degrees either side of the midrib
+            for [ i: i32 0, i < n, i += 1 ]
+                a : f32 [ (f32[ i ] / f32[ n - 1 ] - 0.5) * 2.6 ]
+                ca : f32 [ cos[ a ] ]
+                sa : f32 [ sin[ a ] ]
+                ld : vec3f unit[ vec3f [ d.x * ca + sv.x * sa,
+                                         d.y * ca + sv.y * sa,
+                                         d.z * ca + sv.z * sa ] ]
+                ls : vec3f unit[ cross3[ nm, ld ] ]
+                ln : f32 [ L * (0.55 - 0.15 * abs[ a ] / 1.3) ]
+                o : f32 [ ln * 0.55 ]
+                c : vec3f [ b.x + ld.x * o, b.y + ld.y * o,
+                            b.z + ld.z * o ]
+                put[ c, 0.95, sc[ ld, ln * 0.45 ],
+                     sc[ ls, W * 1.6 / f32[ n ] * 0.42 ],
+                     sc[ nm, 0.0006 ], col ]
+            return
+        # along the midrib: a narrow middle and lobes either side
+        put[ vec3f [ b.x + d.x * L * 0.5, b.y + d.y * L * 0.5,
+                     b.z + d.z * L * 0.5 ], 0.95, sc[ d, L * 0.45 ],
+             sc[ sv, W * 0.12 ], sc[ nm, 0.0006 ], col ]
+        pairs : i32 [ max[ n / 2, 1 ] ]
+        for [ i: i32 0, i < pairs, i += 1 ]
+            t : f32 [ 0.2 + 0.65 * f32[ i ]
+                      / f32[ max[ pairs - 1, 1 ] ] ]
+            for [ sd: i32 0, sd < 2, sd += 1 ]
+                sg : f32 [ (sd == 0) ? 1.0 : -1.0 ]
+                ld : vec3f unit[ vec3f [ d.x * 0.4 + sv.x * sg,
+                                         d.y * 0.4 + sv.y * sg,
+                                         d.z * 0.4 + sv.z * sg ] ]
+                ls : vec3f unit[ cross3[ nm, ld ] ]
+                lo : f32 [ W * 0.5 * (1.0 - 0.4 * abs[ t - 0.5 ]) ]
+                c : vec3f [ b.x + d.x * L * t + ld.x * lo * 0.5,
+                            b.y + d.y * L * t + ld.y * lo * 0.5,
+                            b.z + d.z * L * t + ld.z * lo * 0.5 ]
+                put[ c, 0.95, sc[ ld, lo * 0.5 ],
+                     sc[ ls, L / f32[ pairs ] * 0.3 ],
+                     sc[ nm, 0.0006 ], col ]
 
     # catkins (an alder's cones, a birch's): small, brown, hanging
     func catkin [ p: vec3f ]
@@ -111,8 +278,8 @@ Plant WoodyPlant
         d  : vec3f d0
         twig : bool [ ord == top ]
         # a step along it: shorter the finer it is
-        h  : f32 [ (ord == 1) ? 0.05
-                 : ((twig) ? 0.015 : ((ord == 2) ? 0.03 : 0.02)) ]
+        h  : f32 [ sz * ((ord == 1) ? 0.05
+                 : ((twig) ? 0.015 : ((ord == 2) ? 0.03 : 0.02))) ]
         wand : f32 [ (ord == 1) ? 0.012 : 0.02 + 0.03 * f32[ ord ] ]
         # up toward the light (an erect crown more), down by weight
         # out along the finer wood
@@ -123,12 +290,12 @@ Plant WoodyPlant
         # the first side axis: past the clear trunk on a tree's
         # trunk, near the foot on a shrub's stem
         first : f32 [ (ord == 1) ? L * clear : L * 0.1 ]
-        gap : f32 [ (ord == 1) ? 0.2 : ((ord == top - 1) ? 0.05
-                                         : 0.12) ]
+        gap : f32 [ sz * ((ord == 1) ? 0.2 : ((ord == top - 1) ? 0.05
+                                              : 0.12)) ]
         next : f32 [ first ]
         # leaves on the twigs a leaf's length apart (fuller:
         # closer), two at a node (a spur's)
-        lgap : f32 [ k.leaf_l * 0.011 / max[ k.dense, 0.3 ] ]
+        lgap : f32 [ k.leaf_l * 0.011 * lsc / max[ k.dense, 0.3 ] ]
         lnext : f32 [ 0.0 ]
         s : f32 [ 0.0 ]
         while [ s < L ]
@@ -139,7 +306,7 @@ Plant WoodyPlant
             d = unit[ vec3f [ d.x + nx * wand, d.y + ny * wand * 0.5
                               + rise - sag * fr, d.z + nz * wand ] ]
             p = vec3f [ p.x + d.x * h, p.y + d.y * h, p.z + d.z * h ]
-            r : f32 [ max[ r0 * (1.0 - fr * 0.8), 0.002 ] ]
+            r : f32 [ max[ r0 * (1.0 - fr * 0.8), 0.002 * sz ] ]
             sv : vec3f unit[ cross3[ d, vec3f [ 0.0, 1.0, 0.0 ] ] ]
             uv : vec3f cross3[ sv, d ]
             # its wood: one smooth tube (twigs every other step)
@@ -180,9 +347,9 @@ Plant WoodyPlant
                 Lc : f32 [ 0.0 ]
                 if [ ord == 1 ] Lc = reach * env * (0.75 + 0.5 * rnd[])
                 el [ ord + 1 == top ]
-                    Lc = 0.12 + 0.25 * rnd[]
-                el Lc = min[ rest * 0.6, 0.4 + 1.2 * rnd[] ]
-                if [ Lc > 0.05 ]
+                    Lc = (0.12 + 0.25 * rnd[]) * sz
+                el Lc = min[ rest * 0.6, (0.4 + 1.2 * rnd[]) * sz ]
+                if [ Lc > 0.05 * sz ]
                     limb[ p, cd, Lc, r * 0.5, ord + 1,
                           sd * 1.37 + s * 3.1 ]
             # leaves on the twigs, and the outer third of the wood
@@ -226,7 +393,9 @@ Plant WoodyPlant
         single : bool [ k.stems <= 1 ]
         # the crown: a tree's from a third of its height up, a
         # shrub's from near its foot
-        reach = H * ((k.shape == 'rounded') ? 0.32
+        sz = clamp[ H / 6.0, 0.15, (distant) ? 100.0 : 1.0 ]
+        lsc = max[ sz, 1.0 ]
+        reach = H * ((k.shape == 'rounded') ? 0.4
                      : ((k.shape == 'vase') ? 0.3 : 0.26))
         clear = (single) ? 0.3 + 0.15 * rnd[] : 0.1
         top = (single) ? 4 : 3
@@ -243,8 +412,8 @@ Plant WoodyPlant
             d0 : vec3f [ cos[ az ] * sin[ tilt ], cos[ tilt ],
                          sin[ az ] * sin[ tilt ] ]
             Ls : f32 [ (single) ? H * 0.97 : H * (0.7 + 0.3 * rnd[]) ]
-            r0 : f32 [ (single) ? 0.007 * H + 0.02
-                                : 0.004 * H + 0.01 ]
+            r0 : f32 [ (single) ? 0.007 * H + 0.02 * sz
+                                : 0.004 * H + 0.01 * sz ]
             wf_b = f32[ i ] * 3.7
             limb[ p0, d0, Ls, r0, 1, f32[ i ] * 17.3 + f32[ seed ] ]
         log 'woody: {k.common}: level {level}: {ns} stems, {n} Gaussians, {leaves} leaves, {woods} wood pieces'
@@ -258,6 +427,11 @@ func woody_plant [ ident: string, seed: i32, lv: i32, merged: bool ]
     for [ w: WoodyKind ] in bk.kinds
         if [ w.ident == ident || !k ] k = w
         if [ w.ident == ident ] break
+    # earth_terrain's regions' broadleaf trees and shrubs
+    if [ !k || k.ident != ident ]
+        for [ w: WoodyKind ] in woody_book_at[ 'broadleaf.agi',
+                '../silver-earth_terrain/broadleaf.agi' ].kinds
+            if [ w.ident == ident ] k = w
     if [ !k ] return null
     return WoodyPlant [ kind: k, tall: k.tall, seed: seed, levels: lv,
                         merged: merged, ground: false ]

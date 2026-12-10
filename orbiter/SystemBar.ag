@@ -548,6 +548,35 @@ BarButton BarTitle
         field_char[ a, ev ]
         ev.no_default = true
 
+# the bar's search: words typed find in the navigator (opened for
+# them when the window shows none); Esc puts it away
+BarButton BarFind
+    style : CSS {
+        layers.face:
+            label_align: 0.0 0.5
+            label_offset: 10 0
+            editable: true
+        layers.body:
+            stroke_color: #806bffff
+            fill_color: #4d3dbc55
+    }
+
+    func on_key [ ev: Event ]
+        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        if [ ev.key.state && i32[ ev.key.unicode ] == 256 ]
+            if [ orb ] orb.bar_find_end[]
+            ev.no_default = true
+            return
+        field_key[ a, ev ]
+        if [ orb ] orb.bar_find_changed[ edit ]
+        ev.no_default = true
+
+    func on_char [ ev: Event ]
+        field_char[ a, ev ]
+        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        if [ orb ] orb.bar_find_changed[ edit ]
+        ev.no_default = true
+
 # measures the site's and domain's words in their fonts; a change
 # lays the title out again
 Layer BarMeasure

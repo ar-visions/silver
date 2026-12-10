@@ -10785,6 +10785,19 @@ static void emit_export_exit(aether a) {
     LLVMPositionBuilderAtEnd(B, bb_go);
 }
 
+// a source file's FNV-1a hash as hex ("0" when unread)
+static void export_source_hash(path f, char* out, int n) {
+    snprintf(out, n, "0");
+    if (!f) return;
+    FILE* sf = fopen(f->chars, "rb");
+    if (!sf) return;
+    u64 h = 1469598103934665603ull;
+    int c;
+    while ((c = fgetc(sf)) != EOF) { h ^= (u64)(u8)c; h *= 1099511628211ull; }
+    fclose(sf);
+    snprintf(out, n, "%016llx", (unsigned long long)h);
+}
+
 // module init tail: run export funcs when SILVER_EXPORT is set —
 // artifact producers, no pass/fail verification
 static void emit_export_funcs(aether a, Au_t module_base, efunc f) {
@@ -10809,19 +10822,8 @@ static void emit_export_funcs(aether a, Au_t module_base, efunc f) {
     LLVMPositionBuilderAtEnd(B, bb_run);
     efunc fn_drop = (efunc)u(efunc,
         find_member(etypeid(Au)->autype, "drop", AU_MEMBER_FUNC, 0, false));
-    // each export runs once per source: a stamp of the module file's
-    // hash, written after it ran (--export forces it again)
-    char src_hash[32] = "0";
-    if (a->module_file) {
-        FILE* sf = fopen(a->module_file->chars, "rb");
-        if (sf) {
-            u64 h = 1469598103934665603ull;
-            int c;
-            while ((c = fgetc(sf)) != EOF) { h ^= (u64)(u8)c; h *= 1099511628211ull; }
-            fclose(sf);
-            snprintf(src_hash, sizeof(src_hash), "%016llx", (unsigned long long)h);
-        }
-    }
+    // each export runs once per source: a stamp of the hash of the
+    // file it is written in, written after it ran (--export forces it)
     LLVMTypeRef  i32t   = LLVMInt32TypeInContext(a->module_ctx);
     LLVMTypeRef  pp[2]  = { i8p, i8p };
     LLVMTypeRef  due_ty = LLVMFunctionType(i32t, pp, 2, 0);
@@ -10830,11 +10832,14 @@ static void emit_export_funcs(aether a, Au_t module_base, efunc f) {
     LLVMTypeRef  don_ty = LLVMFunctionType(LLVMVoidTypeInContext(a->module_ctx), pp, 2, 0);
     LLVMValueRef don_fn = LLVMGetNamedFunction(a->module_ref, "au_export_done");
     if (!don_fn) don_fn = LLVMAddFunction(a->module_ref, "au_export_done", don_ty);
-    LLVMValueRef hash_v = LLVMBuildGlobalStringPtr(B, src_hash, "");
     members(module_base, mem) {
         if (!is_export_fn(mem)) continue;
         efunc tf = (efunc)u(efunc, mem);
         if (!tf) continue;
+        char src_hash[32];
+        export_source_hash(tf->source_file ? tf->source_file : a->module_file,
+            src_hash, sizeof(src_hash));
+        LLVMValueRef hash_v = LLVMBuildGlobalStringPtr(B, src_hash, "");
         char buf[512];
         // args must all be default-constructible classes
         bool constructible = true;

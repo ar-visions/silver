@@ -1,0 +1,78 @@
+extend pine
+
+# one conifer as its data say, and where each came from
+class ConiferKind
+    public ident   : string
+    public taxon   : string
+    public common  : string
+    public genus   : string
+    public source  : string
+    # its height (m)
+    public tall    : f32 [ 15.0 ]
+    # its crown: spire, cone, column or dome
+    public crown   : string [ 'cone' ]
+    # needles: 0 single, 1 bundles, 2 spur tufts, 3 scales
+    public form    : i32 [ 0 ]
+    # a needle's length (cm); a bundle's needles
+    public needle  : f32 [ 1.2 ]
+    public bundle  : i32 [ 1 ]
+    # branches drooping (over 1) or reaching up (lift)
+    public droop   : f32 [ 1.0 ]
+    public lift    : f32 [ 0.5 ]
+    # the trunk clear of branches: a share (0 unsaid)
+    public clear   : f32 [ 0.0 ]
+    # the share of branches grown (USDA's foliage porosity)
+    public full    : f32 [ 1.0 ]
+    # needle hue: -1 blue .. 1 yellow
+    public hue     : f32 [ 0.0 ]
+    public deciduous : bool
+    # its bark's colour (linear)
+    public bark_r  : f32 [ 0.11 ]
+    public bark_g  : f32 [ 0.09 ]
+    public bark_b  : f32 [ 0.08 ]
+
+class ConiferBook
+    public kinds : vec ConiferKind
+
+# the book as earth_terrain's build wrote it
+func conifer_book_read [] -> ConiferBook
+    bk : ConiferBook [ kinds: vec ConiferKind [] ]
+    f : path 'conifers.agi'
+    if [ !f.exists[] ] f = path '../silver-earth_terrain/conifers.agi'
+    tx : string f.load[ typeid[ string ], null ]
+    if [ !tx ]
+        log 'pine: no conifers.agi (the earth_terrain build makes it)'
+        return bk
+    Au.parse_agi[ null, tx.chars, bk ]
+    return bk
+
+# a conifer of the book by its ident (null when not there)
+func conifer_kind [ ident: string ] -> ConiferKind
+    for [ k: ConiferKind ] in conifer_book_read[].kinds
+        if [ k.ident == ident ] return k
+    return null
+
+# a tree grown from a conifer's data
+func conifer_tree [ k: ConiferKind, seed: i32, lv: i32, merged: bool ]
+    -> PineTree
+    t : PineTree [ tall: k.tall, seed: seed, levels: lv,
+                   merged: merged, form: k.form,
+                   needle: k.needle * 0.01, full: k.full,
+                   clear: (k.clear > 0.0) ? k.clear : 0.09,
+                   droop: k.droop, lift: k.lift, hue: k.hue,
+                   bark_r: k.bark_r / 0.11, bark_g: k.bark_g / 0.09,
+                   bark_b: k.bark_b / 0.08 ]
+    # the crown's outline and width by its kind
+    if [ k.crown == 'spire' ]
+        t.shape = 1.2
+        t.width = 0.6
+    el [ k.crown == 'column' ]
+        t.shape = 0.5
+        t.width = 0.6
+    el [ k.crown == 'dome' ]
+        t.dome = 0.8
+        t.width = 1.0
+    el
+        t.shape = 0.85
+        t.width = 0.85
+    return t
