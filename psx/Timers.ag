@@ -60,7 +60,7 @@ class Timers
         if [ n <= 0 ] return
         m : u32 [ mode[ t ] ]
         c : i64 [ i64[ count[ t ] ] + n ]
-        tg : i64 [ i64[ target[ t ] ] ]
+        tg : i64 [ target[ t ] ]
         hit : bool [ false ]
         if [ i64[ count[ t ] ] < tg && c >= tg ]
             mode[ t ] = mode[ t ] | 0x800

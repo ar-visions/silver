@@ -1,5 +1,7 @@
-# the docked windows' layout: splits of splits, a leaf a pane
-extend orbiter
+# splits: the docked windows' layout, splits of splits, a leaf a
+# window (a number the shell gives it); saved as a list of numbers
+
+export 0.1.0
 
 # a split's children (across, or top to bottom), or a leaf's pane
 class PaneNode
@@ -16,7 +18,7 @@ class PaneNode
             out.push[ pane ]
             return
         out.push[ (down) ? -2 : -1 ]
-        out.push[ i32[ kids.count ] ]
+        out.push[ kids.count ]
         for [ k: PaneNode ] in kids
             k.write[ out ]
 

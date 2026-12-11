@@ -117,11 +117,11 @@ func land_conifer_text [ k: ConiferKind, t: string, top: f32 ]
                 k.form = 1
                 leaf_set = true
                 # the count after the bundles' own ' of '
-                bt : i32 [ i32[ s.index_of[ 'fascicles' ] ] ]
+                bt : i32 [ s.index_of[ 'fascicles' ] ]
                 if [ bt < 0 ] bt = i32[ s.index_of[ 'bundles' ] ]
                 if [ bt < 0 ] bt = 0
                 rest : string s.mid[ bt, s.count - bt ]
-                at : i32 [ i32[ rest.index_of[ ' of ' ] ] ]
+                at : i32 [ rest.index_of[ ' of ' ] ]
                 n : i32 [ 0 ]
                 if [ at >= 0 ]
                     n = land_count_word[ rest.mid[ at + 4, 8 ] ]

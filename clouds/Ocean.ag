@@ -574,7 +574,7 @@ class Ocean
         jsd = vec f32 [] [ sqrt[ jv[ 0 ] ], sqrt[ jv[ 1 ] ],
                            sqrt[ jv[ 2 ] ] ]
         log 'ocean: wind {U} m/s, waves {4.0 * sqrt[ var ]} m'
-        bytes : i64 [ i64[ nn * 3 ] * 16 ]
+        bytes : i64 [ (nn * 3) * 16 ]
         h0 = ocean_upload[ vk, bytes, data ]
         wind = U
         if [ m_spec ]

@@ -165,7 +165,7 @@ element psx : trinity
         if [ !f ]
             log 'psx: no BIOS at {file}'
             return false
-        got : i64 [ i64[ fread[ bus.bios, 1, BIOS_SIZE, f ] ] ]
+        got : i64 [ fread[ bus.bios, 1, BIOS_SIZE, f ] ]
         fclose[ f ]
         if [ got != i64[ BIOS_SIZE ] ]
             log 'psx: BIOS is {got} bytes, not {BIOS_SIZE}'
@@ -380,7 +380,7 @@ element psx : trinity
         # VRAM drawn at the scale that fills the window's pixels
         tall : f32 [ min[ bounds.h, bounds.w * 0.75 ] * w.scale ]
         # by 240 lines, so a switch to 480 keeps the same scale
-        want : i32 [ i32[ ceil[ tall / 240.0 ] ] ]
+        want : i32 [ ceil[ tall / 240.0 ] ]
         bus.gpu.set_scale[ clamp[ want, 1, 8 ] ]
         shown : bus.gpu.present[]
         cv.fill_color[ '#000' ]

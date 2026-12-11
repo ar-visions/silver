@@ -2918,8 +2918,8 @@ element SvgView
     # 160)^2) so near it all reaches full
     func lines_end [ cv: Canvas ]
         ln : line_layer
-        fw : f32 [ f32[ ln.content_w ] ]
-        fh : f32 [ f32[ ln.content_h ] ]
+        fw : f32 [ ln.content_w ]
+        fh : f32 [ ln.content_h ]
         if [ !near_mask ]
             near_mask = Canvas [ vk: cv.vk, w: cv.w,
                                  width: ln.content_w,
@@ -2934,7 +2934,7 @@ element SvgView
         for [ k: i32 0, k <= 8, k += 1 ]
             t : f32 [ k / 8.0 ]
             w : f32 [ (1.0 - t) * (1.0 - t) ]
-            av : u32 [ u32[ w * 255.0 ] ]
+            av : u32 [ w * 255.0 ]
             rg.add_stop[ t, (av << 24) | 0xffffff ]
         nm.stroke_width[ 0.0 ]
         nm.set_fill_gradient[ rg ]

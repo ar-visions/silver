@@ -254,6 +254,8 @@ class AppView
     # its builds applied as they land (the app's own default), or
     # held until Reload
     mutable manual_reload : bool
+    # it takes its window's search (the app said so)
+    mutable searches   : bool
 
     func extensions [] -> vec string
         return vec string []
@@ -272,7 +274,7 @@ class AppView
             start[]
         if [ slot < 0 ] return
         # the display language: told once, again on a change
-        lv : i32 [ i32[ display_language ] ]
+        lv : i32 [ display_language ]
         if [ ready && lang_told != lv ]
             host_post2[ slot, 1, i32[ HM.language ], lv, 0, 0 ]
             lang_told = lv
@@ -307,6 +309,7 @@ class AppView
                 panel_on    = (host_pb[] & 1) != 0
                 has_outline = (host_pa[] & 2) != 0
                 outline_on  = (host_pb[] & 2) != 0
+                searches    = (host_pa[] & 4) != 0
                 wp : cast Window [ cv.w ]
                 if [ wp ] wp.restyle = true
             el [ t == i32[ HM.pick ] ]
@@ -339,7 +342,7 @@ class AppView
                     vt : local i8 [ 1024 ]
                     vn_ : i32 [
                         (views_buf.count < 1023)
-                        ? i32[ views_buf.count ] : 1023 ]
+                        ? views_buf.count : 1023 ]
                     for [ j_: i32 0, j_ < vn_, j_ += 1 ]
                         vt[ j_ ] = i8[ views_buf[ j_ ] ]
                     vt[ vn_ ] = 0
@@ -419,7 +422,7 @@ class AppView
                     tb : local i8 [ 1024 ]
                     tn : i32 [
                         (title_buf.count < 1023)
-                        ? i32[ title_buf.count ] : 1023 ]
+                        ? title_buf.count : 1023 ]
                     for [ j_: i32 0, j_ < tn, j_ += 1 ]
                         tb[ j_ ] = i8[ title_buf[ j_ ] ]
                     tb[ tn ] = 0
@@ -985,10 +988,10 @@ class AppView
         if [ sc <= 0.0 ] sc = 1.0
         m : rect screen_rect[]
         p : vec2f window_screen_pos[]
-        x : i32 [ i32[ p.x - m.x + cv.transform_tx[] + bounds.x * sc ] ]
-        y : i32 [ i32[ p.y - m.y + cv.transform_ty[] + bounds.y * sc ] ]
-        mw : i32 [ i32[ m.w ] ]
-        mh : i32 [ i32[ m.h ] ]
+        x : i32 [ p.x - m.x + cv.transform_tx[] + bounds.x * sc ]
+        y : i32 [ p.y - m.y + cv.transform_ty[] + bounds.y * sc ]
+        mw : i32 [ m.w ]
+        mh : i32 [ m.h ]
         if [ mw != told_w || mh != told_h ]
             told_w = mw
             told_h = mh
@@ -1025,7 +1028,7 @@ class AppView
         body : string lp.load[ typeid[string], null ]
         if [ !body ] return step_txt
         rows : body.split[ '\n' ]
-        for [ i: i32 i32[ rows.count ] - 1, i >= 0, i -= 1 ]
+        for [ i: i32 rows.count - 1, i >= 0, i -= 1 ]
             ln : string rows[ i ]
             # its own words, then the module in brackets
             if [ !ln.starts_with[ '[' ] ] continue
@@ -1228,6 +1231,11 @@ class AppView
 
     # the module declares an opener launch prop of its own
     func takes_opener [ mod: string ] -> bool
+        return takes_prop[ mod, 'opener' ]
+
+    # the module declares a prop of this name of its own
+    func takes_prop [ mod: string, name: string ] -> bool
+        if [ !mod ] return false
         agi : path '{inst_root[]}/export/silver-{mod}.props.agi'
         if [ !agi.exists[] ] return false
         sp : string agi.load[ typeid[string], null ]
@@ -1236,7 +1244,7 @@ class AppView
         Au.parse_agi[ null, sp.chars, lp ]
         if [ !lp.props ] return false
         for [ p: Prop ] in lp.props
-            if [ p.ident == 'opener' && p.module == mod ] return true
+            if [ p.ident == name && p.module == mod ] return true
         return false
 
     # orbiter's own socket by its path: the app's view shares it
@@ -1281,7 +1289,7 @@ class AppView
     # dropped paths go to the app as one text, a 0 byte last
     func on_drop_text [ t: string ] -> bool
         if [ ended || paused || slot < 0 || !t ] return false
-        n : i32 [ i32[ t.count ] ]
+        n : i32 [ t.count ]
         for [ i: i32 0, i < n, i += 3 ]
             lead : i32 [ (i32 t.chars[ i ]) & 255 ]
             mid  : i32 [ (i + 1 < n) ? (i32 t.chars[ i + 1 ]) & 255 : 0 ]

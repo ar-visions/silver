@@ -24,15 +24,15 @@ func hs_job_line [ jn: string ] -> string
     f : path '{path.path_install[]}/export/silver-hyperspace.agi'
     tx : string f.load[ typeid[ string ], null ]
     if [ !tx ] return ''
-    at : i32 [ i32[ tx.index_of[ 'jobs: ' ] ] ]
+    at : i32 [ tx.index_of[ 'jobs: ' ] ]
     if [ at < 0 ] return ''
     rest : tx.mid[ at, tx.count - at ]
-    e_ : i32 [ i32[ rest.index_of[ '\n' ] ] ]
+    e_ : i32 [ rest.index_of[ '\n' ] ]
     v : string [ (e_ >= 0) ? rest.mid[ 0, e_ ] : rest ]
     pieces : vec string v.split[ "'" ]
     for [ i: i32 1, i < pieces.count, i += 2 ]
         w : string pieces[ i ]
-        sp : i32 [ i32[ w.index_of[ ' ' ] ] ]
+        sp : i32 [ w.index_of[ ' ' ] ]
         if [ sp > 0 && w.mid[ 0, sp ] == jn ]
             return w.mid[ sp + 1, w.count - sp - 1 ]
     return ''
@@ -77,7 +77,7 @@ func hs_job_go [ jn: string, opener: string ]
     sr : path '{path.path_install[]}/build/silver-hyperspace.source'
     st : string sr.load[ typeid[ string ], null ]
     if [ !st ] return
-    nl : i32 [ i32[ st.index_of[ '\n' ] ] ]
+    nl : i32 [ st.index_of[ '\n' ] ]
     ag : path [ (nl > 0) ? st.mid[ 0, nl ] : st.trim[] ]
     root : string '{ag.parent_dir[]}'
     sh : string {
@@ -177,8 +177,8 @@ element JobLog
         cv.set_font[ shared_font[ cv, mono, label_px[ cv, 13.0 ] ] ]
         cv.fill_color[ rgba [ '#ffffffb0' ] ]
         lh : f32 [ 17.0 ]
-        fit : i32 [ i32[ (bounds.h - 40.0) / lh ] ]
-        n : i32 [ i32[ lines.count ] ]
+        fit : i32 [ (bounds.h - 40.0) / lh ]
+        n : i32 [ lines.count ]
         # the last line is the one being written: none when empty
         if [ n > 0 && lines[ n - 1 ].count == 0 ] n -= 1
         from : i32 [ max[ n - fit, 0 ] ]

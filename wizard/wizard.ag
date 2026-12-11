@@ -174,7 +174,7 @@ func folder_bytes [ dir: string ] -> i64
         if [ e.is_dir[] ] total += folder_bytes[ '{e}' ]
         el
             st : struct stat
-            if [ stat[ '{e}'.chars, @st ] == 0 ] total += i64[ st.st_size ]
+            if [ stat[ '{e}'.chars, @st ] == 0 ] total += st.st_size
     return total
 
 # an orbiter-os folder on the partition: the install writes over
@@ -1200,7 +1200,7 @@ element DiskMap
             n : i64 [ 0 ]
             if [ m.gap ] n = gaps[ m.index ].bytes
             el n = dk.parts[ m.index ].bytes
-            v : f32 [ f32[ f64[ n ] / f64[ dk.bytes ] ] ]
+            v : f32 [ f64[ n ] / f64[ dk.bytes ] ]
             if [ v < 0.03 ] v = 0.03
             sizes.push[ v ]
             total += v
@@ -1272,7 +1272,7 @@ element DiskMap
         m : MapSeg shrinking[]
         if [ !m || !bounds ] return
         p : Part dk.parts[ m.index ]
-        f : f32 [ f32[ f64[ p.shown[] ] / f64[ p.bytes ] ] ]
+        f : f32 [ f64[ p.shown[] ] / f64[ p.bytes ] ]
         x : f32 [ (m.x0 + (m.x1 - m.x0) * f) * bounds.w ]
         dx : f32 [ ev.mouse.pos.x - x ]
         if [ dx > 8.0 || dx < -8.0 ] return
@@ -1329,7 +1329,7 @@ element WizBar
         bh : f32 [ bounds.h ]
         r  : f32 [ min[ radius, bh * 0.5 ] ]
         secs : f64 [ f64[ epoch_micros[] ] / 1000000.0 ]
-        t  : f32 [ f32[ secs - floor[ secs / period ] * period ] ]
+        t  : f32 [ secs - floor[ secs / period ] * period ]
         # it enters and leaves a whole reach beyond each end, at the
         # speed that crosses the bar in sweep seconds
         out  : f32 [ reach * fill_reach ]

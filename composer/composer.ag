@@ -244,7 +244,7 @@ func clip_of [ t: DemuxTrack, got: vec DemuxSample ] -> AudioClip
             offs.push[ o ]
             szs.push[ n_ ]
             o += n_
-    return aac_clip[ @t.config[ 0 ], i32[ t.config.count ], @data[ 0 ],
+    return aac_clip[ @t.config[ 0 ], t.config.count, @data[ 0 ],
                      offs, szs, t.shift ]
 
 # a reference voice: a .wav, or the AAC sound of an mp4/m4a/mov
@@ -258,7 +258,7 @@ func voice_clip [ p: path ] -> AudioClip
     if [ dm.read_bytes[ @bytes[ 0 ], bytes.count ] ]
         for [ t: DemuxTrack ] in dm.tracks
             if [ t.kind == 2 && t.samples[] > 0 ]
-                return aac_clip[ @t.config[ 0 ], i32[ t.config.count ],
+                return aac_clip[ @t.config[ 0 ], t.config.count,
                                  @bytes[ 0 ],
                     t.offsets, t.sizes, t.shift ]
         return null
@@ -384,14 +384,14 @@ class Media
         dec = Decoder [ vk: vk ]
         ok : bool [
             (is_hevc[ vt.codec ])
-            ? dec.config_hevc[ @vt.config[ 0 ], i32[ vt.config.count ] ]
-            : dec.config[ @vt.config[ 0 ], i32[ vt.config.count ] ] ]
+            ? dec.config_hevc[ @vt.config[ 0 ], vt.config.count ]
+            : dec.config[ @vt.config[ 0 ], vt.config.count ] ]
         if [ !ok ] return false
         width  = dec.width
         height = dec.height
         planes = Planes [ vk: vk, w: w, bt709: height >= 720 ]
         if [ at && vt.samples[] > 0 && at.samples[] > 0 ]
-            sound = aac_clip[ @at.config[ 0 ], i32[ at.config.count ],
+            sound = aac_clip[ @at.config[ 0 ], at.config.count,
                               @bytes[ 0 ],
                 at.offsets, at.sizes, at.shift ]
         return true
@@ -441,7 +441,7 @@ class Media
                 continue
             ds : DemuxSample samples[ next ]
             next += 1
-            dec.decode[ @ds.data[ 0 ], i32[ ds.data.count ], ds.pts ]
+            dec.decode[ @ds.data[ 0 ], ds.data.count, ds.pts ]
 
 # one piece of the output in order: a span of the take, or a cut
 # to an insert while the take holds
@@ -478,7 +478,7 @@ class Source
             dm.append[ chunk, n ]
             for [ ds: DemuxSample ] in dm.ready
                 if [ ds.track == track ]
-                    dec.decode[ @ds.data[ 0 ], i32[ ds.data.count ],
+                    dec.decode[ @ds.data[ 0 ], ds.data.count,
                                 ds.pts ]
             dm.ready.clear[]
         f : VideoFrame dec.frames[ taken ]
@@ -860,7 +860,7 @@ class Composer
         sr : Source [ vk: vk_, fd: sfd, dm: Demux [], track: vt.id,
                       scale: vt.timescale,
             dec: Decoder [ vk: vk_ ] ]
-        cn : i32 [ i32[ vt.config.count ] ]
+        cn : i32 [ vt.config.count ]
         ok : bool [
             (is_hevc[ vt.codec ])
             ? sr.dec.config_hevc[ @vt.config[ 0 ], cn ]
@@ -1066,8 +1066,8 @@ class Composer
             dec: Decoder [ vk: vk_ ] ]
         ok_ : bool [
             (is_hevc[ vt.codec ])
-            ? sr.dec.config_hevc[ @vt.config[ 0 ], i32[ vt.config.count ] ]
-            : sr.dec.config[ @vt.config[ 0 ], i32[ vt.config.count ] ] ]
+            ? sr.dec.config_hevc[ @vt.config[ 0 ], vt.config.count ]
+            : sr.dec.config[ @vt.config[ 0 ], vt.config.count ] ]
         if [ !ok_ ]
             problems.push[ 'render: the take cannot be decoded here' ]
             close[ sfd ]
@@ -1237,9 +1237,9 @@ class Composer
         split : bool [
             app && mic && app.frames >= snd.frames
             && mic.frames >= snd.frames ]
-        rate : f64 [ f64[ snd.rate ] ]
-        ch : i64 [ i64[ snd.channels ] ]
-        fade : i64 [ i64[ rate * 0.05 ] ]
+        rate : f64 [ snd.rate ]
+        ch : i64 [ snd.channels ]
+        fade : i64 [ rate * 0.05 ]
         for [ m: Mute ] in mutes
             a0 : i64 [ m.from * rate ]
             a1 : i64 [ m.to * rate ]
@@ -2074,12 +2074,12 @@ expect func t_hevc_decode [] -> bool
         dm.append[ chunk, n ]
         if [ !configured && dm.tracks.count > 0 ]
             t0 : DemuxTrack dm.tracks[ 0 ]
-            if [ !dec.config_hevc[ @t0.config[ 0 ], i32[ t0.config.count ] ] ]
+            if [ !dec.config_hevc[ @t0.config[ 0 ], t0.config.count ] ]
                 return false
             configured = true
         for [ s: DemuxSample ] in dm.ready
             if [ s.track == 1 ]
-                dec.decode[ @s.data[ 0 ], i32[ s.data.count ], s.pts ]
+                dec.decode[ @s.data[ 0 ], s.data.count, s.pts ]
                 samples += 1
         dm.ready.clear[]
     close[ fd ]

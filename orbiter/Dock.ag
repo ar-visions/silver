@@ -195,7 +195,7 @@ element DockIcon
         nm : string (name && name.count > 0) ? name : file.filename[]
         # 14 px at rest, with the font scale
         un : f32 ux_unit[ w ]
-        fpx : i32 [ i32[ round[ 14.0 * un ] ] ]
+        fpx : i32 [ round[ 14.0 * un ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', fpx ] ]
         cv.font_size[ fpx ]
@@ -265,7 +265,7 @@ func orbiter.dock_pane [ i: i32 ]
             close_pane[ desk ]
             if [ desk < pi ] pi -= 1
     el
-        for [ q: i32 i32[ editor_slots.count ] - 1, q >= 0, q -= 1 ]
+        for [ q: i32 editor_slots.count - 1, q >= 0, q -= 1 ]
             if [ q == pi || pane_floats[ q ] || !pane_empty[ q ] ]
                 continue
             close_pane[ q ]
@@ -321,7 +321,7 @@ func orbiter.dock_settle [ dp: i32, side: i32 ]
 func orbiter.dock_full [ pi: i32 ]
     dock_in[ pi ]
     dp : i32 [ pi ]
-    for [ q: i32 i32[ editor_slots.count ] - 1, q >= 0, q -= 1 ]
+    for [ q: i32 editor_slots.count - 1, q >= 0, q -= 1 ]
         if [ q == dp || pane_floats[ q ] || pane_out[ q ]
              || !pane_empty[ q ] ]
             continue
@@ -530,8 +530,8 @@ func orbiter.dock_drag_frame []
     pd : bool [ drag_pin && drag_pin.count > 0 ]
     if [ pd ] np -= 1
     if [ pd && pe ]
-        dx : f32 [ f32[ ux.mouse.x ] - drag_x0 ]
-        dy : f32 [ f32[ ux.mouse.y ] - drag_y0 ]
+        dx : f32 [ ux.mouse.x - drag_x0 ]
+        dy : f32 [ ux.mouse.y - drag_y0 ]
         if [ !drag_moved && dx * dx + dy * dy > 36.0 ]
             drag_moved = true
             # in the rows' own place: the scroll added back
@@ -540,12 +540,12 @@ func orbiter.dock_drag_frame []
             live       = true
         if [ drag_moved ]
             top  : f32 [ f32[ np ] * dock_w[] + 1.0 ]
-            goal : f32 [ min[ max[ f32[ ux.mouse.y ] - pe.win_pos.y
+            goal : f32 [ min[ max[ ux.mouse.y - pe.win_pos.y
                 + pe.scroll.y - dock_w[] * 0.5, 1.0 ], top ] ]
             if [ drag_at - goal > 0.25 || goal - drag_at > 0.25 ]
                 drag_at = filter_n[ drag_at, goal, 0.3, ff ]
                 live = true
-            sp : i32 [ i32[ (drag_at + dock_w[] * 0.5 - 1.0) / dock_w[] ] ]
+            sp : i32 [ (drag_at + dock_w[] * 0.5 - 1.0) / dock_w[] ]
             drag_slot = min[ max[ sp, 0 ], np ]
     if [ drag_iid >= 0 && pe ]
         mx : f32 [ ux.mouse.x ]
@@ -561,7 +561,7 @@ func orbiter.dock_drag_frame []
             if [ was < 0 ] drag_at = goal
             drag_at = filter_n[ drag_at, goal, 0.3, ff ]
             mid : f32 [ drag_at + dock_w[] * 0.5 ]
-            sl : i32 [ i32[ (mid - 1.0) / dock_w[] ] ]
+            sl : i32 [ (mid - 1.0) / dock_w[] ]
             drag_slot = min[ max[ sl, 0 ], np ]
             live = true
     if [ drag_slot != was ] live = true
@@ -640,7 +640,7 @@ func orbiter.dock_els [] -> Elements
             # its instances, a file opened in it (a rom) among them
             n_ : i32 [ 0 ]
             if [ ism ]
-                n_ = i32[ inst_reg[].live_app[ pp ].count ]
+                n_ = inst_reg[].live_app[ pp ].count
             ic_ : path null
             if [ prg && instances ]
                 for [ v_: AppView ] in instances
@@ -706,7 +706,7 @@ func orbiter.dock_els [] -> Elements
         if [ !edc || !edc.src ] continue
         rv : AppView pane_av[ q ]
         on : bool [ rv && !rv.ended && !rv.held ]
-        if [ on && edc.owns_src[ rv, edc.src ] ] continue
+        if [ on && av_owns[ rv, edc.src ] ] continue
         # a file an app opens (a rom): that app's entry alone,
         # running or not
         if [ on && rv.viewer ] continue
@@ -836,7 +836,7 @@ func orbiter.pin_release []
     at : i32 [ drag_slot ]
     drag_slot = -1
     # let go out of the dock: no longer pinned
-    if [ f32[ ux.mouse.x ] > dock_w[] * 1.5 && pins ]
+    if [ ux.mouse.x > dock_w[] * 1.5 && pins ]
         for [ i: i32 0, i < pins.count, i += 1 ]
             if [ pins[ i ] == key ]
                 pins.remove[ i ]
@@ -895,7 +895,7 @@ func orbiter.drawer_of [ ae: AppEntry ] -> vec AppEntry
         fs : MenuSource fold_of[ ae.name ]
         if [ fs ]
             for [ ln: string ] in fs.launches*[]
-                tb : i32 [ i32[ ln.index_of[ '\t' ] ] ]
+                tb : i32 [ ln.index_of[ '\t' ] ]
                 if [ tb <= 0 ] continue
                 out.push[ AppEntry [ name: ln.mid[ 0, tb ],
                     file: ae.file, module: true, agi: ae.agi,
@@ -1085,7 +1085,7 @@ func orbiter.dock_pop_do []
         dock_pop = null
         return
     if [ act.starts_with[ 'drawer ' ] ]
-        k : i32 [ i32[ act.mid[ 7, act.count - 7 ].integer_value[] ] ]
+        k : i32 [ act.mid[ 7, act.count - 7 ].integer_value[] ]
         if [ dock_drawer && k < dock_drawer.count ]
             drawer_pick[ dock_drawer[ k ] ]
     el [ act.starts_with[ 'show ' ] ]

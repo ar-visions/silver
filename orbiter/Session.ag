@@ -542,7 +542,7 @@ func orbiter.sync_active []
 func orbiter.swap_side [ pi: i32, right: bool ] -> bool
     if [ pane_floats[ pi ] || pane_out[ pi ] ] return false
     sq : vec i32 pane_order[]
-    at : i32 [ i32[ sq.index_of[ pi ] ] ]
+    at : i32 [ sq.index_of[ pi ] ]
     if [ at < 0 ] return false
     st : i32 [ (right) ? 1 : -1 ]
     for [ j: i32 at + st, j >= 0 && j < sq.count, j += st ]

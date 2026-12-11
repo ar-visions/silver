@@ -93,7 +93,7 @@ Control Login
         if [ !icon ]
             icon = AppIcon [ icon_file: path 'images/person.svg' ]
         cr : f32 [ round[ tile * 0.225 ] ]
-        fp : i32 [ i32[ round[ 17.0 * un ] ] ]
+        fp : i32 [ round[ 17.0 * un ] ]
         for [ i: i32 0, i < n, i += 1 ]
             tx : f32 [ rx[ i ] + round[ (cw - tile) * 0.5 ] ]
             draw_tile[ cv, w, i, tx, cr, i == orb.login_sel ]

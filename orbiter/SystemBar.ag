@@ -104,7 +104,7 @@ element DockRow
                 : rgba [ '#ffffff' ] ]
             cv.draw_svg[ svg, ix, iy, isz, isz ]
         un : f32 ux_unit[ w ]
-        fpx : i32 [ i32[ round[ 14.0 * un ] ] ]
+        fpx : i32 [ round[ 14.0 * un ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', fpx ] ]
         cv.font_size[ fpx ]
@@ -235,7 +235,7 @@ Button BarSignal
             cv.paint[]
             x += bw + max[ 1.0, round[ bw * 0.5 ] ]
         # the width it wants: the bars, a gap, the name, the edge's
-        fp : i32 [ i32[ round[ 17.0 * ux_unit[ w ] ] ] ]
+        fp : i32 [ round[ 17.0 * ux_unit[ w ] ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', fp ] ]
         cv.font_size[ f32[ fp ] ]
@@ -319,11 +319,11 @@ Button BarBattery
                 el cv.line_to[ bx, by ]
             cv.close_path[]
             cv.paint[]
-        fp : i32 [ i32[ round[ 17.0 * u ] ] ]
+        fp : i32 [ round[ 17.0 * u ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', fp ] ]
         cv.font_size[ f32[ fp ] ]
-        pc : i32 [ i32[ round[ lv * 100.0 ] ] ]
+        pc : i32 [ round[ lv * 100.0 ] ]
         tx : f32 [ x + bw + round[ t * 1.5 ] + round[ 5.0 * u ] ]
         cv.fill_color[ rgba [ '#e8e8ee' ] ]
         cv.draw_text[ '{pc}%', rect [ x: tx, y: 0.0,
@@ -962,13 +962,13 @@ element SysStrip
 
     public func on_wheel [ ev: Event ]
         ev.no_propagation = true
-        goal -= f32[ ev.mouse.wheel_delta.y ] * 40.0
+        goal -= ev.mouse.wheel_delta.y * 40.0
         ux.will_animate = true
 
     public func on_press [ ev: Event ]
         ev.no_default     = true
         ev.no_propagation = true
-        grab  = f32[ (use_mobile) ? ux.mouse.x : ux.mouse.y ]
+        grab  = ((use_mobile) ? ux.mouse.x : ux.mouse.y)
         tap_x = (use_mobile) ? ev.mouse.pos.x : ev.mouse.pos.y
         from  = goal
         moved = false
@@ -976,7 +976,7 @@ element SysStrip
 
     public func on_move [ ev: Event ]
         if [ grab < 0.0 ] return
-        d : f32 [ f32[ (use_mobile) ? ux.mouse.x : ux.mouse.y ] - grab ]
+        d : f32 [ ((use_mobile) ? ux.mouse.x : ux.mouse.y) - grab ]
         if [ abs[ d ] > 8.0 ] moved = true
         if [ !moved ] return
         # the cells follow the finger
@@ -996,5 +996,5 @@ element SysStrip
         ev.no_propagation = true
         if [ drag || !o ] return
         ids : vec string o.sys_strip_ids[]
-        i : i32 [ i32[ (tap_x + shift) / o.strip_cell[] ] ]
+        i : i32 [ (tap_x + shift) / o.strip_cell[] ]
         if [ i >= 0 && i < ids.count ] o.sys_pick[ ids[ i ] ]

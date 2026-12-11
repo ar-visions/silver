@@ -556,7 +556,7 @@ func author_real_corpus [ names: vec string, nt: i64, cap: i64 ]
                 if [ !compact.contains[ g ] ]
                     compact[ g ] = cp.gpt2.count
                     cp.gpt2.push[ g ]
-                p.tokens.push[ i64[ compact[ g ] ] ]
+                p.tokens.push[ compact[ g ] ]
                 p.column.push[ au ]
             cp.passages.push[ p ]
     cp.vocab = cp.gpt2.count
@@ -950,7 +950,7 @@ expect func t_gpt2_encode [] -> bool
     for [ i: i64 0, i < ids.count, i += 1 ]
         w[ i ] = i32[ ids[ i ] ]
     back : string voc.decode[ cast handle [ @w[ 0 ] ],
-                              i32[ ids.count ] ]
+                              ids.count ]
     log 'gpt2 encode: {ids.count} ids, reference {want.count}, {same} equal in place; decodes back whole {back == text}'
     return ids.count == want.count && same == want.count
            && back == text

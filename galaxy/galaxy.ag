@@ -188,7 +188,7 @@ class GalaxyShape
         el
             blob[ p, along * s, hs, dark, d ]
         # its size, for its noise's scale
-        if [ n > 0 ] rows[ i64[ n - 1 ] * 20 + 3 ] = s
+        if [ n > 0 ] rows[ (n - 1) * 20 + 3 ] = s
 
     # nearness to an arm (1 on it): noise first, spiral a bias
     func arm [ x: f32, z: f32, shift: f32 ] -> f32
@@ -313,7 +313,7 @@ class GalaxyShape
             nest += p.y
             nest += p.z
             weight += -log[ max[ rng.u01[], 0.0001 ] ]
-            b : i32 [ i32[ rng.u01[] * 2.999 ] ]
+            b : i32 [ rng.u01[] * 2.999 ]
             tone += blues[ b * 3 ]
             tone += blues[ b * 3 + 1 ]
             tone += blues[ b * 3 + 2 ]
@@ -321,7 +321,7 @@ class GalaxyShape
         count = 120000
         weigh[ 0.0, count, 0.01, false ]
         for [ i: i32 0, i < count, i += 1 ]
-            k : i32 [ i32[ rng.u01[] * 4999.0 ] ]
+            k : i32 [ rng.u01[] * 4999.0 ]
             spread : f32 [ 0.3 + 0.4 * weight[ k ] ]
             p : vec3f [ nest[ k * 3 ] + rng.gauss[] * spread,
                         rng.gauss[] * 0.18,
@@ -332,19 +332,19 @@ class GalaxyShape
             if [ i % 2 == 0 ]
                 p = disk_pick[ 0.18, 0.0, 1.5, 0.3 ]
                 v : f32 [ perlin[ p.x * 0.5 + 3.0, p.z * 0.5 ] ]
-                b : i32 [ i32[ min[ max[ (v + 1.0) * 1.5, 0.0 ],
-                                    2.999 ] ] ]
+                b : i32 [ min[ max[ (v + 1.0) * 1.5, 0.0 ],
+                                    2.999 ] ]
                 hue = vec3f [ blues[ b * 3 ], blues[ b * 3 + 1 ],
                               blues[ b * 3 + 2 ] ]
             streak[ p, 0.6, 0.45, 0.16,
                     scaled[ hue, 1.6 / f32[ count ] ], 0.0 ]
             # the blue gas: marked for its own noise
-            rows[ i64[ n - 1 ] * 20 + 3 ] = -1.0
+            rows[ (n - 1) * 20 + 3 ] = -1.0
         # clusters and glowing gas at the centres
         count = 8000
         weigh[ 0.0, count, 0.008, false ]
         for [ i: i32 0, i < count, i += 1 ]
-            k : i32 [ i32[ rng.u01[] * 4999.0 ] ]
+            k : i32 [ rng.u01[] * 4999.0 ]
             p : vec3f [ nest[ k * 3 ] + rng.gauss[] * 0.3,
                         rng.gauss[] * 0.05,
                         nest[ k * 3 + 2 ] + rng.gauss[] * 0.3 ]
@@ -356,7 +356,7 @@ class GalaxyShape
         count = 2500
         weigh[ 0.0, count, 0.008, false ]
         for [ i: i32 0, i < count, i += 1 ]
-            k : i32 [ i32[ rng.u01[] * 4999.0 ] ]
+            k : i32 [ rng.u01[] * 4999.0 ]
             p : vec3f [ nest[ k * 3 ] + rng.gauss[] * 0.15,
                         rng.gauss[] * 0.04,
                         nest[ k * 3 + 2 ] + rng.gauss[] * 0.15 ]
@@ -704,7 +704,7 @@ Backdrop Galaxy
 
     public func on_wheel [ ev: Event ]
         if [ !steer ] return
-        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.08 ]
+        zf : f32 [ 1.0 - ev.mouse.wheel_delta.y * 0.08 ]
         dist_to = clamp[ dist_to * zf, 3.0, 120.0 ]
 
     # numbers into a GPU-only buffer by a staging copy

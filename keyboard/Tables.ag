@@ -81,7 +81,7 @@ func utf8_char [ cp: i32 ] -> string
 func hex_of [ s: string ] -> i32
     v : i32 [ 0 ]
     for [ i: i32 0, i < s.count, i += 1 ]
-        c : i32 [ i32[ s.chars[ i ] ] ]
+        c : i32 [ s.chars[ i ] ]
         d : i32 [ (c >= 97) ? c - 87 : ((c >= 65) ? c - 55 : c - 48) ]
         v = v * 16 + d
     return v
@@ -137,7 +137,7 @@ func pri_rank [ p: string ] -> i64
         # 'nf08': a leading 0 would read as octal
         digits : string p.mid[ 2, p.count - 2 ]
         if [ digits.starts_with[ '0' ] ] digits = digits.mid[ 1, 1 ]
-        band : i64 [ i64[ digits ] ]
+        band : i64 [ digits ]
         return (band - 1) * 500 + 250
     if [ p.ends_with[ '1' ] ] return 12000
     if [ p.ends_with[ '2' ] ] return 30000
@@ -278,8 +278,8 @@ func make_tables [ dir: string, name: string, out: string,
             prior_s : f64 [ 0.2 * exp[ 0.0 - f64[ i64[ ps[ 3 ] ] ] / 100.0 ] ]
             ws : string '{id}\t{ps[ 1 ]}'
             cw : f64 [ (wrote.contains[ ws ]) ? f64[ wrote[ ws ] ] : 0.0 ]
-            pen : i64 [ i64[ 0.0 - nat_log[ (cw + prior_s) / (c + 2.0) ]
-                * 100.0 ] ]
+            pen : i64 [ 0.0 - nat_log[ (cw + prior_s) / (c + 2.0) ]
+                * 100.0 ]
             wc : i64 [ i64[ 0.0 - nat_log[ p ] * 100.0 ] + pen ]
             lw.put[ '{ps[ 0 ]}\t{wc}\t{ps[ 1 ]}\t{id}' ]
         Au.auto_free_to[ mk ]
@@ -325,12 +325,12 @@ func make_tables [ dir: string, name: string, out: string,
         pb : f64 [ (cb + 0.5) / (all + 1.0) ]
         lam : f64 [ ca / (ca + kwb) ]
         blend : f64 [ lam * f64[ c ] / ca + (1.0 - lam) * pb ]
-        bonus : i64 [ i64[ (nat_log[ pb ] - nat_log[ blend ]) * 100.0 ] ]
+        bonus : i64 [ (nat_log[ pb ] - nat_log[ blend ]) * 100.0 ]
         pw.put[ '{a}\t{b} /{bonus}/' ]
     for [ c: i64, a: string ] in uni
         Au.auto_free_to[ pm ]
-        ca : f64 [ f64[ c ] ]
-        back : i64 [ i64[ 0.0 - nat_log[ kwb / (ca + kwb) ] * 100.0 ] ]
+        ca : f64 [ c ]
+        back : i64 [ 0.0 - nat_log[ kwb / (ca + kwb) ] * 100.0 ]
         pw.put[ '{a}\t /{back}/' ]
     pw.close[]
     run_sh[ 'cd {dir} && LC_ALL=C sort -o {out}/{name}-pairs.txt {name}.p' ]
@@ -560,7 +560,7 @@ func cedict_key [ py: string ] -> string
     out : ''
     s : string py.lcase[]
     for [ i: i32 0, i < s.count, i += 1 ]
-        b : i32 [ i32[ s.chars[ i ] ] ]
+        b : i32 [ s.chars[ i ] ]
         # u: is ü, typed v
         if [ b == 117 && i + 1 < s.count && i32[ s.chars[ i + 1 ] ] == 58 ]
             out = '{out}v'
@@ -580,7 +580,7 @@ func pinlu_line [ ln: string, pin: map f64 [ string ] ] -> f64
     for [ r: string ] in cols[ 2 ].split[ ' ' ]
         pa : i32 [ r.index_of[ '(' ] ]
         if [ pa <= 0 ] continue
-        n : f64 [ f64[ i64[ r.mid[ pa + 1, r.count - pa - 2 ] ] ] ]
+        n : f64 [ i64[ r.mid[ pa + 1, r.count - pa - 2 ] ] ]
         pin[ '{ch}|{plain_pinyin[ r.mid[ 0, pa ] ]}' ] = n
         added += n
     return added

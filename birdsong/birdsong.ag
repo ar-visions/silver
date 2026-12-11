@@ -267,7 +267,7 @@ element SongView
             got : i32 [ 0 ]
             while [ got < 16 && cap.capture[] ]
                 got += 1
-                bs : i64 [ i64[ cap.size ] ]
+                bs : i64 [ cap.size ]
                 if [ pcm_n + bs > pcm.count ]
                     grown : vec i16 [ pcm.count * 2 ]
                     memcpy[ @grown[ 0 ], @pcm[ 0 ], pcm_n * 2 ]
@@ -532,7 +532,7 @@ element SongView
         chart_font[ cv, 'Bold', round[ 20.0 * un ] ]
         text[ cv, h.common, pad, y, bw * 0.7, 26.0 * un, 0.0,
               '#ffffff' ]
-        pc : i32 [ i32[ round[ h.score * 100.0 ] ] ]
+        pc : i32 [ round[ h.score * 100.0 ] ]
         text[ cv, '{pc}%', bw * 0.7, y, bw * 0.3 - pad, 26.0 * un, 1.0,
               '#93c5fd' ]
         chart_font[ cv, 'Regular', round[ 14.0 * un ] ]
@@ -563,14 +563,14 @@ element SongView
                 listen[]
             return
         if [ phase != 2 || take_h <= 0.0 || p.y < take_y ] return
-        r : i64 [ i64[ (p.y - take_y) / take_h ] ]
+        r : i64 [ (p.y - take_y) / take_h ]
         if [ r >= 0 && r < takes.count ] play[ takes[ r ] ]
 
 func gold_f32 [ p: string ] -> vec f32
     fp : @FILE [ fopen[ p.chars, 'rb' ] ]
     if [ !fp ] return null
     fseek[ fp, 0, SEEK_END ]
-    n : i64 [ i64[ ftell[ fp ] ] / 4 ]
+    n : i64 [ ftell[ fp ] / 4 ]
     rewind[ fp ]
     v : vec f32 [ n ]
     fread[ @v[ 0 ], 4, n, fp ]

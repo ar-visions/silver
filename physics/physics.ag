@@ -554,7 +554,7 @@ class Weather
                                  north: 0.0 - spd * cos[ drct ],
                                  temperature: ar.temperature,
                                  pressure: ar.pressure ] ]
-        deg : i32 [ i32[ blow_from * 57.2957795 ] ]
+        deg : i32 [ blow_from * 57.2957795 ]
         jk : f64 [ jet_h / 1000.0 ]
         kph : f64 [ jet * 3.6 ]
         return 'wind from {deg} deg at {ground} m/s, jet {kph} km/h at {jk} km, turbulence {severity}'
@@ -2237,7 +2237,7 @@ func plume_of [ e: Engine, n: i32, pa: f64, vac: bool ] -> Plume
                : 1.0 ]
     if [ mj > 30.0 ] mj = 30.0
     if [ mj < 1.0 ] mj = 1.0
-    nn : f64 [ f64[ (n > 0) ? n : 1 ] ]
+    nn : f64 [ (n > 0) ? n : 1 ]
     re : f64 [ sqrt[ nn * one / 3.14159265358979 ] ]
     rj : f64 [ re * sqrt[ area_ratio[ mj ] / eps ] ]
     # the bell's lip angle
@@ -2884,7 +2884,7 @@ func slosh_ring [ heavy: bool ] -> vec f64
     period : f64 [ (last_t - first_t) / f64[ crossings - 1 ] ]
     want : f64 [ 6.283185307179586 / om ]
     decay : f64 [ peaks[ peaks.count - 1 ] / peaks[ 1 ] ]
-    cycles : f64 [ f64[ peaks.count - 2 ] ]
+    cycles : f64 [ peaks.count - 2 ]
     want_decay : f64 [ exp[ 0.0 - 2.0 * 3.14159265358979 * 0.02
                        * cycles ] ]
     return vec f64 [] [ m1, period, want, decay, want_decay ]
@@ -3074,7 +3074,7 @@ func drop_fuelled [ down: f64, side: f64, tilt: f64, damp: f64,
     ground : dv_cross[ Dvec [ 0.0, 0.0, EARTH_SPIN ], c.state.r ]
     c.state.v = dv_add[ ground, dv_add[ dv_scale[ up, 0.0 - down ],
                                         dv_scale[ east, side ] ] ]
-    n : i32 [ i32[ secs / h ] ]
+    n : i32 [ secs / h ]
     for [ i: i32 0, i < n, i += 1 ]
         c.step[ h ]
     return c

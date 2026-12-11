@@ -89,7 +89,7 @@ func land_text_habit [ t: string ] -> i32
     if [ !t ] return -1
     # its first sentence only (what it is, not what it grows on)
     s : string t.lcase[]
-    dot : i32 [ i32[ s.index_of[ '. ' ] ] ]
+    dot : i32 [ s.index_of[ '. ' ] ]
     if [ dot > 0 ] s = s.mid[ 0, dot ]
     if [ book_any[ s, 'epiphyt|parasit|vine|climb|herb' ] ] return -1
     if [ book_any[ s, ' shrub| bush' ] ] return 1
@@ -150,7 +150,7 @@ func land_region_fill [ rg: LandRegion, dir: path ]
         if [ looked >= 600 ] break
         cm : map ce
         key : string book_str[ cm, 'name' ]
-        recs : i32 [ i32[ book_str[ cm, 'count' ].integer_value[] ] ]
+        recs : i32 [ book_str[ cm, 'count' ].integer_value[] ]
         if [ fewest == 0 ] fewest = max[ 5, recs / 500 ]
         if [ recs < fewest ] break
         sp_url : string 'https://api.gbif.org/v1/species/{key}'

@@ -71,11 +71,11 @@ func hh_shape [ name: string ] -> vec f32
 # a capture's value by its key (its .agi is key=value words)
 func hh_field [ tx: string, key: string ] -> string
     line : string ' {tx}'
-    at : i32 [ i32[ line.index_of[ ' {key}=' ] ] ]
+    at : i32 [ line.index_of[ ' {key}=' ] ]
     if [ at < 0 ] return ''
     from : i32 [ at + i32[ key.count ] + 2 ]
     rest : line.mid[ from, line.count - from ]
-    sp : i32 [ i32[ rest.index_of[ ' ' ] ] ]
+    sp : i32 [ rest.index_of[ ' ' ] ]
     v : string [ (sp >= 0) ? rest.mid[ 0, sp ] : rest ]
     return v.trim[]
 
@@ -207,7 +207,7 @@ func hh_set_of [ recs: vec HhRec, wide: i64, lead: bool,
                 ix[ b - 1 ] = t
         held : i64 [ (ix.count >= 5)
                      ? i64[ f64[ ix.count ] * HH_HELD ] : 0 ]
-        sp : i32 [ i32[ k.index_of[ ' ' ] ] ]
+        sp : i32 [ k.index_of[ ' ' ] ]
         kind : string k.mid[ sp + 1, k.count - sp - 1 ]
         if [ !kinds.contains[ kind ] ]
             kinds[ kind ] = HhGroup [ idx: vec i64 [] ]
@@ -245,7 +245,7 @@ func hh_batch [ set: HhSet, take: vec i64, train: bool,
         for [ c: i64 0, c < no, c += 1 ]
             hb.y[ k * no + c ] = set.y[ it * no + c ]
             hb.mask[ k * no + c ] = set.mask[ it * no + c ]
-        c : f64 [ f64[ kp ] ]
+        c : f64 [ kp ]
         ox : f64 [ 0.0 ]
         oy : f64 [ 0.0 ]
         mirror : bool [ false ]
@@ -391,10 +391,10 @@ func hh_fit [ set: HhSet, kind: i64, name: string, out: string,
             mk : i32 [ Au.auto_mark[] ]
             take : vec i64 []
             for [ i: i64 0, i < batch, i += 1 ]
-                gi : i64 [ i64[ dr.u01[] * f64[ set.train.count ] ] ]
+                gi : i64 [ dr.u01[] * f64[ set.train.count ] ]
                 g : HhGroup set.train[ gi ]
                 if [ set.none && dr.u01[] < 0.5 ] g = set.none
-                at : i64 [ i64[ dr.u01[] * f64[ g.idx.count ] ] ]
+                at : i64 [ dr.u01[] * f64[ g.idx.count ] ]
                 take.push[ g.idx[ at ] ]
             hb : HhBatch hh_batch[ set, take, true, dr ]
             sc : vec f64 one_cycle[ step, total, peak ]
@@ -429,8 +429,8 @@ func hh_train [ state: string, out: string, epochs: i64, size: i64,
 func hp_crop [ g: HyGrey, cx: f64, cy: f64, sd: f64,
                kp: i64 ] -> vec u8
     out : vec u8 [ kp * kp ]
-    w : f64 [ f64[ g.w ] ]
-    h : f64 [ f64[ g.h ] ]
+    w : f64 [ g.w ]
+    h : f64 [ g.h ]
     span : f64 [ sd * w ]
     px : f64 [ span / f64[ kp ] ]
     n : i64 [ min[ max[ i64[ ceil[ px ] ], 1 ], 8 ] ]
@@ -452,8 +452,8 @@ func hp_crop [ g: HyGrey, cx: f64, cy: f64, sd: f64,
 func hp_grey_at [ g: HyGrey, x: f64, y: f64 ] -> f64
     sx : f64 [ min[ max[ x, 0.0 ], f64[ g.w ] - 1.001 ] ]
     sy : f64 [ min[ max[ y, 0.0 ], f64[ g.h ] - 1.001 ] ]
-    x0 : i64 [ i64[ floor[ sx ] ] ]
-    y0 : i64 [ i64[ floor[ sy ] ] ]
+    x0 : i64 [ floor[ sx ] ]
+    y0 : i64 [ floor[ sy ] ]
     fx : f64 [ sx - f64[ x0 ] ]
     fy : f64 [ sy - f64[ y0 ] ]
     at : i64 [ y0 * g.w + x0 ]
@@ -597,7 +597,7 @@ func hp_judge [ net: GStageNet, set: HhSet, dr: HyDraws ] -> f64
             off += dd
             pts += 1
             if [ dd < 0.1 ] near += 1
-    np : f64 [ f64[ max[ pts, 1 ] ] ]
+    np : f64 [ max[ pts, 1 ] ]
     log '  held back: pointing {pts}, off by {hy_num[ off / np, 3 ]} of the screen, within a tenth {hy_num[ f64[ near ] / np, 3 ]}'
     return off / np
 
@@ -628,8 +628,8 @@ func hf_load_set [ state: string ] -> HhSet
             continue
         gp : HyGrey hy_grey[ path '{stem}-camera1.png' ]
         if [ !gp.valid ] continue
-        w : f64 [ f64[ gp.w ] ]
-        h : f64 [ f64[ gp.h ] ]
+        w : f64 [ gp.w ]
+        h : f64 [ gp.h ]
         recs.push[ HhRec [ id: id, stem: stem, key: '{sess} box',
             hand: true, shape: vec f32 [] [
                 ws[ 1 ].real_value[] / w, ws[ 2 ].real_value[] / h,
@@ -686,7 +686,7 @@ func hf_judge [ net: GStageNet, set: HhSet, dr: HyDraws ] -> f64
             boxes += 1
             if [ dm < 0.25 && ds < 0.25 ] good += 1
     found : f64 [ f64[ right ] / f64[ max[ set.test.count, 1 ] ] ]
-    nb : f64 [ f64[ max[ boxes, 1 ] ] ]
+    nb : f64 [ max[ boxes, 1 ] ]
     log '  held back: hands seen {seen} of {boxes}, no hand read so {calm} of {nones}'
     log '  held back: boxes {boxes}, middle off by {hy_num[ mid / nb, 3 ]} sides, side off by {hy_num[ side / nb, 3 ]}, both within a quarter {hy_num[ f64[ good ] / nb, 3 ]}'
     miss : f64 [ 1.0 - f64[ seen ] / nb ]

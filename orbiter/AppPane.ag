@@ -5,7 +5,7 @@ extend orbiter
 
 # the windows' lists, a place each window
 func orbiter.win_size []
-    n : i32 [ i32[ editor_slots.count ] ]
+    n : i32 [ editor_slots.count ]
     if [ !win_iid ]  win_iid  = vec i32 []
     if [ !win_edit ] win_edit = vec bool []
     while [ win_iid.count < n ]  win_iid  += -1
@@ -23,6 +23,11 @@ func orbiter.pane_live [ pi: i32 ] -> bool
     if [ !av ] return false
     if [ !av.edited && !av.ended ] return true
     return !win_edit || pi >= win_edit.count || !win_edit[ pi ]
+
+# its app in front takes the bar's search
+func orbiter.pane_searches [ pi: i32 ] -> bool
+    av : AppView pane_av[ pi ]
+    return av && av.slot > 0 && pane_live[ pi ] && av.searches
 
 # the window's app, its front kept
 func orbiter.pane_set_av [ pi: i32, av: AppView ]

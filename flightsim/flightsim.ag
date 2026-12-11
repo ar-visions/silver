@@ -666,9 +666,9 @@ func plume_volume [] -> GltfModel
             nrm.push[ (cap) ? 0.0 : sa ]
             nz : f32 [ (ring == 2) ? 1.0 : -1.0 ]
             nrm.push[ (cap) ? nz : 0.0 ]
-    cols : u32 [ u32[ seg + 1 ] ]
+    cols : u32 [ seg + 1 ]
     for [ k: i32 0, k < seg, k += 1 ]
-        a : u32 [ u32[ k ] ]
+        a : u32 [ k ]
         idx.push[ a ]
         idx.push[ a + 1 ]
         idx.push[ a + cols + 1 ]
@@ -1559,7 +1559,7 @@ element FlightView
         pofs : i64 [ pbv.byteOffset + pac.byteOffset ]
         ps8 : @i8 [ @pb8[ pofs ] ]
         pst : i64 [ (pbv.byteStride > 0) ? pbv.byteStride : pac.stride ]
-        nv  : i32 [ i32[ pac.count ] ]
+        nv  : i32 [ pac.count ]
         iac : gmodel.accessors[ bp.indices ]
         ibv : gmodel.bufferViews[ i32[ iac.bufferView ] ]
         ibb : gmodel.buffers[ i32[ ibv.buffer ] ]
@@ -1567,8 +1567,8 @@ element FlightView
         iofs : i64 [ ibv.byteOffset + iac.byteOffset ]
         is8 : @i8 [ @ib8[ iofs ] ]
         it  : iac.member_type[]
-        isz : i32 [ i32[ it.typesize ] ]
-        nidx : i32 [ i32[ iac.count ] ]
+        isz : i32 [ it.typesize ]
+        nidx : i32 [ iac.count ]
         lz0 : f32 [ pac.min.z ]
         lz1 : f32 [ pac.max.z ]
         zln : f32 [ lz1 - lz0 ]
@@ -1605,9 +1605,9 @@ element FlightView
         if [ isz == 2 ]
             s16 : cast @u16 [ is8 ]
             for [ t: i32 0, t < ntri, t += 1 ]
-                i0 : i32 [ i32[ s16[ t * 3 ] ] ]
-                i1 : i32 [ i32[ s16[ t * 3 + 1 ] ] ]
-                i2 : i32 [ i32[ s16[ t * 3 + 2 ] ] ]
+                i0 : i32 [ s16[ t * 3 ] ]
+                i1 : i32 [ s16[ t * 3 + 1 ] ]
+                i2 : i32 [ s16[ t * 3 + 2 ] ]
                 r0 : i32 [ uf_find[ uf, i0 ] ]
                 r1 : i32 [ uf_find[ uf, i1 ] ]
                 if [ r0 != r1 ] uf[ r0 ] = r1
@@ -1617,9 +1617,9 @@ element FlightView
         el
             s32 : cast @u32 [ is8 ]
             for [ t: i32 0, t < ntri, t += 1 ]
-                i0 : i32 [ i32[ s32[ t * 3 ] ] ]
-                i1 : i32 [ i32[ s32[ t * 3 + 1 ] ] ]
-                i2 : i32 [ i32[ s32[ t * 3 + 2 ] ] ]
+                i0 : i32 [ s32[ t * 3 ] ]
+                i1 : i32 [ s32[ t * 3 + 1 ] ]
+                i2 : i32 [ s32[ t * 3 + 2 ] ]
                 r0 : i32 [ uf_find[ uf, i0 ] ]
                 r1 : i32 [ uf_find[ uf, i1 ] ]
                 if [ r0 != r1 ] uf[ r0 ] = r1
@@ -1677,9 +1677,9 @@ element FlightView
             d16 : cast @u16 [ is8 ]
             wr : i32 [ 0 ]
             for [ t: i32 0, t < ntri, t += 1 ]
-                i0 : i32 [ i32[ t16[ t * 3 ] ] ]
-                i1 : i32 [ i32[ t16[ t * 3 + 1 ] ] ]
-                i2 : i32 [ i32[ t16[ t * 3 + 2 ] ] ]
+                i0 : i32 [ t16[ t * 3 ] ]
+                i1 : i32 [ t16[ t * 3 + 1 ] ]
+                i2 : i32 [ t16[ t * 3 + 2 ] ]
                 inp : bool [ zflag[ i0 ] != 0 && zflag[ i1 ] != 0 && zflag[ i2 ] != 0 ]
                 if [ !inp ]
                     d16[ wr * 3 ]     = t16[ t * 3 ]
@@ -1688,9 +1688,9 @@ element FlightView
                     wr += 1
             kept = wr
             for [ t: i32 0, t < ntri, t += 1 ]
-                i0 : i32 [ i32[ t16[ t * 3 ] ] ]
-                i1 : i32 [ i32[ t16[ t * 3 + 1 ] ] ]
-                i2 : i32 [ i32[ t16[ t * 3 + 2 ] ] ]
+                i0 : i32 [ t16[ t * 3 ] ]
+                i1 : i32 [ t16[ t * 3 + 1 ] ]
+                i2 : i32 [ t16[ t * 3 + 2 ] ]
                 inp : bool [ zflag[ i0 ] != 0 && zflag[ i1 ] != 0 && zflag[ i2 ] != 0 ]
                 if [ inp ]
                     d16[ wr * 3 ]     = t16[ t * 3 ]
@@ -1703,9 +1703,9 @@ element FlightView
             d32 : cast @u32 [ is8 ]
             wr : i32 [ 0 ]
             for [ t: i32 0, t < ntri, t += 1 ]
-                i0 : i32 [ i32[ t32[ t * 3 ] ] ]
-                i1 : i32 [ i32[ t32[ t * 3 + 1 ] ] ]
-                i2 : i32 [ i32[ t32[ t * 3 + 2 ] ] ]
+                i0 : i32 [ t32[ t * 3 ] ]
+                i1 : i32 [ t32[ t * 3 + 1 ] ]
+                i2 : i32 [ t32[ t * 3 + 2 ] ]
                 inp : bool [ zflag[ i0 ] != 0 && zflag[ i1 ] != 0 && zflag[ i2 ] != 0 ]
                 if [ !inp ]
                     d32[ wr * 3 ]     = t32[ t * 3 ]
@@ -1714,9 +1714,9 @@ element FlightView
                     wr += 1
             kept = wr
             for [ t: i32 0, t < ntri, t += 1 ]
-                i0 : i32 [ i32[ t32[ t * 3 ] ] ]
-                i1 : i32 [ i32[ t32[ t * 3 + 1 ] ] ]
-                i2 : i32 [ i32[ t32[ t * 3 + 2 ] ] ]
+                i0 : i32 [ t32[ t * 3 ] ]
+                i1 : i32 [ t32[ t * 3 + 1 ] ]
+                i2 : i32 [ t32[ t * 3 + 2 ] ]
                 inp : bool [ zflag[ i0 ] != 0 && zflag[ i1 ] != 0 && zflag[ i2 ] != 0 ]
                 if [ inp ]
                     d32[ wr * 3 ]     = t32[ t * 3 ]
@@ -1752,7 +1752,7 @@ element FlightView
 
     # each node's parent's index (-1: a root); gltf gives children
     func parent_map [] -> vec i32
-        n : i32 [ i32[ gmodel.nodes.count ] ]
+        n : i32 [ gmodel.nodes.count ]
         parent : vec i32 []
         for [ i: i32 0, i < n, i += 1 ] parent.push[ -1 ]
         for [ i: i32 0, i < n, i += 1 ]
@@ -1781,7 +1781,7 @@ element FlightView
             nm : nd.name
             if [ !nm || !nm.starts_with[ 'vehicle#' ] ] continue
             if [ nm.ends_with[ '_0' ] || parent[ i ] < 0 ] continue
-            cut : i32 [ i32[ nm.rindex_of[ '_' ] ] ]
+            cut : i32 [ nm.rindex_of[ '_' ] ]
             key : nm.mid[ 8, cut - 8 ]
             kind : i32 [ -1 ]
             side : f32 [ 1.0 ]
@@ -1986,7 +1986,7 @@ element FlightView
     func rig_gear []
         stays : string ' c4 c5 c12 c13 c14 c15 c16 c18 c19 '
         stays = '{stays}l22 l23 l24 l25 l26 l27 l28 '
-        n : i32 [ i32[ gmodel.nodes.count ] ]
+        n : i32 [ gmodel.nodes.count ]
         parent : parent_map[]
         gear_nodes = vec i32 []
         gear_group = vec i32 []
@@ -2600,7 +2600,7 @@ element FlightView
         cam_mode = 3
 
     public func on_wheel [ ev: Event ]
-        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.025 ]
+        zf : f32 [ 1.0 - ev.mouse.wheel_delta.y * 0.025 ]
         # in a seat the wheel zooms the view itself (8 to 100 degrees)
         if [ cam_mode >= 1 ]
             seat_to = clamp[ seat_to * zf, 0.07, 1.19 ]
@@ -2713,7 +2713,7 @@ element FlightView
     # the deck's sides at z (ship units); false off the deck
     func deck_has [ x: f32, z: f32 ] -> bool
         if [ !deck_x ] return false
-        k : i32 [ i32[ floor[ (z + 6.1) / 0.5 ] ] ]
+        k : i32 [ floor[ (z + 6.1) / 0.5 ] ]
         if [ k < 0 || k * 2 + 1 >= deck_x.count ] return false
         return x >= deck_x[ k * 2 ] && x <= deck_x[ k * 2 + 1 ]
 
@@ -3546,7 +3546,7 @@ element FlightView
         fs : vec f32 [] [ dt, stick_x, stick_y, stick_z, throttle ]
         fwrite[ @fs[ 0 ], 4, 5, rp_fp ]
         fwrite[ @kb, 1, 1, rp_fp ]
-        ne : u8 [ u8[ rp_ev.count ] ]
+        ne : u8 [ rp_ev.count ]
         fwrite[ @ne, 1, 1, rp_fp ]
         if [ ne > 0 ] fwrite[ @rp_ev[ 0 ], 1, rp_ev.count, rp_fp ]
         rp_ev.clear[]
@@ -3570,7 +3570,7 @@ element FlightView
             log 'flightsim: no recording at {replay_file[]}'
             return
         fseek[ fh, 0, 2 ]
-        size : i64 [ i64[ ftell[ fh ] ] ]
+        size : i64 [ ftell[ fh ] ]
         fseek[ fh, 0, 0 ]
         pb_data = land_zeros_u8[ size ]
         fread[ @pb_data[ 0 ], 1, size, fh ]
@@ -3619,7 +3619,7 @@ element FlightView
             fs : vec f32 [] [ 0.0, 0.0, 0.0, 0.0, 0.0 ]
             memcpy[ @fs[ 0 ], @pb_data[ pb_at ], 20 ]
             kb : u8 [ pb_data[ pb_at + 20 ] ]
-            ne : i64 [ i64[ pb_data[ pb_at + 21 ] ] ]
+            ne : i64 [ pb_data[ pb_at + 21 ] ]
             pb_at += 22
             k_pitch_up = (kb & 1) != 0
             k_pitch_dn = (kb & 2) != 0
@@ -3813,7 +3813,7 @@ element FlightView
         if [ playing ]
             play_frame[ dtv ]
             return
-        n : i32 [ i32[ ceil[ dtv * 120.0 ] ] ]
+        n : i32 [ ceil[ dtv * 120.0 ] ]
         for [ i: i32 0, i < n, i += 1 ]
             step_once[ dtv / f32[ n ] ]
 
@@ -4199,8 +4199,8 @@ element FlightView
             lt1 = tl_log[ 'jet file', lt1 ]   # TEMPLOAD
             vmodel    = Model [ vk: cv.vk, w: w, s: vshader, subdiv: subdiv_n, subdiv_once: true, cull_none: true ]
             vmodel.id = gm
-            gw : i32 [ i32[ bounds.w * 2.0 ] ]
-            gh : i32 [ i32[ bounds.h * 2.0 ] ]
+            gw : i32 [ bounds.w * 2.0 ]
+            gh : i32 [ bounds.h * 2.0 ]
             ms : array Model [ vmodel ]
             lt1 = tl_log[ 'jet model', lt1 ]   # TEMPLOAD
             if [ kind == Aircraft.f14 && ship_path
@@ -5114,10 +5114,10 @@ element HudView
         cv.fill_color[ green ]
         words[ cv, '{i32[ kts ]}', lx, my, 0.5 ]
         words[ cv, '{i32[ feet ]}', rx, my, 0.5 ]
-        mt : i32 [ i32[ mach * 100.0 + 0.5 ] ]
+        mt : i32 [ mach * 100.0 + 0.5 ]
         mf : string [ (mt % 100 < 10) ? '0{mt % 100}' : '{mt % 100}' ]
         words[ cv, 'M {mt / 100}.{mf}', lx, my + r0 + row, 0.5 ]
-        gt : i32 [ i32[ g_load * 10.0 + 0.5 ] ]
+        gt : i32 [ g_load * 10.0 + 0.5 ]
         words[ cv, 'G {gt / 10}.{gt % 10}', lx, my + r0 + row * 2.0,
                0.5 ]
         words[ cv, 'AOA {i32[ aoa ]}', lx, my + r0 + row * 3.0, 0.5 ]
@@ -5138,7 +5138,7 @@ element HudView
                 cv.close_path[]
                 cv.paint[]
                 cv.fill_color[ green ]
-            tn : i32 [ i32[ tgt_nm * 10.0 + 0.5 ] ]
+            tn : i32 [ tgt_nm * 10.0 + 0.5 ]
             words[ cv, 'LOCK {tn / 10}.{tn % 10}', rx,
                    my + r0 + row * 4.0, 0.5 ]
             words[ cv, 'C {i32[ tgt_clo ]}', rx, my + r0 + row * 5.0,
@@ -5275,12 +5275,12 @@ HudView CockpitView
             null, false ]
 
     func f1 [ x: f32 ] -> string
-        t : i32 [ i32[ x * 10.0 + ((x < 0.0) ? -0.5 : 0.5) ] ]
+        t : i32 [ x * 10.0 + ((x < 0.0) ? -0.5 : 0.5) ]
         at : i32 [ (t < 0) ? 0 - t : t ]
         return '{(t < 0) ? '-' : ''}{at / 10}.{at % 10}'
 
     func click [ x: f32, y: f32 ] -> string
-        n : i32 [ i32[ spots.count / 4 ] ]
+        n : i32 [ spots.count / 4 ]
         for [ i: i32 0, i < n, i += 1 ]
             k0 : i32 [ i * 4 ]
             sx : f32 spots[ k0 ]
@@ -5318,7 +5318,7 @@ HudView CockpitView
         spot_act = vec string []
         if [ w.draw_stage != CanvasType.screen || seat == 0 ] return
         cv : Canvas [ w.screen ]
-        n : i32 [ i32[ scr_seat.count ] ]
+        n : i32 [ scr_seat.count ]
         for [ i: i32 0, i < n, i += 1 ]
             if [ scr_seat[ i ] != seat ] continue
             k0 : i32 [ i * 4 ]
@@ -5462,7 +5462,7 @@ HudView CockpitView
         tx[ cv, 'RNG {i32[ rdr_nm ]}', 0.94, 0.065, 0.06, 1.0 ]
         tx[ cv, 'RDR', 0.06, 0.065, 0.06, 0.0 ]
         if [ on ]
-            ft : i32 [ i32[ tgt_alt / 1000.0 + 0.5 ] ]
+            ft : i32 [ tgt_alt / 1000.0 + 0.5 ]
             tx[ cv, '{ft}K', bu + 0.06, bv - 0.01, 0.05, 0.0 ]
             if [ tgt_lock ]
                 tx[ cv, 'LOCK {f1[ nm ]} NM  C {i32[ tgt_clo ]}',
@@ -5552,7 +5552,7 @@ HudView CockpitView
         tx[ cv, 'L', 0.30, 0.1, 0.06, 0.5 ]
         tx[ cv, 'R', 0.70, 0.1, 0.06, 0.5 ]
         tx[ cv, 'RPM {i32[ rpm * 100.0 ]}%', 0.5, 0.75, 0.06, 0.5 ]
-        kn : i32 [ i32[ thrust / 1000.0 ] ]
+        kn : i32 [ thrust / 1000.0 ]
         tx[ cv, 'THR {i32[ thr * 100.0 ]}%  {kn} KN', 0.5, 0.81, 0.06,
             0.5 ]
         st : string [ (eng_off) ? 'ENG OFF' : ((rpm > 0.85) ? 'REHEAT'
@@ -5824,7 +5824,7 @@ element flightsim : trinity
             if [ sim ] sim.on_key[ ev ]
             return
         if [ !down ] return
-        n : i32 [ i32[ scenario_names[].count ] ]
+        n : i32 [ scenario_names[].count ]
         if [ k == 265 ] menu_ix = (menu_ix + n - 1) % n   # up
         if [ k == 264 ] menu_ix = (menu_ix + 1) % n       # down
         if [ k == 257 || k == 335 ] pick[ menu_ix ]       # enter
@@ -5864,18 +5864,18 @@ element flightsim : trinity
                                 animated: true ]
         rpt : string 'flightsim — W/S throttle, arrows pitch/roll, A/D rudder, space launch, E engines, R reset (or the stick)'
         if [ sim ]
-            spd : i32 [ i32[ sim.speed * 3.6 ] ]
-            alt : i32 [ i32[ sim.alt_m ] ]
-            hdg : i32 [ i32[ sim.heading ] ]
-            thr : i32 [ i32[ sim.throttle * 100.0 ] ]
-            rp2 : i32 [ i32[ sim.rpm * 100.0 ] ]
+            spd : i32 [ sim.speed * 3.6 ]
+            alt : i32 [ sim.alt_m ]
+            hdg : i32 [ sim.heading ]
+            thr : i32 [ sim.throttle * 100.0 ]
+            rp2 : i32 [ sim.rpm * 100.0 ]
             rpt = '{spd} km/h   alt {alt} m   hdg {hdg}   thr {thr}%   rpm {rp2}%'
             if [ sim.crash_t > 0.0 ] rpt = 'WING STRIKE'
         e['hud'] = Hud [ label: rpt ]
         if [ menu_on ]
             e['menu'] = ScenarioMenu [ label: 'Scenario' ]
             names : vec string scenario_names[]
-            for [ i: i32 0, i < i32[ names.count ], i += 1 ]
+            for [ i: i32 0, i < names.count, i += 1 ]
                 y : f32 [ 160.0 + f32[ i ] * 64.0 ]
                 e['scn_row_{i}'] = TButtons [
                     buttons: vec string [] [ 'scn_{i}' ],

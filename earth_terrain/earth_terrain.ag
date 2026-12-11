@@ -324,37 +324,6 @@ ModelViewProject LandLit
         return mix(post(c), cr, k);
     }
 
-    func vertex [] -> GLSL none {
-        vec2  p  = a_pos.xz;
-        float h0 = post(tex_at(p)).r;
-        float d  = length(base_at(p) + up_at(p) * max(h0, 0.0));
-        // past the morph's start each odd post slides onto the
-        // coarser grid, so the edge meets the next level's tiles
-        float k  = clamp((d - ubo.morph.x)
-                         / (ubo.morph.y - ubo.morph.x), 0.0, 1.0);
-        vec2  fr = fract(p * 64.0) * (2.0 / 128.0);
-        p -= fr * k;
-        vec2  tc = tex_at(p);
-        float h  = post(tc).r;
-        vec3  up = up_at(p);
-        // the sea's surface over its bottom; a skirt hung a post
-        // below the edge (v_h its foot, v_top the edge's ground)
-        // (a sea drawn behind, trees.w: the bottom itself, which it
-        // sees through)
-        vec3  w  = base_at(p) + up * ((ubo.trees.w > 0.5) ? h
-                                                         : max(h, 0.0));
-        w -= up * (a_pos.y * ubo.morph.z);
-        v_world = w;
-        v_tc    = tc;
-        v_p     = p;
-        v_h     = h - a_pos.y * ubo.morph.z;
-        v_sk    = a_pos.y;
-        v_top   = h;
-        vec4 c  = ubo.proj * ubo.view * vec4(w, 1.0);
-        v_w     = c.w;
-        gl_Position = c;
-    }
-
     func hash2 [ p: vec2f ] -> GLSL float {
         uvec2 q = uvec2(ivec2(floor(p)));
         q = q * 1664525u + 1013904223u;
@@ -383,6 +352,131 @@ ModelViewProject LandLit
             a *= 0.5;
         }
         return s;
+    }
+
+    # whether the posts round a place hold a measured distance from
+    # the coast (else each only its land or sea: +-1023)
+    func post_measured [ c: vec2f ] -> GLSL bool {
+        vec2  ts = vec2(textureSize(height, 0));
+        vec2  g  = clamp(c * 129.0 - 0.5, vec2(-3.0), vec2(131.0));
+        vec2  g0 = clamp(floor(g), vec2(-3.0), vec2(130.0));
+        ivec2 b  = ivec2(ubo.cell.xy * ts + 0.5) + ivec2(g0) + 3;
+        vec4  q  = vec4(texelFetch(height, b, 0).g,
+                        texelFetch(height, b + ivec2(1, 0), 0).g,
+                        texelFetch(height, b + ivec2(0, 1), 0).g,
+                        texelFetch(height, b + ivec2(1, 1), 0).g);
+        return any(lessThan(abs(q), vec4(1022.5)));
+    }
+
+    # the coast's distance (m, land up), one shoreline for every
+    # effect: the posts' measured distance where posts are close
+    # enough for it (its 1 km reach), else their land and sea; over
+    # most of a post (the 30 m masks' steps gone), then a fractal
+    # shore in world metres where land and sea meet (each
+    # wavelength's noise the same at every level)
+    func shore_at [ c: vec2f, km: float, ab: vec2f, sp: float,
+                    fp: float ] -> GLSL float {
+        float tq = 0.75 / 129.0;
+        float s  = 0.0;
+        float b  = 0.0;
+        float hs = 0.0;
+        float gx = 0.0;
+        float gy = 0.0;
+        bool  mz = post_measured(c);
+        for (int j = -1; j <= 1; j++)
+            for (int i = -1; i <= 1; i++) {
+                float wt = (2.0 - abs(float(i))) * (2.0 - abs(float(j)));
+                vec4  q  = postm(c + vec2(float(i), float(j)) * tq, km);
+                float r  = clamp(q.r, -10.0, 10.0);
+                s  += wt * q.g;
+                b  += wt * clamp(q.g / 1024.0, -1.0, 1.0);
+                hs += wt * r;
+                gx += (2.0 - abs(float(j))) * float(i) * r;
+                gy += (2.0 - abs(float(i))) * float(j) * r;
+            }
+        s  /= 16.0;
+        b  /= 16.0;
+        hs /= 16.0;
+        // (8 x 0.75 posts between the taps summed)
+        vec2  gr = vec2(gx, gy) / (6.0 * sp);
+        float m  = 1.0 - smoothstep(128.0, 256.0, sp);
+        float e  = b * sp * 0.5
+                 + sign(b) * 1023.0 * smoothstep(0.9, 1.0, abs(b));
+        float d  = mix(e, s, m);
+        // no measured distances (only land or sea a post): the
+        // heights' own waterline, a smooth curve through the posts
+        // (unclamped: open water stays far from the shore, so the
+        // fractal wander never raises islands there); the heights
+        // to +-40 m (a beach's width up a steep shore) under a
+        // gaussian a post and a half wide, 4 x 4 taps 2/3 of a
+        // post apart: a rounded shore (a straight blend between
+        // posts made points at every post)
+        if (!mz) {
+            float t3 = 0.6667 / 129.0;
+            float hw = 0.0;
+            float ws = 0.0;
+            vec2  gw = vec2(0.0);
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++) {
+                    vec2  o = vec2(float(i), float(j)) - 1.5;
+                    float w = exp(-dot(o, o) * 0.35);
+                    float r = clamp(post(c + o * t3).r - 0.2,
+                                    -40.0, 40.0);
+                    hw += w * r;
+                    ws += w;
+                    gw += w * o * r;
+                }
+            hw /= ws;
+            // the slope: the weighted first moment over the second
+            // (each tap 2/3 of a post, the second moment 0.914 a tap)
+            vec2 gs = gw / (ws * 0.914 * 0.6667 * sp);
+            d = clamp(hw / max(length(gs), 1e-4), -1e5, 1e5);
+        }
+        float nk = 1.0 - smoothstep(1.0 * sp, 2.5 * sp, abs(d));
+        float wl = exp2(ceil(log2(sp)));
+        for (int o = 0; o < 8; o++) {
+            float k = smoothstep(fp * 1.5, fp * 3.0, wl);
+            vec2  sd = vec2(log2(wl) * 7.31, log2(wl) * 3.17);
+            d += (noise2(ab / wl + sd) - 0.5) * wl * 0.3 * k * nk;
+            wl *= 0.5;
+        }
+        return d;
+    }
+
+    # the ground at a beach: from the waterline it rises 4 m in
+    # 100, back to its own height by 90 m from it, and
+    # under the water the shelf falls 2 m in 100 into the posts'
+    # own depth; the waterline's place by the posts' coast
+    func beach_h [ c: vec2f, k: float, h: float,
+                   sp: float ] -> GLSL float {
+        // (none on high ground or deep water: no beach there)
+        if (abs(h) > 40.0) return h;
+        float cd = shore_at(c, k, vec2(0.0), sp, 1e9);
+        // (the weight by the coast alone: one by the height made
+        // each post on a slope its own step)
+        if (cd >= 0.0) {
+            float w = 1.0 - smoothstep(20.0, 90.0, cd);
+            return mix(h, min(h, cd * 0.04), w);
+        }
+        float w = 1.0 - smoothstep(150.0, 400.0, -cd);
+        return mix(h, cd * 0.02, w);
+    }
+
+    # the four posts round a place: x their lowest height, y their
+    # heights under the sea (the land's at 0) blended
+    func post_low [ c: vec2f ] -> GLSL vec2f {
+        vec2  ts = vec2(textureSize(height, 0));
+        vec2  g  = clamp(c * 129.0 - 0.5, vec2(-3.0), vec2(131.0));
+        vec2  g0 = clamp(floor(g), vec2(-3.0), vec2(130.0));
+        vec2  f  = g - g0;
+        ivec2 b  = ivec2(ubo.cell.xy * ts + 0.5) + ivec2(g0) + 3;
+        vec4  q  = vec4(texelFetch(height, b, 0).r,
+                        texelFetch(height, b + ivec2(1, 0), 0).r,
+                        texelFetch(height, b + ivec2(0, 1), 0).r,
+                        texelFetch(height, b + ivec2(1, 1), 0).r);
+        vec4  u  = min(q, vec4(0.0));
+        return vec2(min(min(q.x, q.y), min(q.z, q.w)),
+                    mix(mix(u.x, u.y, f.x), mix(u.z, u.w, f.x), f.y));
     }
 
     # the sky the way d (eye frame, y up): blue overhead, pale at the
@@ -595,6 +689,37 @@ ModelViewProject LandLit
                      0.0, 1.0);
     }
 
+    func vertex [] -> GLSL none {
+        vec2  p  = a_pos.xz;
+        float h0 = post(tex_at(p)).r;
+        float d  = length(base_at(p) + up_at(p) * max(h0, 0.0));
+        // past the morph's start each odd post slides onto the
+        // coarser grid, so the edge meets the next level's tiles
+        float k  = clamp((d - ubo.morph.x)
+                         / (ubo.morph.y - ubo.morph.x), 0.0, 1.0);
+        vec2  fr = fract(p * 64.0) * (2.0 / 128.0);
+        p -= fr * k;
+        vec2  tc = tex_at(p);
+        float h  = beach_h(tc, k, post(tc).r, ubo.tile.x / 128.0);
+        vec3  up = up_at(p);
+        // the sea's surface over its bottom; a skirt hung a post
+        // below the edge (v_h its foot, v_top the edge's ground)
+        // (a sea drawn behind, trees.w: the bottom itself, which it
+        // sees through)
+        vec3  w  = base_at(p) + up * ((ubo.trees.w > 0.5) ? h
+                                                         : max(h, 0.0));
+        w -= up * (a_pos.y * ubo.morph.z);
+        v_world = w;
+        v_tc    = tc;
+        v_p     = p;
+        v_h     = h - a_pos.y * ubo.morph.z;
+        v_sk    = a_pos.y;
+        v_top   = h;
+        vec4 c  = ubo.proj * ubo.view * vec4(w, 1.0);
+        v_w     = c.w;
+        gl_Position = c;
+    }
+
     func fragment [] -> GLSL none {
         // a land edge's skirt cut under the sea
         bool  cut = ubo.trees.w < 0.5 && v_sk > 0.5 && v_h < 0.4
@@ -619,10 +744,14 @@ ModelViewProject LandLit
         // the slope east and north over a post's spacing
         float sp  = ubo.tile.x / 128.0;
         float tq  = 1.0 / 129.0;
-        float hE  = postm(v_tc + vec2(tq, 0.0), km).r;
-        float hW  = postm(v_tc - vec2(tq, 0.0), km).r;
-        float hN  = postm(v_tc - vec2(0.0, tq), km).r;
-        float hS  = postm(v_tc + vec2(0.0, tq), km).r;
+        float hE  = beach_h(v_tc + vec2(tq, 0.0), km,
+                            postm(v_tc + vec2(tq, 0.0), km).r, sp);
+        float hW  = beach_h(v_tc - vec2(tq, 0.0), km,
+                            postm(v_tc - vec2(tq, 0.0), km).r, sp);
+        float hN  = beach_h(v_tc - vec2(0.0, tq), km,
+                            postm(v_tc - vec2(0.0, tq), km).r, sp);
+        float hS  = beach_h(v_tc + vec2(0.0, tq), km,
+                            postm(v_tc + vec2(0.0, tq), km).r, sp);
         // (the bottom's own slope under a sea drawn behind)
         float fl  = (ubo.trees.w > 0.5) ? -1e5 : 0.0;
         float ge  = (max(hE, fl) - max(hW, fl)) / (2.0 * sp);
@@ -700,13 +829,30 @@ ModelViewProject LandLit
             bm = pow(bm, vec3(2.2));
             alb = mix(alb, bm, gfar);
         }
-        // the coast: gravel along the water and under it
-        float cd    = ps.g;
-        float below = 1.0 - smoothstep(-2.0, 2.0, cd);
-        float gcov  = smoothstep(0.55, 0.8, nl.y)
-                    * max(1.0 - smoothstep(18.0, 35.0, abs(cd)),
-                          below);
-        alb = mix(alb, vec3(0.112, 0.110, 0.106), gcov);
+        // the coast: one shoreline (shore_at) decides every effect
+        float fp  = max(length(dFdx(gp)), length(dFdy(gp)));
+        float cd  = shore_at(v_tc, km, gp, sp, fp);
+        // the edge's softness: a pixel's ground, 2 m at least
+        float es  = max(fp * 0.5, 2.0);
+        vec2  pl  = post_low(v_tc);
+        // water: a lake or river above the sea (its posts all dry by
+        // height, its distance measured) draws its own; the rest is
+        // the sea's
+        bool  lk  = cd < 0.0 && pl.x >= 0.4 && post_measured(v_tc);
+        bool  sea = cd < 0.0 && !lk;
+        // the beach: sand from the waterline up, 20 to 60 m by
+        // perlin, none on steep ground (rock there), wet sand where
+        // the swash runs
+        float bw  = (20.0 + 40.0 * fbm2(gp / 900.0 + 3.7))
+                  * smoothstep(0.72, 0.9, nl.y);
+        float bch = smoothstep(-es, es, cd)
+                  * (1.0 - smoothstep(bw - es, bw + es, cd));
+        vec3  snd = mix(vec3(0.30, 0.24, 0.16), vec3(0.52, 0.44, 0.31),
+                        smoothstep(2.0, 8.0, cd));
+        snd *= 0.9 + 0.2 * fbm2(gp / 37.0 + 1.3);
+        // a cliff at the water: wet dark rock along it
+        float rk  = (1.0 - smoothstep(0.72, 0.9, nl.y))
+                  * (1.0 - smoothstep(4.0, 4.0 + es * 2.0, cd));
         // hollows and gullies darker, ridges and ribs lighter (the
         // ground's own curvature: seen from far); its own level's,
         // turning into its parent's as it morphs toward the coarser
@@ -716,17 +862,30 @@ ModelViewProject LandLit
                           -1.0, 1.0);
         alb *= (1.0 - 0.7 * smoothstep(0.0, 0.6, cav))
              * (1.0 + 0.8 * smoothstep(0.0, 0.6, -cav));
+        alb = mix(alb, snd, bch);
+        alb *= 1.0 - 0.5 * rk;
+        // the bottom's depth: the ground's own (the beach's slope
+        // under the shore, the measured depth past it)
+        // (and each pixel's own distance out: the shelf's 2 m in
+        // 100, so a coarse level's shore corner, near 0, never makes
+        // its whole triangle shallow)
+        float Dz  = max(max(-h, 0.3), min(-cd * 0.02, 60.0));
+        // the beach goes on under the water: sand in the shallows,
+        // silt down the shelf (the ocean shows it through its water)
+        if (sea)
+            alb = mix(vec3(0.62, 0.56, 0.42), vec3(0.13, 0.13, 0.11),
+                      smoothstep(10.0, 90.0, Dz));
         // a sea drawn behind sees through to the bottom: under it
-        // only the bottom's colour, clear (alpha 1 + 6 x the bay's
-        // shelter, of 255)
-        // water by the coast's distance with no depth known (the
-        // heights' sea is 0 m): no bottom, the open sea drawn there
-        bool  wat = cd < 0.0 && h < 0.4;
-        if (ubo.trees.w > 0.5 && (h < 0.0 || wat)) {
-            if (h > -0.5) discard;
+        // only the bottom's colour, clear; its alpha (of 255) its
+        // depth under 60 m (12 + 100 x the root of its share: the
+        // sea's sphere is metres off the ground's far off), else
+        // 1 + 6 x the bay's shelter
+        if (ubo.trees.w > 0.5 && sea) {
+            float ac = (Dz < 60.0)
+                     ? 12.0 + floor(100.0 * sqrt(Dz / 60.0) + 0.5)
+                     : 1.0 + 6.0 * clamp(ps.b, 0.0, 1.0);
             fragColor = vec4(pow(clamp(alb, 0.0, 1.0), vec3(1.0 / 2.2)),
-                             (1.0 + 6.0 * clamp(ps.b, 0.0, 1.0))
-                             / 255.0);
+                             ac / 255.0);
             return;
         }
         // the surface's detail: each brush's normal map on the top
@@ -793,16 +952,13 @@ ModelViewProject LandLit
         float fs  = 0.04 + 0.96 * pow(1.0 - max(dot(Hv, V), 0.0), 5.0);
         col += ubo.sun_col.rgb * ubo.tile.z
              * (a2 / (3.1415927 * dd * dd)) * gs * fs / (4.0 * nv);
-        // under the sea: the bottom through the water, then the
-        // surface's sky by Fresnel and the sun's glint; the
-        // waterline by the coast's own distance, soft over metres
-        float wet = 1.0 - smoothstep(-1.5, 1.5, cd);
-        // a sea drawn behind (trees.w): its pixels left clear
-        // (a lake or river above the sea's level: its own water)
-        float see = (ubo.trees.w > 0.5 && h < 0.0) ? 1.0 - wet : 1.0;
-        if (wet > 0.0 && (ubo.trees.w < 0.5 || h >= 0.4)) {
+        // water the ground draws itself (a lake or river, or every
+        // water with no sea behind): the bottom through it, then the
+        // surface's sky by Fresnel and the sun's glint
+        float wet = 1.0 - smoothstep(-es, es, cd);
+        if (wet > 0.0 && (ubo.trees.w < 0.5 || lk)) {
             vec3  dry = col;
-            float dp  = max(0.4 - h, 0.3);
+            float dp  = (lk) ? max(-cd * 0.05, 0.3) : Dz;
             float upd = max(0.0 - dot(dir, U), 0.03);
             vec3  tr  = exp(0.0 - (dp / upd + dp)
                             * vec3(0.4, 0.2, 0.13));
@@ -836,7 +992,7 @@ ModelViewProject LandLit
         col = ACESFilm(col);
         // the trees' average over the ground, everywhere on land (the
         // trees drawn over it near): as they draw, in the same air
-        if (h > 0.4 && cd > 2.0) {
+        if (h > 0.4 && cd > bw) {
             float sv = clamp(dot(-dir, n), 0.02, 1.0);
             vec4  cn = canopy_at(v_tc, sv, und, ao);
             // past the plants drawn: the trees' share cn.a scaled up
@@ -863,6 +1019,7 @@ ModelViewProject LandLit
                 float m  = 1.0 + 1.2 * (pn - 0.5) * fi * (1.0 - fo);
                 cover = clamp(cn.a * m, 0.0, 1.0);
             }
+            cover *= smoothstep(bw, bw + 15.0 + es, cd);
             if (cn.a > 0.0)
                 col = mix(col, mix(cn.rgb, ACESFilm(air),
                                    clamp(fog, 0.0, 0.95)), cover);
@@ -876,7 +1033,7 @@ ModelViewProject LandLit
             float ln = 1.0 - clamp(min(e.x, min(e.y, e.z)), 0.0, 1.0);
             col = mix(col, vec3(1.0), 0.12 * ln);
         }
-        fragColor = vec4(pow(col, vec3(1.0 / 2.2)) * see, see);
+        fragColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
     }
 
 # the sky behind the ground: the grid drawn over the whole view at
@@ -949,5 +1106,7 @@ import Fetch
 import Plants
 import Library
 import Eco
+import Bathy
+import Clusters
 import Compose
 import Earth

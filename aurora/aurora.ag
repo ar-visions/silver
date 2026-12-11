@@ -378,7 +378,7 @@ Backdrop AuroraNight
 
     public func on_wheel [ ev: Event ]
         if [ !steer ] return
-        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.08 ]
+        zf : f32 [ 1.0 - ev.mouse.wheel_delta.y * 0.08 ]
         fov = clamp[ fov * zf, 0.3, 2.4 ]
 
     func create_target []

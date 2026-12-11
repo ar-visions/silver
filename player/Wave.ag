@@ -59,7 +59,7 @@ class Wave
     # a sound of n frames, c's channels and rate, silent
     func blank [ n: i64 ] -> AudioClip
         ch : i64 [ clip.channels ]
-        cnt : i32 [ i32[ n * ch ] ]
+        cnt : i32 [ n * ch ]
         pcm : new i16 [ cnt ]
         memset[ pcm, 0, i64[ cnt ] * 2 ]
         c : AudioClip [ rate: rate, channels: i32[ ch ], frames: n ]
@@ -124,7 +124,7 @@ class Wave
         for [ k: i64 0, k < ch, k += 1 ]
             sq : f64 [ 0.0 ]
             for [ i: i64 a, i < b, i += 1 ]
-                v : f64 [ f64[ clip.pcm[ i * ch + k ] ] ]
+                v : f64 [ clip.pcm[ i * ch + k ] ]
                 sq += v * v
             rs[ k ] = sqrt[ sq / f64[ max[ b - a, i64[ 1 ] ] ] ] + 1e-9
             mean += rs[ k ] / f64[ ch ]
@@ -226,7 +226,7 @@ class Wave
             ya : f64 [ 0.0 ]
             yb : f64 [ 0.0 ]
             for [ i: i64 a, i < b, i += 1 ]
-                x : f64 [ f64[ c.pcm[ i * ch + k ] ] ]
+                x : f64 [ c.pcm[ i * ch + k ] ]
                 y : f64 [ b0 * x + b1 * xa + b0 * xb
                           - f1 * ya - f2 * yb ]
                 xb = xa
@@ -264,7 +264,7 @@ class Wave
     # magnitudes in decibels of 1024 bins round t (2048 points)
     func spectrum [ t: f64, re: vec f32, im: vec f32 ]
         n : i64 [ 2048 ]
-        mid : i64 [ i64[ t * f64[ rate ] ] ]
+        mid : i64 [ t * f64[ rate ] ]
         for [ i: i64 0, i < n, i += 1 ]
             j : i64 [ mid - n / 2 + i ]
             v : f32 [ (j >= 0 && j < mono.count) ? mono[ j ] : 0.0 ]
@@ -297,7 +297,7 @@ class Wave
                 fb : f32 [ 30.0 * pow[ top / 30.0, ub ] / bw ]
                 db : f32 [ -200.0 ]
                 if [ fb - fa >= 1.0 ]
-                    for [ k: i32 i32[ fa ], k <= i32[ fb ], k += 1 ]
+                    for [ k: i32 fa, k <= i32[ fb ], k += 1 ]
                         if [ k < 1024 && re[ k ] > db ] db = re[ k ]
                 el
                     fm : f32 [ (fa + fb) * 0.5 ]
@@ -318,10 +318,10 @@ class Wave
         mid : f32 [ f32[ h ] * 0.5 ]
         half : f32 [ f32[ h ] * 0.46 ]
         for [ x: i32 0, x < w, x += 1 ]
-            a : i64 [ i64[ (from + span * f64[ x ] / f64[ w ])
-                           * f64[ rate ] ] ]
-            b : i64 [ i64[ (from + span * f64[ x + 1 ] / f64[ w ])
-                           * f64[ rate ] ] ]
+            a : i64 [ (from + span * f64[ x ] / f64[ w ])
+                           * f64[ rate ] ]
+            b : i64 [ (from + span * f64[ x + 1 ] / f64[ w ])
+                           * f64[ rate ] ]
             if [ b <= a ] b = a + 1
             lo : f32 [ 0.0 ]
             hi : f32 [ 0.0 ]
@@ -332,14 +332,14 @@ class Wave
                     if [ v < lo ] lo = v
                     if [ v > hi ] hi = v
                     sq += f64[ v * v ]
-            rms : f32 [ f32[ sqrt[ sq / f64[ b - a ] ] ] ]
+            rms : f32 [ sqrt[ sq / f64[ b - a ] ] ]
             # a sliver never vanishes: at least a pixel tall
             ytop : f32 [ min[ mid - hi * half, mid - 0.5 ] ]
             ybot : f32 [ max[ mid - lo * half, mid + 0.5 ] ]
             rtop : f32 [ mid - rms * half ]
             rbot : f32 [ mid + rms * half ]
             for [ y: i32 0, y < h, y += 1 ]
-                fy : f32 [ f32[ y ] ]
+                fy : f32 [ y ]
                 c : f32 cover[ fy, ytop, ybot ]
                 if [ c <= 0.0 ] continue
                 cr : f32 cover[ fy, rtop, rbot ]
@@ -371,7 +371,7 @@ class Wave
                 g = min[ 1.0, min[ f64[ i ] / fd,
                                    f64[ n - 1 - i ] / fd ] ]
             for [ k: i64 0, k < ch, k += 1 ]
-                v : f64 [ f64[ clip.pcm[ (a + i) * ch + k ] ] ]
+                v : f64 [ clip.pcm[ (a + i) * ch + k ] ]
                 out[ i * ch + k ] = i16[ v * g ]
         return wav_put[ p, out, n, i32[ ch ], rate ]
 
@@ -380,18 +380,18 @@ class Wave
         ch : i64 [ clip.channels ]
         a : i64 [ max[ i64[ 0 ], i64[ from * f64[ rate ] ] ] ]
         b : i64 [ min[ clip.frames, i64[ to * f64[ rate ] ] ] ]
-        x : i64 [ i64[ xf_ms * 0.001 * f64[ rate ] ] ]
+        x : i64 [ xf_ms * 0.001 * f64[ rate ] ]
         if [ b - a <= x * 2 ] return false
         n : i64 [ b - a - x ]
         out : vec i16 [ n * ch ]
         for [ i: i64 0, i < n, i += 1 ]
             for [ k: i64 0, k < ch, k += 1 ]
-                v : f64 [ f64[ clip.pcm[ (a + i) * ch + k ] ] ]
+                v : f64 [ clip.pcm[ (a + i) * ch + k ] ]
                 if [ i < x ]
                     # equal power: the tail fades out as the head comes
                     t : f64 [ f64[ i ] / f64[ x ] ]
                     j : i64 [ (a + n + i) * ch + k ]
-                    tail : f64 [ f64[ clip.pcm[ j ] ] ]
+                    tail : f64 [ clip.pcm[ j ] ]
                     v = v * sin[ t * 1.5707963 ]
                         + tail * cos[ t * 1.5707963 ]
                 out[ i * ch + k ] = i16[ clamp[ v, -32768.0, 32767.0 ] ]
@@ -407,16 +407,16 @@ class Wave
         hzb : f64 [ f64[ rate ] / 2048.0 ]
         t : f64 [ from ]
         while [ t < to ]
-            a : i64 [ i64[ t * f64[ rate ] ] ]
+            a : i64 [ t * f64[ rate ] ]
             b : i64 [ min[ mono.count,
                            i64[ (t + step) * f64[ rate ] ] ] ]
             sq : f64 [ 0.0 ]
             pk : f64 [ 0.0 ]
             for [ i: i64 a, i < b, i += 1 ]
-                v : f64 [ f64[ mono[ i ] ] ]
+                v : f64 [ mono[ i ] ]
                 sq += v * v
                 if [ abs[ v ] > pk ] pk = abs[ v ]
-            cnt : f64 [ f64[ max[ b - a, i64[ 1 ] ] ] ]
+            cnt : f64 [ max[ b - a, i64[ 1 ] ] ]
             spectrum[ t + step * 0.5, re, im ]
             ws : f64 [ 0.0 ]
             wf : f64 [ 0.0 ]
@@ -425,7 +425,7 @@ class Wave
             md : f64 [ 0.0 ]
             hi : f64 [ 0.0 ]
             for [ i: i64 1, i < 1024, i += 1 ]
-                e : f64 [ exp[ f64[ re[ i ] + 54.0 ] / 4.3429 ] ]
+                e : f64 [ exp[ (re[ i ] + 54.0) / 4.3429 ] ]
                 hz : f64 [ f64[ i ] * hzb ]
                 ws += e
                 wf += e * hz
@@ -436,10 +436,10 @@ class Wave
             db_rms : f64 [ 4.3429 * log[ sq / cnt + 1e-12 ] ]
             db_pk : f64 [ 8.6859 * log[ pk + 1e-9 ] ]
             cen : f64 [ wf / max[ ws, 1e-12 ] ]
-            pz : i32 [ i32[ f64[ best ] * hzb ] ]
-            lb : f32 [ f32[ 4.3429 * log[ lo + 1e-12 ] - 54.0 ] ]
-            mb : f32 [ f32[ 4.3429 * log[ md + 1e-12 ] - 54.0 ] ]
-            hb : f32 [ f32[ 4.3429 * log[ hi + 1e-12 ] - 54.0 ] ]
+            pz : i32 [ f64[ best ] * hzb ]
+            lb : f32 [ 4.3429 * log[ lo + 1e-12 ] - 54.0 ]
+            mb : f32 [ 4.3429 * log[ md + 1e-12 ] - 54.0 ]
+            hb : f32 [ 4.3429 * log[ hi + 1e-12 ] - 54.0 ]
             row : string '{f32[ t ]} {f32[ db_rms ]} {f32[ db_pk ]}'
             txt = '{txt}{row} {i32[ cen ]} {pz} {lb} {mb} {hb}\n'
             t += step

@@ -367,7 +367,7 @@ func dbm_click [ conn: @DBusConnection, bus: string, path: string,
     none : i32 [ 0 ]
     dbus_message_iter_append_basic[ @sub, DBUS_TYPE_INT32, @none ]
     dbus_message_iter_close_container[ @it, @sub ]
-    stamp : u32 [ u32[ time[ null ] ] ]
+    stamp : u32 [ time[ null ] ]
     dbus_message_iter_append_basic[ @it, DBUS_TYPE_UINT32, @stamp ]
     bus_send[ conn, m ]
 
@@ -549,7 +549,7 @@ class AppMenu
         arr : DBusMessageIter
         dbus_message_iter_open_container[ @it, DBUS_TYPE_ARRAY, "u",
                                           @arr ]
-        gu : u32 [ u32[ g ] ]
+        gu : u32 [ g ]
         dbus_message_iter_append_basic[ @arr, DBUS_TYPE_UINT32, @gu ]
         dbus_message_iter_close_container[ @it, @arr ]
         rep : bus_wait[ conn, m ]
@@ -836,7 +836,7 @@ class MenuBuild
     # the chip so far: placed below what is above it; made only when
     # it meets the visible slice, and then only its visible rows
     func close []
-        n : i32 [ i32[ keys.count ] ]
+        n : i32 [ keys.count ]
         if [ n > 0 ]
             top : f32 [ y + gap ]
             h   : f32 [ rh * f32[ n ] ]
@@ -1640,7 +1640,7 @@ Button TrayRow
     # text cut at its start to fit: '…' and as much of its end as fits
     func start_cut [ cv: Canvas, text: string, room: f32 ] -> string
         if [ cv.measure_text[ text ].w <= room ] return text
-        n : i32 [ i32[ text.count ] ]
+        n : i32 [ text.count ]
         for [ k: i32 1, k < n, k += 1 ]
             t : '…{text.mid[ k, n - k ]}'
             if [ cv.measure_text[ t ].w <= room ] return t

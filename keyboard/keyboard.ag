@@ -889,7 +889,7 @@ class EnWords
             tab : i32 [ ln.index_of[ '\t' ] ]
             if [ tab < 1 ] continue
             w : string ln.mid[ 0, tab ]
-            n : f64 [ f64[ ln.mid[ tab + 1, ln.count - tab - 1 ] ] ]
+            n : f64 [ ln.mid[ tab + 1, ln.count - tab - 1 ] ]
             ls : string letters_of[ w ]
             if [ ls.count < 2 ] continue
             k : '{ls.mid[ 0, 1 ]}{ls.mid[ ls.count - 1, 1 ]}'
@@ -917,7 +917,7 @@ func english [] -> EnWords
 func letters_of [ w: string ] -> string
     out : ''
     for [ i: i32 0, i < w.count, i += 1 ]
-        c : i32 [ i32[ w.chars[ i ] ] ]
+        c : i32 [ w.chars[ i ] ]
         if [ c >= 97 && c <= 122 ] out = '{out}{w.mid[ i, 1 ]}'
     return out
 
@@ -1071,8 +1071,8 @@ class EmojiSheet
         if [ !done[ i ] ]
             done[ i ] = true
             put[ i, cx, cy ]
-        aw : f32 [ f32[ cols * sz ] ]
-        ah : f32 [ f32[ rows * sz ] ]
+        aw : f32 [ cols * sz ]
+        ah : f32 [ rows * sz ]
         return vec4f [ f32[ cx ] / aw, f32[ cy ] / ah,
                        f32[ cx + sz ] / aw, f32[ cy + sz ] / ah ]
 
@@ -1154,8 +1154,8 @@ element EmojiGrid
         sz : f32 [ round[ c * 0.74 ] ]
         # drawn at its own size in device px: one texture, 1:1
         ps : f32 [ (w.scale > 0.0) ? w.scale : 1.0 ]
-        dev : i32 [ i32[ round[ sz * ps ] ] ]
-        c0 : i32 [ i32[ shift / c ] ]
+        dev : i32 [ round[ sz * ps ] ]
+        c0 : i32 [ shift / c ]
         c1 : i32 [ i32[ (shift + bounds.w) / c ] + 1 ]
         for [ col: i32 c0, col <= c1, col += 1 ]
             for [ r: i32 0, r < rows_n, r += 1 ]
@@ -1186,13 +1186,13 @@ element EmojiGrid
 
     public func on_wheel [ ev: Event ]
         ev.no_propagation = true
-        goal -= f32[ ev.mouse.wheel_delta.y ] * 40.0
+        goal -= ev.mouse.wheel_delta.y * 40.0
         ux.will_animate = true
 
     public func on_press [ ev: Event ]
         ev.no_default     = true
         ev.no_propagation = true
-        grab  = f32[ ux.mouse.x ]
+        grab  = ux.mouse.x
         from  = goal
         moved = false
         at_x  = ev.mouse.pos.x
@@ -1201,7 +1201,7 @@ element EmojiGrid
 
     public func on_move [ ev: Event ]
         if [ grab < 0.0 ] return
-        d : f32 [ f32[ ux.mouse.x ] - grab ]
+        d : f32 [ ux.mouse.x - grab ]
         if [ abs[ d ] > 8.0 ] moved = true
         if [ !moved ] return
         # the emoji follow the finger
@@ -1215,8 +1215,8 @@ element EmojiGrid
         grab = -1.0
         if [ drag ] return
         c : f32 [ cell[] ]
-        col : i32 [ i32[ (at_x + shift) / c ] ]
-        r : i32 [ i32[ at_y / c ] ]
+        col : i32 [ (at_x + shift) / c ]
+        r : i32 [ at_y / c ]
         i : i32 [ col * rows_n + r ]
         es : EmojiSheet emojis[]
         fk : cast FlickKeys [ parent ]
@@ -1365,13 +1365,13 @@ element FlickStrip
 
     public func on_wheel [ ev: Event ]
         ev.no_propagation = true
-        goal -= f32[ ev.mouse.wheel_delta.y ] * 40.0
+        goal -= ev.mouse.wheel_delta.y * 40.0
         ux.will_animate = true
 
     # a press on a word (or between): a tap chooses it at the release,
     # a move past 8 px scrolls instead
     public func hold_at [ i: i32 ]
-        grab  = f32[ ux.mouse.x ]
+        grab  = ux.mouse.x
         from  = goal
         moved = false
         tap   = i
@@ -1384,7 +1384,7 @@ element FlickStrip
 
     public func on_move [ ev: Event ]
         if [ grab < 0.0 ] return
-        d : f32 [ f32[ ux.mouse.x ] - grab ]
+        d : f32 [ ux.mouse.x - grab ]
         if [ abs[ d ] > 8.0 ] moved = true
         if [ !moved ] return
         # the words follow the finger
@@ -1575,7 +1575,7 @@ InputDevice FlickKeys
         if [ !s || s.count == 0 ] return
         jp : bool [ lang[] == Language.japanese && !numbers ]
         zh : bool [ lang[] == Language.chinese && !numbers ]
-        c0 : i32 [ i32[ s.chars[ 0 ] ] ]
+        c0 : i32 [ s.chars[ 0 ] ]
         # Chinese: the letters are pinyin, chosen from the bar
         pin : bool [ zh && s.count == 1 && c0 >= 97 && c0 <= 122 ]
         if [ pin || (jp && (hiragana[].index_of[ s ] >= 0
@@ -1584,7 +1584,7 @@ InputDevice FlickKeys
             set_reading[ '{had}{s}' ]
             return
         settle[]
-        b : i32 [ i32[ s.chars[ 0 ] ] ]
+        b : i32 [ s.chars[ 0 ] ]
         up : string [ (caps && s.count == 1 && b >= 97 && b <= 122)
             ? s.ucase[] : s ]
         put_text[ up ]
@@ -1610,7 +1610,7 @@ InputDevice FlickKeys
                         return
             return
         if [ !last || last.count != 1 ] return
-        b : i32 [ i32[ last.chars[ 0 ] ] ]
+        b : i32 [ last.chars[ 0 ] ]
         sw : string [ (b >= 97 && b <= 122) ? last.ucase[]
             : last.lcase[] ]
         if [ sw == last ] return
@@ -1672,7 +1672,7 @@ InputDevice FlickKeys
         for [ k: FKey ] in keys
             if [ k.kind != 0 || k.w <= 0.0 || k.outs.count == 0 ]
                 continue
-            c : i32 [ i32[ k.outs[ 0 ].chars[ 0 ] ] ]
+            c : i32 [ k.outs[ 0 ].chars[ 0 ] ]
             if [ c < 97 || c > 122 ] continue
             r : rect key_rect[ k ]
             mid[ c - 97 ] = vec2f [ r.x + r.w * 0.5, r.y + r.h * 0.5 ]
@@ -2013,7 +2013,7 @@ InputDevice FlickKeys
         t : string ev.key.text
         if [ !t || t.count != 1 || numbers ] return false
         if [ lang[] == Language.english ] return false
-        b : i32 [ i32[ t.chars[ 0 ] ] ]
+        b : i32 [ t.chars[ 0 ] ]
         letter : bool [ (b >= 97 && b <= 122) || (b >= 65 && b <= 90) ]
         c : string t.lcase[]
         if [ composing[] && b == 32 ]

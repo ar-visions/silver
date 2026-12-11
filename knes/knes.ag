@@ -1250,7 +1250,7 @@ element knes : trinity
 			spent  : i64 [ 0 ]
 			while [ spent < budget ]
 				cyc : i32 [ cpu.step[] ]
-				spent += i64[ cyc * 12 ]
+				spent += (cyc * 12)
 			mclk_carry = budget - spent
 		# render from this frame's snapshots
 		ppu_render[]
@@ -1433,7 +1433,7 @@ element knes : trinity
 			load_req = false
 		ticks += 1
 		if [ autowalk > 0 ]
-			if [ ticks >= 5 && ticks < i64[ 5 + autowalk ] ]
+			if [ ticks >= 5 && ticks < (5 + autowalk) ]
 				pad_in = pad_in | 0x10
 			el pad_in = pad_in & 0xFFFFFFEF
 		run_frame[]

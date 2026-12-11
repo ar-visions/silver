@@ -730,7 +730,7 @@ class GltfModel
         if [ length < 28 || head[ 0 ] != 0x46546C67 || head[ 1 ] != 2 ]
             log 'gltf: {p} is not a version 2 glb'
             return null
-        jlen  : i64 [ i64[ head[ 3 ] ] ]
+        jlen  : i64 [ head[ 3 ] ]
         jtext : new i8 [ jlen + 1 ]
         jc    : @i8 [ jtext ]
         memcpy[ jc, @b8[ 20 ], jlen ]
@@ -743,7 +743,7 @@ class GltfModel
         at : i64 [ 20 + jlen ]
         if [ at + 8 <= length && g.buffers && g.buffers.count > 0 ]
             bh   : cast @u32 [ @b8[ at ] ]
-            blen : i64 [ i64[ bh[ 0 ] ] ]
+            blen : i64 [ bh[ 0 ] ]
             bin  : new u8 [ blen ]
             memcpy[ bin, @b8[ at + 8 ], blen ]
             buf0 : g.buffers[ 0 ]

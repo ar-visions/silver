@@ -1181,7 +1181,7 @@ element Bootstrap
     # one line of sh_copy's: the exit status, a count, or words
     func copy_line [ ln: string, code: i32 ] -> i32
         if [ job == 'pi' ] pi_follow[ ln ]
-        sp : i32 [ i32[ ln.index_of[ ' ' ] ] ]
+        sp : i32 [ ln.index_of[ ' ' ] ]
         if [ ln.starts_with[ 'status ' ] ]
             return ln.mid[ 7, ln.count - 7 ].integer_value[]
         if [ sp > 0 && ln.index_of[ ' bytes' ] == sp ]
@@ -2584,7 +2584,7 @@ element Bootstrap
         if [ pi_step == 'write' ]
             left : f32 [ 1.0 - image_share ]
             done : f32 [ (progress - image_share) / left ]
-            pct : i32 [ i32[ max[ 0.0, min[ done, 1.0 ] ] * 100.0 ] ]
+            pct : i32 [ max[ 0.0, min[ done, 1.0 ] ] * 100.0 ]
             return 'Writing the card: {pct}%'
         if [ pi_step == 'boot' ] return 'Plug it in again'
         if [ pi_step == 'shell' && pi_port.count == 0 ]
@@ -3134,9 +3134,9 @@ element Bootstrap
             kl : 'HOSTLDFLAGS=-Wl,-rpath,{kh}/lib'
             mk = '{mk} "HOSTCFLAGS={hc}" {kl}'
         # its series, x.y
-        d1 : i32 [ i32[ ver.index_of[ '.' ] ] ]
+        d1 : i32 [ ver.index_of[ '.' ] ]
         tail : ver.mid[ d1 + 1, ver.count - d1 - 1 ]
-        d2 : i32 [ i32[ tail.index_of[ '.' ] ] ]
+        d2 : i32 [ tail.index_of[ '.' ] ]
         ser : string [ (d2 < 0) ? ver : ver.mid[ 0, d1 + 1 + d2 ] ]
         ls : string [ (surface) ? surface_source[] : '' ]
         if [ surface && ls.count == 0 ] return false
@@ -3956,7 +3956,7 @@ element Bootstrap
 
     # the same, ending at foot (clear of the buttons under it)
     func log_view_to [ t: Elements, y: f32, foot: f32 ]
-        room : i32 [ i32[ (foot - y) / 0.72 ] ]
+        room : i32 [ (foot - y) / 0.72 ]
         shown : vec string []
         lock.lock[]
         oldest : i32 [ lines.count - room ]
@@ -4925,7 +4925,7 @@ element Bootstrap
             add_run_program[ export_word[ t, 'run' ] ]
             # a daemon's program (its line's first word)
             dl : export_word[ t, 'daemon' ]
-            sp : i32 [ i32[ dl.index_of[ ' ' ] ] ]
+            sp : i32 [ dl.index_of[ ' ' ] ]
             add_run_program[ (sp > 0) ? dl.mid[ 0, sp ] : dl ]
             n += 1
         # what the apps spawn: WebKit's helpers and the like
@@ -5115,7 +5115,7 @@ element Bootstrap
             return
         dst : 'usr/sbin/service'
         # the base's copy, carried with its usr/sbin, gives way
-        for [ i: i32 i32[ files.count ] - 1, i >= 0, i -= 1 ]
+        for [ i: i32 files.count - 1, i >= 0, i -= 1 ]
             if [ files[ i ].dst == dst ] files.remove[ i ]
         seen[ dst ] = true
         add_dir[ 'usr/sbin' ]

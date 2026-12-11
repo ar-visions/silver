@@ -1524,7 +1524,7 @@ class Decoder
         res = vkCreateImageView[ dev, @view_info, null, @dpb_view ]
         expect res == VK_SUCCESS, 'decode: reference view'
 
-        make_bits[ i64[ 4 * 1024 * 1024 ] ]
+        make_bits[ (4 * 1024 * 1024) ]
         # both planes come back here, luma then interleaved chroma
         planes_info : VkBufferCreateInfo [
             sType:       VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -1964,7 +1964,7 @@ class VideoStream
         if [ !dec || dec_gen != g ]
             if [ avcc.count == 0 ] return
             dec = Decoder [ vk: vk ]
-            if [ !dec.config[ @avcc[ 0 ], i32[ avcc.count ] ] ]
+            if [ !dec.config[ @avcc[ 0 ], avcc.count ] ]
                 log 'video stream: the decoder refused the avcC'
                 return
             width   = dec.width
@@ -1979,7 +1979,7 @@ class VideoStream
             hidden.push[ s.pts ]
             lock.unlock[]
         before : i64 [ dec.frames.count ]
-        dec.decode[ @s.data[ 0 ], i32[ s.data.count ], s.pts ]
+        dec.decode[ @s.data[ 0 ], s.data.count, s.pts ]
         decoded += dec.frames.count - before
 
     func dealloc []

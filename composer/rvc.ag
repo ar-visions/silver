@@ -485,7 +485,7 @@ class RvcPitch
         d0 : i64 [ w.tensor_shape[ 0 ] ]
         d1 : i64 [ w.tensor_shape[ 1 ] ]
         kk : i64 [
-            i64[ w.tensor_shape[ 2 ] ] * i64[ w.tensor_shape[ 3 ] ] ]
+            w.tensor_shape[ 2 ] * w.tensor_shape[ 3 ] ]
         nco : i64 [ (tr) ? d1 : d0 ]
         sc : vec f32 [ nco ]
         bias : vec f32 [ nco ]

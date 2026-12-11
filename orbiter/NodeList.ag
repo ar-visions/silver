@@ -414,7 +414,7 @@ NodeList TypeRows
         orb : cast orbiter [ ux.app_object ]
         if [ !orb || !file || !lines || idx < 0 || idx >= lines.count ]
             return
-        orb.open_at_line[ file, orb.active_pane, i32[ lines[ idx ] ] ]
+        orb.open_at_line[ file, orb.active_pane, lines[ idx ] ]
 
     func render [] -> Elements
         return null
@@ -1014,7 +1014,7 @@ Control AppsGrid
         out : string ''
         if [ ch ]
             for [ cw: string ] in ch.split[ ' ' ]
-                eq : i32 [ i32[ cw.index_of[ '=' ] ] ]
+                eq : i32 [ cw.index_of[ '=' ] ]
                 if [ eq <= 0 ] continue
                 k : string cw.mid[ 0, eq ]
                 wd : string cw.mid[ eq + 1, cw.count - eq - 1 ]
@@ -1026,7 +1026,7 @@ Control AppsGrid
     func draw_note [ cv: Canvas, w: Window, t: string, y: f32,
                      h: f32 ]
         un : f32 ux_unit[ w ]
-        fp : i32 [ i32[ round[ 24.0 * un ] ] ]
+        fp : i32 [ round[ 24.0 * un ] ]
         ls : vec string t.split[ '\n' ]
         lh : f32 [ round[ 34.0 * un ] ]
         y0 : f32 [ y + (h - lh * f32[ ls.count ]) * 0.5 ]
@@ -1165,7 +1165,7 @@ Control AppsGrid
                 if [ heads[ k ] == drag_name ] h = k
             if [ h < 0 || h >= head_ys.count ] return
             mid : f32 [ drag_pt.y - grab.y + hh_ * 0.5 ]
-            n : i32 [ i32[ head_ys.count ] ]
+            n : i32 [ head_ys.count ]
             if [ h + 1 < n ]
                 nb : f32 [ (h + 2 < n) ? head_ys[ h + 2 ] : content_h ]
                 if [ mid > (head_ys[ h + 1 ] + nb) * 0.5 ]
@@ -1287,7 +1287,7 @@ Control AppsGrid
                         fs : MenuSource orb.fold_of[ ae.name ]
                         if [ fs ]
                             for [ ln: string ] in fs.launches*[]
-                                tb : i32 [ i32[ ln.index_of[ '\t' ] ] ]
+                                tb : i32 [ ln.index_of[ '\t' ] ]
                                 if [ tb <= 0 ] continue
                                 shown.push[ AppEntry [
                                     name: ln.mid[ 0, tb ],
@@ -1327,7 +1327,7 @@ Control AppsGrid
                                     agi: ae.agi, group: ae.group,
                                     built: ae.built, note: true ] ]
                             # what it makes: a row, all once asked
-                            lim : i32 [ i32[ fl.count ] ]
+                            lim : i32 [ fl.count ]
                             if [ mk && inner.count == 0
                                  && !has[ orb.shots_all, ae.name ] ]
                                 lim = max[ 1, orb.grid_row - 1 ]
@@ -1720,7 +1720,7 @@ Control AppsGrid
     # a heading over a section
     func heading [ cv: Canvas, w: Window, t: string, x: f32, y: f32 ]
         un : f32 ux_unit[ w ]
-        fp : i32 [ i32[ round[ 17.0 * un ] ] ]
+        fp : i32 [ round[ 17.0 * un ] ]
         # a phone's headings are the widgets' tabs: bold, white
         ff : string [ (use_mobile) ? 'fonts/BarlowCondensed-Bold.ttf'
             : 'fonts/BarlowCondensed-Regular.ttf' ]
@@ -1787,7 +1787,7 @@ Control AppsGrid
         # desktop while it has widgets): no icon behind one
         side : orb.desk_side[ bounds.w, menu ]
         room : f32 [ bounds.w - side ]
-        pr : i32 [ i32[ (room - pad * 2.0 + gap) / (cw_ + gap) ] ]
+        pr : i32 [ (room - pad * 2.0 + gap) / (cw_ + gap) ]
         # a phone's row holds five icons, close, the width filled;
         # wider, one more each time a card would grow by half
         if [ use_mobile ]
@@ -1956,7 +1956,7 @@ Control AppsGrid
         if [ last >= 0 ] drawn.push[ last ]
         # the tile's corners: an ios icon's share of its side
         cr : f32 [ round[ tile * 0.225 ] ]
-        fp : i32 [ i32[ round[ 18.0 * un ] ] ]
+        fp : i32 [ round[ 18.0 * un ] ]
         for [ i: i32 ] in drawn
             cy : f32 [ py[ i ] - sy ]
             if [ cy + ch_ < 0.0 || cy > bounds.h ] continue
@@ -2058,7 +2058,7 @@ Control AppsGrid
                 true ]
             # its second line (an agent's model), smaller, dim
             if [ ae.sub && ae.sub.count > 0 ]
-                sp : i32 [ i32[ round[ f32[ fp ] * 0.8 ] ] ]
+                sp : i32 [ round[ f32[ fp ] * 0.8 ] ]
                 cv.set_font[ shared_font[ cv,
                     'fonts/BarlowCondensed-Regular.ttf', sp ] ]
                 cv.font_size[ f32[ sp ] ]
@@ -2366,7 +2366,7 @@ element StatusLabel
         cv.restore[]
         tx : string word
         # the bar's own 17 px words, as the system bar's
-        px : i32 [ i32[ round[ 17.0 * ux_unit[ w ] ] ] ]
+        px : i32 [ round[ 17.0 * ux_unit[ w ] ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', px ] ]
         cv.font_size[ f32[ px ] ]
@@ -2403,7 +2403,7 @@ element SetGroup
         cv.rect_to[ 0.0, 0.0, bounds.w, bounds.h ]
         cv.paint[]
         cv.restore[]
-        px : i32 [ i32[ head_h * 0.5 ] ]
+        px : i32 [ head_h * 0.5 ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', px ] ]
         cv.font_size[ f32[ px ] ]
@@ -2450,7 +2450,7 @@ element PropChip
         cv.rect_to[ 0.0, 0.0, bounds.w, bounds.h ]
         cv.paint[]
         cv.restore[]
-        px : i32 [ i32[ bounds.h * 0.5 ] ]
+        px : i32 [ bounds.h * 0.5 ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', px ] ]
         cv.font_size[ f32[ px ] ]
@@ -2551,8 +2551,9 @@ Control InstancePanel
         return (orb) ? orb.pane_at[ orb.active_pane ] : null
 
     func inst_list [] -> vec AppView
+        orb : cast orbiter [ ux.app_object ]
         ed : Editor editor[]
-        return (ed) ? ed.instances[] : null
+        return (ed && orb) ? orb.ed_instances[ ed ] : null
 
     # the type of the name at the caret: name|file|line (no file for
     # Au's own); only the user's own press or key moves it; a name with
@@ -3089,7 +3090,7 @@ Control TaskBar
         av_ : AppView tk[ d_ ]
         sp_ : Editor shown_in[ av_ ]
         if [ sp_ ]
-            sp_.toggle_app_run[ false ]
+            orb.ed_run[ sp_, false ]
         el
             av_.release*[]
             orb.remove_instance[ av_ ]

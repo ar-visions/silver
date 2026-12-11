@@ -64,7 +64,7 @@ class GNet
                 base : string nm.mid[ 0, nm.count - 13 ]
                 mt : tensor ck.tensor_named[ nm ]
                 vt : tensor ck.tensor_named[ '{base}.running_var' ]
-                n : i64 [ i64[ mt.tensor_shape[ 0 ] ] ]
+                n : i64 [ mt.tensor_shape[ 0 ] ]
                 rs : GTensor gd.param[ vec i64 [] [ n * 2 ] ]
                 gd.upload_raw[ rs, mt.floats, n ]
                 tail : GTensor GTensor [ ar: rs.ar, off: rs.off + n * 4,
@@ -225,9 +225,9 @@ class GNet
             return false
         extra = head[ 3 ]
         # the first conv's kernel: 3, else 5 (16 x 16 more weights)
-        begin : i64 [ i64[ ftell[ fp ] ] ]
+        begin : i64 [ ftell[ fp ] ]
         fseek[ fp, 0, SEEK_END ]
-        left : i64 [ (i64[ ftell[ fp ] ] - begin) / 4 ]
+        left : i64 [ (ftell[ fp ] - begin) / 4 ]
         fseek[ fp, begin, SEEK_SET ]
         fresh_stages[ head[ 1 ], head[ 2 ], 3 ]
         if [ left == stage_floats[] + 256 ]
@@ -314,7 +314,7 @@ class GNet
         if [ !nm.ends_with[ '.bias' ] ] return false
         parts : vec string nm.split[ '.' ]
         if [ parts.count != 3 ] return false
-        at : i32 [ i32[ parts[ 1 ].integer_value[] ] ]
+        at : i32 [ parts[ 1 ].integer_value[] ]
         return ps.contains[ '{parts[ 0 ]}.{at + 1}.rs' ]
 
     # a new step: the gradients, the tape and the step's tensors let
@@ -377,7 +377,7 @@ func one_cycle [ step: i64, total: i64, top: f64 ] -> vec f64
     low : f64 [ top / 25.0 ]
     up : f64 [ 0.3 * f64[ total ] - 1.0 ]
     end : f64 [ f64[ total ] - 1.0 ]
-    st : f64 [ f64[ step ] ]
+    st : f64 [ step ]
     a : f64 [ low ]
     b : f64 [ top ]
     ma : f64 [ 0.95 ]
@@ -618,7 +618,7 @@ GNet GFindNet
     # y: x, y, gap a picture (shares of the picture)
     func losses [ o: GFindOut, y: vec f32, heat_w: f32 ] -> vec GTensor
         nb : i64 [ o.pt.dims[ 0 ] ]
-        side : i64 [ i64[ sqrt[ f64[ o.heat.dims[ 1 ] ] ] ] ]
+        side : i64 [ sqrt[ f64[ o.heat.dims[ 1 ] ] ] ]
         ty : vec f32 [ nb * 2 ]
         tg : vec f32 [ nb ]
         bump : vec f32 [ nb * side * side ]
@@ -910,8 +910,8 @@ expect func t_hyper_steps [] -> bool
     mk : path '{dir}/s_count.f32'
     if [ !mk.exists[] ] return true
     cnt : vec f32 grad_gold[ dir, 's_count' ]
-    n : i64 [ i64[ cnt[ 0 ] ] ]
-    nk : i64 [ i64[ cnt[ 1 ] ] ]
+    n : i64 [ cnt[ 0 ] ]
+    nk : i64 [ cnt[ 1 ] ]
     vk : vk_context []
     Au.hold[ vk ]
     disp : Display [ vk: vk, backbuffer: true, width: 64, height: 64 ]

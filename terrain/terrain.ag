@@ -1365,7 +1365,7 @@ class TerrainPack
             qs.push[ 0 ]
         fp : handle [ fopen[ '{idx[]}'.chars, 'rb' ] ]
         if [ !fp ] return
-        got : i64 [ i64[ fread[ @lohi[ 0 ], 4, n * n * 2, fp ] ] ]
+        got : i64 [ fread[ @lohi[ 0 ], 4, n * n * 2, fp ] ]
         got += i64[ fread[ @offs[ 0 ], 8, n * n, fp ] ]
         fclose[ fp ]
         if [ got != i64[ n ] * i64[ n ] * 3 ]
@@ -1419,7 +1419,7 @@ class TerrainPack
         for [ k: i32 0, k < 129 * 129, k += 1 ]
             qs[ k ] = u16[ (hs[ k ] - lo) / span * 65535.0 + 0.5 ]
         fseek[ fp, 0, 2 ]
-        o : i64 [ i64[ ftell[ fp ] ] ]
+        o : i64 [ ftell[ fp ] ]
         fwrite[ @qs[ 0 ], 2, 129 * 129, fp ]
         offs[ i ] = o
 
@@ -1431,7 +1431,7 @@ class TerrainPack
                 hs[ k ] = 0.0
             return o == -2
         fseek[ fp, o, 0 ]
-        got : i64 [ i64[ fread[ @qs[ 0 ], 2, 129 * 129, fp ] ] ]
+        got : i64 [ fread[ @qs[ 0 ], 2, 129 * 129, fp ] ]
         if [ got != 129 * 129 ] return false
         lo : f32 [ lohi[ i * 2 ] ]
         step : f32 [ max[ lohi[ i * 2 + 1 ] - lo, 0.01 ] / 65535.0 ]
@@ -1457,7 +1457,7 @@ class CoastPack
             offs.push[ -1 ]
         fp : handle [ fopen[ '{idx[]}'.chars, 'rb' ] ]
         if [ !fp ] return
-        got : i64 [ i64[ fread[ @offs[ 0 ], 8, n * n, fp ] ] ]
+        got : i64 [ fread[ @offs[ 0 ], 8, n * n, fp ] ]
         fclose[ fp ]
         if [ got != i64[ n ] * i64[ n ] ]
             for [ i: i32 0, i < n * n, i += 1 ]
@@ -1474,7 +1474,7 @@ class CoastPack
 
     func put [ i: i32, cs: @u8, fp: handle ]
         fseek[ fp, 0, 2 ]
-        offs[ i ] = i64[ ftell[ fp ] ]
+        offs[ i ] = ftell[ fp ]
         fwrite[ cs, 1, 129 * 129 * 4, fp ]
 
     # a tile's coast; none kept: open sea (sea) or inland
@@ -1482,7 +1482,7 @@ class CoastPack
         o : i64 [ offs[ i ] ]
         if [ o >= 0 && fp ]
             fseek[ fp, o, 0 ]
-            got : i64 [ i64[ fread[ cs, 1, 129 * 129 * 4, fp ] ] ]
+            got : i64 [ fread[ cs, 1, 129 * 129 * 4, fp ] ]
             if [ got == 129 * 129 * 4 ] return
         for [ k: i32 0, k < 129 * 129, k += 1 ]
             cs[ k * 4 ] = (sea) ? 0 : 255
@@ -1545,8 +1545,8 @@ func noise2_c [ px: f64, py: f64 ] -> f64
     fy : f64 [ py - iy ]
     ux : f64 [ fx * fx * (3.0 - 2.0 * fx) ]
     uy : f64 [ fy * fy * (3.0 - 2.0 * fy) ]
-    a  : i64 [ i64[ ix ] ]
-    b  : i64 [ i64[ iy ] ]
+    a  : i64 [ ix ]
+    b  : i64 [ iy ]
     h00 : f64 hash2_c[ a, b ]
     h10 : f64 hash2_c[ a + 1, b ]
     h01 : f64 hash2_c[ a, b + 1 ]
@@ -1619,10 +1619,10 @@ func sward_variants [ cell: f32, si: i32, mix_at: vec i32,
     fb : FlowerBook flower_book_read[]
     gps : vec Plant []
     k : f32 [ cell * cell / 4.0 ]
-    lv : i32 [ i32[ log2[ k ] * 0.5 + 0.5 ] ]
+    lv : i32 [ log2[ k ] * 0.5 + 0.5 ]
     mi : i32 [ 0 ]
     for [ m: SwardMix ] in sward_mixes[]
-        mix_at.push[ i32[ gps.count ] ]
+        mix_at.push[ gps.count ]
         for [ s: i32 0, s < m.seeds[ si ], s += 1 ]
             gps.push[ MeadowPatch [ gbook: gb, fbook: fb,
                 grasses: m.grasses, flowers: m.flowers,
@@ -1630,7 +1630,7 @@ func sward_variants [ cell: f32, si: i32, mix_at: vec i32,
                 ground: false, first: lv, levels: lv + lvn,
                 square: cell * 0.5, seed: 900 + mi * 31 + s * 7 ] ]
         mi += 1
-    mix_at.push[ i32[ gps.count ] ]
+    mix_at.push[ gps.count ]
     return gps
 
 # the carpets' cell sizes (m)
@@ -1682,7 +1682,7 @@ func terrain_u32 [ b: @u8, o: i64 ] -> i64
 
 # a positive number in full, to four places ('6620000.0000')
 func terrain_num [ v: f64 ] -> string
-    tenths : i64 [ i64[ v * 10000.0 + 0.5 ] ]
+    tenths : i64 [ v * 10000.0 + 0.5 ]
     whole : i64 [ tenths / 10000 ]
     part : i64 [ tenths % 10000 ]
     pad : string [ (part < 10) ? '000'
@@ -1701,7 +1701,7 @@ func terrain_tiff [ src: path, out: @f32, n: i32 ] -> bool
         fclose[ fp ]
         return false
     bytes : vec u8 [ size ]
-    got : i64 [ i64[ fread[ @bytes[ 0 ], 1, size, fp ] ] ]
+    got : i64 [ fread[ @bytes[ 0 ], 1, size, fp ] ]
     fclose[ fp ]
     if [ got != size ] return false
     b : @u8 [ @bytes[ 0 ] ]
@@ -2068,7 +2068,7 @@ class Terrain
                 pos.push[ ex ]
                 pos.push[ 1.0 ]
                 pos.push[ ey ]
-        cols : u32 [ u32[ side_n ] ]
+        cols : u32 [ side_n ]
         hn : i32 [ n / 2 ]
         # by quarter (south-west, south-east, north-west, north-east),
         # each its cells then its skirt: a tile draws only its own
@@ -2076,10 +2076,10 @@ class Terrain
         for [ q: i32 0, q < 4, q += 1 ]
             qx : i32 [ q & 1 ]
             qy : i32 [ q >> 1 ]
-            quad_at.push[ i32[ idx.count ] ]
+            quad_at.push[ idx.count ]
             for [ y: i32 qy * hn, y < qy * hn + hn, y += 1 ]
                 for [ x: i32 qx * hn, x < qx * hn + hn, x += 1 ]
-                    c : u32 [ u32[ y * side_n + x ] ]
+                    c : u32 [ y * side_n + x ]
                     idx.push[ c ]
                     idx.push[ c + 1 ]
                     idx.push[ c + cols + 1 ]
@@ -2107,14 +2107,14 @@ class Terrain
                     el
                         top = u32[ k * side_n + n ]
                         nxt = u32[ (k + 1) * side_n + n ]
-                    low : u32 [ u32[ inner + e * side_n + k ] ]
+                    low : u32 [ inner + e * side_n + k ]
                     idx.push[ top ]
                     idx.push[ nxt ]
                     idx.push[ low + 1 ]
                     idx.push[ top ]
                     idx.push[ low + 1 ]
                     idx.push[ low ]
-            quad_at.push[ i32[ idx.count ] - quad_at[ q * 2 ] ]
+            quad_at.push[ idx.count - quad_at[ q * 2 ] ]
         nrm : vec f32 []
         uv  : vec f32 []
         for [ i: i32 0, i < nv, i += 1 ]
@@ -2147,7 +2147,7 @@ class Terrain
 
     func mesh_model [ pos: vec f32, nrm: vec f32, uv: vec f32,
                       idx: vec u32, nm: string ] -> GltfModel
-        nv  : i32 [ i32[ pos.count / 3 ] ]
+        nv  : i32 [ pos.count / 3 ]
         ni  : i32 [ idx.count ]
         pb  : i32 [ nv * 12 ]
         ub  : i32 [ nv * 8 ]
@@ -2217,7 +2217,7 @@ class Terrain
         for [ lv: i32 0, lv <= deepest, lv += 1 ]
             packs.push[ TerrainPack [ dir: dir, level: lv ] ]
             coasts.push[ CoastPack [ dir: dir, level: lv ] ]
-        coast_b = zeros_u8[ i64[ 129 * 129 * 4 ] ]
+        coast_b = zeros_u8[ (129 * 129 * 4) ]
         slots = vec TerrainSlot []
         drawn = vec TerrainSlot []
         want = vec TerrainTile []
@@ -2337,7 +2337,7 @@ class Terrain
             sm[ 'sext{l}' ] = Texture [ vk: vk, w: w, sampler: ib.ext,
                                          mip_levels: 5, linear: true ]
             sm[ 'sinf{l}' ] = host_floats_vk[ vk, ib.info ]
-            nv : i32 [ i32[ ib.info.count ] / 8 ]
+            nv : i32 [ ib.info.count / 8 ]
             for [ v: i32 0, v < nv, v += 1 ]
                 sp_tall = max[ sp_tall, ib.info[ v * 8 + 4 ] ]
             sp_atl.push[ vec4f [ f32[ ib.res ], f32[ ib.cols ],
@@ -2458,9 +2458,9 @@ class Terrain
             ce : f64 [ ((c & 1) != 0) ? e0 + s : e0 ]
             cn : f64 [ ((c & 2) != 0) ? n0 + s : n0 ]
             ch : f64 [ ((c & 4) != 0) ? f64[ t.hi ] : f64[ t.lo ] ]
-            x : f32 [ f32[ (east_at - ce) - jx ] ]
-            y : f32 [ f32[ ch - jy ] ]
-            z : f32 [ f32[ (cn - north_at) - jz ] ]
+            x : f32 [ (east_at - ce) - jx ]
+            y : f32 [ ch - jy ]
+            z : f32 [ (cn - north_at) - jz ]
             cx : f32 [ m.m[0] * x + m.m[4] * y + m.m[8] * z + m.m[12] ]
             cy : f32 [ m.m[1] * x + m.m[5] * y + m.m[9] * z + m.m[13] ]
             cw : f32 [ m.m[3] * x + m.m[7] * y + m.m[11] * z + m.m[15] ]
@@ -2516,8 +2516,8 @@ class Terrain
     func cells_near [ ex: f64, ez: f64, cs: f64, span: f64 ]
         -> vec i32
         n  : i32 [ i32[ span / cs ] + 1 ]
-        ox : i32 [ i32[ floor[ ex / cs ] ] ]
-        oz : i32 [ i32[ floor[ ez / cs ] ] ]
+        ox : i32 [ floor[ ex / cs ] ]
+        oz : i32 [ floor[ ez / cs ] ]
         out : vec i32 []
         for [ r: i32 0, r <= n, r += 1 ]
             for [ dz: i32 0 - r, dz <= r, dz += 1 ]
@@ -2549,7 +2549,7 @@ class Terrain
         near : vec f32 []
         dist : vec i32 []
         cells : vec i32 cells_near[ ex, ez, cs, ahead ]
-        nc : i32 [ i32[ cells.count ] / 2 ]
+        nc : i32 [ cells.count / 2 ]
         for [ ci: i32 0, ci < nc, ci += 1 ]
             cx : i32 [ cells[ ci * 2 ] ]
             cz : i32 [ cells[ ci * 2 + 1 ] ]
@@ -2563,7 +2563,7 @@ class Terrain
                 if [ mx * mx + mz * mz <= (far + cs) * (far + cs) ]
                     short += 1
                 continue
-            nt : i32 [ i32[ ch.trees.count ] / 6 ]
+            nt : i32 [ ch.trees.count / 6 ]
             if [ !chunk_seen[ ch, m, rk, jx, jy, jz, cs ] ] continue
             for [ t: i32 0, t < nt, t += 1 ]
                 o  : i32 [ t * 6 ]
@@ -2573,10 +2573,10 @@ class Terrain
                 d  : f64 [ sqrt[ dx * dx + dy * dy + dz * dz ] ]
                 if [ d > far ] continue
                 # out of the view (its crown's sphere): not drawn
-                rx : f32 [ f32[ f64[ ch.trees[ o ] ] - jx ] ]
+                rx : f32 [ f64[ ch.trees[ o ] ] - jx ]
                 ry : f32 [ f32[ f64[ ch.trees[ o + 1 ] ] - jy ]
                            + ch.trees[ o + 3 ] * 0.5 ]
-                rz : f32 [ f32[ f64[ ch.trees[ o + 2 ] ] - jz ] ]
+                rz : f32 [ f64[ ch.trees[ o + 2 ] ] - jz ]
                 rr : f32 [ (ch.trees[ o + 3 ] * 0.6 + 1.0) * rk ]
                 if [ !in_view[ m, rx, ry, rz, rr ] ] continue
                 for [ k: i32 0, k < 6, k += 1 ]
@@ -2586,11 +2586,11 @@ class Terrain
         # them): placed from the jet, their size against the grown
         # tree's, one of its 8 turns, a wind phase
         tv : vec f32 []
-        n : i32 [ i32[ dist.count ] ]
+        n : i32 [ dist.count ]
         for [ k: i32 0, k < n, k += 1 ]
             o  : i32 [ k * 6 ]
             tn : f32 [ near[ o + 4 ] / 6.2831853 * 8.0 ]
-            vi : i32 [ i32[ near[ o + 5 ] ] ]
+            vi : i32 [ near[ o + 5 ] ]
             tall : f32 [ spruce.variants[ vi ].tall ]
             tv.push[ f32[ f64[ near[ o ] ] - jx ] ]
             tv.push[ f32[ f64[ near[ o + 1 ] ] - jy ] ]
@@ -2630,15 +2630,15 @@ class Terrain
             one_st.set_trees[ ov ]
         if [ !sward_st ] return
         tv : vec f32 []
-        near : f64 [ f64[ sward_near ] ]
+        near : f64 [ sward_near ]
         if [ grass_reach > 0.0 && near > 0.0 ]
             cs : f64 [ 2.0 ]
-            ns : i32 [ i32[ sward_st.variants.count ] / 4 ]
+            ns : i32 [ sward_st.variants.count / 4 ]
             t  : vec GroundBrush ground_table[]
-            c0x : i32 [ i32[ floor[ (ex - near) / cs - 0.5 ] ] ]
-            c1x : i32 [ i32[ floor[ (ex + near) / cs - 0.5 ] ] ]
-            c0z : i32 [ i32[ floor[ (ez - near) / cs - 0.5 ] ] ]
-            c1z : i32 [ i32[ floor[ (ez + near) / cs - 0.5 ] ] ]
+            c0x : i32 [ floor[ (ex - near) / cs - 0.5 ] ]
+            c1x : i32 [ floor[ (ex + near) / cs - 0.5 ] ]
+            c0z : i32 [ floor[ (ez - near) / cs - 0.5 ] ]
+            c1z : i32 [ floor[ (ez + near) / cs - 0.5 ] ]
             for [ cz: i32 c0z, cz <= c1z, cz += 1 ]
                 for [ cx: i32 c0x, cx <= c1x, cx += 1 ]
                     mx : f64 [ (f64[ cx ] + 0.5) * cs ]
@@ -2662,7 +2662,7 @@ class Terrain
                     best : f32 [ -1.0 ]
                     mi : i32 [ 0 ]
                     for [ j: i32 0, j < 4, j += 1 ]
-                        fj : f64 [ f64[ j ] ]
+                        fj : f64 [ j ]
                         f  : f32 fbm2_c[ mx * 0.025 + 17.3 * fj,
                                          mz * 0.025 + 9.1 * fj ]
                         wj : f32 [ w4[ wm, j ] * (0.3 + 1.4 * f) ]
@@ -2688,7 +2688,7 @@ class Terrain
     # TerrainMats paints them (each row over the last)
     func brush_top [ t: vec GroundBrush, x: f64, z: f64, h: f32,
                      ny: f32, nz: f32 ] -> vec2f
-        n : i32 [ i32[ t.count ] ]
+        n : i32 [ t.count ]
         cov : vec f32 []
         for [ r: i32 0, r < n, r += 1 ]
             w : f32 brush_w[ t[ r ], x, z, h, ny, nz ]
@@ -2726,7 +2726,7 @@ class Terrain
             if [ qs[ q ] > 0.5 ] continue
             qf : i32 [ quad_at[ q * 2 ] ]
             qn : i32 [ quad_at[ q * 2 + 1 ] ]
-            tn : i32 [ i32[ tile_runs.count ] ]
+            tn : i32 [ tile_runs.count ]
             if [ tn > 0
                  && tile_runs[ tn - 2 ] + tile_runs[ tn - 1 ] == qf ]
                 tile_runs[ tn - 1 ] = tile_runs[ tn - 1 ] + qn
@@ -2775,7 +2775,7 @@ class Terrain
         # at most 1500 tiles looked at (each one's heights read)
         for [ k: i32 0, k < n && k < 1500 && out.count < 4 * 40,
               k += 1 ]
-            i : i32 [ i32[ (i64[ k ] * 40503) % i64[ n ] ] ]
+            i : i32 [ (i64[ k ] * 40503) % i64[ n ] ]
             if [ pk.offs[ i ] < 0 ] continue
             if [ pk.lohi[ i * 2 ] < 2.0 || pk.lohi[ i * 2 + 1 ] > 700.0 ]
                 continue
@@ -2832,7 +2832,7 @@ class Terrain
         n : i32 [ pk.n * pk.n ]
         for [ k: i32 0, k < n && k < 4000 && out.count < 4 * 60,
               k += 1 ]
-            i : i32 [ i32[ (i64[ k ] * 40503) % i64[ n ] ] ]
+            i : i32 [ (i64[ k ] * 40503) % i64[ n ] ]
             if [ pk.offs[ i ] < 0 ] continue
             if [ pk.lohi[ i * 2 + 1 ] - pk.lohi[ i * 2 ] < 60.0 ]
                 continue
@@ -2887,7 +2887,7 @@ class Terrain
         pk : TerrainPack packs[ deepest ]
         s  : f64 [ size_of[ deepest ] ]
         t  : vec GroundBrush ground_table[]
-        nb : i32 [ i32[ t.count ] ]
+        nb : i32 [ t.count ]
         got : vec i32 []
         for [ j: i32 0, j < nb * 5, j += 1 ]
             got.push[ 0 ]
@@ -2895,7 +2895,7 @@ class Terrain
         n : i32 [ pk.n * pk.n ]
         for [ k: i32 0, k < n && k < 6000 && out.count < nb * 5 * 6,
               k += 1 ]
-            i : i32 [ i32[ (i64[ k ] * 40503) % i64[ n ] ] ]
+            i : i32 [ (i64[ k ] * 40503) % i64[ n ] ]
             if [ pk.offs[ i ] < 0 ] continue
             c : i32 [ i % pk.n ]
             r : i32 [ i / pk.n ]
@@ -2982,14 +2982,14 @@ class Terrain
         chunk_room -= 1
         ch : ForestChunk [ trees: vec f32 [] ]
         tc : f64 [ size_of[ deepest ] / f64[ tree_n ] ]
-        g0x : i32 [ i32[ floor[ f64[ cx ] * 64.0 / tc ] ] ]
-        g1x : i32 [ i32[ floor[ f64[ cx + 1 ] * 64.0 / tc ] ] ]
-        g0z : i32 [ i32[ floor[ f64[ cz ] * 64.0 / tc ] ] ]
-        g1z : i32 [ i32[ floor[ f64[ cz + 1 ] * 64.0 / tc ] ] ]
+        g0x : i32 [ floor[ f64[ cx ] * 64.0 / tc ] ]
+        g1x : i32 [ floor[ f64[ cx + 1 ] * 64.0 / tc ] ]
+        g0z : i32 [ floor[ f64[ cz ] * 64.0 / tc ] ]
+        g1z : i32 [ floor[ f64[ cz + 1 ] * 64.0 / tc ] ]
         t   : vec GroundBrush ground_table[]
         fb  : GroundBrush t[ forest_row ]
         # which of the spruces' variants each tree is
-        nv  : i32 [ i32[ spruce.variants.count ] ]
+        nv  : i32 [ spruce.variants.count ]
         for [ gz: i32 g0z, gz < g1z, gz += 1 ]
             for [ gx: i32 g0x, gx < g1x, gx += 1 ]
                 hs : vec4f cell_hash_c[ gx, gz, 7 ]
@@ -3023,7 +3023,7 @@ class Terrain
                 ch.trees.push[ 9.0 + 13.0 * hs.w ]
                 ch.trees.push[ hs.y * 6.2831853 ]
                 vf : f32 [ hs.x * 7.31 + hs.y * 3.7 ]
-                vi : i32 [ i32[ (vf - floor[ vf ]) * f32[ nv ] ] ]
+                vi : i32 [ (vf - floor[ vf ]) * f32[ nv ] ]
                 # + 0.5 where the forest is thick: its own, fixed
                 ch.trees.push[ f32[ vi ] + ((fw > 0.7) ? 0.5 : 0.0) ]
         chunks[ key ] = ch
@@ -3065,8 +3065,8 @@ class Terrain
         s  : f64 [ size_of[ deepest ] ]
         e  : f64 [ (east_at - x - east0) / s ]
         nn : f64 [ (north_at + z - north0) / s ]
-        cx : i32 [ i32[ floor[ e ] ] ]
-        cy : i32 [ i32[ floor[ nn ] ] ]
+        cx : i32 [ floor[ e ] ]
+        cy : i32 [ floor[ nn ] ]
         if [ cx < 0 || cy < 0 || cx >= pk.n || cy >= pk.n ] return 0.0
         i : i32 [ pk.at[ cx, cy ] ]
         if [ !pk.made[ i ] || pk.sea[ i ] ] return 0.0
@@ -3103,8 +3103,8 @@ class Terrain
         s  : f64 [ size_of[ deepest ] ]
         e  : f64 [ (east_at - x - east0) / s ]
         nn : f64 [ (north_at + z - north0) / s ]
-        cx : i32 [ i32[ floor[ e ] ] ]
-        cy : i32 [ i32[ floor[ nn ] ] ]
+        cx : i32 [ floor[ e ] ]
+        cy : i32 [ floor[ nn ] ]
         if [ cx < 0 || cy < 0 || cx >= pk.n || cy >= pk.n ] return 0.0
         i : i32 [ pk.at[ cx, cy ] ]
         if [ !pk.made[ i ] || pk.sea[ i ] ] return 0.0
@@ -3136,7 +3136,7 @@ class Terrain
         t : vec GroundBrush ground_table[]
         nms : vec string ground_normals[]
         rn : i32 [ ground_row_n[] ]
-        brush_n = i32[ t.count ]
+        brush_n = t.count
         cs : vec f32 forest_crowns[]
         crown_n = i32[ cs.count / 3 ]
         rows : i32 [ brush_n * rn + crown_n ]
@@ -3305,12 +3305,12 @@ class Terrain
         pk : TerrainPack packs[ deepest ]
         s  : f64 [ size_of[ deepest ] ]
         fp : handle [ fopen[ '{pk.dat[]}'.chars, 'rb' ] ]
-        hv : vec f32 zeros_f32[ i64[ 129 * 129 ] ]
+        hv : vec f32 zeros_f32[ (129 * 129) ]
         out : vec f32 []
         n : i32 [ pk.n * pk.n ]
         for [ k: i32 0, k < n && out.count < 4 * 60, k += 1 ]
             # a stride through the tiles that visits them all, mixed
-            i : i32 [ i32[ (i64[ k ] * 40503) % i64[ n ] ] ]
+            i : i32 [ (i64[ k ] * 40503) % i64[ n ] ]
             if [ pk.offs[ i ] < 0 ] continue
             if [ pk.lohi[ i * 2 ] >= 0.4 || pk.lohi[ i * 2 + 1 ] < 20.0 ]
                 continue
@@ -3377,8 +3377,8 @@ class Terrain
     # cell's four heights; no ground there is a hole in the mesh
     func probe_read []
         probe_step = 0
-        px : i32 [ i32[ probe_x ] ]
-        py : i32 [ i32[ probe_y ] ]
+        px : i32 [ probe_x ]
+        py : i32 [ probe_y ]
         probe_x = -1.0
         tx : Texture render.color
         if [ px < 0 || py < 0 || px >= tx.width || py >= tx.height ]
@@ -3389,9 +3389,9 @@ class Terrain
             b.push[ 0 ]
         tx.read_region[ px, py, 1, 1, @b[ 0 ] ]
         bgra : bool [ tx.vk_format == VK_FORMAT_B8G8R8A8_UNORM ]
-        dn : i32 [ i32[ b[ (bgra) ? 2 : 0 ] ] ]
-        gx : i32 [ i32[ b[ 1 ] ] ]
-        gy : i32 [ i32[ b[ (bgra) ? 0 : 2 ] ] ]
+        dn : i32 [ b[ (bgra) ? 2 : 0 ] ]
+        gx : i32 [ b[ 1 ] ]
+        gy : i32 [ b[ (bgra) ? 0 : 2 ] ]
         if [ dn == 0 || dn > probe_keys.count ]
             log 'probe: {px} {py}: no ground drawn here (a hole)'
             return
@@ -3430,8 +3430,8 @@ class Terrain
         s  : f64 [ size_of[ deepest ] ]
         e  : f64 [ (east_at - x - east0) / s ]
         nn : f64 [ (north_at + z - north0) / s ]
-        cx : i32 [ i32[ floor[ e ] ] ]
-        cy : i32 [ i32[ floor[ nn ] ] ]
+        cx : i32 [ floor[ e ] ]
+        cy : i32 [ floor[ nn ] ]
         if [ cx < 0 || cy < 0 || cx >= pk.n || cy >= pk.n ] return 0.0
         i : i32 [ pk.at[ cx, cy ] ]
         if [ !pk.made[ i ] || pk.sea[ i ] ] return 0.0
@@ -3465,7 +3465,7 @@ class Terrain
     # through the edge, so both sides still agree on it
     func apron_put [ pk: TerrainPack, t: TerrainTile, fp: handle,
                      sl: TerrainSlot ]
-        start : i32 [ i32[ apron_data.count ] ]
+        start : i32 [ apron_data.count ]
         for [ k: i32 0, k < 135 * 135, k += 1 ]
             apron_data.push[ 0.0 ]
         for [ j: i32 0, j < 129, j += 1 ]
@@ -3519,7 +3519,7 @@ class Terrain
     # ridge), 1 and 3 posts out; the tile beside it agrees at
     # every edge
     func cav_put [ t: TerrainTile, sl: TerrainSlot, start: i32 ]
-        sp : f32 [ f32[ size_of[ t.level ] / 128.0 ] ]
+        sp : f32 [ size_of[ t.level ] / 128.0 ]
         up : vec f32 [ (t.level > 0) ? parent_cav[ t ] : null ]
         if [ !sl.cav ] sl.cav = vec f32 [ 129 * 129 ]
         while [ sl.cav.count < 129 * 129 ] sl.cav.push[ 0.0 ]
@@ -3528,7 +3528,7 @@ class Terrain
         if [ up ]
             ox = (t.col - floor_half[ t.col ] * 2) * 64
             oy = (1 - (t.row - floor_half[ t.row ] * 2)) * 64
-        c0 : i32 [ i32[ cav_data.count ] ]
+        c0 : i32 [ cav_data.count ]
         for [ k: i32 0, k < 129 * 129 * 2, k += 1 ]
             cav_data.push[ 0.0 ]
         for [ j: i32 0, j < 129, j += 1 ]
@@ -3611,8 +3611,8 @@ class Terrain
             up_data.push[ hz ]
             # the distance back from its root scale (m)
             # the distance's 16 bits (r high, a low), back to metres
-            dq : f32 [ f32[ i32[ coast_b[ z * 4 ] ] * 256
-                            + i32[ coast_b[ z * 4 + 3 ] ] ] ]
+            dq : f32 [ i32[ coast_b[ z * 4 ] ] * 256
+                            + i32[ coast_b[ z * 4 + 3 ] ] ]
             up_data.push[ dq / 32.0 - 1024.0 ]
             up_data.push[ f32[ coast_b[ z * 4 + 1 ] ] / 255.0 ]
             up_data.push[ f32[ coast_b[ z * 4 + 2 ] ] / 255.0 ]
@@ -3674,7 +3674,7 @@ class Terrain
             gs.cell  = sl.cell
             gs.outer = sl.outer
             grass_mdl.runs  = @tile_runs[ 0 ]
-            grass_mdl.run_n = i32[ tile_runs.count ] / 3
+            grass_mdl.run_n = tile_runs.count / 3
             render.draw_with[ one ]
         grass_mdl.run_n = 0
 
@@ -3712,17 +3712,17 @@ class Terrain
         # the loads up in one submit, no wait
         if [ up_rects.count > 0 ]
             atlas.upload_regions[ up_rects, @up_data[ 0 ],
-                                  i32[ up_data.count ] * 4 ]
+                                  up_data.count * 4 ]
             up_rects.clear[]
             up_data.clear[]
         if [ apron_rects.count > 0 ]
             apron.upload_regions[ apron_rects, @apron_data[ 0 ],
-                                  i32[ apron_data.count ] * 4 ]
+                                  apron_data.count * 4 ]
             apron_rects.clear[]
             apron_data.clear[]
         if [ cav_rects.count > 0 ]
             cavs.upload_regions[ cav_rects, @cav_data[ 0 ],
-                                 i32[ cav_data.count ] * 4 ]
+                                 cav_data.count * 4 ]
             cav_rects.clear[]
             cav_data.clear[]
         # the clouds' shadow map, bound when it first comes
@@ -3824,7 +3824,7 @@ class Terrain
                                f32[ dn ], 0.0, 0.0 ]
             if [ !quarter_runs[ sl ] ] continue
             model.runs  = @tile_runs[ 0 ]
-            model.run_n = i32[ tile_runs.count ] / 3
+            model.run_n = tile_runs.count / 3
             render.draw_with[ one ]
         model.run_n = 0
         # the sward, after every tile of the land
@@ -4060,11 +4060,11 @@ class TerrainBake
             for [ q: i32 0, q < h, q += 1 ]
                 n0 : i32 [ nx[ q * w + x ] ]
                 if [ n0 < 0 ] continue
-                fq : f64 [ f64[ (x - n0) * (x - n0) ] ]
-                qq : f64 [ f64[ q ] ]
+                fq : f64 [ (x - n0) * (x - n0) ]
+                qq : f64 [ q ]
                 placed : bool [ false ]
                 while [ !placed && kk >= 0 ]
-                    vq : f64 [ f64[ cv[ kk ] ] ]
+                    vq : f64 [ cv[ kk ] ]
                     sp : f64 [ ((fq + qq * qq) - (cf[ kk ] + vq * vq))
                                / (2.0 * qq - 2.0 * vq) ]
                     if [ sp <= cz[ kk ] ]
@@ -4097,7 +4097,7 @@ class TerrainBake
     func runoff [ g: i32 ]
         gg : i64 [ i64[ g ] * i64[ g ] ]
         nb : i32 [ 70001 ]
-        start : vec i32 zeros_i32[ i64[ nb + 1 ] ]
+        start : vec i32 zeros_i32[ (nb + 1) ]
         for [ k: i64 0, k < gg, k += 1 ]
             if [ land[ k ] == 0 ] continue
             b : i32 [ min[ i32[ hg[ k ] * 20.0 ], nb - 1 ] ]
@@ -4144,8 +4144,8 @@ class TerrainBake
                     v : f32 [ (pass == 0) ? max[ hg[ k ], 0.0 ] : rtmp[ k ] ]
                     lg[ t ] = (t % bw == 0) ? v : max[ lg[ t - 1 ], v ]
                 for [ t: i32 g - 1, t >= 0, t -= 1 ]
-                    k : i64 [ (pass == 0) ? i64[ line ] * i64[ g ] + i64[ t ]
-                                          : i64[ t ] * i64[ g ] + i64[ line ] ]
+                    k : i64 [ (pass == 0) ? i64[ line ] * i64[ g ] + t
+                                          : t * i64[ g ] + i64[ line ] ]
                     v : f32 [ (pass == 0) ? max[ hg[ k ], 0.0 ] : rtmp[ k ] ]
                     lh[ t ] = (t % bw == bw - 1 || t == g - 1) ? v
                             : max[ lh[ t + 1 ], v ]
@@ -4163,7 +4163,7 @@ class TerrainBake
     # bt blurred in place: a box of r posts each way, rows then
     # columns, twice
     func blur [ g: i32, r: i32 ]
-        n : f32 [ f32[ r * 2 + 1 ] ]
+        n : f32 [ r * 2 + 1 ]
         for [ it: i32 0, it < 4, it += 1 ]
             cols : bool [ it % 2 == 1 ]
             for [ line: i32 0, line < g, line += 1 ]
@@ -4190,7 +4190,7 @@ class TerrainBake
         fx : f32 [ clamp[ x - f32[ x0 ], 0.0, 1.0 ] ]
         fy : f32 [ clamp[ y - f32[ y0 ], 0.0, 1.0 ] ]
         k : i64 [ i64[ y0 ] * i64[ g ] + i64[ x0 ] ]
-        g64 : i64 [ i64[ g ] ]
+        g64 : i64 [ g ]
         a : f32 field[ which, k ]
         b : f32 field[ which, k + 1 ]
         c : f32 field[ which, k + g64 ]
@@ -4216,10 +4216,10 @@ class TerrainBake
         for [ r: i32 0, r < 64, r += 1 ]
             for [ c: i32 0, c < 64, c += 1 ]
                 p6.get[ p6.at[ c, r ], @hs[ 0 ], f6 ]
-                top : i64 [ i64[ (63 - r) * 128 ] ]
+                top : i64 [ ((63 - r) * 128) ]
                 for [ y: i32 0, y < 129, y += 1 ]
                     for [ x: i32 0, x < 129, x += 1 ]
-                        hg[ (top + i64[ y ]) * i64[ g ] + i64[ c * 128 + x ] ]
+                        hg[ (top + i64[ y ]) * i64[ g ] + (c * 128 + x) ]
                             = hs[ y * 129 + x ]
         if [ f6 ] fclose[ f6 ]
         land = zeros_u8[ gg ]
@@ -4286,9 +4286,9 @@ class TerrainBake
         bv = bt
         bt = null
         hg = null
-        cs = zeros_u8[ i64[ 129 * 129 * 4 ] ]
-        dl = zeros_f32[ i64[ 129 * 129 ] ]
-        sat = zeros_i32[ i64[ 226 * 226 ] ]
+        cs = zeros_u8[ (129 * 129 * 4) ]
+        dl = zeros_f32[ (129 * 129) ]
+        sat = zeros_i32[ (226 * 226) ]
         seabed_fine[ g ]
         accv = null
         near = null
@@ -4460,7 +4460,7 @@ class TerrainBake
         hk : TerrainPack packs[ lv + 1 ]
         src : handle [ fopen[ '{ch.dat[]}'.chars, 'rb' ] ]
         fp : handle [ fopen[ '{pc.dat[]}'.chars, 'ab' ] ]
-        kc : vec u8 zeros_u8[ i64[ 129 * 129 * 4 * 4 ] ]
+        kc : vec u8 zeros_u8[ (129 * 129 * 4 * 4) ]
         for [ r: i32 0, r < pc.n, r += 1 ]
             for [ c: i32 0, c < pc.n, c += 1 ]
                 kept : bool [ false ]
@@ -4586,7 +4586,7 @@ element CellView
     # the meadow looked at: its middle and the ground's height there
     func place []
         if [ !stops || stops.count < 4 ] return
-        n : i32 [ i32[ stops.count ] / 4 ]
+        n : i32 [ stops.count / 4 ]
         stop = ((stop % n) + n) % n
         o : i32 [ stop * 4 ]
         mx = f64[ stops[ o ] ]
@@ -4656,7 +4656,7 @@ element CellView
         pitch_to = clamp[ pitch_to + dy * 0.008, 0.02, 1.5 ]
 
     public func on_wheel [ ev: Event ]
-        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.06 ]
+        zf : f32 [ 1.0 - ev.mouse.wheel_delta.y * 0.06 ]
         dist_to = clamp[ dist_to * zf, 1.0, 1500.0 ]
 
     public func on_key [ ev: Event ]

@@ -488,7 +488,7 @@ class Server
         # said after the lock: say takes it too
         failed : vec i32 []
         lk.lock[]
-        for [ i: i32 i32[ peers.count ] - 1, i >= 0, i -= 1 ]
+        for [ i: i32 peers.count - 1, i >= 0, i -= 1 ]
             if [ peers[ i ].stage[] == 0 ]
                 fl : i32 [ peers[ i ].tls.fail ]
                 if [ fl != 0 ] failed.push[ fl ]
@@ -725,7 +725,7 @@ class Server
         lines : vec string history_lines[ file ]
         want : i32 [ (n <= 0 || n > 500) ? 50 : n ]
         sent : i32 [ 0 ]
-        for [ i: i32 i32[ lines.count ] - 1, i >= 0 && sent < want,
+        for [ i: i32 lines.count - 1, i >= 0 && sent < want,
               i -= 1 ]
             ln : string lines[ i ]
             tb : i32 [ ln.index_of[ '\t' ] ]

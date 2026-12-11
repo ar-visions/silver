@@ -1,4 +1,4 @@
-extend orbiter
+extend navigator
 
 
 class NavPoint

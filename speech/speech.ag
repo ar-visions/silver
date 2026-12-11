@@ -488,7 +488,7 @@ func stretch_clip [ c: AudioClip, factor: f32 ] -> AudioClip
     for [ true ]
         ipos += hopi
         base : i32 [ ipos ]
-        if [ i64[ base + n + srch + 1 ] >= c.frames ] break
+        if [ (base + n + srch + 1) >= c.frames ] break
         if [ wpos + n >= ocap ] break
         if [ base - srch < 0 ] continue
         # best alignment of the grain against the written tail

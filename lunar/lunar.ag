@@ -98,7 +98,7 @@ func load_bytes [ p: path, bytes: i64 ] -> @u8
     f : @FILE [ fopen[ name.chars, 'rb' ] ]
     if [ !f ] return null
     buf : @u8 [ malloc[ bytes ] ]
-    got : i64 [ i64[ fread[ buf, 1, bytes, f ] ] ]
+    got : i64 [ fread[ buf, 1, bytes, f ] ]
     fclose[ f ]
     if [ got != bytes ]
         log 'lunar: short read of {p}: {got} of {bytes}'
@@ -111,7 +111,7 @@ func save_bytes [ p: path, data: @u8, bytes: i64 ] -> bool
     part : string '{p}.part'
     f : @FILE [ fopen[ part.chars, 'wb' ] ]
     if [ !f ] return false
-    put : i64 [ i64[ fwrite[ data, 1, bytes, f ] ] ]
+    put : i64 [ fwrite[ data, 1, bytes, f ] ]
     fclose[ f ]
     if [ put != bytes ]
         unlink[ part.chars ]
@@ -128,8 +128,8 @@ func sample_f32 [ g: @f32, side: i64, scale: f64, x: f64,
                   d: f64 ] -> f64
     fi : f64 [ x / scale + f64[ side ] * 0.5 - 0.5 ]
     fj : f64 [ d / scale + f64[ side ] * 0.5 - 0.5 ]
-    i : i64 [ i64[ floor[ fi ] ] ]
-    j : i64 [ i64[ floor[ fj ] ] ]
+    i : i64 [ floor[ fi ] ]
+    j : i64 [ floor[ fj ] ]
     if [ i < 0 || j < 0 || i >= side - 1 || j >= side - 1 ]
         return not_a_number[]
     u : f64 [ fi - f64[ i ] ]
@@ -143,8 +143,8 @@ func sample_i16 [ g: @i16, side: i64, scale: f64, x: f64,
                   d: f64 ] -> f64
     fi : f64 [ x / scale + f64[ side ] * 0.5 - 0.5 ]
     fj : f64 [ d / scale + f64[ side ] * 0.5 - 0.5 ]
-    i : i64 [ i64[ floor[ fi ] ] ]
-    j : i64 [ i64[ floor[ fj ] ] ]
+    i : i64 [ floor[ fi ] ]
+    j : i64 [ floor[ fj ] ]
     if [ i < 0 || j < 0 || i >= side - 1 || j >= side - 1 ]
         return not_a_number[]
     at : i64 [ j * side + i ]
@@ -265,9 +265,9 @@ Kernel TiffRows
         across : i64 [ (side + tile - 1) / tile ]
         for [ ty: i64 lo, ty < hi, ty += 1 ]
             for [ tx: i64 0, tx < across, tx += 1 ]
-                got : i64 [ i64[ TIFFReadTile[ t, buf, u32[ tx * tile ],
+                got : i64 [ (TIFFReadTile[ t, buf, u32[ tx * tile ],
                                               u32[ ty * tile ], 0,
-                                              u16[ 0 ] ] ] ]
+                                              u16[ 0 ] ]) ]
                 if [ got <= 0 ]
                     bad += 1
                     continue
@@ -295,13 +295,13 @@ func tiff_to_raw [ src: path, dst: path ] -> bool
     TIFFGetField[ t, TIFFTAG_IMAGELENGTH, @h[ 0 ] ]
     TIFFGetField[ t, TIFFTAG_TILEWIDTH, @tw[ 0 ] ]
     TIFFClose[ t ]
-    side : i64 [ i64[ w[ 0 ] ] ]
+    side : i64 [ w[ 0 ] ]
     if [ side == 0 || i64[ h[ 0 ] ] != side || tw[ 0 ] == 0 ]
         log 'lunar: {src} is not a square tiled image'
         return false
     bytes : i64 [ side * side * 4 ]
     data : @f32 [ malloc[ bytes ] ]
-    tile : i64 [ i64[ tw[ 0 ] ] ]
+    tile : i64 [ tw[ 0 ] ]
     k : TiffRows [ src: name, side: side, tile: tile, dst: data ]
     spread[ k, (side + tile - 1) / tile ]
     ok : bool [ k.bad == 0 ]
@@ -366,8 +366,8 @@ class Broad
         made     = true
 
     public func cell_of [ x: f64, d: f64 ] -> i64
-        i : i64 [ i64[ floor[ x / cell + f64[ side ] * 0.5 ] ] ]
-        j : i64 [ i64[ floor[ d / cell + f64[ side ] * 0.5 ] ] ]
+        i : i64 [ floor[ x / cell + f64[ side ] * 0.5 ] ]
+        j : i64 [ floor[ d / cell + f64[ side ] * 0.5 ] ]
         if [ i < 0 || j < 0 || i >= side || j >= side ] return -1
         return j * side + i
 
@@ -455,7 +455,7 @@ class Overlap
             x0 : f64 [ (f64[ i ] - f64[ cside ] * 0.5) * cscale ]
             left  : f64 [ x0 / fscale + f64[ fside ] * 0.5 ]
             right : f64 [ (x0 + cscale) / fscale + f64[ fside ] * 0.5 ]
-            first : i64 [ i64[ floor[ left ] ] ]
+            first : i64 [ floor[ left ] ]
             last  : i64 [ i64[ ceil[ right ] ] - 1 ]
             start[ i ] = first
             count[ i ] = 0
@@ -541,7 +541,7 @@ class Pole
 func pole_level [ dir: path, north: bool, name: string, url: string,
                   scale: f64, tiff: bool ] -> Level
     side : string [ (north) ? 'north' : 'south' ]
-    s : i64 [ i64[ scale ] ]
+    s : i64 [ scale ]
     lv : Level [ name: name, url: url, scale: scale, tiff: tiff,
                  raw: path '{dir}/source/{name}.img',
                  out: path '{dir}/{side}_{s}m.i16',
@@ -843,7 +843,7 @@ Kernel CapRows
                 if [ c.lv.reach - r > tall + 2.0 * c.lv.scale ]
                     g = c
                     break
-            subs : i64 [ i64[ ceil[ tall / g.lv.scale ] ] ]
+            subs : i64 [ ceil[ tall / g.lv.scale ] ]
             if [ subs < 1 ] subs = 1
             for [ i: i64 0, i < TILE_W, i += 1 ]
                 lon : f64 [ tile.west + (f64[ i ] + 0.5) * degree ]

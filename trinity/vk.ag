@@ -2372,8 +2372,8 @@ class vk_context
         info  : VkDeviceFaultInfoEXT [
             sType: VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT,
             pAddressInfos: addrs, pVendorInfos: vends ]
-        rc : i32 [ i32[ _vkGetDeviceFaultInfoEXT[ device, @counts,
-                @info ] ] ]
+        rc : i32 [ _vkGetDeviceFaultInfoEXT[ device, @counts,
+                @info ] ]
         fprintf[ stderr,
             "device fault (%d): %s; %u addresses, %u vendor entries\n",
             rc,
@@ -3789,6 +3789,11 @@ class Pipeline
     mutable ran_once : bool
     # copies of the model a draw makes (gl_InstanceIndex); 0 is 1
     public  instances : i32
+    # a draw whose counts the GPU wrote: its 5 numbers (indices,
+    # copies, first index, vertex offset, first copy) at indirect_at
+    # bytes in indirect (null: instances)
+    public  indirect    : Buffer
+    public  indirect_at : i64
 
     public   func dispatch [ f: handle ]
         if [ !vk_compute ]
@@ -3837,10 +3842,12 @@ class Pipeline
             sType:         VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             srcAccessMask: VK_ACCESS_SHADER_WRITE_BIT,
             dstAccessMask: VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT
+                | VK_ACCESS_INDIRECT_COMMAND_READ_BIT
         ]
         vkCmdPipelineBarrier[ frame,
                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT
+            | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
             | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
             | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             0, 1, @mem_barrier, 0, null, 0, null ]
@@ -3887,7 +3894,10 @@ class Pipeline
             vkCmdBindIndexBuffer[ frame, vbo.index.vk_buffer, 0,
                 vbo.index_type[ ] ]
             # a run of the indices (a count over 0), else them all
-            if [ count > 0 ]
+            if [ indirect ]
+                vkCmdDrawIndexedIndirect[ frame, indirect.vk_buffer,
+                    u64[ indirect_at ], 1, 20 ]
+            el [ count > 0 ]
                 vkCmdDrawIndexed[ frame, u32[ count ], copies,
                                   u32[ first ], 0, 0 ]
             el
@@ -4408,7 +4418,7 @@ class Pipeline
     # the bound pipeline for the current composite operator
     func graphics_pipeline [] -> VkPipeline
         if [ routine > 0 && vbo && routine_frags
-             && routine <= i32[ routine_frags.count ] ]
+             && routine <= routine_frags.count ]
             if [ !routine_pipes ]
                 routine_pipes = vec u64 []
                 for [ i: i32 0, i < 16 * 8, i += 1 ]
@@ -5066,6 +5076,8 @@ class Buffer
     manual user             : Au_t
     intern vma_alloc        : VmaAllocation
     intern vk_buffer        : VkBuffer
+    # read by indirect draws (counts the GPU wrote)
+    public u_indirect       : bool
 
     # the use case of window must be handled by facilitating Texture as
     # a delegate of window, with all of the info needed in there in
@@ -5246,6 +5258,8 @@ class Buffer
         if [ u_storage ]  usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
         if [ u_vertex ]   usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
         if [ u_index ]    usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+        if [ u_indirect ]
+            usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
         if [ m_device_local ]
             props |= VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
         if [ m_host_visible ]
@@ -5306,7 +5320,7 @@ class Buffer
         info : VkBufferDeviceAddressInfo [
             sType:  VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
             buffer: vk_buffer ]
-        return u64[ vkGetBufferDeviceAddress[ vk.device, info ] ]
+        return vkGetBufferDeviceAddress[ vk.device, info ]
 
     # the vulkan buffer, for copies recorded outside trinity
     func buffer_handle [] -> handle
@@ -5572,7 +5586,7 @@ class Texture
         part: Buffer [ vk: vk, size: byte_count, u_src: true,
             m_host_visible: true, m_host_coherent: true, data: data ]
         transition_in[ c.cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ]
-        n : i32 [ i32[ rects.count ] / 4 ]
+        n : i32 [ rects.count / 4 ]
         # bytes a pixel, from the whole: the format's size
         area : i64 [ 0 ]
         for [ i: i32 0, i < n, i += 1 ]
@@ -7393,7 +7407,7 @@ intern func trinity_log [severity: VkDebugUtilsMessageSeverityFlagBitsEXT, types
 
 
 intern func image_release_buffer [ a: Image ] -> object
-    b:  Buffer [ handle[ a.res2 ] ]
+    b:  Buffer [ a.res2 ]
     vk: vk_context [ b.vk ]
     vmaUnmapMemory[ vk.allocator, b.vma_alloc ]
     # DEFERRED: an in-flight submit may still read this buffer — freed 8

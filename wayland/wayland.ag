@@ -400,8 +400,8 @@ element WaylandView
         sheet_at = filter_n[ sheet_at, 1.0, 0.25, ux.frame_factor ]
         if [ sheet_at > 0.999 ] sheet_at = 1.0
         # its frame has room past it: the dialog is its own size of it
-        tw : f32 [ f32[ t.width ] ]
-        th : f32 [ f32[ t.height ] ]
+        tw : f32 [ t.width ]
+        th : f32 [ t.height ]
         # the dialog's pixels, shown in the pane's points
         k : f32 ds[]
         sheet_w = min[ f32[ wlc_window_w[ sheet ] ], tw ] / k

@@ -91,14 +91,14 @@ element AgentHead
             ev.no_default = true
             return
         if [ !use_mobile ] return
-        grab_x = f32[ ux.mouse.x ]
-        grab_y = f32[ ux.mouse.y ]
+        grab_x = ux.mouse.x
+        grab_y = ux.mouse.y
         swiped = false
 
     func on_move [ ev: Event ]
         if [ grab_x < 0.0 || swiped ] return
-        dx : f32 [ f32[ ux.mouse.x ] - grab_x ]
-        dy : f32 [ f32[ ux.mouse.y ] - grab_y ]
+        dx : f32 [ ux.mouse.x - grab_x ]
+        dy : f32 [ ux.mouse.y - grab_y ]
         # dragged in from the right: leftward, more than up or down
         if [ dx < -24.0 && -dx > abs[ dy ] ]
             swiped = true

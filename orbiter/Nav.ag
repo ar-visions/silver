@@ -267,10 +267,13 @@ func orbiter.pick_default [ pe: Editor, launch: AppView, mod: string,
     pick_exts   = vec string []
     if [ pe ]
         active_pane = pe.pane_index
-        pe.ensure_export_registry[]
-        if [ pe.export_registry ]
-            for [ mod_: string, ex_: string ] in pe.export_registry
+        er_ : map string[string] pe.registry[]
+        if [ er_ ]
+            for [ mod_: string, ex_: string ] in er_
                 if [ mod_ == mod ] pick_exts.push[ ex_ ]
+    # its app in front: no editor; the files the module opens
+    el pick_exts = opens_exts[ mod ]
+    pick_pane = active_pane
     same : bool [ pick_keep && pick_keep_for == pick_key[] ]
     pick_cache = (same) ? pick_keep : null
     pick_keep  = null
@@ -428,7 +431,7 @@ func orbiter.nav_app_line [ line: string ]
         if [ tp < 0 ]
             editor_slots += -1
             pane_console += ''
-            nw : i32 [ i32[ editor_slots.count ] - 1 ]
+            nw : i32 [ editor_slots.count - 1 ]
             dock_edge[ nw, 2 ]
             launch_tab = nw
             nav_wait   = line
@@ -489,6 +492,11 @@ func orbiter.arg_word [ s: string ] -> string
     return s
 
 # a nav pick in progress: a launch field's path
+# the app of the window a pick is for
+func orbiter.pick_av [] -> AppView
+    if [ pick_editor ] return pick_editor.win_av[]
+    return (pick_pane >= 0) ? pane_av[ pick_pane ] : null
+
 func orbiter.picking [] -> bool
     return pick_field && pick_field.count > 0
 
@@ -505,8 +513,10 @@ func orbiter.list_focused [] -> bool
     win : ux
     if [ !win || !win.focus ] return false
     if [ win.focus inherits CommitView ] return true
-    # the bar's search holds the list as the title does
-    if [ bar_find && win.focus.id == 'bar_find' ] return true
+    # the bar's search holds the list as the title does; an app that
+    # searches itself takes its words, no list
+    if [ bar_find && win.focus.id == 'bar_find' ]
+        return !pane_searches[ active_pane ]
     if [ !(win.focus inherits Editor) ] return false
     ed : Editor win.focus
     return ed.show_hits || ed.finder_list
@@ -517,12 +527,12 @@ func orbiter.list_focused [] -> bool
 func orbiter.navigate [ dir: i32 ] -> bool
     if [ pane_browsing[ active_pane ] ]
         return nav.nav_step[ dir ]
-    ed : Editor pane_at[ active_pane ]
-    if [ !ed ] return false
+    if [ !pane_at[ active_pane ] && !pane_live[ active_pane ] ]
+        return false
     m : i32 nav_mask[ active_pane ]
     if [ (dir < 0 && (m & 1) != 0) || (dir > 0 && (m & 2) != 0) ]
         return false
-    ed.nav_walk[ dir ]
+    pane_nav_walk[ active_pane, dir ]
     if [ ux ] ux.restyle = true
     return true
 
@@ -547,7 +557,7 @@ func orbiter.pick_deliver [ p0: path ] -> bool
     # shared into its view and handed to it
     if [ pick_field == 'app_pick' ]
         if [ !p0 || p0.is_dir[] ] return false
-        ap : AppView (pick_editor) ? pick_editor.win_av[] : null
+        ap : AppView pick_av[]
         if [ ap && !ap.ended ]
             given : string share_into[ ap, p0 ]
             agent_sock_send[ ap.sock_name[].chars,
@@ -574,12 +584,11 @@ func orbiter.pick_deliver [ p0: path ] -> bool
         pick_launch     = null
         session_dirty   = true
         # it shows in the pane holding it, over the pane's edit
-        if [ pick_editor && pick_editor.win_av[] == pl_ ]
-            embed_app[ pick_editor, pl_ ]
+        if [ pick_av[] == pl_ ] embed_at[ pick_pane, pl_ ]
     el [ pick_field == 'arg_edit' ]
         # the running instance takes it live: its own props name
         # the default member (set on it, never a restart)
-        ra : AppView (pick_editor) ? pick_editor.win_av[] : null
+        ra : AppView pick_av[]
         pa_ : Prop (ra) ? live_arg_of[ ra ] : null
         if [ ra && pa_ && !ra.ended ]
             ra.arg_text = share_into[ ra, p ]
@@ -813,6 +822,10 @@ func orbiter.bar_find_toggle []
 
 func orbiter.bar_find_end []
     bar_find = false
+    # closed: the app shows everything again
+    if [ pane_searches[ active_pane ] ]
+        av : AppView pane_av[ active_pane ]
+        agent_sock_send[ av.sock_name[].chars, 'search \n' ]
     fe : element find_el[ a, 'bar_find' ]
     if [ fe && fe.ux ] fe.ux.release_focus[ fe ]
     if [ ux ] ux.restyle = true
@@ -821,6 +834,13 @@ func orbiter.bar_find_end []
 # pane's own); editing, the pane's own opens for them (at once: the
 # app would start over the window, blank while it loads)
 func orbiter.bar_find_changed [ tx: string ]
+    # an app that searches itself: the words are its, no navigator
+    if [ !nav_driven[] && !pane_browsing[ active_pane ]
+         && pane_searches[ active_pane ] ]
+        av : AppView pane_av[ active_pane ]
+        t : string (tx) ? tx : ''
+        agent_sock_send[ av.sock_name[].chars, 'search {t}\n' ]
+        return
     nav.find_text = (tx) ? tx : ''
     # the navigator app shown: it takes 'set find' (the pane's own
     # field is left alone: a change there would close the app)

@@ -229,7 +229,7 @@ element commune : trinity
                 return b
         b : Talk [ server: sk, name: nm ]
         # a sk's conversations stay together, after its own
-        at : i32 [ i32[ bufs.count ] ]
+        at : i32 [ bufs.count ]
         for [ i: i32 0, i < bufs.count, i += 1 ]
             if [ bufs[ i ].server == sk ] at = i + 1
         if [ at >= bufs.count ] bufs.push[ b ]
@@ -409,10 +409,10 @@ element commune : trinity
             log 'commune: stopped serving {k}'
         for [ k: string ] in want
             if [ binds.contains[ k ] ] continue
-            at : i32 [ i32[ k.rindex_of[ ':' ] ] ]
+            at : i32 [ k.rindex_of[ ':' ] ]
             h : string k.mid[ 0, at ]
-            pt : i32 [ i32[ k.mid[ at + 1, k.count - at - 1 ]
-                            .integer_value[] ] ]
+            pt : i32 [ k.mid[ at + 1, k.count - at - 1 ]
+                            .integer_value[] ]
             bh : string [ (h == '0.0.0.0') ? '' : h ]
             ow : string [ (owners.contains[ k ]) ? owners[ k ] : '' ]
             sv : Server [ port: pt, bind: bh, owner: ow ]
@@ -476,7 +476,7 @@ element commune : trinity
             k : string '{ws[ 0 ]}:{ws[ 1 ]}'
             on : bool line_on[ ws ]
             here : bool line_here[ ws ]
-            pt : i32 [ i32[ ws[ 1 ].integer_value[] ] ]
+            pt : i32 [ ws[ 1 ].integer_value[] ]
             lk : string [ (here) ? '{dial_host[ ws[ 0 ] ]}:{pt}' : k ]
             l : Link link_of[ lk ]
             st : string 'off'
@@ -622,7 +622,7 @@ element commune : trinity
         for [ ln: string ] in accounts
             ws : vec string ln.split[ ' ' ]
             if [ ws.count < 4 ] continue
-            pt : i32 [ i32[ ws[ 1 ].integer_value[] ] ]
+            pt : i32 [ ws[ 1 ].integer_value[] ]
             here : bool line_here[ ws ]
             # ours is reached at this machine's own address
             dh : string [ (here) ? dial_host[ ws[ 0 ] ] : ws[ 0 ] ]
@@ -953,7 +953,7 @@ element commune : trinity
             sent.push[ text ]
             while [ sent.count > 200 ] sent.remove[ 0 ]
             save_state[]
-        sent_at = i32[ sent.count ]
+        sent_at = sent.count
         b : Talk current[]
         if [ !b ] return
         l : Link link_of[ b.server ]
@@ -1171,8 +1171,8 @@ element commune : trinity
     public func pop_open [ kind: string, arg: string ]
         pop_kind  = kind
         pop_arg   = arg
-        pop_x     = f32[ ux.mouse.x ]
-        pop_y     = f32[ ux.mouse.y ]
+        pop_x     = ux.mouse.x
+        pop_y     = ux.mouse.y
         pop_priv  = false
         pop_fresh = true
         pop_focused = false

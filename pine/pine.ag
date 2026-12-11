@@ -141,7 +141,7 @@ Plant PineTree
         # its bark: flat soft splats a row every 7 cm, each twice
         # over its neighbours, lifted a little, each its own colour;
         # a coarser level fewer and larger
-        rows : i32 [ i32[ H / (0.07 * g) ] ]
+        rows : i32 [ H / (0.07 * g) ]
         for [ k: i32 0, k < rows, k += 1 ]
             y  : f32 [ (f32[ k ] + rnd[] * 0.5) * 0.07 * g ]
             ax : vec3f axis[ y ]
@@ -225,7 +225,7 @@ Plant PineTree
         if [ ord == 1 ] prim_L = max[ L, 0.1 ]
         # a coarser level: wood every g-th step, g as long; no
         # secondaries' wood from level 2
-        gi : i32 [ i32[ coarse ] ]
+        gi : i32 [ coarse ]
         si : i32 [ 0 ]
         nc : f32 [ bl ]
         s  : f32 [ 0.0 ]
@@ -444,7 +444,7 @@ Plant PineTree
         nl : f32 [ (needle > 0.0) ? pow[ needle / 0.012, 0.6 ] : 1.0 ]
         # a larch's tufts on spurs: spread wide, not swept forward
         fw : f32 [ (form == 2) ? 0.3 : 0.7 ]
-        k : i32 [ i32[ ds / (0.005 * g * sqrt[ g ]) + rnd[] ] ]
+        k : i32 [ ds / (0.005 * g * sqrt[ g ]) + rnd[] ]
         for [ j: i32 0, j < k, j += 1 ]
             needles += 1
             ph : f32 [ f32[ needles ] * 2.3999632 ]
@@ -520,7 +520,7 @@ Plant PineTree
         tb : f32 [ max[ needle * 2.0, 0.2 ] ]
         if [ to_tip > tb ] return
         nl : f32 [ max[ needle, 0.05 ] ]
-        k : i32 [ i32[ ds / (0.006 * g * sqrt[ g ]) + rnd[] ] ]
+        k : i32 [ ds / (0.006 * g * sqrt[ g ]) + rnd[] ]
         fq : f32 [ clamp[ (fr - 0.85) / 0.15, 0.0, 1.0 ] ]
         fa : f32 [ 1.0 - fq * fq * (3.0 - 2.0 * fq) ]
         for [ j: i32 0, j < k, j += 1 ]
@@ -557,7 +557,7 @@ Plant PineTree
             hs = vec3f [ 1.0, 0.0, 0.0 ]
         hs = unit[ hs ]
         nm : vec3f unit[ cross3[ hs, d ] ]
-        k : i32 [ i32[ ds / (0.012 * g) + rnd[] ] ]
+        k : i32 [ ds / (0.012 * g) + rnd[] ]
         fq : f32 [ clamp[ (fr - 0.85) / 0.15, 0.0, 1.0 ] ]
         fa : f32 [ 1.0 - fq * fq * (3.0 - 2.0 * fq) ]
         for [ j: i32 0, j < k, j += 1 ]
@@ -647,7 +647,7 @@ Plant PineTree
         prim_L = H * 0.06
         grow[ top, vec3f [ 0.0, 1.0, 0.0 ], H * 0.06, 0.012, 2, 555.0,
               0.0, 1.0, vec3f [ 0.0, 1.0, 0.0 ], 0.012 ]
-        real : i64 [ i64[ shoot * 2000.0 ] ]
+        real : i64 [ shoot * 2000.0 ]
         log 'pine: level {level}: {n} Gaussians so far, {needles} needles on {shoot} m of shoot (a spruce: ~{real})'
 
 # the app: a stand of spruces in the flora viewer

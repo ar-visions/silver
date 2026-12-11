@@ -3041,7 +3041,7 @@ element rgen : trinity
 			spent  : i64 [ 0 ]
 			while [ spent < budget ]
 				cyc : i32 [ m68k_step[] ]
-				spent += i64[ cyc * 7 ]
+				spent += (cyc * 7)
 			mclk_carry = budget - spent
 			# Z80 line share: 3420/15 = 228 T-states, carry kept exact
 			if [ z80.reset == 0 && z80.busreq == 0 ]

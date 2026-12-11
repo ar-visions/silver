@@ -82,8 +82,8 @@ func sound_devices [ inputs: bool ] -> vec string
     way : string [ (inputs) ? ': capture' : ': playback' ]
     for [ t: string ] in machine_lines[ 'cat /proc/asound/pcm' ]
         if [ t.index_of[ way ] < 0 || t.count < 7 ] continue
-        cn : i32 [ i32[ t.mid[ 0, 2 ].integer_value[] ] ]
-        dn : i32 [ i32[ t.mid[ 3, 2 ].integer_value[] ] ]
+        cn : i32 [ t.mid[ 0, 2 ].integer_value[] ]
+        dn : i32 [ t.mid[ 3, 2 ].integer_value[] ]
         parts : vec string t.split[ ' : ' ]
         nm : string parts[ 0 ].mid[ 7, parts[ 0 ].count - 7 ].trim[]
         ids : vec string machine_lines[
@@ -179,12 +179,12 @@ func sound_label [ devs: vec string, name: string ] -> string
 func zone_system [] -> string
     lk : path '/etc/localtime'
     tg : string '{lk.resolve[]}'
-    at : i32 [ i32[ tg.index_of[ 'zoneinfo/' ] ] ]
+    at : i32 [ tg.index_of[ 'zoneinfo/' ] ]
     return (at >= 0) ? tg.mid[ at + 9, tg.count - at - 9 ] : 'UTC'
 
 # 'Tokyo  UTC+9': the city, and its offset from UTC now
 func zone_label [ zone: string ] -> string
-    sl : i32 [ i32[ zone.rindex_of[ '/' ] ] ]
+    sl : i32 [ zone.rindex_of[ '/' ] ]
     city : string [ (sl >= 0) ? zone.mid[ sl + 1,
                                           zone.count - sl - 1 ]
                               : zone ]
@@ -223,8 +223,8 @@ func time_words [ s: string ] -> i64
     if [ s == 'at once' ] return 0
     n : i64 [ 0 ]
     for [ i: i32 0, i < s.count, i += 1 ]
-        c : i32 [ i32[ s.chars[ i ] ] ]
-        if [ c >= 48 && c <= 57 ] n = n * 10 + i64[ c - 48 ]
+        c : i32 [ s.chars[ i ] ]
+        if [ c >= 48 && c <= 57 ] n = n * 10 + (c - 48)
     if [ s.index_of[ 'min' ] >= 0 ] n *= 60
     return n
 
@@ -315,7 +315,7 @@ class HostStatus
 
 # a number with one decimal: 1.3
 func tenths [ v: f64 ] -> string
-    t : i64 [ i64[ v * 10.0 + 0.5 ] ]
+    t : i64 [ v * 10.0 + 0.5 ]
     return '{t / 10}.{t % 10}'
 
 # the battery, read every 10 s at most

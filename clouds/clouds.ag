@@ -499,7 +499,7 @@ func sexagesimal [ s: string ] -> f64
     for [ i: i32 0, i < s.count, i += 1 ]
         ch : i32 [ c[ i ] ]
         if [ ch >= 48 && ch <= 57 ]
-            dg : f64 [ f64[ ch - 48 ] ]
+            dg : f64 [ ch - 48 ]
             if [ frac > 0.0 ]
                 v += dg * frac
                 frac = frac / 10.0
@@ -583,8 +583,8 @@ export func star_catalog []
         sx : f64 [ cos[ de ] * cos[ ra ] ]
         sy : f64 [ cos[ de ] * sin[ ra ] ]
         sz : f64 [ sin[ de ] ]
-        y0 : i32 [ i32[ (0.5 - (de + reach) / 3.14159265) * f64[ H ] ] ]
-        y1 : i32 [ i32[ (0.5 - (de - reach) / 3.14159265) * f64[ H ] ] ]
+        y0 : i32 [ (0.5 - (de + reach) / 3.14159265) * f64[ H ] ]
+        y1 : i32 [ (0.5 - (de - reach) / 3.14159265) * f64[ H ] ]
         for [ y: i32 max[ y0, 0 ], y <= min[ y1, H - 1 ], y += 1 ]
             dc : f64 [ (0.5 - (f64[ y ] + 0.5) / f64[ H ]) * 3.14159265 ]
             cd : f64 [ max[ cos[ dc ], 0.002 ] ]
@@ -1545,6 +1545,8 @@ AuroraSky NubisSky
         vec3  balb = vec3(0.0);
         float shel = 0.0;
         float tbed = 1e12;
+        // the bottom's depth when the host gives it (m; else under 0)
+        float bdep = -1.0;
         if (host && ubo.ground.z > 0.5 && ubo.env.x < 0.5) {{
             ivec2 cz  = textureSize(gcover, 0);
             vec4  gb  = texelFetch(gcover, clamp(ivec2(v_uv * vec2(cz)),
@@ -1552,10 +1554,20 @@ AuroraSky NubisSky
             ivec2 dz  = textureSize(gdepth, 0);
             float gd  = texelFetch(gdepth, clamp(ivec2(v_uv * vec2(dz)),
                                    ivec2(0), dz - 1), 0).r;
-            if (gd < 0.99999 && gb.a < 0.04) {{
+            if (gd < 0.99999 && gb.a < 0.45) {{
                 bed  = true;
                 balb = pow(gb.rgb, vec3(2.2));
-                shel = clamp((gb.a * 255.0 - 1.0) / 6.0, 0.0, 1.0);
+                float ac = gb.a * 255.0;
+                shel = clamp((ac - 1.0) / 6.0, 0.0, 1.0);
+                // 12 and up: the depth itself, 60 x its code squared;
+                // under it 60 m at least (the sphere's own is not
+                // the ground's far off)
+                bdep = 60.0;
+                if (ac > 11.5) {{
+                    float dk = clamp((ac - 12.0) / 100.0, 0.0, 1.0);
+                    shel = 0.0;
+                    bdep = 60.0 * dk * dk;
+                }}
                 tbed = (exp2(gd * ubo.ground.y) - 1.0)
                      / max(dot(d, ubo.cam_fwd.xyz), 1e-4);
             }}
@@ -1571,6 +1583,7 @@ AuroraSky NubisSky
             vec2  tr0 = ray_sphere(o - C, d, R);
             float sv0 = max(-dot(d, normalize(o - C)), 0.02);
             float D0  = (tr0.x > 0.0) ? max(tbed - tr0.x, 0.0) * sv0 : 0.0;
+            if (bdep >= 0.0) D0 = (bdep < 60.0) ? bdep : max(D0, 60.0);
             wamp = wave_share(D0, shel);
         }}
         // jitter: blue noise, stepped by the golden ratio a frame
@@ -1692,6 +1705,7 @@ AuroraSky NubisSky
             // the water's depth here (m): a bay's shelter and the
             // shallows take their share of the waves
             float Dv   = (bed) ? max(tbed - tg.x, 0.0) * sv : 1e4;
+            if (bdep >= 0.0) Dv = (bdep < 60.0) ? bdep : max(Dv, 60.0);
             float wsh  = (bed) ? wave_share(Dv, shel) : 1.0;
             disp  *= wsh;
             // (the wind's ripples stay on the calmest water)
@@ -3287,7 +3301,7 @@ element SkyView
     # history taking a share as the view's does
     func dome_face [ cv: Canvas, f: i32, code: f32 ]
         sky : world.sky
-        n  : f32 [ f32[ dome_px ] ]
+        n  : f32 [ dome_px ]
         F  : vec3f dome_fwd[ f ]
         U  : vec3f dome_up[ f ]
         R  : vec3f [ F.y * U.z - F.z * U.y, F.z * U.x - F.x * U.z,
@@ -3683,7 +3697,7 @@ element clouds : trinity
 
     # the wheel takes the eye up or down by a share of its height
     public func on_wheel [ ev: Event ]
-        zf : f32 [ 1.0 + f32[ ev.mouse.wheel_delta.y ] * 0.15 ]
+        zf : f32 [ 1.0 + ev.mouse.wheel_delta.y * 0.15 ]
         cam_h = clamp[ cam_h * zf, 1.0, 20000.0 ]
 
     public func on_key [ ev: Event ]

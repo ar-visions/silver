@@ -1,0 +1,666 @@
+extend earth_terrain
+
+# the super clusters' roots made on the GPU each frame, drawn by the
+# plants' own field (FieldMarch, every species in one draw, their
+# bakes one shared picture): every drawn ground tile's cells (cells
+# a side, its posts' place), each cell's cluster read from the
+# cluster map; counted by distance, laid out far first, then written
+# in that order, behind each other's alpha
+
+enum ClusterMap
+    height : 0
+    tiles  : 1
+    kinds  : 2
+    slots  : 3
+    map    : 4
+    counts : 5
+    args   : 6
+    roots  : 7
+    order  : 8
+
+# a cell of a drawn tile: where it stands, its species, its look
+shader ClusterCell
+    # x: tiles, y: cells a tile side, z: species, w: buckets (each
+    # distance four: its cell's grid place)
+    mutable job   : vec4f
+    # the map: its west edge and north edge (degrees), its step
+    # (degrees), its columns
+    mutable mapg  : vec4f
+    # x: the map's rows, y: how far a cell reads the map from its
+    # place (degrees), z: the cover its like ones are within, w: where
+    # the plants drawn end (m from the eye)
+    mutable look  : vec4f
+    # x: the roots' room, y: the table's first tile (vec4s), z: the
+    # largest look's square (m): one size for every look
+    mutable room  : vec4f
+    # the Earth's own axes as the eye's frame sees them
+    mutable ax_x  : vec4f
+    mutable ax_y  : vec4f
+    mutable ax_z  : vec4f
+
+    # each post: r its height (m), the ground's atlas
+    attrib height : LayoutBinding [ type:typeid[ ClusterMap ],
+        id:ClusterMap.height, count:1, format: typeid[ f32 ] ]
+    # each drawn tile: its atlas cell, its side (x), its corner on
+    # its face, its 3 x 3 places and their up (21 vec4s)
+    attrib tiles : StorageBuffer [ type:typeid[ ClusterMap ],
+        id:ClusterMap.tiles, count:1, format: typeid[ vec4f ] ]
+    # a species' 7 vec4s: its square (x, m), whole cover (y), region
+    # (z); then its numbers the plants' field reads (plant, field
+    # size, low, high, autumn, its place in the shared bake)
+    attrib kinds : StorageBuffer [ type:typeid[ ClusterMap ],
+        id:ClusterMap.kinds, count:1, format: typeid[ vec4f ] ]
+    # each library slot's species + 1 (0 none)
+    attrib slots : StorageBuffer [ type:typeid[ ClusterMap ],
+        id:ClusterMap.slots, count:1, format: typeid[ vec4f ] ]
+    # each map cell's slot + 1 (0 none)
+    attrib map : StorageBuffer [ type:typeid[ ClusterMap ],
+        id:ClusterMap.map, count:1, format: typeid[ vec4f ] ]
+    # each bucket: its count, its first root, its next
+    attrib counts : StorageBuffer [ type:typeid[ ClusterMap ],
+        id:ClusterMap.counts, count:1, format: typeid[ u32 ],
+        writable: true ]
+    # the draw: indices, copies, first index, offset, first copy
+    attrib args : StorageBuffer [ type:typeid[ ClusterMap ],
+        id:ClusterMap.args, count:1, format: typeid[ u32 ],
+        writable: true ]
+    # the species' numbers (a root's room each), then the roots, 6
+    # vec4s each as the plants' field reads them
+    attrib roots : StorageBuffer [ type:typeid[ ClusterMap ],
+        id:ClusterMap.roots, count:1, format: typeid[ vec4f ],
+        writable: true ]
+    # the draw's order: the roots
+    attrib order : StorageBuffer [ type:typeid[ ClusterMap ],
+        id:ClusterMap.order, count:1, format: typeid[ f32 ],
+        writable: true ]
+
+    # a number 0..1 for a cell (its key) and a draw k
+    func cl_hash [ key: vec2f, k: float ] -> GLSL float {
+        uvec2 q = uvec2(ivec2(floor(key + vec2(k * 7919.0,
+                                              k * 104729.0))));
+        q = q * 1664525u + 1013904223u;
+        q.x += q.y * 1664525u;
+        q.y += q.x * 1664525u;
+        q ^= q >> 16u;
+        q.x += q.y * 1664525u;
+        return float(q.x ^ (q.x >> 16u)) / 4294967295.0;
+    }
+
+    # the tile's vec4 j
+    func tv [ t: int, j: int ] -> GLSL vec4f {
+        return tiles[int(ubo.room.y) + t * 21 + j];
+    }
+
+    func qw [ t: float ] -> GLSL vec3f {
+        return vec3(2.0 * t * t - 3.0 * t + 1.0, 4.0 * t * (1.0 - t),
+                    2.0 * t * t - t);
+    }
+
+    # the tile's 3 x 3 places (k 0) or their up (k 1) weighted
+    func q9 [ t: int, a: vec3f, b: vec3f, k: int ] -> GLSL vec3f {
+        int o = 3 + k * 9;
+        vec3 r0 = tv(t, o).xyz * a.x + tv(t, o + 1).xyz * a.y
+                + tv(t, o + 2).xyz * a.z;
+        vec3 r1 = tv(t, o + 3).xyz * a.x + tv(t, o + 4).xyz * a.y
+                + tv(t, o + 5).xyz * a.z;
+        vec3 r2 = tv(t, o + 6).xyz * a.x + tv(t, o + 7).xyz * a.y
+                + tv(t, o + 8).xyz * a.z;
+        return r0 * b.x + r1 * b.y + r2 * b.z;
+    }
+
+    # the ground's height at a grid place, its posts blended (as the
+    # ground's post)
+    func post_at [ t: int, p: vec2f ] -> GLSL vec4f {
+        vec2  c  = vec2(p.x * 128.0 + 0.5, (1.0 - p.y) * 128.0 + 0.5)
+                 / 129.0;
+        vec2  ts = vec2(textureSize(height, 0));
+        vec2  g  = clamp(c * 129.0 - 0.5, vec2(-3.0), vec2(131.0));
+        vec2  g0 = clamp(floor(g), vec2(-3.0), vec2(130.0));
+        vec2  f  = g - g0;
+        ivec2 b  = ivec2(tv(t, 0).xy * ts + 0.5) + ivec2(g0) + 3;
+        vec4  a00 = texelFetch(height, b, 0);
+        vec4  a10 = texelFetch(height, b + ivec2(1, 0), 0);
+        vec4  a01 = texelFetch(height, b + ivec2(0, 1), 0);
+        vec4  a11 = texelFetch(height, b + ivec2(1, 1), 0);
+        return mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y);
+    }
+
+    func height_at [ t: int, p: vec2f ] -> GLSL float {
+        return post_at(t, p).r;
+    }
+
+    # the child a cell at level lv keeps its point in
+    func cl_pick [ kx: int, ky: int, lv: int, f: int ] -> GLSL vec2f {
+        vec2 hk = vec2(float(kx), float(ky))
+                + vec2(float(lv * 1031), float(f * 7907));
+        int  q  = min(int(cl_hash(hk, 9.0) * 4.0), 3);
+        return vec2(float(q & 1), float(q >> 1));
+    }
+
+    # cell n of the drawn tiles: its root's first three vec4s (place
+    # and size, turn, rise), then its species (x, -1 none), band and
+    # how much of it shows
+    func cell [ n: int ] -> GLSL mat4f {
+        mat4  none = mat4(0.0);
+        none[3].x = -1.0;
+        // its tile: the last whose first cell is at or before n
+        int   nt  = int(ubo.job.x);
+        if (nt == 0 || n >= int(tv(nt - 1, 1).w)) return none;
+        int   ta  = 0;
+        int   tb  = nt - 1;
+        while (ta < tb) {
+            int mid = (ta + tb + 1) / 2;
+            if (int(tv(mid, 1).z) <= n) ta = mid; else tb = mid - 1;
+        }
+        int   t   = ta;
+        int   i   = n - int(tv(t, 1).z);
+        // the tile's cells: posts split 1, 2, 4 or 8 ways
+        int   cs  = int(ubo.job.y) * int(tv(t, 1).y);
+        ivec2 ci  = ivec2(i % cs, i / cs);
+        float cm  = tv(t, 1).x / float(cs);
+        // the cell's level and place on its face
+        vec4  tk  = tv(t, 2);
+        int   fc  = int(tk.x + 0.5);
+        int   el  = int(tk.y + 0.5) + int(round(log2(float(cs))));
+        ivec2 kc  = ivec2(int(tk.z + 0.5), int(tk.w + 0.5)) * cs + ci;
+        // its point: down the kept children to level 22 (2 m)
+        vec2  off = vec2(0.0);
+        float s   = 1.0;
+        ivec2 fk  = kc;
+        for (int l = el; l < 22; l++) {
+            ivec2 ch = ivec2(cl_pick(fk.x, fk.y, l, fc));
+            s   *= 0.5;
+            off += vec2(ch) * s;
+            fk   = fk * 2 + ch;
+        }
+        vec2  key = vec2(fk) + vec2(float(fc) * 9973.0, 0.0);
+        off += s * (0.15 + 0.7 * vec2(cl_hash(key, 1.0),
+                                      cl_hash(key, 2.0)));
+        vec2  p   = (vec2(ci) + off) / float(cs);
+        float h   = height_at(t, p);
+        if (h < 0.4) return none;
+        vec3  qx  = qw(p.x);
+        vec3  qy  = qw(p.y);
+        vec3  U   = normalize(q9(t, qx, qy, 1));
+        vec3  w   = q9(t, qx, qy, 0) + U * h;
+        float d   = length(w);
+        // within the plants' reach they draw themselves (outside
+        // the measured square there are none: none cut there)
+        if (d < ubo.look.w) return none;
+        // sized by distance; a coarser cell's keeps its point
+        float lev = log2(max(d * ubo.room.w, 1e-3) / cm);
+        float sh  = 1.0;
+        float cmd = cm;
+        if (lev > 0.0) {
+            int   jl = int(floor(lev));
+            float fr = lev - float(jl);
+            int   rd = 0;
+            ivec2 a  = kc;
+            for (int l = el - 1; l >= 0 && rd <= jl; l--) {
+                ivec2 up = a >> 1;
+                if (ivec2(cl_pick(up.x, up.y, l, fc)) != (a & 1)) break;
+                rd++;
+                a = up;
+            }
+            if (rd < jl) return none;
+            if (rd == jl) sh = 1.0 - smoothstep(0.0, 1.0, fr);
+            if (sh <= 0.0) return none;
+            cmd = cm * exp2(lev);
+        }
+        // never over water or the beach: land under its whole
+        // reach and 60 m past it, eight ways round
+        float rr  = min((cmd + 60.0) / tv(t, 1).x, 8.0 / 128.0);
+        float lw  = h;
+        for (int k = 0; k < 8; k++) {
+            float an = 0.7853982 * float(k);
+            lw = min(lw, height_at(t, p + rr * vec2(cos(an), sin(an))));
+        }
+        sh *= smoothstep(0.4, 4.0, lw);
+        // nor on the beach: 40 to 80 m in from the water
+        sh *= smoothstep(40.0, 80.0, post_at(t, p).g);
+        if (sh <= 0.0) return none;
+        float la  = degrees(asin(clamp(dot(U, ubo.ax_z.xyz),
+                                       -1.0, 1.0)));
+        float lo  = degrees(atan(dot(U, ubo.ax_y.xyz),
+                                 dot(U, ubo.ax_x.xyz)));
+        // the map read a little off the cell, so its picks' edges mix
+        float ma  = 6.2831853 * cl_hash(key, 3.0);
+        float mr  = ubo.look.y * cl_hash(key, 4.0);
+        float ml  = la + mr * sin(ma);
+        float mo  = lo + mr * cos(ma) / max(cos(radians(la)), 0.2);
+        int   mx  = int(floor((mo - ubo.mapg.x) / ubo.mapg.z));
+        int   my  = int(floor((ubo.mapg.y - ml) / ubo.mapg.z));
+        if (mx < 0 || my < 0 || mx >= int(ubo.mapg.w)
+            || my >= int(ubo.look.x)) return none;
+        int   o   = my * int(ubo.mapg.w) + mx;
+        int   sl  = int(map[o >> 2][o & 3] + 0.5) - 1;
+        if (sl < 0) return none;
+        int   k   = int(slots[sl >> 2][sl & 3] + 0.5) - 1;
+        if (k < 0) return none;
+        // one of its region's clusters of about its cover
+        vec4  kc4 = kinds[k * 7];
+        int   nk  = int(ubo.job.z);
+        int   m   = 0;
+        for (int j = 0; j < nk; j++) {
+            vec4 kj = kinds[j * 7];
+            if (kj.z == kc4.z && abs(kj.y - kc4.y) <= ubo.look.z) m++;
+        }
+        int pick = min(int(cl_hash(key, 5.0) * float(m)), m - 1);
+        for (int j = 0; j < nk; j++) {
+            vec4 kj = kinds[j * 7];
+            if (kj.z == kc4.z && abs(kj.y - kc4.y) <= ubo.look.z) {
+                if (pick == 0) { k = j; break; }
+                pick--;
+            }
+        }
+        // one size for every look: the largest just past its cell
+        float sz  = cmd * (1.05 + 0.25 * cl_hash(key, 6.0))
+                  / ubo.room.z;
+        float an  = 6.2831853 * cl_hash(key, 7.0);
+        // its band: its distance, then which of the four its grid
+        // place is (neighbours never one, so always in one order)
+        float nb = ubo.job.w / 4.0;
+        float bd = floor(clamp(log2(max(d, 500.0) / 500.0) * nb / 13.0,
+                               0.0, nb - 1.0)) * 4.0
+                 + float(kc.x & 1) + 2.0 * float(kc.y & 1);
+        // standing up its own ground's up, on its slope
+        vec2  ln = U.xz / max(U.y, 0.2);
+        return mat4(vec4(w.x, w.z, sz, sz),
+                    vec4(cos(an), sin(an), ln),
+                    vec4(w.y, 0.5, -ln),
+                    vec4(float(k), bd,
+                         0.001 + 0.998 * cl_hash(key, 8.0), sh));
+    }
+
+# each cell counted to its bucket
+ClusterCell ClusterCount
+    func compute [] -> GLSL none {
+        ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+        int   n   = gid.y * 1024 + gid.x;
+        mat4  c   = cell(n);
+        if (int(c[3].x) < 0) return;
+        atomicAdd(counts[int(c[3].y)], 1u);
+    }
+
+# the roots laid out far bucket first, the draw's numbers, the
+# counts begun again: 256 threads a run of buckets each, their sums
+# shared
+ClusterCell ClusterScan
+    attrib tot : SharedArray [ count: 256, format: typeid[ u32 ] ]
+
+    func compute [] -> GLSL none {
+        uint lid  = gl_LocalInvocationIndex;
+        int  nb   = int(ubo.job.w);
+        int  run  = nb / 256;
+        int  from = int(lid) * run;
+        uint sum  = 0u;
+        for (int b = from; b < from + run; b++) sum += counts[b];
+        tot[lid] = sum;
+        barrier();
+        if (lid == 0u) {
+            uint at = 0u;
+            for (int q = 255; q >= 0; q--) {
+                uint c = tot[q];
+                tot[q] = at;
+                at += c;
+            }
+            uint top = uint(ubo.room.x);
+            args[0] = 6u;
+            args[1] = min(at, top);
+            args[2] = 0u;
+            args[3] = 0u;
+            args[4] = 1u;
+        }
+        barrier();
+        uint top = uint(ubo.room.x);
+        uint at  = min(tot[lid], top);
+        for (int b = from + run - 1; b >= from; b--) {
+            uint c = counts[b];
+            counts[nb + b] = at;
+            counts[2 * nb + b] = 0u;
+            counts[b] = 0u;
+            at = min(at + c, top);
+        }
+    }
+
+# each cell's root written in its bucket's place, after the species'
+# own numbers (the first threads write those)
+ClusterCell ClusterScatter
+    func compute [] -> GLSL none {
+        ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+        int   n   = gid.y * 1024 + gid.x;
+        int   nk  = int(ubo.job.z);
+        if (n < nk)
+            for (int j = 0; j < 6; j++)
+                roots[n * 6 + j] = kinds[n * 7 + 1 + j];
+        mat4  c   = cell(n);
+        int   k   = int(c[3].x);
+        if (k < 0) return;
+        int   nb  = int(ubo.job.w);
+        int   at  = int(c[3].y);
+        uint  s   = counts[nb + at] + atomicAdd(counts[2 * nb + at],
+                                                1u);
+        if (s >= uint(ubo.room.x)) return;
+        int   o   = (int(s) + nk) * 6;
+        roots[o]     = c[0];
+        roots[o + 1] = c[1];
+        roots[o + 2] = c[2];
+        roots[o + 3] = vec4(0.055, 0.042, 0.03, 1.0);
+        // its seed by its cell, never its place from the eye
+        roots[o + 4] = vec4(0.0, 1e9, 2e9, c[3].z);
+        // how much shows: its birth before now (0), a 1 s fade
+        roots[o + 5] = vec4(float(k), 0.0, -c[3].w, c[3].z);
+        order[s] = float(int(s) + nk);
+    }
+
+# a species' bake level by level into the shared picture (its
+# place gx, gy of g a side): BC7's blocks or two-byte texels, a row
+# at a time; every level a multiple of 4 wide (each bake's last
+# level a tile's pixel, 8 tiles a side)
+func cl_put [ big: vec u8, src: TextureLevels, g: i32, gx: i32,
+              gy: i32 ]
+    bo : i64 [ 0 ]
+    so : i64 [ 0 ]
+    bc : bool [ src.format == VK_FORMAT_BC7_UNORM_BLOCK ]
+    for [ l: i32 0, l < src.count, l += 1 ]
+        sw : i64 [ max[ i64[ src.width ] >> i64[ l ], 1 ] ]
+        sh : i64 [ max[ i64[ src.height ] >> i64[ l ], 1 ] ]
+        # rows (of blocks) and bytes a row, its and the shared one's
+        rows : i64 [ (bc) ? sh / 4 : sh ]
+        row : i64 [ (bc) ? (sw / 4) * 16 : sw * 2 ]
+        brow : i64 [ row * i64[ g ] ]
+        for [ r: i64 0, r < rows, r += 1 ]
+            at : i64 [ bo + (i64[ gy ] * rows + r) * brow
+                       + i64[ gx ] * row ]
+            memcpy[ @big[ at ], @src.data[ so + r * row ], row ]
+        so += rows * row
+        bo += rows * brow * i64[ g ]
+
+# the super clusters' GPU side: every current bake a species, one
+# shared picture of their bakes, the cell passes, the roots they
+# share, one draw by the plants' field
+class LandClusters
+    public march   : FieldMarch
+    public model   : Model
+    public count   : ClusterCount
+    public scan    : ClusterScan
+    public put     : ClusterScatter
+    public m_count : Model
+    public m_scan  : Model
+    public m_put   : Model
+    public tiles   : Buffer
+    public args    : Buffer
+    public roots   : Buffer
+    public order   : Buffer
+    # cells a tile side, distance buckets (each four by the cell's
+    # grid place), the roots' room, the most tiles a frame
+    public cells   : i32 [ 128 ]
+    # a cell's side on the screen (px) at most, but where a post is
+    # smaller
+    public cell_px : f64 [ 8.0 ]
+    public bands   : i32 [ 65536 ]
+    public room    : i32 [ 2000000 ]
+    public most    : i32 [ 1024 ]
+    # the species, and the largest look's square (m)
+    mutable kn     : i32
+    mutable widest : f32
+    # this frame's tiles written to the table (and which half)
+    mutable n      : i32
+    mutable half   : i32
+    # this frame's cells in all (each tile's first and end in its
+    # table row 1, z w)
+    mutable cells_n : i32
+    # a cell's side (m) a metre from the eye
+    mutable per_m  : f64
+
+    # every current bake a species, their bakes one picture, the
+    # tables and passes on the GPU once; false with no bakes
+    func make [ f: LandFlora, vk: vk_context, w: Window,
+                height: Texture ] -> bool
+        regs : LandRegions land_regions_read[]
+        if [ !regs ] return false
+        tab : vec f32 []
+        slots : vec f32 []
+        levels : vec TextureLevels []
+        kn = 0
+        widest = 0.0
+        first : ImpostorBake [ views: 0 ]
+        for [ ri: i32 0, ri < regs.regions.count, ri += 1 ]
+            rg : LandRegion regs.regions[ ri ]
+            slug : string book_swap[ rg.name.lcase[], " ", "_" ]
+            looks : vec ClusterLook land_cluster_looks[ slug ]
+            for [ v: i32 0, v < LAND_LIB_N, v += 1 ]
+                slots.push[ 0.0 ]
+                if [ v >= looks.count ] continue
+                lk : ClusterLook looks[ v ]
+                if [ !lk ] continue
+                nn : string [ (v < 10) ? '0{v}' : '{v}' ]
+                if [ !land_lib_current[ 'clusters/{slug}/{nn}' ] ]
+                    continue
+                base : string '{land_dir[]}/../clusters/{slug}/{nn}'
+                bake : ImpostorBake []
+                if [ !bake.load_info[ base ] ] continue
+                if [ first.views == 0 ] first = bake
+                # one shared picture: every bake its size
+                if [ bake.W != first.W || bake.H != first.H
+                     || bake.views != first.views ]
+                    log 'earth_terrain: {slug} {nn}: its bake is another size'
+                    continue
+                lvs : vec TextureLevels field_levels[ bake, base ]
+                if [ !lvs ] continue
+                for [ lv: TextureLevels ] in lvs
+                    levels.push[ lv ]
+                info : vec f32 bake.info
+                kn += 1
+                widest = max[ widest, lk.square ]
+                nums : vec f32 [] [
+                    lk.square, f32[ land_look_cover[ lk ] ], f32[ ri ],
+                    0.0,
+                    info[ 0 ], info[ 1 ], info[ 2 ], info[ 3 ],
+                    0.001, info[ 4 ], 0.001, f32[ bake.views ],
+                    info[ 0 ] - info[ 3 ],
+                    max[ info[ 1 ] - info[ 3 ], 0.0 ],
+                    info[ 2 ] - info[ 3 ], 0.0,
+                    info[ 0 ] + info[ 3 ], info[ 1 ] + info[ 3 ],
+                    info[ 2 ] + info[ 3 ], 0.0 ]
+                for [ x: f32 ] in nums
+                    tab.push[ x ]
+                au : vec4f land_autumn[ 'cluster-{slug}-{nn}' ]
+                tab.push[ au.x ]
+                tab.push[ au.y ]
+                tab.push[ au.z ]
+                tab.push[ au.w ]
+                # its place in the shared picture: set below
+                for [ x: i32 0, x < 4, x += 1 ] tab.push[ 0.0 ]
+                slots[ slots.count - 1 ] = f32[ kn ]
+        if [ kn == 0 ]
+            log 'earth_terrain: no cluster bakes: no super clusters'
+            return false
+        cmap : vec u8 land_file_bytes[ land_cluster_map_file[] ]
+        all_n : i64 [ i64[ LAND_ECO_W ] * i64[ LAND_ECO_H ] ]
+        if [ cmap.count != all_n * 2 ]
+            log 'earth_terrain: no cluster map: no super clusters'
+            return false
+        mv : vec f32 []
+        for [ o: i64 0, o < all_n, o += 1 ]
+            mv.push[ f32[ land_u16[ @cmap[ 0 ], o * 2 ] ] ]
+        # the bakes g a side in one picture
+        g : i32 [ 1 ]
+        while [ g * g < kn ] g += 1
+        maps : map Au [ string ] []
+        names : vec string [] [ 'colour', 'normal', 'extra' ]
+        for [ m: i32 0, m < 3, m += 1 ]
+            one : TextureLevels levels[ m ]
+            big : vec u8 [ one.data.count * i64[ g ] * i64[ g ] ]
+            for [ k: i32 0, k < kn, k += 1 ]
+                cl_put[ big, levels[ k * 3 + m ], g, k % g, k / g ]
+            sh : TextureLevels [ format: one.format,
+                width: one.width * g, height: one.height * g,
+                count: one.count, data: big ]
+            maps[ names[ m ] ] = Texture [ vk: vk, w: w, sampler: sh,
+                                           linear: true ]
+        for [ k: i32 0, k < kn, k += 1 ]
+            at : i32 [ k * 28 + 24 ]
+            tab[ at ] = f32[ k % g ] / f32[ g ]
+            tab[ at + 1 ] = f32[ k / g ] / f32[ g ]
+            tab[ at + 2 ] = 1.0 / f32[ g ]
+        nc : i64 [ i64[ bands ] * 3 * 4 ]
+        counts : Buffer [ vk: vk, size: nc, u_storage: true,
+            m_host_visible: true, m_host_coherent: true ]
+        memset[ counts.data, 0, nc ]
+        args = Buffer [ vk: vk, size: 20, u_storage: true,
+            u_indirect: true, m_host_visible: true,
+            m_host_coherent: true ]
+        memset[ args.data, 0, 20 ]
+        roots = Buffer [ vk: vk, size: (i64[ room ] + i64[ kn ]) * 96,
+            u_storage: true, m_device_local: true ]
+        # the draw's order, written by the passes each frame
+        order = Buffer [ vk: vk, size: i64[ room ] * 4, u_storage: true,
+            m_device_local: true ]
+        tiles = Buffer [ vk: vk, size: i64[ most ] * 2 * 21 * 16,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        cm : map Au [ string ] []
+        cm[ 'height' ] = height
+        cm[ 'tiles' ] = tiles
+        cm[ 'kinds' ] = host_floats_vk[ vk, tab ]
+        cm[ 'slots' ] = host_floats_vk[ vk, slots ]
+        cm[ 'map' ] = host_floats_vk[ vk, mv ]
+        cm[ 'counts' ] = counts
+        cm[ 'args' ] = args
+        cm[ 'roots' ] = roots
+        cm[ 'order' ] = order
+        count = ClusterCount [ vk: vk, name: 'earth-cluster-count' ]
+        scan = ClusterScan [ vk: vk, name: 'earth-cluster-scan' ]
+        put = ClusterScatter [ vk: vk, name: 'earth-cluster-put' ]
+        m_count = Model [ vk: vk, w: w, s: count, samplers: cm ]
+        m_scan = Model [ vk: vk, w: w, s: scan, samplers: cm ]
+        m_put = Model [ vk: vk, w: w, s: put, samplers: cm ]
+        # every species by the plants' field: alpha over what is
+        # behind, nothing written to depth, far first
+        march = FieldMarch [ vk: vk, name: 'earth-clusters',
+                             transparent: true ]
+        march.many = kn
+        march.world = vec4f [ 0.0, 1.0, 6.0, 0.0 ]
+        march.grid = vec4f [ 1.0, 16.0, 1.0, 0.0 ]
+        march.ground = vec4f [ 0.055, 0.042, 0.03, 0.6 ]
+        march.bands = mat4f.identity[]
+        empty : vec f32 []
+        for [ i: i32 0, i < 32, i += 1 ] empty.push[ 0.0 ]
+        maps[ 'kernels' ] = host_floats_vk[ vk, empty ]
+        maps[ 'cells' ] = host_floats_vk[ vk, empty ]
+        maps[ 'members' ] = host_floats_vk[ vk, empty ]
+        maps[ 'roots' ] = roots
+        maps[ 'order' ] = order
+        maps[ 'shade' ] = f.shade
+        model = Model [ vk: vk, w: w, s: march, id: f.quad,
+                        cull_none: true, samplers: maps ]
+        log 'earth_terrain: super clusters: {kn} species on the GPU, one picture {g} a side'
+        return true
+
+    # a frame's table begun
+    func begin []
+        n = 0
+        cells_n = 0
+        half = 1 - half
+
+    # a drawn tile into the table: its atlas cell, side (and its
+    # cells' split: 1 to 8 a post, so a cell is about cell_px
+    # pixels at the tile's nearest ground), its place on its face,
+    # its 3 x 3 places and their up (as the ground's shader has them)
+    func add [ sh: LandLit, sl: LandSlot, px: f64, over: f64 ]
+        if [ n >= most ] return
+        d : @vec4f [ tiles.data ]
+        o : i32 [ (half * most + n) * 21 ]
+        mid : vec4f sh.p4
+        far : f64 [ sqrt[ f64[ mid.x * mid.x + mid.y * mid.y
+                               + mid.z * mid.z ] ] ]
+        near : f64 [ max[ far - 0.71 * f64[ sh.tile.x ], over ] ]
+        per_m = px * cell_px
+        post : f64 [ f64[ sh.tile.x ] / f64[ cells ] ]
+        want : f64 [ near * per_m ]
+        sub : f32 [ 1.0 ]
+        while [ sub < 8.0 && post / f64[ sub ] > want * 1.4 ]
+            sub *= 2.0
+        d[ o ] = sh.cell
+        cn : f32 [ f32[ cells ] * sub ]
+        d[ o + 1 ] = vec4f [ sh.tile.x, sub, f32[ cells_n ],
+                             f32[ cells_n ] + cn * cn ]
+        cells_n += i32[ cn * cn ]
+        d[ o + 2 ] = vec4f [ f32[ sl.face ], f32[ sl.lv ], f32[ sl.c ],
+                             f32[ sl.r ] ]
+        ps : vec vec4f [] [ sh.p0, sh.p1, sh.p2, sh.p3, sh.p4, sh.p5,
+                            sh.p6, sh.p7, sh.p8, sh.u0, sh.u1, sh.u2,
+                            sh.u3, sh.u4, sh.u5, sh.u6, sh.u7, sh.u8 ]
+        for [ j: i32 0, j < 18, j += 1 ]
+            d[ o + 3 + j ] = ps[ j ]
+        n += 1
+
+    # this frame's roots made (before the frame's drawing: a pass
+    # mid-frame begins its drawing again)
+    func roots_make [ g: LandGround, f: LandFlora ]
+        if [ n == 0 ] return
+        total : i32 [ cells_n ]
+        passes : vec ClusterCell [] [ count, scan, put ]
+        for [ c: ClusterCell ] in passes
+            c.job = vec4f [ f32[ n ], f32[ cells ], f32[ kn ],
+                            f32[ bands ] ]
+            c.mapg = vec4f [ f32[ LAND_ECO_LON0 ],
+                             f32[ LAND_ECO_LAT0 ],
+                             f32[ LAND_ECO_STEP ],
+                             f32[ LAND_ECO_W ] ]
+            c.look = vec4f [ f32[ LAND_ECO_H ], f32[ LAND_ECO_STEP ],
+                             0.1, (f.shown && g.eye_sq)
+                                  ? f32[ f.reach ] : 0.0 ]
+            c.room = vec4f [ f32[ room ], f32[ half * most * 21 ],
+                             widest, f32[ per_m ] ]
+            c.ax_x = g.dir_eye[ Dvec [ 1.0, 0.0, 0.0 ] ]
+            c.ax_y = g.dir_eye[ Dvec [ 0.0, 1.0, 0.0 ] ]
+            c.ax_z = g.dir_eye[ Dvec [ 0.0, 0.0, 1.0 ] ]
+        gy : i32 [ ((total + 1023) / 1024 + 15) / 16 ]
+        for [ pp: Pipeline ] in m_count.pipelines
+            pp.dispatch_x = 64
+            pp.dispatch_y = gy
+            pp.dispatch_z = 1
+        for [ pp: Pipeline ] in m_put.pipelines
+            pp.dispatch_x = 64
+            pp.dispatch_y = gy
+            pp.dispatch_z = 1
+        for [ pp: Pipeline ] in m_scan.pipelines
+            pp.dispatch_x = 1
+            pp.dispatch_y = 1
+            pp.dispatch_z = 1
+        r : Render g.render
+        one : vec Model []
+        one.push[ m_count ]
+        r.draw_with[ one ]
+        one[ 0 ] = m_scan
+        r.draw_with[ one ]
+        one[ 0 ] = m_put
+        r.draw_with[ one ]
+
+    # every species drawn in one draw by the plants' field, from the
+    # roots made
+    func draw [ g: LandGround, f: LandFlora, view: mat4f, prj: mat4f,
+                sv: vec4f, px: f32 ]
+        if [ n == 0 ] return
+        r : Render g.render
+        # its count the GPU's (its pipelines made by the render)
+        for [ pp: Pipeline ] in model.pipelines
+            pp.indirect = args
+            pp.indirect_at = 0
+        fm : FieldMarch march
+        fm.view = view
+        fm.proj = prj
+        fm.eye = vec4f [ 0.0, 0.0, 0.0, px ]
+        fm.detail_pixel = px
+        fm.sun = vec4f [ sv.x, sv.y, sv.z, 1.0 ]
+        fm.season = vec4f [ f.season, 0.0, 1.0, 0.0 ]
+        fm.first_root = 0
+        fm.world.w = g.far
+        fm.air = vec4f [ 0.4726, 0.5843, 0.7569, f32[ f.eye_h ] ]
+        # no air between: the ground's own does it
+        fm.air_sun = vec4f [ 0.25, 0.2375, 0.22, 0.0 ]
+        draws : vec Model []
+        draws.push[ model ]
+        r.draw_with[ draws ]

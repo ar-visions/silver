@@ -72,6 +72,10 @@ class LandRing
     mutable at_e  : f64 [ -1e9 ]
     mutable at_n  : f64 [ -1e9 ]
     mutable from  : Dvec
+    # the eye's east, north and up when its roots were placed
+    mutable from_e : Dvec
+    mutable from_n : Dvec
+    mutable from_u : Dvec
     # a placement under way, a few rows a frame: its anchor, the
     # eye then, the cells' range and the next row
     mutable job    : bool
@@ -100,13 +104,6 @@ class LandRing
     mutable stamp : i64
     # its tiles kept (by x, y)
     public tiles : map LandTile [ string ]
-    # super clusters: a cell its place's cluster, the merged plant
-    # the trees hand on to; each slot's species, each one's square
-    public clusters  : bool
-    # its least cell (m): its clusters' mean square
-    public least     : f64
-    public slot_kind : vec i32
-    public sq        : vec f32
 
     # its plants placed (all species)
     func placed [] -> i64
@@ -161,10 +158,6 @@ class LandFlora
     mutable bins  : vec i32
     mutable shade : Texture
     mutable quad  : GltfModel
-    # the super clusters' ring (made at the first frame, at the
-    # eye's region) and the cluster map it reads
-    mutable cring  : LandRing
-    mutable cmap   : vec u8
     mutable vkc    : vk_context
     mutable win    : Window
     # the kept tiles' side in cells, and when the
@@ -311,68 +304,29 @@ class LandFlora
                 near_ring.kinds.push[ gs ]
         rings.push[ near_ring ]
         canopy_setup[ vk ]
-        # past the trees, their super clusters (out to 10 x reach)
-        cmap = land_file_bytes[ land_cluster_map_file[] ]
-        if [ cmap.count == i64[ LAND_ECO_W ] * i64[ LAND_ECO_H ] * 2 ]
-            cring = LandRing [ kinds: vec LandSpecies [], inner: reach,
-                               outer: reach * 10.0, cell: 40.0,
-                               step: reach, clusters: true,
-                               slot_kind: vec i32 [], sq: vec f32 [],
-                               tiles: map LandTile [ string ] [] ]
 
-    # the cluster (its slot, -1 none) at a place (m east, north)
-    func cluster_slot [ e: f64, n: f64 ] -> i32
-        gd : Dvec ecef_to_geodetic[ g.ecef_at[ e, n, 0.0 ] ]
-        x : i32 [ floor[ (gd.y * 57.29577951308232 - LAND_ECO_LON0)
-                         / LAND_ECO_STEP ] ]
-        y : i32 [ floor[ (LAND_ECO_LAT0 - gd.x * 57.29577951308232)
-                         / LAND_ECO_STEP ] ]
-        if [ x < 0 || y < 0 || x >= LAND_ECO_W || y >= LAND_ECO_H ]
-            return -1
-        o : i64 [ (i64[ y ] * i64[ LAND_ECO_W ] + i64[ x ]) * 2 ]
-        return land_u16[ @cmap[ 0 ], o ] - 1
-
-    # the eye's region's super clusters: each a species drawn from
-    # its bake alone (nothing grown)
-    func cluster_setup [ e: f64, n: f64 ]
-        sl : i32 cluster_slot[ e, n ]
-        if [ sl < 0 ]
-            log 'earth_terrain: no super clusters here'
-            return
-        ri : i32 [ sl / LAND_LIB_N ]
-        regs : LandRegions land_regions_read[]
-        if [ !regs || ri >= regs.regions.count ] return
-        rg : LandRegion regs.regions[ ri ]
-        slug : string book_swap[ rg.name.lcase[], " ", "_" ]
-        looks : vec ClusterLook land_cluster_looks[ slug ]
-        for [ i: i32 0, i < regs.regions.count * LAND_LIB_N,
-              i += 1 ]
-            cring.slot_kind.push[ -1 ]
-        side : f32 [ 0.0 ]
-        for [ v: i32 0, v < LAND_LIB_N, v += 1 ]
-            lk : ClusterLook looks[ v ]
-            if [ !lk ] continue
-            nn : string [ (v < 10) ? '0{v}' : '{v}' ]
-            sp : LandSpecies field_of[ vkc, win, 'cluster-{slug}-{nn}',
-                null, '../clusters/{slug}/{nn}', 512, 0.001, most ]
-            if [ !sp ] continue
-            cring.slot_kind[ ri * LAND_LIB_N + v ] =
-                cring.kinds.count
-            cring.kinds.push[ sp ]
-            cring.sq.push[ lk.square ]
-            side += lk.square
-        if [ cring.kinds.count == 0 ] return
-        cring.least = side / cring.kinds.count
-        cring.cell = cring.least
-        rings.push[ cring ]
-        log 'earth_terrain: {rg.name}: {cring.kinds.count} super clusters, cells of {cring.cell} m'
+    # ring rg's roots' frame to the eye's now (t: its anchor there):
+    # each axis of then seen from now, and the anchor
+    func ring_turn [ rg: LandRing, t: Dvec ] -> mat4f
+        m : mat4f mat4f.identity[]
+        axes : vec Dvec [] [ rg.from_e, rg.from_u, rg.from_n ]
+        for [ i: i32 0, i < 3, i += 1 ]
+            ax : Dvec axes[ i ]
+            sg : f64 [ (i == 2) ? -1.0 : 1.0 ]
+            m.m[ i * 4 ] = f32[ sg * dv_dot[ ax, g.ex ] ]
+            m.m[ i * 4 + 1 ] = f32[ sg * dv_dot[ ax, g.eu ] ]
+            m.m[ i * 4 + 2 ] = f32[ 0.0 - sg * dv_dot[ ax, g.en ] ]
+        m.m[ 12 ] = f32[ t.x ]
+        m.m[ 13 ] = f32[ t.y ]
+        m.m[ 14 ] = f32[ t.z ]
+        return m
 
     # each tree's silhouette from its bake, each cover class's trees
     # by species_at's shares (a cell each, their mean size squared
     # 0.9675), and room for their measured colours
     func canopy_setup [ vk: vk_context ]
         tree_sil = vec f32 []
-        nt : i32 [ i32[ land_tree_ids[].count ] ]
+        nt : i32 [ land_tree_ids[].count ]
         for [ id: string ] in land_tree_ids[]
             one : vec f32 land_canopy_of[ '{land_dir[]}/plant-{id}' ]
             tree_sil.push[ one[ 3 ] ]
@@ -424,7 +378,7 @@ class LandFlora
                 pn : f64 [ n + span * fj ]
                 c : i32 cover.at[ pe, pn ]
                 q : i32 [ c * 8 ]
-                t : f64 [ f64[ classes[ q ] ] ]
+                t : f64 [ classes[ q ] ]
                 kt += t
                 ks += f64[ classes[ q + 1 ] ]
                 s0 += t * f64[ classes[ q + 2 ] ]
@@ -432,7 +386,7 @@ class LandFlora
                 s2 += t * f64[ classes[ q + 4 ] ]
                 s3 += t * f64[ classes[ q + 5 ] ]
                 s4 += t * f64[ classes[ q + 6 ] ]
-        mm : f64 [ f64[ m * m ] ]
+        mm : f64 [ m * m ]
         iv : f64 [ 1.0 / max[ kt, 1e-9 ] ]
         top : f64 [ clamp[ kt / mm / 4.0, 0.0, 1.0 ] ]
         side : f64 [ clamp[ ks / mm / 8.0, 0.0, 1.0 ] ]
@@ -456,7 +410,7 @@ class LandFlora
     # 0, B at 0, A at 1, B at 1)
     func measure [ sv: vec4f ]
         rg : LandRing rings[ 0 ]
-        nt : i32 [ i32[ land_tree_ids[].count ] ]
+        nt : i32 [ land_tree_ids[].count ]
         if [ !meas ]
             meas = Render [ vk: g.render.vk, w: g.render.w, width: 96,
                             height: 96, use_depth: true,
@@ -475,7 +429,7 @@ class LandFlora
             fm : FieldMarch sp.march
             # its root alone, past the placed ones (none read it)
             slot : i32 sp.count
-            if [ sp.roots.size < i64[ slot + 1 ] * 96 ] continue
+            if [ sp.roots.size < (slot + 1) * 96 ] continue
             d : @f32 [ sp.roots.data ]
             o : i32 [ slot * 24 ]
             for [ q: i32 0, q < 24, q += 1 ] d[ o + q ] = 0.0
@@ -537,7 +491,7 @@ class LandFlora
                             # cover (drawn straight over clear), its
                             # bytes blue, green, red
                             for [ c: i32 0, c < 3, c += 1 ]
-                                by : f32 [ f32[ px[ i * 4 + 2 - c ] ] ]
+                                by : f32 [ px[ i * 4 + 2 - c ] ]
                                 sh : f32 [ min[ pow[ by / 255.0 / al,
                                                      2.2 ], 0.995 ] ]
                                 xs[ cmb * 3 + c ] += al * sh
@@ -575,8 +529,8 @@ class LandFlora
     func smooth_u [ x: f64, y: f64, w: f64, salt: i64 ] -> f64
         gx : f64 [ x / w ]
         gy : f64 [ y / w ]
-        ix : i64 [ i64[ floor[ gx ] ] ]
-        iy : i64 [ i64[ floor[ gy ] ] ]
+        ix : i64 [ floor[ gx ] ]
+        iy : i64 [ floor[ gy ] ]
         fx : f64 [ gx - f64[ ix ] ]
         fy : f64 [ gy - f64[ iy ] ]
         fx = fx * fx * (3.0 - 2.0 * fx)
@@ -706,14 +660,14 @@ class LandFlora
         if [ am <= 0.0 ] return -1
         v : f64 [ 0.5 + 0.32 * smooth_u[ e, n, 8.75, 21 ]
                   + 0.18 * smooth_u[ e, n, 4.4, 22 ] ]
-        nd : i32 [ i32[ land_grass_counts[].count ] ]
+        nd : i32 [ land_grass_counts[].count ]
         j : f64 [ 0.5 * (cell_u[ cx, cy, 16 ] - 0.5) ]
         lv : f64 [ v * am * f64[ nd + 1 ] * 1.25 + j ]
         d : i32 [ i32[ floor[ lv ] ] - 1 ]
         if [ d < 0 ] return -1
         d = min[ d, nd - 1 ]
         sh : vec4f grass_of[ cls ]
-        su : f32 [ f32[ 0.5 + 0.5 * smooth_u[ e, n, 11.25, 24 ] ] ]
+        su : f32 [ 0.5 + 0.5 * smooth_u[ e, n, 11.25, 24 ] ]
         t : f32 [ sh.x + sh.y + sh.z + sh.w ]
         x : f32 [ su * t ]
         g : i32 [ 3 ]
@@ -727,10 +681,10 @@ class LandFlora
     func start [ j: i32 ]
         rg : LandRing rings[ j ]
         side : f64 [ rg.cell * tile_n ]
-        t0x : i64 [ i64[ floor[ (rg.want_e - rg.outer) / side ] ] ]
-        t1x : i64 [ i64[ floor[ (rg.want_e + rg.outer) / side ] ] ]
-        t0y : i64 [ i64[ floor[ (rg.want_n - rg.outer) / side ] ] ]
-        t1y : i64 [ i64[ floor[ (rg.want_n + rg.outer) / side ] ] ]
+        t0x : i64 [ floor[ (rg.want_e - rg.outer) / side ] ]
+        t1x : i64 [ floor[ (rg.want_e + rg.outer) / side ] ]
+        t0y : i64 [ floor[ (rg.want_n - rg.outer) / side ] ]
+        t1y : i64 [ floor[ (rg.want_n + rg.outer) / side ] ]
         rg.todo = vec i64 []
         for [ ty: i64 t0y, ty <= t1y, ty += 1 ]
             for [ tx: i64 t0x, tx <= t1x, tx += 1 ]
@@ -794,7 +748,7 @@ class LandFlora
     # is now; true once every tile is done
     func work [ j: i32, until: i64 ] -> bool
         rg : LandRing rings[ j ]
-        while [ rg.next < i32[ rg.todo.count ] ]
+        while [ rg.next < rg.todo.count ]
             if [ epoch_micros[] > until ] return false
             tx : i64 rg.todo[ rg.next ]
             ty : i64 rg.todo[ rg.next + 1 ]
@@ -821,33 +775,6 @@ class LandFlora
         lvl : i32 [ g.deepest ]
         lvk : i32 [ max[ lvl - 2, 0 ] ]
         lvc : i32 [ max[ lvl - 3, 0 ] ]
-        # super clusters: each cell its place's, a cell across
-        if [ rg.clusters ]
-            for [ cy: i64 ty * tile_n, cy < (ty + 1) * tile_n, cy += 1 ]
-                for [ cx: i64 tx * tile_n, cx < (tx + 1) * tile_n,
-                      cx += 1 ]
-                    pe : f64 [ (cx + 0.5) * cs ]
-                    pn : f64 [ (cy + 0.5) * cs ]
-                    gd : Dvec ecef_to_geodetic[ g.ecef_at[ pe, pn, 0.0 ] ]
-                    sl : i32 cluster_slot[ pe, pn ]
-                    if [ sl < 0 ] continue
-                    k : i32 rg.slot_kind[ sl ]
-                    if [ k < 0 ] continue
-                    # the globe's ground (anywhere), kept with it
-                    gh : f64 g.ground_at[ gd.x, gd.y ]
-                    if [ gh < 0.4 ] continue
-                    sz : f32 [ cs / rg.sq[ k ] ]
-                    an : f32 [ 1.5707963 * floor[ 4.0
-                                    * cell_u[ cx, cy, 5 ] ] ]
-                    tile_push[ t, k, pe, pn, sz, sz, an, 0.0, 0.0,
-                               0.0, 0.0, vec4f [ 0.055, 0.042, 0.03,
-                                                 1.0 ],
-                               f32[ cell_u[ cx, cy, 10 ] ], 0.0, 0.0,
-                               -1, cx, cy, 1.0 ]
-                    tr : vec f32 t.kinds[ k ].r
-                    tr[ tr.count - 6 ] = 1e9
-                    tr[ tr.count - 5 ] = gh
-            return t
         for [ cy: i64 ty * tile_n, cy < (ty + 1) * tile_n, cy += 1 ]
             for [ cx: i64 tx * tile_n, cx < (tx + 1) * tile_n, cx += 1 ]
                 jx : f64 [ 0.2 + 0.6 * cell_u[ cx, cy, 1 ] ]
@@ -863,8 +790,8 @@ class LandFlora
                     continue
                 for [ l: i32 0, l < 3, l += 1 ]
                     b : i64 [ i64[ 1 ] << i64[ l ] ]
-                    bx : i64 [ i64[ floor[ f64[ cx ] / f64[ b ] ] ] ]
-                    by : i64 [ i64[ floor[ f64[ cy ] / f64[ b ] ] ] ]
+                    bx : i64 [ floor[ f64[ cx ] / f64[ b ] ] ]
+                    by : i64 [ floor[ f64[ cy ] / f64[ b ] ] ]
                     # held by the block's first cell with no tree
                     holds : bool [ true ]
                     if [ l > 0 ]
@@ -908,17 +835,17 @@ class LandFlora
                            0.0, 1.0 ] * (1.0 - wet) ]
         dk : f32 [ 1.0 - 0.3 * wet ]
         edge : f32 edge_of[ at, cls ]
-        u4 : f32 [ f32[ cell_u[ cx, cy, 4 ] ] ]
+        u4 : f32 [ cell_u[ cx, cy, 4 ] ]
         sz : f32 [ 0.75 + 0.45 * u4 + edge * (0.4 * u4 - 0.3) ]
-        an : f32 [ f32[ 6.2831853 * cell_u[ cx, cy, 5 ] ] ]
-        u6 : f32 [ f32[ cell_u[ cx, cy, 6 ] ] ]
+        an : f32 [ 6.2831853 * cell_u[ cx, cy, 5 ] ]
+        u6 : f32 [ cell_u[ cx, cy, 6 ] ]
         ht : f32 [ 0.9 + 0.2 * u6 + edge * (0.5 * u6 - 0.3) ]
         sz *= 1.0 + 0.1 * wet - 0.2 * dry
         ht *= 1.0 + 0.15 * wet - 0.2 * dry
         lean : f32 [ 0.03 * (1.0 + 3.0 * edge) ]
-        lx : f32 [ f32[ lean * (cell_u[ cx, cy, 7 ] - 0.5) ] ]
-        lz : f32 [ f32[ lean * (cell_u[ cx, cy, 8 ] - 0.5) ] ]
-        tu : f32 [ f32[ cell_u[ cx, cy, 10 ] ] ]
+        lx : f32 [ lean * (cell_u[ cx, cy, 7 ] - 0.5) ]
+        lz : f32 [ lean * (cell_u[ cx, cy, 8 ] - 0.5) ]
+        tu : f32 [ cell_u[ cx, cy, 10 ] ]
         tile_push[ t, k, pe, pn, sz, sz * ht, an, lx, lz, 0.0, 0.0,
                    vec4f [ lk.x * dk, lk.y * dk, lk.z * dk, lk.w ],
                    tu * (1.0 - 0.6 * dry), wet, dry, -1, cx, cy, 1.0 ]
@@ -932,14 +859,14 @@ class LandFlora
                       lvk: i32, lvc: i32 ]
         h : f64 g.post_h[ pe, pn, lvl ]
         if [ h < 0.4 ] return
-        gj : f64 [ f64[ i64[ 1 ] << i64[ l ] ] ]
+        gj : f64 [ i64[ 1 ] << i64[ l ] ]
         hd : f64 [ cell * gj * 0.5 ]
         he : f64 g.post_h[ pe + hd, pn, lvl ]
         hn : f64 g.post_h[ pe, pn + hd, lvl ]
         if [ he < 0.4 ] he = h
         if [ hn < 0.4 ] hn = h
-        rise_e : f32 [ f32[ clamp[ (he - h) / hd, -1.0, 1.0 ] ] ]
-        rise_s : f32 [ f32[ clamp[ (h - hn) / hd, -1.0, 1.0 ] ] ]
+        rise_e : f32 [ clamp[ (he - h) / hd, -1.0, 1.0 ] ]
+        rise_s : f32 [ clamp[ (h - hn) / hd, -1.0, 1.0 ] ]
         lk : vec4f g.ground_look[ pe, pn, lvk ]
         aoc : f32 [ g.ground_look[ pe, pn, lvc ].w ]
         dip : f32 [ clamp[ (0.985 - aoc) / 0.045, 0.0, 1.0 ] ]
@@ -949,16 +876,16 @@ class LandFlora
         dk : f32 [ 1.0 - 0.3 * wet ]
         edge : f32 edge_of[ at, cls ]
         u6 : f64 cell_u[ cx, cy, 6 ]
-        ht : f32 [ f32[ 1.0 + edge * (0.6 * u6 - 0.4) ] ]
+        ht : f32 [ 1.0 + edge * (0.6 * u6 - 0.4) ]
         ht *= 1.0 + 0.15 * wet - 0.2 * dry
         hv : f64 smooth_u[ pe, pn, 4.0, 23 ]
         ht *= f32[ 1.0 + 0.45 * hv ]
         qt : f64 [ floor[ 4.0 * cell_u[ cx, cy, 5 ] ] ]
-        an : f32 [ f32[ 1.5707963 * qt ] ]
+        an : f32 [ 1.5707963 * qt ]
         sz : f32 [ f32[ gj ] * ((l > 0) ? 1.35 : 1.2) ]
         ht = ht / sz
-        tu : f32 [ f32[ cell_u[ cx, cy, 10 ] ] ]
-        gr : f32 [ f32[ 0.8 + 0.2 * cell_u[ cx, cy, 15 ] ] ]
+        tu : f32 [ cell_u[ cx, cy, 10 ] ]
+        gr : f32 [ 0.8 + 0.2 * cell_u[ cx, cy, 15 ] ]
         tile_push[ t, k, pe, pn, sz, sz * ht, an, 0.0, 0.0, rise_e,
                    rise_s, vec4f [ lk.x * dk, lk.y * dk, lk.z * dk,
                                    lk.w ],
@@ -1006,8 +933,8 @@ class LandFlora
     func grass_size [ cx: i64, cy: i64, e: f64, n: f64 ] -> i32
         for [ l: i32 2, l >= 1, l -= 1 ]
             b : i64 [ i64[ 1 ] << i64[ l ] ]
-            bx : i64 [ i64[ floor[ f64[ cx ] / f64[ b ] ] ] ]
-            by : i64 [ i64[ floor[ f64[ cy ] / f64[ b ] ] ] ]
+            bx : i64 [ floor[ f64[ cx ] / f64[ b ] ] ]
+            by : i64 [ floor[ f64[ cy ] / f64[ b ] ] ]
             de : f64 [ (f64[ bx ] + 0.5) * f64[ b ] * cell - e ]
             dn : f64 [ (f64[ by ] + 0.5) * f64[ b ] * cell - n ]
             ju : f64 cell_u[ bx, by, 17 + i64[ l ] ]
@@ -1032,11 +959,11 @@ class LandFlora
             for [ i: i32 0, i < tk.n, i += 1 ]
                 if [ sp.fresh_n >= sp.most ] break
                 o : i32 [ i * 28 ]
-                pe : f64 [ f64[ r[ o ] ] ]
-                pn : f64 [ f64[ r[ o + 1 ] ] ]
-                l : i32 [ i32[ r[ o + 18 ] ] ]
-                cx : i64 [ i64[ r[ o + 19 ] ] ]
-                cy : i64 [ i64[ r[ o + 20 ] ] ]
+                pe : f64 [ r[ o ] ]
+                pn : f64 [ r[ o + 1 ] ]
+                l : i32 [ r[ o + 18 ] ]
+                cx : i64 [ r[ o + 19 ] ]
+                cy : i64 [ r[ o + 20 ] ]
                 me : f64 [ pe - e ]
                 mn : f64 [ pn - n ]
                 if [ l < 0 ]
@@ -1055,8 +982,7 @@ class LandFlora
                 # distance
                 dh : f64 [ sqrt[ me * me + mn * mn ] ]
                 lv : i32 g.plant_level[ dh ]
-                # super clusters: the globe's height kept at making
-                if [ !rg.clusters && i32[ r[ o + 22 ] ] != lv ]
+                if [ i32[ r[ o + 22 ] ] != lv ]
                     hh : f64 g.post_h[ pe, pn, lv ]
                     dp : f64 [ 0.0 ]
                     if [ lv > 0 ]
@@ -1064,14 +990,14 @@ class LandFlora
                     r[ o + 22 ] = f32[ lv ]
                     r[ o + 23 ] = f32[ hh ]
                     r[ o + 24 ] = f32[ dp ]
-                h : f64 [ f64[ r[ o + 23 ] ] ]
+                h : f64 [ r[ o + 23 ] ]
                 if [ h < 0.4 ] continue
                 q : Dvec job_place[ rg, me, mn, h ]
                 rl : f64 g.reach_of[ lv ]
                 b : vec f32 sp.fresh
                 # room for it: grown by half (rarely: kept between
                 # placements)
-                if [ i32[ b.count ] < (sp.fresh_n + 1) * 24 ]
+                if [ b.count < (sp.fresh_n + 1) * 24 ]
                     more : i32 [ max[ sp.fresh_n / 2, 4096 ] * 24 ]
                     for [ m: i32 0, m < more, m += 1 ] b.push[ 0.0 ]
                 d : @f32 [ @b[ sp.fresh_n * 24 ] ]
@@ -1109,6 +1035,9 @@ class LandFlora
         rg.at_e = rg.want_e
         rg.at_n = rg.want_n
         rg.from = rg.job_from
+        rg.from_e = rg.job_east
+        rg.from_n = rg.job_north
+        rg.from_u = rg.job_up
         for [ sp: LandSpecies ] in rg.kinds
             if [ !sp.roots ] continue
             sp.spare = sp.base
@@ -1217,6 +1146,11 @@ class LandFlora
                 if [ we * we + wn * wn > 0.25 * rg.outer * rg.outer ]
                     rg.job = false
                     log 'earth_terrain: a placement left behind, begun again'
+            # a ring the eye is higher than its reach: nothing of it
+            # seen, none placed
+            if [ g.eye_over > rg.outer ]
+                rg.job = false
+                continue
             # none under way: one where the eye will be (at most 0.4
             # of its reach ahead)
             if [ !rg.job ]
@@ -1241,7 +1175,9 @@ class LandFlora
         need : f64 [ 1.5 * f64[ plants.cost ] * speed * frame_s
                      / plants.step ]
         us : i64 [ clamp[ i64[ need ], place_us, most_us ] ]
-        if [ de * de + dn * dn > 0.25 * reach * reach ] us = most_us
+        if [ de * de + dn * dn > 0.25 * reach * reach
+             && g.eye_over < reach ]
+            us = most_us
         until : i64 [ now + ((first) ? 1000000000 : us) ]
         shown : bool [ false ]
         for [ j: i32 0, j < rings.count, j += 1 ]
@@ -1273,31 +1209,31 @@ class LandFlora
                    + (sv.y - meas_sun.y) * (sv.y - meas_sun.y)
                    + (sv.z - meas_sun.z) * (sv.z - meas_sun.z) ]
         if [ ds > 0.003 || season != meas_season ] measure[ sv ]
-        if [ cring && cring.slot_kind.count == 0 ]
-            cluster_setup[ e, n ]
-            cring.slot_kind.push[ -1 ]
-        # high up, the clusters' ring out to 3 x the height, its cells
-        # by doubles so it holds about 100,000 (placed again on a new
-        # size)
-        if [ cring && cring.least > 0.0 ]
-            want : f64 [ max[ reach * 10.0, eye_h * 3.0 ] ]
-            cl : f64 [ max[ cring.least, exp2[ ceil[ log2[ want
-                       / 180.0 ] ] ] ] ]
-            if [ cl != cring.cell ]
-                cring.cell = cl
-                cring.outer = max[ reach * 10.0, cl * 180.0 ]
-                cring.step = cring.outer * 0.1
-                cring.tiles = map LandTile [ string ] []
-                cring.job = false
-                cring.at_e = -1e9
         place_some[ e, n ]
-        for [ j: i32 i32[ rings.count ] - 1, j >= 0, j -= 1 ]
+        for [ j: i32 rings.count - 1, j >= 0, j -= 1 ]
             rg : LandRing rings[ j ]
-            # moved from where they were placed: the eye frame's turn
-            # over that is small, so a shift alone
+            # its roots' frame (the eye's where they were placed) to
+            # the eye's now: turned and moved, so they stay on the
+            # ground however far the eye has gone
             t : Dvec g.to_eye[ rg.from ]
             sh : vec3f [ f32[ t.x ], f32[ t.y ], f32[ t.z ] ]
             vw : mat4f view.translate[ sh ]
+            sl : vec4f sv
+            # its axes known once a placement finished
+            if [ dv_dot[ rg.from_e, rg.from_e ] > 0.5 ]
+                vw = view.mul[ ring_turn[ rg, t ] ]
+                q : Dvec dv_sub[ g.ee, rg.from ]
+                sh = vec3f [ f32[ 0.0 - dv_dot[ q, rg.from_e ] ],
+                             f32[ 0.0 - dv_dot[ q, rg.from_u ] ],
+                             f32[ dv_dot[ q, rg.from_n ] ] ]
+                w : Dvec dv_add[ dv_add[
+                        dv_scale[ g.ex, sv.x ],
+                        dv_scale[ g.eu, sv.y ] ],
+                        dv_scale[ g.en, 0.0 - sv.z ] ]
+                sl = vec4f [ f32[ dv_dot[ w, rg.from_e ] ],
+                             f32[ dv_dot[ w, rg.from_u ] ],
+                             f32[ 0.0 - dv_dot[ w, rg.from_n ] ],
+                             sv.w ]
             for [ sp: LandSpecies ] in rg.kinds
                 if [ sp.count == 0 ] continue
                 mx : f32 [ sh.x - sp.sort_x ]
@@ -1313,7 +1249,7 @@ class LandFlora
                 fm.eye = vec4f [ 0.0 - sh.x, 0.0 - sh.y, 0.0 - sh.z,
                                  px ]
                 fm.detail_pixel = px
-                fm.sun = vec4f [ sv.x, sv.y, sv.z, 1.0 ]
+                fm.sun = vec4f [ sl.x, sl.y, sl.z, 1.0 ]
                 fm.season = vec4f [ season,
                     f32[ f64[ epoch_micros[] - t0 ] / 1000000.0 ],
                     fade_s, f32[ rg.outer ] ]
@@ -1390,7 +1326,7 @@ func land_canopy_of [ base: string ] -> vec f32
     if [ !bp.exists[] ] return r
     if [ cp.exists[] && cp.modified_time[] >= bp.modified_time[] ]
         fh : handle [ fopen[ '{cp}'.chars, 'rb' ] ]
-        got : i64 [ i64[ fread[ @r[ 0 ], 4, 8, fh ] ] ]
+        got : i64 [ fread[ @r[ 0 ], 4, 8, fh ] ]
         fclose[ fh ]
         if [ got == 8 ] return r
     bake : ImpostorBake []
@@ -1418,7 +1354,7 @@ func land_canopy_of [ base: string ] -> vec f32
                 o : i64 [ (i64[ tj * rs + y ] * i64[ bake.W ]
                            + i64[ ti * rs ]) * 4 ]
                 for [ x: i32 0, x < rs, x += 1 ]
-                    q : i64 [ o + i64[ x * 4 ] ]
+                    q : i64 [ o + (x * 4) ]
                     a : f32 [ f32[ px[ q + 3 ] ] / 255.0 ]
                     if [ a <= 0.0 ] continue
                     vr : f32 [ f32[ px[ q ] ] / 255.0 ]

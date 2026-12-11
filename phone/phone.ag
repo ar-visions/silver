@@ -1058,8 +1058,8 @@ element PhoneView
 
     func key_char [ key: string ] -> string
         keys : '123456789*0#'
-        i : i32 [ i32[ key.mid[ key.index_of[ '_' ] + 1,
-            key.count ].integer_value[] ] ]
+        i : i32 [ key.mid[ key.index_of[ '_' ] + 1,
+            key.count ].integer_value[] ]
         return keys.mid[ i, 1 ]
 
     # the number of the chosen recents or contacts row, or the

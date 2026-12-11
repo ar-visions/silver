@@ -306,15 +306,15 @@ element BufferList
                 return
             # one of our agents: its panel
             if [ i == -3 ]
-                tb : i32 [ i32[ who.index_of[ '\t' ] ] ]
-                bi : i32 [ i32[ who.mid[ 0, tb ].integer_value[] ] ]
+                tb : i32 [ who.index_of[ '\t' ] ]
+                bi : i32 [ who.mid[ 0, tb ].integer_value[] ]
                 an : string who.mid[ tb + 1, who.count - tb - 1 ]
                 bt : Talk bufs[ bi ]
                 app.pop_open[ 'agent', '{bt.server}\t{bt.name}\t{an}' ]
                 return
             # a browse row: that channel joined
             if [ i == -2 ]
-                tb : i32 [ i32[ who.index_of[ '\t' ] ] ]
+                tb : i32 [ who.index_of[ '\t' ] ]
                 ch : string who.mid[ tb + 1, who.count - tb - 1 ]
                 app.join_channel[ who.mid[ 0, tb ], ch ]
                 return
@@ -386,7 +386,7 @@ element ChatLog
 
     # the line and column under a point, as last drawn
     func hit [ p: vec2f ] -> vec i32
-        n : i32 [ i32[ row_line.count ] ]
+        n : i32 [ row_line.count ]
         if [ n == 0 ] return vec i32 [] [ -1, 0 ]
         k : i32 [ 0 ]
         while [ k < n - 1 && p.y >= row_y[ k ] + row_h ]
@@ -502,7 +502,7 @@ element ChatLog
         turn_rows  = map i32 [ string ] []
         turn_above = map i32 [ string ] []
         y : f32 [ bounds.h - 8.0 ]
-        i : i32 [ i32[ lines.count ] - 1 - back ]
+        i : i32 [ lines.count - 1 - back ]
         # a turn's box shows at most turn_most[] rows: those its own
         # scroll leaves (skip rows from its foot, then take)
         skip : i32 [ 0 ]
@@ -528,7 +528,7 @@ element ChatLog
                 o += r.count + 1
             # the rows that show, from the line's foot up
             show : vec i32 []
-            for [ j: i32 i32[ rows.count ] - 1, j >= 0, j -= 1 ]
+            for [ j: i32 rows.count - 1, j >= 0, j -= 1 ]
                 if [ !in_turn ] show.insert[ j, 0 ]
                 el [ skip > 0 ] skip -= 1
                 el [ take > 0 ]
@@ -538,7 +538,7 @@ element ChatLog
             if [ in_turn ]
                 n : i32 [ (turn_rows.contains[ ln.turn ])
                     ? turn_rows[ ln.turn ] : 0 ]
-                turn_rows[ ln.turn ] = n + i32[ rows.count ]
+                turn_rows[ ln.turn ] = n + rows.count
             y -= lh * f32[ show.count ]
             ry : f32 [ y ]
             at : i32 [ 0 ]
@@ -668,7 +668,7 @@ element ChatLog
                                  1.0 ]
                 cv.paint[]
             cv.restore[]
-            dots : i32 [ i32[ (ms / 400) % 4 ] ]
+            dots : i32 [ (ms / 400) % 4 ]
             wk : string [ (dots == 0) ? 'working'
                 : ((dots == 1) ? 'working.'
                    : ((dots == 2) ? 'working..' : 'working...')) ]

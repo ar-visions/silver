@@ -309,7 +309,7 @@ func orbiter.adopt_live_slots []
         # own window still sits in its host's slot table, and
         # adopting that slot attached our debugger to our own
         # process, freezing it
-        if [ pid == i32[ getpid[] ] ] continue
+        if [ pid == getpid[] ] continue
         nb : local i8 [ 1024 ]
         if [ host_app_name[ s, @nb[0], 1024 ] <= 0 ] continue
         req : string [ @nb[0] ]
@@ -406,7 +406,7 @@ func orbiter.args_state_of [ ed: Editor ] -> file_state
     if [ pv && pv inherits EditorView ]
         ev : EditorView pv
         return fstate[ ev.args_src[] ]
-    return fstate[ ed.band_src[] ]
+    return fstate[ ed_band_src[ ed ] ]
 
 # a module's props: what its last instance answered, else what its
 # build enumerated into its export (`props:` in install/export)
@@ -474,14 +474,15 @@ func orbiter.ask_default [ av: AppView ] -> bool
 # the navigator for a file an app asked for (its + or open
 # button); the choice is shared into its view and handed to it
 # as its own dialog's pick
-func orbiter.app_pick [ pe: Editor ]
+func orbiter.app_pick [ pi: i32 ]
     pick_field  = 'app_pick'
     pick_dir    = false
-    pick_editor = pe
+    pick_editor = pane_at[ pi ]
+    pick_pane   = pi
     pick_launch = null
     pick_exts   = vec string []
     pick_cache  = null
-    active_pane = pe.pane_index
+    active_pane = pi
     focus_finder[]
     run_search[]
 
@@ -678,7 +679,7 @@ func orbiter.instance_action [ ed: Editor, av: AppView, act: string ]
         app_pause_toggle[ av ]
         # paused: back to the source; a resume fades the app in
         # (the editor's resume_watch)
-        if [ av.paused && ed && ed.win_live[] ] ed.toggle_app_view[]
+        if [ av.paused && ed && ed.win_live[] ] ed_app_view[ ed ]
         return
     d : dbg av.debugger
     if [ !d || !d.active ] return
@@ -1014,7 +1015,7 @@ func orbiter.cfg_els [ ae: AppEntry ] -> Elements
     sel  : i32 [ 0 ]
     for [ i: i32 0, i < menu_items.count, i += 1 ]
         if [ menu_items[ i ].depth != 0 ] continue
-        if [ i == menu_top ] sel = 1 << i32[ tabs.count ]
+        if [ i == menu_top ] sel = 1 << tabs.count
         tabs.push[ menu_items[ i ].label ]
         ids.push[ 'ctab_{i}' ]
     # one menu: its rows alone, no tabs
@@ -1035,7 +1036,7 @@ func orbiter.cfg_els [ ae: AppEntry ] -> Elements
     # room past the rows (a group's gaps): the panel never scrolls
     bh : f32 [ 1.6 + rows ]
     if [ menu_page == 'fold' && fold_page ]
-        nf : f32 [ f32[ page_fields[ fold_page ].split[ '|' ].count ] ]
+        nf : f32 [ page_fields[ fold_page ].split[ '|' ].count ]
         bh = 2.0 + 1.45 * nf + 4.4
         t['cfg_page'] = MenuPage [ form: true,
             elements: fold_page_els[],
@@ -1153,7 +1154,7 @@ func orbiter.run_line [ line: string, pane: i32 ]
     rt : cstr getenv[ 'XDG_RUNTIME_DIR' ]
     sock : (wl_sock && rt) ? '{string [ rt ]}/{wl_sock}' : ''
     # its own fonts: orbiter's lettering is never put on a program
-    ed.open_program[ line, sock, '', portal_shared[].address ]
+    open_program[ ed, line, sock, '', portal_shared[].address ]
 
 # a program in no pane (a startup app, to its tray): no button
 # until its window opens, which opens floating
@@ -1228,7 +1229,7 @@ func orbiter.run_startup []
 # stem (silver-steam)
 func orbiter.startup_is_off [ nm: string ] -> bool
     if [ !startup_off ] return false
-    dh : i32 [ i32[ nm.index_of[ '-' ] ] ]
+    dh : i32 [ nm.index_of[ '-' ] ]
     n : string [ (dh >= 0) ? nm.mid[ dh + 1, nm.count - dh - 1 ] : nm ]
     for [ s_: string ] in startup_off
         if [ s_ == n ] return true
@@ -1374,7 +1375,7 @@ func orbiter.origin_of_line [ args: string ] -> path
 
 # a module's source by its name, or its export's (silver-steam)
 func orbiter.module_ag [ nm: string ] -> path
-    dh : i32 [ i32[ nm.index_of[ '-' ] ] ]
+    dh : i32 [ nm.index_of[ '-' ] ]
     n : string [ (dh >= 0) ? nm.mid[ dh + 1, nm.count - dh - 1 ] : nm ]
     for [ ae: AppEntry ] in app_entries[]
         if [ ae.name == n && ae.file ] return path '{ae.file}/{n}.ag'
@@ -1928,7 +1929,7 @@ func orbiter.app_step [ src: path ] -> bool
         if [ rv && !rv.ended && inst_reg[].app_of[ rv ] == key ]
             ps.push[ q ]
     if [ ps.count == 0 ] return false
-    at : i32 [ i32[ ps.index_of[ active_pane ] ] ]
+    at : i32 [ ps.index_of[ active_pane ] ]
     # one, in view and selected: the pin's own toggle
     if [ ps.count == 1 && at == 0 && !pane_hidden[ active_pane ] ]
         return false
@@ -1975,7 +1976,7 @@ func orbiter.open_phone []
             show_instance[ v.iid, active_pane ]
             return
     ed : Editor pane_at[ active_pane ]
-    if [ ed ] ed.host_module[ 'phone', null, '' ]
+    if [ ed ] ed_host[ ed, 'phone', null, '' ]
     if [ ux ] ux.restyle = true
 
 # a pane's running app by name: the module it came from (its apps
@@ -2012,8 +2013,7 @@ func orbiter.url_app [ rv: AppView ] -> bool
         return false
     ed : Editor pane_at[ active_pane ]
     if [ !ed ] return false
-    ed.ensure_export_registry[]
-    for [ m: string, pr: string ] in ed.export_protocol
+    for [ m: string, pr: string ] in ed.protocols[]
         if [ m == rv.app_mod ] return true
     return false
 
@@ -2436,7 +2436,7 @@ func orbiter.host_mapped [ wn: u64 ]
     if [ !host_names ] return
     ap : string[ wlc_window_app[ wn ] ]
     if [ !ap ] return
-    for [ i: i32 i32[ host_names.count ] - 1, i >= 0, i -= 1 ]
+    for [ i: i32 host_names.count - 1, i >= 0, i -= 1 ]
         if [ !ap.ends_with[ host_words[ i ] ] ] continue
         host_names.remove[ i ]
         host_words.remove[ i ]
@@ -2449,7 +2449,7 @@ func orbiter.host_poll []
     now : i64 [ epoch_millis[] ]
     if [ now - host_poll_ms < 100 ] return
     host_poll_ms = now
-    for [ i: i32 i32[ host_names.count ] - 1, i >= 0, i -= 1 ]
+    for [ i: i32 host_names.count - 1, i >= 0, i -= 1 ]
         if [ now - host_ms[ i ] < 120000 ] continue
         host_names.remove[ i ]
         host_words.remove[ i ]
@@ -2496,7 +2496,7 @@ func orbiter.svc_at [ name: string ] -> i32
     svc_ms.push[ i64[ 0 ] ]
     svc_state.push[ -1 ]
     svc_busy.push[ false ]
-    return (rd.count > 0) ? i32[ svc_names.count ] - 1 : -1
+    return (rd.count > 0) ? svc_names.count - 1 : -1
 
 # the service an export record (<owner>-<name>.agi) is
 func orbiter.svc_of_agi [ f: path ] -> i32
@@ -2568,10 +2568,8 @@ func orbiter.install_word [ ae: AppEntry ] -> string
     at : i32 [ (ae) ? install_at[ ae.name ] : -1 ]
     if [ at >= 0 && inst_word[ at ] != 'installed'
          && inst_word[ at ] != 'cancelled' ] return inst_word[ at ]
-    # built some other way (a rebuild): updating; a store's export
-    # rerun writes build events too, and is no build of its card
-    if [ ae && build_frac[ ae.name ] > -2.0 && !store_rerun[ ae ] ]
-        return 'building'
+    # only a build asked for it (its install): never one it is
+    # built in for another (an import, a store's export rerun)
     return (at >= 0) ? inst_word[ at ] : null
 
 func orbiter.install_frac [ ae: AppEntry ] -> f32
@@ -2584,9 +2582,6 @@ func orbiter.install_frac [ ae: AppEntry ] -> f32
         return 1.0 - exp[ f32[ hs ] / -40000.0 ]
     if [ hs >= 0 ] return 1.0 - exp[ f32[ hs ] / -7500.0 ]
     at : i32 [ (ae) ? install_at[ ae.name ] : -1 ]
-    if [ ae && (at < 0 || inst_word[ at ] == 'installed') ]
-        bf : f32 build_frac[ ae.name ]
-        if [ bf > -2.0 ] return bf
     return (at >= 0) ? inst_pct[ at ] : -1.0
 
 # each install's transaction, read twice a second from silver's
@@ -2879,7 +2874,7 @@ func orbiter.device_ssh [ nm: string ] -> string
 func orbiter.device_key [ nm: string ] -> string
     out : string ''
     for [ i: i32 0, i < nm.count, i += 1 ]
-        c : i32 [ i32[ nm.chars[ i ] ] ]
+        c : i32 [ nm.chars[ i ] ]
         ok : bool [ (c >= 48 && c <= 57) || (c >= 65 && c <= 90)
                     || (c >= 97 && c <= 122) || c == 45 || c == 95
                     || c == 46 ]

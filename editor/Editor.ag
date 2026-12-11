@@ -1,4 +1,4 @@
-extend orbiter
+extend editor
 
 import <signal.h>
 
@@ -502,7 +502,7 @@ Layer EditorLayer
             cr : ColorRegion editor.line_reg[ msl, ri ]
             h = (h ^ i64[ cr.col ]) * 1099511628211
             h = (h ^ i64[ cr.len ]) * 1099511628211
-            h = (h ^ i64[ i32[ cr.color.r * 255.0 ] + i32[ cr.color.g * 255.0 ] * 256 + i32[ cr.color.b * 255.0 ] * 65536 ]) * 1099511628211
+            h = (h ^ (i32[ cr.color.r * 255.0 ] + i32[ cr.color.g * 255.0 ] * 256 + i32[ cr.color.b * 255.0 ] * 65536)) * 1099511628211
         return h
 
     func code_slot [ cv: Canvas, editor: Editor, msl: i32, ln: string,
@@ -625,7 +625,7 @@ Layer EditorLayer
         kind : i32 [ editor.hunks[ i * 3 + 2 ] ]
         rows : i32 [ editor.hunks[ i * 3 + 1 ] ]
         if [ kind == 3 ]
-            rows = (editor.peek_old) ? i32[ editor.peek_old.count ] : 0
+            rows = (editor.peek_old) ? editor.peek_old.count : 0
         if [ rows > 16 ] rows = 16
         if [ rows < 1 ] return
         # its own size: 80% of the editor's font, its own metrics
@@ -646,7 +646,7 @@ Layer EditorLayer
         wx : f32 [ round[ right - ww ] ]
         wy : f32 [ round[ clamp[ bounds.y + editor.peek_y - wh * 0.5,
                    bounds.y + 4.0, bounds.y + bounds.h - wh - 4.0 ] ] ]
-        iw : i32 [ i32[ ww - 16.0 ] ]
+        iw : i32 [ ww - 16.0 ]
         cmt : rgba [ '#7a8290' ]
         cv.save[ ]
         cv.fill_color[ rgba [ '#0b0d14e6' ] ]
@@ -893,37 +893,6 @@ Layer EditorLayer
                 editor.diff_rebuild[ true ]
             el
                 editor.ux.will_animate = true
-        if [ editor.win_av[] ]
-            # an ended or held app has no live frame: the source shows
-            if [
-                editor.win_live[] && !editor.show_hits
-                && !editor.stopped[] && !editor.resuming[]
-                && !editor.win_av[].ended && !editor.win_av[].held ]
-                b2 : rect [ x: bounds.x, y: bounds.y, w: bounds.w,
-                            h: bounds.h ]
-                bot : element (editor.elements) ? editor.elements['bottom'] : null
-                if [ bot && bot.bounds && bot.bounds.h > 0.0 ]
-                    lim : f32 [ bot.bounds.y - b2.y ]
-                    if [ lim > 0.0 && lim < b2.h ] b2.h = lim
-                lv : AppView editor.win_av[]
-                lv.vx = b2.x
-                lv.vy = b2.y
-                lv.vw = b2.w
-                lv.vh = b2.h
-                lv.vsx = editor.scroll.x
-                lv.vsy = editor.scroll.y
-                if [ editor.win_av[].fade_us != 0 ]
-                    fal : f32 [
-                        f32[ epoch_micros[] - editor.win_av[].fade_us ]
-                        / 400000.0 ]
-                    if [ fal >= 1.0 ]
-                        parent.mask_glow  = vec4f [ 0.0, 0.0, 0.0, 0.0 ]
-                        parent.mask_inset = vec4f [ 0.0, 0.0, 0.0, 0.0 ]
-                        editor.no_scroll = true
-                        editor.win_av[].draw_frame[ cv, b2 ]
-                        return
-                # the picture fades in over a blank pane, never the code
-                return
         if [ editor.rview && !editor.show_hits ]
             if [ !editor.rview.view_text*[ editor.rview.view_sel ] ]
                 hfs : i32 [
@@ -1027,8 +996,8 @@ Layer EditorLayer
         if [ ndigits < 5 ] ndigits = 5
         gut_w   : f32 [ f32[ ndigits ] * cw_tm.w + 16.0 ]
         # the title's back and forward arrows sit above it: one width
-        orbg : cast orbiter [ editor.ux.app_object ]
-        ttg  : element (orbg) ? orbg.title_at[
+        orbg : EditorHost editor.host
+        ttg  : element (orbg) ? orbg.title_at*[
             editor.pane_index ] : null
         hng  : element (ttg && ttg.elements) ? ttg.elements[
             'histnav' ] : null
@@ -1792,7 +1761,7 @@ Layer EditorLayer
                     (editor.var_expandable[ rvd ])
                     ? ((rvd.expanded) ? '  [-]' : '  [+]') : '' ]
                 rcols : i32 [
-                    i32[ (bounds.x + bounds.w - rin - dpx) / cw_tm.w ] ]
+                    (bounds.x + bounds.w - rin - dpx) / cw_tm.w ]
                 ln = editor.row_fit[ ln, vtg, rcols ]
                 cv.fill_color[ rgba['#6a9955cc'] ]
                 cv.draw_text[ '{ln}{vtg}',
@@ -1865,7 +1834,7 @@ Layer EditorLayer
                     cv.restore[ ]
                     cv.fill_color[ rgba['#6a9955cc'] ]
                 acols : i32 [
-                    i32[ (bounds.x + bounds.w - rin - ax) / cw_tm.w ] ]
+                    (bounds.x + bounds.w - rin - ax) / cw_tm.w ]
                 atext : string editor.row_fit[ '# {summ}', tog, acols ]
                 cv.draw_text[ '{atext}{tog}',
                     rect [ x: ax, y: ya,
@@ -2171,14 +2140,14 @@ Layer EditorLayer
                 sb_.bounds && !showing && !editor.no_scroll
                 && tot > bounds.h && !editor.diff_kinds
                 && editor.hunks ]
-                nh_ : i32 [ i32[ editor.hunks.count ] / 3 ]
+                nh_ : i32 [ editor.hunks.count / 3 ]
                 for [ i_: i32 0, i_ < nh_, i_ += 1 ]
                     r09 : i32 [ editor.hunk_view_row[ i_ ] ]
                     rn_ : i32 [ editor.hunks[ i_ * 3 + 1 ] ]
                     kd8 : i32 [ editor.hunks[ i_ * 3 + 2 ] ]
                     # the run shown as ghost rows spans them
                     if [ i_ == editor.ghost_hunk && editor.ghost_lines ]
-                        rn_ = i32[ editor.ghost_lines.count ]
+                        rn_ = editor.ghost_lines.count
                     mc : rgba [ (kd8 == 1)
                         ? rgba[ r: 0.498, g: 0.820, b: 0.545, a: 1.0 ]
                         : (kd8 == 2)
@@ -2285,10 +2254,10 @@ element ToolRail : Toolbar
             # a console view has its own mark (gear for a shell, chat
             # for an agent) the rail's own window: a browsed-over editor
             # may be detached (no ux)
-            orbt : cast orbiter [ ux.app_object ]
+            orbt : EditorHost editor.host
             inm  : string tnm
             if [ orbt ]
-                cico : string orbt.console_icon[ tnm ]
+                cico : string orbt.console_icon*[ tnm ]
                 if [ cico ] inm = cico
             tico : SVGModel editor.ficons.named[ inm, 36 ]
             if [ tico ]
@@ -2334,6 +2303,9 @@ Control Editor
             thumb_radius: 4.0
     }
     selected      : bool
+    # where it is shown: its windows, apps and debugger (orbiter's),
+    # or the editor alone
+    public  host          : EditorHost
     public  expanded      : bool
     public  show_hits     : bool
     public  hits          : vec FindHit
@@ -2498,7 +2470,6 @@ Control Editor
     # a navigation opened this file: its arrival is a nav point
     mutable arrive_pending : bool
     # the app shown before its own file loads: that load keeps it
-    public keep_app : bool
     mutable stop_pending_col : i32
     public  debug_running : bool
     public  debugger      : dbg
@@ -2531,7 +2502,8 @@ Control Editor
     mutable hover_line    : i32 [ -1 ]
     mutable gutter_w      : f32 [ 0.0 ]
     public  breakpoints   : map string[string]
-    public  code_font_size : i32
+    # the code's text size (orbiter's: 19)
+    public  code_font_size : i32 [ 19 ]
     mutable dbg_open      : bool
     public  band_rows     : i32
     public  replacing     : bool
@@ -2627,7 +2599,7 @@ Control Editor
         sr   : i32 [ row_src[ vr ] ]
         if [ sr < 0 || sr >= tree.count ] return ''
         names : vec string []
-        for [ p: i32 [ sr ], p >= 0, p = i32[ tree[ p ] ] ]
+        for [ p: i32 [ sr ], p >= 0, p = tree[ p ] ]
             nm : string decl_name[ p ]
             if [ nm && nm.count > 0 ] names.push[ nm ]
         out : string ''
@@ -2795,7 +2767,7 @@ Control Editor
         tree : vec i32 (cur_buf) ? cur_buf.line_parent : null
         if [ !tree || i < 0 || i >= tree.count || i >= lines.count ]
             return false
-        if [ i32[ tree[ i ] ] >= 0 ] return false
+        if [ tree[ i ] >= 0 ] return false
         ln : string lines.value_by_index[ i ]
         for [ c: i32 0, ln && c < ln.count, c += 1 ]
             if [ ln[c] == 32 || ln[c] == 9 ] continue
@@ -2960,15 +2932,14 @@ Control Editor
     # stack up from the bottom, in their own group
     func tool_y [ ti: i32, h: f32 ] -> f32
         n    : i32 [
-            tool_base[] + ((nav_tools) ? i32[ nav_tools.count ] : 0) ]
+            tool_base[] + ((nav_tools) ? nav_tools.count : 0) ]
         # a detached editor (nav list open) has no window
-        oa  : Au (ux) ? ux.app_object : null
-        orbt : cast orbiter [ oa ]
+        orbt : EditorHost host
         nc   : i32 [ 0 ]
         if [ orbt && nav_tools ]
-            for [ k: i32 i32[ nav_tools.count ] - 1, k >= 0, k -= 1 ]
+            for [ k: i32 nav_tools.count - 1, k >= 0, k -= 1 ]
                 nm : string nav_tools[ k ]
-                if [ !orbt.console_of[ nm ] ] break
+                if [ !orbt.console_of*[ nm ] ] break
                 nc += 1
         if [ ti >= n - nc ]
             from_end : i32 [ n - 1 - ti ]
@@ -2982,7 +2953,7 @@ Control Editor
         rx : f32 [ mx - ele.bounds.x ]
         ry : f32 [ my - ele.bounds.y ]
         if [ rx < 0.0 || rx > 64.0 ] return -1
-        n : i32 [ tool_base[] + i32[ nav_tools.count ] ]
+        n : i32 [ tool_base[] + nav_tools.count ]
         for [ ti: i32 0, ti < n, ti += 1 ]
             y : f32 [ tool_y[ ti, ele.bounds.h ] ]
             if [ ry >= y && ry < y + 64.0 ] return ti
@@ -2997,7 +2968,7 @@ Control Editor
     # when it went
     func jump_to_def [ ln: i32, cl: i32 ] -> bool
         w_  : cursor_token[]
-        ob : cast orbiter [ ux.app_object ]
+        ob : EditorHost host
         if [ !ob || !w_ || w_.count == 0 ] return false
         cr : region_at[ row_src[ ln ], cl ]
         # a module name navigates to the module itself -- that is
@@ -3008,7 +2979,7 @@ Control Editor
                 if [ nav && src ]
                     nav.record[ pane_index, '{src.absolute[]}', ln, cl,
                                 scroll.y ]
-                ob.open_at_line[ mp_, pane_index, 1 ]
+                ob.open_at_line*[ mp_, pane_index, 1 ]
                 return true
         # everything else the compiler already resolved: a type,
         # a silver function, or a C function out of a header
@@ -3018,7 +2989,7 @@ Control Editor
             if [ nav && src ]
                 nav.record[ pane_index, '{src.absolute[]}', ln, cl,
                             scroll.y ]
-            ob.open_at_line[ path '{cr.dsrc}', pane_index, cr.dline ]
+            ob.open_at_line*[ path '{cr.dsrc}', pane_index, cr.dline ]
             return true
         return false
 
@@ -3366,10 +3337,7 @@ Control Editor
 
     # buffers live on orbiter: one mapping shared by every pane
     func buffers [] -> map FileBuf [string]
-        orb : cast orbiter [ ux.app_object ]
-        if [ !orb ] return null
-        if [ !orb.file_cache ] orb.file_cache = map FileBuf [string] []
-        return orb.file_cache
+        return (host) ? host.buffers*[] : null
 
     func line_reg_count [ ml: i32 ] -> i32
         if [ !cur_buf || !cur_buf.line_regs ] return 0
@@ -3384,15 +3352,15 @@ Control Editor
         if [ !reg_scratch ] reg_scratch = ColorRegion []
         cr : ColorRegion reg_scratch
         b  : i32 [ k * 8 ]
-        cr.col   = i32[ regs[ b ] ]
-        cr.len   = i32[ regs[ b + 1 ] ]
-        cr.kind  = i32[ regs[ b + 2 ] ]
+        cr.col   = regs[ b ]
+        cr.len   = regs[ b + 1 ]
+        cr.kind  = regs[ b + 2 ]
         di : i32 [ regs[ b + 3 ] ]
         cr.dsrc  = (di > 0 && cur_buf.decl_files && di <= cur_buf.decl_files.count) ? cur_buf.decl_files[ di - 1 ] : null
-        cr.dline = i32[ regs[ b + 4 ] ]
+        cr.dline = regs[ b + 4 ]
         ti : i32 [ regs[ b + 5 ] ]
         cr.tsrc  = (ti > 0 && cur_buf.decl_files && ti <= cur_buf.decl_files.count) ? cur_buf.decl_files[ ti - 1 ] : null
-        cr.tline = i32[ regs[ b + 6 ] ]
+        cr.tline = regs[ b + 6 ]
         ni : i32 [ regs[ b + 7 ] ]
         cr.tname = (ni > 0 && cur_buf.decl_files && ni <= cur_buf.decl_files.count) ? cur_buf.decl_files[ ni - 1 ] : null
         cr.color = fmt_theme[ cr.kind ]
@@ -3470,7 +3438,7 @@ Control Editor
         if [ moved.count == 0 ] return
         out : vec i32 []
         for [ ri: i32 0, ri < moved.count, ri += 8 ]
-            c0 : i32 [ i32[ moved[ ri ] ] + shift ]
+            c0 : i32 [ moved[ ri ] + shift ]
             out.push[ c0 ]
             for [ f: i32 1, f < 8, f += 1 ]
                 v : i32 [ moved[ ri + f ] ]
@@ -3489,7 +3457,7 @@ Control Editor
             free : bool [ true ]
             for [ ki: i32 0, ki < kept.count, ki += 8 ]
                 k0 : i32 [ kept[ ki ] ]
-                k1 : i32 [ k0 + i32[ kept[ ki + 1 ] ] ]
+                k1 : i32 [ k0 + kept[ ki + 1 ] ]
                 if [ c < k1 && c + nl > k0 ] free = false
             if [ !free ] continue
             dc : i32 [ (c > near) ? c - near : near - c ]
@@ -3611,8 +3579,8 @@ Control Editor
                 if [ tind < ind ] break
                 sind.pop[]
                 sline.pop[]
-            above = (sline.count > 0) ? i32[
-                sline[ sline.count - 1 ] ] : -1
+            above = (sline.count > 0) ? (
+                sline[ sline.count - 1 ]) : -1
             tree.push[ above ]
             sline.push[ i ]
             sind.push[ ind ]
@@ -3622,7 +3590,7 @@ Control Editor
         for [ i: i32 0, i < n, i += 1 ] ends.push[ i ]
         for [ i: i32 n - 1, i > 0, i -= 1 ]
             p : i32 [ tree[ i ] ]
-            if [ p >= 0 && i32[ ends[ i ] ] > i32[ ends[ p ] ] ]
+            if [ p >= 0 && ends[ i ] > ends[ p ] ]
                 ends[ p ] = ends[ i ]
         cur_buf.line_parent = tree
         cur_buf.line_last   = ends
@@ -3636,23 +3604,23 @@ Control Editor
     # foot
     public func err_band_text [] -> string
         if [ !ux || !src ] return null
-        o_ : cast orbiter [ ux.app_object ]
+        o_ : EditorHost host
         if [ !o_ ] return null
         # a build's progress and an app's failure are the console's
-        et : string o_.err_text_for[ src ]
+        et : string o_.err_text_for*[ src ]
         if [ et ] return et
         # this file's app ended without running: why, and how to again
         rv : AppView win_av[]
-        if [ rv && rv.ended && rv.failed[] && owns_src[ rv, src ] ]
+        if [ rv && rv.ended && rv.failed[] && o_.av_owns*[ rv, src ] ]
             return (rv.no_app) ? rv.note
                 : '{rv.note} — F5 or play to run again'
         return null
 
     # its line, 0 when the error has none
     public func err_band_line [] -> i32
-        o_ : cast orbiter [ ux.app_object ]
-        if [ !o_ || !src || !o_.err_text_for[ src ] ] return 0
-        return o_.err_line_no[]
+        o_ : EditorHost host
+        if [ !o_ || !src || !o_.err_text_for*[ src ] ] return 0
+        return o_.err_line_no*[]
 
     public func pinned_rows [] -> vec i32
         rows : vec i32 []
@@ -3667,7 +3635,7 @@ Control Editor
         # row above
         top  : i32 [ (scroll.y + 1.0) / lh ]
         for [ level: i32 0, level < 16, level += 1 ]
-            row : i32 [ top + i32[ rows.count ] ]
+            row : i32 [ top + rows.count ]
             if [ row < 0 || row >= line_count[] ] break
             # an expanded variable row belongs to the line it hangs
             # under
@@ -3678,7 +3646,7 @@ Control Editor
             if [ sr < 0 || sr >= tree.count ] break
             # the line's ancestors, innermost first
             chain : vec i32 []
-            for [ p: i32 [ tree[ sr ] ], p >= 0, p = i32[ tree[ p ] ] ]
+            for [ p: i32 [ tree[ sr ] ], p >= 0, p = tree[ p ] ]
                 chain.push[ p ]
             # a header of exactly this depth arriving at its slot
             # freezes there: it joins the band the moment the band
@@ -3686,13 +3654,13 @@ Control Editor
             # its body
             if [
                 level == chain.count && ends && sr < ends.count
-                && i32[ ends[ sr ] ] > sr ]
+                && ends[ sr ] > sr ]
                 rows.push[ row ]
                 continue
             if [ level >= chain.count ] break
             h : i32 [ vis_row[ chain[ chain.count - 1 - level ] ] ]
             # a header stays nested under the one above it in the band
-            if [ rows.count > 0 && h <= i32[ rows[ rows.count - 1 ] ] ]
+            if [ rows.count > 0 && h <= rows[ rows.count - 1 ] ]
                 break
             rows.push[ h ]
         return rows
@@ -4155,6 +4123,15 @@ Control Editor
         ensure_view_registry[]
         return view_by_name[ nm ]
 
+    # the export records' maps, for other modules (a static is read
+    # through its own module)
+    public func registry [] -> map string[string]
+        ensure_export_registry[]
+        return export_registry
+    public func protocols [] -> map string[string]
+        ensure_export_registry[]
+        return export_protocol
+
     func ensure_export_registry []
         if [ export_registry ] return
         export_registry = map string[string] []
@@ -4165,7 +4142,7 @@ Control Editor
         export_pages    = map string[string] []
         root : path.path_startup[]
         if [ !root ] return
-        d : path '{install_root[]}/export'
+        d : path '{editor_install[]}/export'
         entries : d.ls[ null, false ]
         if [ !entries ] return
         for [ e: path ] in entries
@@ -4283,7 +4260,7 @@ Control Editor
         hm : string export_registry[ ext ]
         if [ !hm ] return null
         root : path.path_startup[]
-        host : path '{install_root[]}/build/{hm}'
+        host : path '{editor_install[]}/build/{hm}'
         return (host.exists[]) ? hm : null
 
     # the handler's lib stem (silver-markdown) for a file's extension,
@@ -4296,9 +4273,9 @@ Control Editor
         if [ lib ] return lib
         # no export claims it: the code handler's plain lexer colours
         # any text file, when that handler is built
-        orb : cast orbiter [ ux.app_object ]
+        orb : EditorHost host
         if [ !orb ] return null
-        so   : path orb.module_lib[ 'silver-code' ]
+        so   : path orb.module_lib*[ 'silver-code' ]
         return (so.exists[]) ? 'silver-code' : null
 
     # a named view that can render bytes, asked of the views themselves
@@ -4341,7 +4318,7 @@ Control Editor
         sp : i32 [ rl.index_of[ ' ' ] ]
         pg : string [ (sp < 0) ? rl : rl.mid[ 0, sp ] ]
         rest : string [ (sp < 0) ? '' : rl.mid[ sp, rl.count - sp ] ]
-        bin : path '{install_root[]}/bin/{pg}'
+        bin : path '{editor_install[]}/bin/{pg}'
         if [ !bin.exists[] ] return null
         return '{bin}{rest} "{p.absolute[]}"'
 
@@ -4359,19 +4336,6 @@ Control Editor
 
     # vw names the rail view the module should open with; '' = its
     # default
-    func launch_handler [ mod: string, p: path, vw: string ]
-        log 'launch_handler: {mod} for {p} view={vw}'
-        args : string [ null ]
-        orb : cast orbiter [ ux.app_object ]
-        if [ orb ]
-            fa : string orb.file_args[ p ]
-            args = (fa && fa.count > 0) ? fa : orb.module_args
-        # flags lead; the saved args may end in the app's default
-        # (positional)
-        if [ vw && vw.count > 0 ]
-            args = (args && args.count > 0) ? '--view {vw} {args}' : '--view {vw}'
-        host_module[ mod, p, args ]
-
     # a scheme some module exports (http, https ...)
     public func is_protocol [ s: string ] -> bool
         ensure_export_registry[]
@@ -4397,59 +4361,10 @@ Control Editor
         ensure_export_registry[]
         mod : string export_protocol[ url.mid[ 0, ix ] ]
         if [ !mod ] return false
-        host_module[ mod, null, url ]
+        o : EditorHost host
+        if [ !o ] return false
+        o.ed_host*[ a, mod, null, url ]
         return true
-
-    # a program in the console module; the display, when given, is
-    # where a window it opens goes
-    public func open_program [ prog: string, display: string,
-                               fonts: string, bus: string ]
-        host_module[ 'console', null,
-                     program_args[ prog, display, fonts, bus ] ]
-
-    # host a module's app in this pane, on a file or with args alone
-    # the file is the instance's own: its source, or the module it
-    # came from (a program run from the apps view)
-    func owns_src [ av: AppView, f: path ] -> bool
-        fa : string '{f.absolute[]}'
-        if [ av.src && '{av.src.absolute[]}' == fa ] return true
-        return av.origin && '{av.origin.absolute[]}' == fa
-
-    func host_module [ mod: string, p: path, args: string ]
-        root : path.path_startup[]
-        if [ !root ] return
-        ms : path '{root}/{mod}/{mod}.ag'
-        # a featured module lives a folder down
-        fs_ : path '{root}/featured/{mod}/{mod}.ag'
-        if [ !ms.exists[] && fs_.exists[] ] ms = fs_
-        dc : path p
-        orb : cast orbiter [ ux.app_object ]
-        # a folder argument opened by a file in it: the folder, so
-        # its view holds the file's neighbours (a disc's tracks)
-        if [ orb && p && !p.is_dir[] && orb.takes_dir[ mod ] ]
-            dc = p.parent_dir[]
-        # no document: what it runs is its purpose (a console's line)
-        wt : string [ (dc) ? '' : ((args) ? args : '') ]
-        if [ !orb ] return
-        fr : bool [ orb.inst_fresh ]
-        orb.inst_fresh = false
-        nv : AppView orb.inst_reg[].want[ ms, dc, wt, fr ]
-        if [ orb.inst_reg[].made ]
-            nv.viewer = true
-            nv.module_args = args
-            nv.host_hz = (ux) ? ux.refresh_hz[] : 60
-            orb.inst_made[ nv ]
-            nv.start[]
-        el
-            log 'instance {nv.iid}: {mod} running, shown'
-        win_set[ nv ]
-        win_front[ true ]
-        pristine  = false
-        no_scroll = true
-        focusable = true
-        if [ ux ]
-            ux.set_focus[ a ]
-            ux.restyle = true
 
     func file_is_binary [ p: path ] -> bool
         ps : '{p}'
@@ -4708,37 +4623,12 @@ Control Editor
         diff_kinds.pop[]
         rebuild_diff_src[]
 
-    # the instance is serviced every frame; the pane repaints every
-    # frame only while an app streams frames into it, or a view asks for
-    # it
+    # a continuous view repaints every frame
     public func tick [ w: Window ]
-        resume_watch[]
-        tv : AppView win_av[]
-        if [ tv ]
-            tv.stopped = stopped[]
-            # not drawn yet: the launch takes the pane's content area as
-            # its size
-            cl_ : Layer (layers) ? layers[ 'content' ] : null
-            if [
-                win_av[].vw <= 0.0 && cl_ && cl_.bounds
-                && cl_.bounds.w > 0.0 ]
-                tv.vw = cl_.bounds.w
-                tv.vh = cl_.bounds.h
-                bot : element (elements) ? elements[ 'bottom' ] : null
-                if [ bot && bot.bounds && bot.bounds.h > 0.0 ]
-                    lim : f32 [ bot.bounds.y - cl_.bounds.y ]
-                    if [ lim > 0.0 && lim < cl_.bounds.h ]
-                        tv.vh = lim
-            win_av[].service[ w.screen ]
-            if [ win_av[].lock_req != 0 ]
-                if [ win_av[].lock_req == 1 ] ux.mouse_lock[ a ]
-                el ux.mouse_unlock[]
-                tv.lock_req = 0
-        live : bool [
-            win_av[] && win_live[] && !show_hits && !win_av[].held
-            && !win_av[].ended && !stopped[] ]
-        an : bool [ live || (rview && rview.continuous*[]) ]
-        # leaving the live frame: its cached picture is stale
+        o : EditorHost host
+        if [ o ] o.ed_resume*[ a ]
+        an : bool [ rview && rview.continuous*[] ]
+        # leaving it: its cached picture is stale
         if [ animated && !an ] pristine = false
         animated = an
 
@@ -4752,67 +4642,28 @@ Control Editor
     # file the pane has navigated to (stepping into another module moves
     # the pane)
     # its window's app and whether it is in front: the window's
-    func win_orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     public func win_av [] -> AppView
-        o : orbiter win_orb[]
-        return (o) ? o.pane_av[ pane_index ] : null
+        o : EditorHost host
+        return (o) ? o.pane_av*[ pane_index ] : null
 
     public func win_live [] -> bool
-        o : orbiter win_orb[]
-        return (o) ? o.pane_live[ pane_index ] : false
+        o : EditorHost host
+        return (o) ? o.pane_live*[ pane_index ] : false
 
     public func win_set [ v: AppView ]
-        o : orbiter win_orb[]
+        o : EditorHost host
         if [ !o ] return
-        if [ v ] o.pane_set_av[ pane_index, v ]
-        el o.pane_drop_app[ pane_index ]
+        if [ v ] o.pane_set_av*[ pane_index, v ]
+        el o.pane_drop_app*[ pane_index ]
 
     public func win_front [ on: bool ]
-        o : orbiter win_orb[]
-        if [ o ] o.pane_front[ pane_index, on ]
-
-    # the window's app is the viewer of the file this editor holds
-    func win_doc [] -> bool
-        v : AppView win_av[]
-        if [ !v || !v.viewer || v.ended || !v.doc || !src ] return false
-        es : string '{src.absolute[]}'
-        ds : string '{v.doc.absolute[]}'
-        return ds == es || '{src.parent_dir[].absolute[]}' == ds
+        o : EditorHost host
+        if [ o ] o.pane_front*[ pane_index, on ]
 
     # its code in front: edit mode from now
     public func win_code []
-        o : orbiter win_orb[]
-        if [ o ] o.pane_show_code[ pane_index ]
-
-    func band_src [] -> path
-        if [ win_av[] && win_av[].src ] return win_av[].src
-        return src
-
-    # stop the app this pane launched
-    func close_app []
-        orb : cast orbiter [ ux.app_object ]
-        ms   : path band_src[]
-        if [ win_av[] ]
-            if [ orb && win_av[].app_mod ]
-                orb.stop_debug[ orb.dbg_key[ win_av[] ] ]
-            win_av[].release*[]
-            if [ orb ] orb.remove_instance[ win_av[] ]
-        # drop the closed instance; the newest remaining one is selected
-        keep : vec AppView (orb) ? orb.instances_of[ ms ] : null
-        win_set[ (keep && keep.count > 0) ? keep[ keep.count - 1 ]
-            : null ]
-        win_front[ win_av[] != null ]
-
-    # the instances of the module this pane shows: the shown instance's
-    # own module when one was picked from the nav list, else the pane's
-    # file
-    func instances [] -> vec AppView
-        orb : cast orbiter [ ux.app_object ]
-        if [ !orb ] return null
-        src_ : path (win_av[] && win_av[].src) ? win_av[].src : band_src[]
-        return orb.instances_of[ src_ ]
+        o : EditorHost host
+        if [ o ] o.pane_show_code*[ pane_index ]
 
     # which view this pane should show: the user's pick, else the
     # default
@@ -4832,32 +4683,21 @@ Control Editor
         mounted = key
         close_view[]
         # a hosted handler (the markdown viewer) gives way to any other
-        # view; a program run from the apps view (no document) stays,
-        # and so does one whose own source this is (its code)
-        dv : bool [ win_av[] && win_av[].viewer && win_av[].doc
-                    && !(src && owns_src[ win_av[], src ]) ]
+        # view (orbiter's)
+        oo : EditorHost host
         if [ want.compare[ 'editor' ] == 0 ]
-            if [ dv ] close_app[]
-            win_front[ keep_app && win_av[] != null ]
+            if [ oo ] oo.ed_own_view*[ a ]
             load_text[]
             view_name = 'editor'
             return
         t    : Au_t view_type[ want ]
-        orbc : cast orbiter [ ux.app_object ]
+        orbc : EditorHost host
         # a console the project declares is a view we compose ourselves
-        isc  : bool [ orbc && orbc.console_of[ want ] ]
+        isc  : bool [ orbc && orbc.console_of*[ want ] ]
         if [ t || isc ]
-            if [ dv ] close_app[]
-            win_front[ false ]
-            if [ isc ]
-                # the folder in view is what the process gets, not a
-                # file
-                fold : path [
-                    (orbc.nav.nav_root) ? orbc.nav.nav_root
-                    : orbc.project_root[] ]
-                rview = ConsoleView [ session: want,
-                                      sessions: orbc.ed_sessions,
-                    launch: orbc.agent_cmd[ want ], folder: fold ]
+            if [ oo ] oo.ed_own_view*[ a ]
+            # the host composes a project's console
+            if [ isc ] rview = orbc.console_view*[ a, want ]
             el
                 rview = ResourceView [
                     Au.new_object[ t, null, null, true, __FILE__,
@@ -4876,34 +4716,12 @@ Control Editor
         # a program module's file: the program runs on it in this pane
         if [ want == 'program' ]
             pl : string program_for[ src ]
-            orbp : cast orbiter [ ux.app_object ]
-            if [ pl && orbp ]
-                if [ win_av[] && win_av[].viewer ] close_app[]
-                orbp.run_line[ pl, pane_index ]
+            if [ pl && oo ] oo.ed_program*[ a, pl ]
             return
         # a peer module owns this view: it runs as its own process
         lines = list string []
         lines.push[ '' ]
-        orbv : cast orbiter [ ux.app_object ]
-        # want is either a registered view name or the module's own name
-        # (the default action). only a real view travels as --view
-        ow  : string [ (orbv) ? orbv.view_module[ want ] : null ]
-        m_   : string [ (ow && ow.count > 0) ? ow : want ]
-        # the window shows this file's viewer already (an editor made
-        # anew): it stays; else a running one no window shows
-        rk : AppView [ (win_doc[]) ? win_av[] : null ]
-        if [ !rk && orbv && !win_av[] ] rk = orbv.viewer_unshown[ src ]
-        if [ rk ]
-            win_set[ rk ]
-            win_front[ true ]
-            pristine  = false
-            no_scroll = true
-            return
-        # one instance for any given viewer, always new: picking a view
-        # closes whatever was running and launches with it
-        if [ win_av[] && win_av[].viewer ] close_app[]
-        if [ m_ ]
-            launch_handler[ m_, src, (ow && ow.count > 0) ? want : '' ]
+        if [ oo ] oo.ed_viewer*[ a, want ]
 
     # a disk change (agents editing) becomes ONE undo item: the buffer
     # swaps to disk content; cmd+Z restores what was here before
@@ -5065,45 +4883,27 @@ Control Editor
         # file's app
         if [ ns_.compare[ ls ] != 0 ]
             view_name = ''
-            # a debugger stepping into another module moves the pane;
-            # the app stays. a document's viewer goes with its document
-            # (a program run from the apps view has none: it stays),
-            # but not for its own module's source: that is its code
-            if [ win_av[] && win_av[].viewer && win_av[].doc && src
-                 && !owns_src[ win_av[], src ] ]
-                close_app[]
-            # a module picked from the nav list lets go of the old
-            # module's instance (it keeps running); an instance stopped
-            # in the debugger stays: walking its frames opens other
-            # modules
-            el [
-                win_av[] && src && stop_pending == 0 && !stopped[]
-                && !owns_src[ win_av[], src ] ]
-                win_set[ null ]
-            # back on a module: its instance again, the code in view
-            orb : cast orbiter [ ux.app_object ]
-            if [ !win_av[] && src && orb ]
-                for [ v7: AppView ] in orb.instances_of[ src ]
-                    if [ !v7.viewer ] win_set[ v7 ]
-            win_front[ keep_app && win_av[] != null ]
+            # the window's app stays, goes or comes back (orbiter's)
+            ofl : EditorHost host
+            if [ ofl ] ofl.ed_file*[ a ]
             sel_line    = -1
             anchor_line = -1
             anchor_col  = 0
             dragging    = false
         loaded_src = src
         # a console is not a file's view: it mounts with no file at all
-        orbn : cast orbiter [ ux.app_object ]
+        orbn : EditorHost host
         isc  : bool [
-            orbn && view_name && orbn.console_of[ view_name ] ]
+            orbn && view_name && orbn.console_of*[ view_name ] ]
         if [ !src && !isc ]
+            # no file: nothing to show; the window's app is the
+            # window's, it runs on
             mounted = null
             close_view[]
-            close_app[]
             lines = list string []
             lines.push[ '' ]
             return
         mount[ resolve_view[] ]
-        keep_app = false
         # a stop that arrived before this file was in: land on it now
         if [ stop_pending > 0 ]
             apply_stop[ stop_pending, stop_pending_col ]
@@ -5126,14 +4926,16 @@ Control Editor
     # file sits in
     func hunks_check []
         if [ !src || diff_commit ] return
-        orb : cast orbiter [ ux.app_object ]
+        orb : EditorHost host
         if [ !orb ] return
         sa : string '{src.absolute[]}'
-        fb_ : FileBuf (orb.file_cache) ? orb.file_cache[ sa ] : null
-        ch_ : FileChg orb.file_changes[ src ]
+        fc_ : map FileBuf [string] orb.buffers*[]
+        fb_ : FileBuf (fc_) ? fc_[ sa ] : null
+        ch_ : FileChg orb.file_changes*[ src ]
         sd  : path src.directory[]
-        root : path orb.nav.checkout_root[ sd ]
-        ref8 : string [ (root) ? orb.nav.git_ref_of[ root ] : 'HEAD' ]
+        nv_ : Navigator orb.nav*[]
+        root : path (nv_) ? nv_.checkout_root[ sd ] : null
+        ref8 : string [ (root) ? nv_.git_ref_of[ root ] : 'HEAD' ]
         sig : string '{sa}|{ref8}|{(fb_) ? fb_.sync_i : 0}|{(ch_) ? ch_.adds : 0}|{(ch_) ? ch_.dels : 0}'
         if [ hunk_sig && hunk_sig.compare[ sig ] == 0 ] return
         hunk_sig = sig
@@ -5194,7 +4996,7 @@ Control Editor
     # the hunk holding row, -1 when none (a removal counts on its row)
     func hunk_at [ row: i32 ] -> i32
         if [ !hunks ] return -1
-        n_ : i32 [ i32[ hunks.count ] / 3 ]
+        n_ : i32 [ hunks.count / 3 ]
         for [ i: i32 0, i < n_, i += 1 ]
             r0 : i32 [ hunks[ i * 3 ] ]
             rn : i32 [ hunks[ i * 3 + 1 ] ]
@@ -5225,7 +5027,7 @@ Control Editor
         r0 : i32 [ hunks[ i * 3 ] ]
         if [ ghost_hunk < 0 || !ghost_lines ] return r0
         if [ i == ghost_hunk ] return ghost_at
-        return (r0 >= ghost_at) ? r0 + i32[ ghost_lines.count ] : r0
+        return (r0 >= ghost_at) ? r0 + ghost_lines.count : r0
 
     # a removed run shown or hidden in place: its old lines from HEAD's
     # file, as read-only ghost rows before the row it was removed above
@@ -5341,8 +5143,8 @@ Control Editor
         diff_base   = null
         diff_dirty  = false
         if [ diff_commit && diff_commit.count > 0 ]
-            orb : cast orbiter [ ux.app_object ]
-            gr7  : path [ (orb) ? orb.project_root[] : src.directory[] ]
+            orb : EditorHost host
+            gr7  : path [ (orb) ? orb.project_root*[] : src.directory[] ]
             # base = this commit's file; ours = the LIVE buffer (unsaved
             # edits count)
             rp  : string '{src.absolute[]}'
@@ -5394,123 +5196,11 @@ Control Editor
         buf.sync_i = 0
         swap_history[ buf ]
 
-    func toggle_app_run [ clean: bool ]
-        if [ win_av[] ]
-            orb : cast orbiter [ ux.app_object ]
-            if [ orb && win_av[].app_mod ]
-                es : ConsoleSession (orb.ed_sessions) ? orb.ed_sessions[
-                    win_av[].console_id[] ] : null
-                if [ es ] es.print_text[ '\r\nstopped\r\n' ]
-            close_app[]
-            pristine  = false
-            # another instance remains: it keeps the pane, or the pip
-            if [ win_av[] ]
-                if [ ux ] ux.restyle = true
-                return
-            no_scroll = false
-            # stopping is a view choice: show the file, do not relaunch.
-            # a binary format lands in a byte view, not in text
-            view_name = fallback_view_for[ src ]
-            load_file[]
-            if [ ux ] ux.restyle = true
-            return
-        start_instance[ clean ]
-
-    # play: a new instance beside the others, and it becomes the
-    # selected one
-    func start_instance [ clean: bool ]
-        if [ !src ] return
-        view_name = ''
-        hm : handler_module_for[ src ]
-        if [ hm ]
-            launch_handler[ hm, src, '' ]
-            return
-        orb : cast orbiter [ ux.app_object ]
-        if [ !orb ] return
-        # the registry: the running one comes into view; a new one
-        # only when asked for (the menu's New instance)
-        fr : bool [ orb.inst_fresh ]
-        orb.inst_fresh = false
-        nv : AppView orb.inst_reg[].want[ src, null, '', fr ]
-        if [ !orb.insts.made ]
-            if [ clean ] nv.restart[ true ]
-            orb.embed_app[ a, nv ]
-            return
-        nv.clean_build = clean
-        nv.edited = true
-        fa : string orb.file_args[ src ]
-        nv.module_args = (fa && fa.count > 0) ? fa : orb.module_args
-        # not running until its row is clicked
-        nv.held = true
-        # a new instance shows by its display: PIP (the default) puts it
-        # in the panel's pip once it has a frame, Full takes the pane
-        nv.pip  = nv.display == 0
-        orb.inst_made[ nv ]
-        win_set[ nv ]
-        # held: the source stays in the pane until it starts (starting
-        # sets the pane from its display)
-        win_front[ false ]
-        pristine = false
-        no_scroll = true
-        if [ ux ] ux.restyle = true
-
-    # another instance like av: its source, args and display, held
-    # until its row starts it, as a new one is
-    func copy_instance [ av: AppView ]
-        if [ !av || !av.src ] return
-        nv : AppView [ ]
-        nv.src         = av.src
-        nv.module_args = av.module_args
-        nv.display     = av.display
-        nv.pip         = av.display == 0
-        nv.held        = true
-        orb : cast orbiter [ ux.app_object ]
-        if [ orb ] orb.add_instance[ nv ]
-        pristine = false
-        if [ ux ] ux.restyle = true
-
-    func select_instance [ i: i32 ]
-        li : vec AppView instances[]
-        if [ !li || i < 0 || i >= li.count ] return
-        win_set[ li[ i ] ]
-        # a file's viewer is always the app: its file is not source
-        win_front[ win_av[].display == 1 || win_av[].viewer ]
-        pristine  = false
-        no_scroll = true
-        if [ ux ] ux.restyle = true
-
-    # the chip's [x]: stop that instance; the last one left takes the
-    # pane
-    func close_instance [ i: i32 ]
-        select_instance[ i ]
-        toggle_app_run[ false ]
-
-    func instance_name [ i: i32 ] -> string
-        li : vec AppView instances[]
-        av : AppView li[ i ]
-        orb : cast orbiter [ ux.app_object ]
-        if [ orb ] return orb.instance_name[ av ]
-        m : string (av.app_mod && av.app_mod.count > 0) ? av.app_mod : ((src) ? src.stem[] : 'app')
-        return m
-
-    func attach_app_run [ mod: string ]
-        if [ win_av[] ] return
-        nv : AppView [ ]
-        nv.src     = src
-        nv.slot    = 0
-        nv.app_mod = mod
-        nv.started = true
-        nv.cmd     = 'tail -n +1 -F /tmp/{mod}.log'
-        win_set[ nv ]
-        win_front[ false ]
-        pristine  = false
-        if [ ux ] ux.restyle = true
-
     # the live debugger, asked of orbiter: the debugger member only
     # refreshes on a re-render
     func active_dbg [] -> dbg
-        orb : cast orbiter [ ux.app_object ]
-        return (orb) ? orb.active_debugger[] : null
+        orb : EditorHost host
+        return (orb) ? orb.active_debugger*[] : null
 
     # a debugger stop lifts the app off the pane: the source and its
     # arrow show
@@ -5523,62 +5213,15 @@ Control Editor
         d : dbg active_dbg[]
         return (d && !d.running) ? true : false
 
-    # resumed from a stop with the source showing: still running
-    # 150 ms on, the app's frame fades in over it, then it is the app
-    func resume_watch []
-        rv : AppView win_av[]
-        if [ !rv || rv.ended || rv.held ] return
-        # with a debugger its running state is the word (a continue
-        # leaves paused set), else the host's pause
-        d_   : dbg rv.debugger
-        halt : bool [ (d_ && d_.active) ? !d_.running : rv.paused ]
-        now  : i64 [ epoch_millis[] ]
-        if [ halt ]
-            rv.resume_ms  = 0
-            rv.fade_in_ms = 0
-        el [ rv.halt_was && (win_live[] || rv.in_view) ]
-            rv.resume_ms = now
-        el [ !rv.halt_was && rv.resume_ms == 0 && rv.fade_in_ms == 0 ]
-            rv.in_view = win_live[]
-        rv.halt_was = halt
-        if [ rv.resume_ms > 0 && now - rv.resume_ms >= 150 ]
-            rv.resume_ms  = 0
-            rv.fade_in_ms = now
-            if [ ux ] ux.restyle = true
-        if [ rv.fade_in_ms == 0 ] return
-        if [ now - rv.fade_in_ms >= 300 ]
-            rv.fade_in_ms = 0
-            if [ !win_live[] ] toggle_app_view[]
-            if [ ux ] ux.restyle = true
-
-    # waiting out the resume or fading in: the source still shows
-    func resuming [] -> bool
-        return win_av[] && (win_av[].resume_ms > 0
-            || win_av[].fade_in_ms > 0)
-
-    func toggle_app_view []
-        tv : AppView win_av[]
-        if [ !tv ] return
-        on : bool [ !win_live[] ]
-        # its code asked for: edit mode from now
-        if [ on ] win_front[ true ]
-        el win_code[]
-        # the pip belongs to the instance: it keeps it when another is
-        # selected
-        tv.pip = !on
-        if [ tv.display <= 1 ]
-            tv.display = (on) ? 1 : 0
-        if [ !on ]
-            tv.fitw = 0.0
-            tv.fith = 0.0
-        if [ !win_live[] ] load_file[]
-
     public func on_unload [ ]
         lines      = list string []
         code_lines = vec EdLineCache []
         super.on_unload[ ]
 
     func init [ ]
+        if [ !host ] host = EditorHost []
+        # alone, no host gives it marks: its own
+        if [ !breakpoints ] breakpoints = map string [string] []
         if [ breakpoints ] breakpoints.hold[]
         lines = list string []
         lines.push[ '' ]
@@ -5687,16 +5330,16 @@ Control Editor
     # rail press: default is the first cell; the user navigates from
     # there
     func press_tool [ idx: i32 ]
-        orb : cast orbiter [ ux.app_object ]
+        orb : EditorHost host
         bas : i32 [ tool_base[] ]
         nm  : string [
             (bas == 1 && idx == 0) ? '' : nav_tools[ idx - bas ] ]
         # a console is dir context: the pane lets go of its file first
-        if [ orb && orb.console_of[ nm ] ]
-            orb.pane_drop_file[ pane_index ]
+        if [ orb && orb.console_of*[ nm ] ]
+            orb.pane_drop_file*[ pane_index ]
         view_name = nm
         load_file[]
-        if [ orb ] orb.exit_find_mode[]
+        if [ orb ] orb.exit_find_mode*[]
         if [ ux ] ux.restyle = true
 
     # on a phone a press in the text may begin a scroll: it waits for
@@ -5705,8 +5348,7 @@ Control Editor
     intern tap_held : bool
 
     func on_press [ ev: Event ]
-        if [ use_mobile && !(win_av[] && win_live[] && !win_av[].held
-             && !win_av[].ended) ]
+        if [ use_mobile ]
             tap_held = true
             return
         press_at[ ev ]
@@ -5722,19 +5364,19 @@ Control Editor
             # VIEW
             erel : f32 [ ev.mouse.pos.y - ebl.bounds.y - scroll.y ]
             if [ erel >= ebl.bounds.h - elh && erel < ebl.bounds.h ]
-                o_ : cast orbiter [ ux.app_object ]
+                o_ : EditorHost host
                 # shift copies the error with its file and line
                 if [ shift_down ]
                     ux.set_clipboard[
                         '{src}:{err_band_line[]}: {err_band_text[]}' ]
-                el [ o_ && err_band_line[] > 0 ] o_.goto_error[]
+                el [ o_ && err_band_line[] > 0 ] o_.goto_error*[]
                 # no line in the code: the window's console, at the
                 # line where it is said
                 el [ o_ ]
                     rv : AppView win_av[]
                     key : string [ (rv && rv.ended && rv.failed[])
                         ? rv.note : err_band_text[] ]
-                    o_.console_reveal[ pane_index, key ]
+                    o_.console_reveal*[ pane_index, key ]
                 ev.no_default = true
                 return
         # the pinned band is drawn over everything else: a press on one
@@ -5742,10 +5384,7 @@ Control Editor
         # press
         pel  : (layers) ? cast EditorLayer [ layers['content'] ] : null
         pins : vec i32 pinned_rows[]
-        # a running app shown in the pane hides the band: its press
-        live : bool [ win_av[] && win_live[] && !stopped[]
-            && !win_av[].ended && !win_av[].held ]
-        if [ !live && pel && pel.bounds && pins.count > 0 ]
+        if [ pel && pel.bounds && pins.count > 0 ]
             plh  : f32 [ (lh_cache > 0.0) ? lh_cache : 22.0 ]
             # event pos is CONTENT space; the band is at the top of the
             # VIEW
@@ -5762,13 +5401,13 @@ Control Editor
                     && psrc < ptree.count ]
                     ppar  : i32 [ ptree[ psrc ] ]
                     plast : i32 [
-                        (ppar >= 0) ? i32[ pends[ ppar ] ]
-                        : i32[ ptree.count ] - 1 ]
-                    for [ pj: i32 [ i32[ pends[ psrc ] ] + 1 ],
+                        (ppar >= 0) ? pends[ ppar ]
+                        : ptree.count - 1 ]
+                    for [ pj: i32 [ pends[ psrc ] + 1 ],
                           pj <= plast, pj += 1 ]
                         if [
-                            i32[ ptree[ pj ] ] == ppar
-                            && i32[ pends[ pj ] ] > pj ]
+                            ptree[ pj ] == ppar
+                            && pends[ pj ] > pj ]
                             pr = vis_row[ pj ]
                             break
                 # the line lands exactly where its header row was, so
@@ -5804,16 +5443,10 @@ Control Editor
                 return
         # the rail is first in line: nothing else may eat its press
         rail_ : i32 [ tool_hit[ ev.mouse.pos.x, ev.mouse.pos.y ] ]
-        log 'EDPRESS rv={(win_av[]) ? 1 : 0} av={(win_live[]) ? 1 : 0} rail={rail_} hits={(show_hits) ? 1 : 0}'
         if [ rail_ >= 0 ]
             press_tool[ rail_ ]
             ev.no_default = true
             return
-        if [ win_av[] && !stopped[] && win_live[] ]
-            if [ win_av[].view_press*[ ev ] ]
-                if [ ux ] ux.set_focus[ a ]
-                ev.no_default = true
-                return
         if [ rview && !rview.view_text*[ rview.view_sel ] ]
             if [ rview.view_press*[ ev ] ]
                 ev.no_default = true
@@ -5970,8 +5603,8 @@ Control Editor
             el
                 breakpoints[key] = string[]
             log 'breakpoint toggle {key} on={(cur) ? 0 : 1}'
-            orbb : cast orbiter [ ux.app_object ]
-            if [ orbb ] orbb.breakpoints_changed[]
+            orbb : EditorHost host
+            if [ orbb ] orbb.breakpoints_changed*[]
             pristine = false
             return
         # a press on an outline row opens the full text at that line
@@ -5995,16 +5628,8 @@ Control Editor
         pristine = false
         # the status bar's tooltip follows the caret: redraw it
         if [ ux ] ux.restyle = true
-        log 'TIPPRESS pane={pane_index} sel={sel_line} col={sel_col} tok={cursor_token[]} scope={scope_of[ sel_line ]} vars={(debug_vars) ? debug_vars.count : -1} hits={(show_hits) ? 1 : 0} nav={(nav_list) ? 1 : 0}'
 
     func on_move [ ev: Event ]
-        if [ win_av[] && ux.locked == a ]
-            win_av[].view_lock_move*[ ev ]
-            return
-        # not just when maximised: the side panel forwards hover too;
-        # with the source showing, the moves are the editor's
-        if [ win_av[] && win_live[] ]
-            if [ win_av[].view_move*[ ev ] ] return
         if [ !sb_drag && rview && rview.view_move*[ ev ] ]
             pristine = false
             ux.will_animate = true
@@ -6126,15 +5751,12 @@ Control Editor
         if [ tap_held ]
             tap_held = false
             if [ ux.pressing ] press_at[ ev ]
-        if [ win_av[] ] win_av[].view_release*[ ev ]
         if [ rview ] rview.view_release*[ ev ]
         dragging = false
 
     func on_wheel [ ev: Event ]
         # the wheel is the pane's (its text, or its app): no default
         ev.no_default = true
-        # the app takes the wheel only while the pane shows it
-        if [ win_av[] && win_live[] && win_av[].view_wheel*[ ev ] ] return
         lh : f32 [ (lh_cache > 0.0) ? lh_cache : 22.0 ]
         if [ ev.key.shift ]
             cw : f32 [ (cw_cache > 0.0) ? cw_cache : 8.0 ]
@@ -6158,33 +5780,11 @@ Control Editor
         pristine = false
         ux.will_animate = true
 
-    # a drop over the running app is the app's
-    func on_drop [ ev: Event ]
-        if [ !win_av[] || !win_live[] || win_av[].held
-             || win_av[].ended || nav_list || stopped[] ] return
-        if [ win_av[].on_drop_text*[ ev.key.text ] ]
-            ev.no_default = true
-
-    # a running app shown here: its own focus says; code takes words
-    # the shown app's focus types plainly
-    public func types_plain [] -> bool
-        return win_av[] && win_live[] && !win_av[].held
-            && !win_av[].ended && win_av[].app_plain
-
+    # code takes words
     public func takes_words [] -> bool
-        if [ win_av[] && win_live[] && !win_av[].held && !win_av[].ended
-             && !nav_list && !show_hits && !stopped[] ]
-            return win_av[].app_words
         return true
 
     func on_char [ ev: Event ]
-        if [ win_av[] && win_live[] && !win_av[].held && !win_av[].ended && !nav_list && !show_hits && !stopped[] ]
-            orb_ : cast orbiter [ ux.app_object ]
-            if [ orb_ && orb_.nav_driven[] == win_av[]
-                 && orb_.nav_type_char[ ev ] ]
-                return
-            win_av[].on_text*[ ev ]
-            return
         if [ flat_active && !ghost_only[] ] return
         if [ row_ghost[ sel_line ] ] return
         if [ line_count[] <= 0 ] return
@@ -6332,10 +5932,6 @@ Control Editor
         return n_ >= 0 && n_ < view_hist.count
 
     func nav_walk [ dir: i32 ]
-        # a hosted app walks its own history
-        if [ win_live[] && win_av[] && win_av[].slot >= 0 ]
-            host_post2[ win_av[].slot, 1, i32[ HM.nav ], dir, 0, 0 ]
-            return
         # in a view the arrows walk the views; the editor ends it
         if [ view_key[].count > 0 ]
             if [ view_can[ dir ] ]
@@ -6360,8 +5956,8 @@ Control Editor
             # through the PANE, not by assigning src: orbiter owns which
             # file a pane holds, and setting src alone left it pointing
             # at the old one, so the line landed in the wrong file
-            ob : cast orbiter [ ux.app_object ]
-            if [ ob ] ob.bind_pane[ path '{np.path}', pane_index ]
+            ob : EditorHost host
+            if [ ob ] ob.bind_pane*[ path '{np.path}', pane_index ]
             src = path '{np.path}'
             load_file[]
         sel_line      = np.line
@@ -6376,23 +5972,8 @@ Control Editor
     func on_key [ ev: Event ]
         note_mod[ ev ]
         if [ ev.key.state ] caret_touch += 1
-        # the finder owns the keyboard while it is up: forwarding to the
-        # app ate escape, so the list could not be closed
+        # the finder owns the keyboard while it is up
         ui_keys : bool [ nav_list || show_hits ]
-        # ctrl/cmd keys are the app's too (ctrl+c ends its program);
-        # ctrl/cmd + r stays orbiter's run toggle
-        own_run : bool [ (ev.key.ctrl || ev.key.meta)
-                         && i32[ ev.key.unicode ] == 82 ]
-        if [
-            win_av[] && win_live[] && !win_av[].held && !win_av[].ended
-            && !ui_keys && !own_run ]
-            # a navigator app the bar drives: its text is orbiter's
-            orb_ : cast orbiter [ ux.app_object ]
-            if [ orb_ && orb_.nav_driven[] == win_av[]
-                 && orb_.nav_type_key[ ev ] ]
-                return
-            win_av[].on_key*[ ev ]
-            return
         if [ rview && !ui_keys && !ev.key.ctrl && !ev.key.meta ]
             if [ rview.continuous*[] ]
                 rview.on_key*[ ev ]
@@ -6401,16 +5982,15 @@ Control Editor
         mk : i32 [ i32 ev.key.unicode ]
         if [ mk >= 340 && mk <= 347 ] return
         if [ mk == 294 ]
-            if [ win_av[] ]
-                win_av[].restart*[ ev.key.shift ]
-            el
-                toggle_app_run[ ev.key.shift ]
+            o5 : EditorHost host
+            if [ o5 ] o5.ed_rerun*[ a, ev.key.shift ]
             return
         if [ mk == 297 && win_av[] ]
-            orb8 : cast orbiter [ ux.app_object ]
-            if [ orb8 ] orb8.app_pause_toggle[ win_av[] ]
-            # a resume comes back by resume_watch's fade
-            if [ win_live[] && win_av[].is_paused*[] ] toggle_app_view[]
+            orb8 : EditorHost host
+            if [ orb8 ] orb8.app_pause_toggle*[ win_av[] ]
+            # a resume comes back by orbiter's fade (ed_resume)
+            if [ orb8 && win_live[] && win_av[].is_paused*[] ]
+                orb8.ed_app_view*[ a ]
             return
         # escape leaves the outline for where it was entered from
         if [ ev.key.unicode == 256 && outline ]
@@ -6430,7 +6010,8 @@ Control Editor
 
         # Key.R
         if [ (ev.key.ctrl || ev.key.meta) && ev.key.unicode == 82 ]
-            toggle_app_run[ ev.key.shift ]
+            o_r : EditorHost host
+            if [ o_r ] o_r.ed_run*[ a, ev.key.shift ]
             return
 
         # Key.C
@@ -6485,9 +6066,9 @@ Control Editor
             (ev.key.ctrl || ev.key.meta)
             && (ev.key.unicode == 263 || ev.key.unicode == 262) ]
             # the nav view up: its folders, not this file's places
-            ob : cast orbiter [ ux.app_object ]
-            if [ ob && ob.nav_showing ]
-                ob.nav.nav_step[ (ev.key.unicode == 263) ? -1 : 1 ]
+            ob : EditorHost host
+            if [ ob && ob.nav_showing*[] && ob.nav*[] ]
+                ob.nav*[].nav_step[ (ev.key.unicode == 263) ? -1 : 1 ]
             el
                 nav_walk[ (ev.key.unicode == 263) ? -1 : 1 ]
             return
@@ -6620,8 +6201,8 @@ Control Editor
                 # off the top of the list: focus goes back to the title
                 if [ !hover_step[ -1 ] ]
                     hover_line = -1
-                    orb5 : cast orbiter [ ux.app_object ]
-                    if [ orb5 ] orb5.focus_finder[]
+                    orb5 : EditorHost host
+                    if [ orb5 ] orb5.focus_finder*[]
             el
                 np : i32 [ prev_editable[ sel_line - 1 ] ]
                 if [ np >= 0 ]
@@ -6695,27 +6276,9 @@ func base_name [ p: string ] -> string
     if [ at < 0 ] return p
     return p.mid[ at + 1, p.count - at - 1 ]
 
-func program_args [ prog: string, display: string, fonts: string,
-                    bus: string ] -> string
-    fl : (fonts.count > 0) ? '--fonts {fonts} ' : ''
-    # paths, so a bound console is handed each one read only
-    bp : string (bus.starts_with[ 'unix:path=' ]) ? bus.mid[ 10,
-        bus.count - 10 ] : bus
-    bl : (bp.count > 0) ? '--bus {bp} ' : ''
-    # orbiter's socket: an address the program opens comes back
-    # here (orbiter's xdg-open), shown in aura
-    so : cstr getenv[ 'ORBITER_SOCKET' ]
-    ol : string [ (so) ? '--opener {string [ so ]} ' : '' ]
-    # orbiter's own X11 display, for programs that speak only X
-    xd : string [ (display.count > 0) ? wlc_x11_display[] : '' ]
-    # and the scale it has no way to say: the program is told it
-    xl : (xd.count > 0) ? '--x11 {xd} --x11_scale {wlc_scale[]} ' : ''
-    return (display.count > 0)
-        ? '--wayland {display} {xl}{fl}{bl}{ol}{prog}' : '{ol}{prog}'
-
 func bytes_text [ b: vec u8 ] -> string
     tb : local i8 [ 1024 ]
-    tn : i32 [ (b.count < 1023) ? i32[ b.count ] : 1023 ]
+    tn : i32 [ (b.count < 1023) ? b.count : 1023 ]
     for [ j: i32 0, j < tn, j += 1 ]
         tb[ j ] = i8[ b[ j ] ]
     tb[ tn ] = 0

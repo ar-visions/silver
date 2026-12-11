@@ -12,10 +12,113 @@
   through them. No average colour, no flat top picture (tops.rgba
   is gone, at the user's word).
 - A cluster is at most 16 plants (Library.ag).
-- OPEN (Dec 10): the ring places 7,632 clusters at 600 km and the
-  field draw puts no pixel on screen; cause not found.
-- OPEN: a cluster's height is the globe's (ground_at), not the
-  drawn mesh's; its up is the eye's, not the ground's there.
+- DONE (Dec 10) all on the GPU, nothing placed by the CPU
+  (Clusters.ag): every current bake a species (the plants' own
+  FieldMarch), loaded once; each frame, before any drawing (a
+  compute pass mid-frame begins it again), each drawn ground
+  tile's cells (its posts split 1-8 ways: a cell ~8 px, less the
+  more sideways it is seen) get a root from the tile's heights and
+  the cluster map (count, scan, scatter passes); each species
+  draws its roots by an indirect draw (trinity Pipeline.indirect).
+  Order: far first by 1,024 distance bands, each split four by the
+  cell's grid place (neighbours never share one: no flicker, no
+  sort). Depth written, no air. 600 km: ~180k roots, 62-76 fps.
+- DONE, measured hidden (Dec 10, his: alpha blending, drawn back
+  to front, no getting around it) every species in ONE draw: their
+  60 bakes laid into one shared picture (8 x 8 bakes, 16384 px a
+  side, colour normal extra), each root naming its species, each
+  species' own numbers (plant, field size, box, autumn, its place
+  in the picture) a root's room at the roots' start (FieldMarch
+  many; off for every other user). One order for all: 16,384
+  distance steps far first, each split four by the cell's grid
+  place; no depth written. One size for every look: the largest
+  look's square just past its cell (no look magnified past
+  another). Each cluster stands up its own ground's up, on its
+  slope. Its look seeded by its cell (FieldMarch chance), never
+  its place from the eye (that re-rolled every look every eye
+  move: the jitter). 600 km: 184k roots, still flicker 87 px,
+  small steps ~300-550 px changed, 91-98 fps.
+  OPEN: the near plants seed from their ring's place too.
+- OPEN (Dec 10, his: more grassland; most of the USA is 100%
+  trees) every look in the library is woody (great_plains: juniper,
+  boxelder, chokecherry) and the cluster map gives every land cell
+  its nearest look: no grass, crop or open ground anywhere. Needs
+  grass looks from each region's grasses, and the map choosing
+  woody, grass or crop by a land cover map, not Blue Marble alone.
+- OPEN (Dec 10, his) realistic rivers on land: today only the
+  seabed knows river mouths.
+- OPEN (Dec 10, his) a realistic ocean, beach front and coastal
+  effects. His picture, the look to reach: ~/Pictures/Screenshots/
+  Screenshot from 2026-12-08 23-34-39.png (from above, a forested
+  coast at dusk): the shallows bright turquoise over sand, deepening
+  to dark blue off the shelf; white surf in broken lines along the
+  shore and round the river's mouth; rivers bright, braided, lit by
+  the sky; clouds with their shadows on the land; towns' lights.
+  Same order as named: grassland, rivers, ocean and coast.
+- WRITTEN, not built (Dec 10, his: 4x as dense far, and it
+  changes to sparse on a debounce; no visible shuffling of the
+  landscape at all) cells sat on the loading ground tiles: a
+  tile's split swapped its whole grid in one frame, cells shrank
+  to 0.3 seen sideways. Now each cell has a place on its face
+  (level, column, row: any tile's the same), its point found down
+  kept children to level 22, its size by its distance alone; a
+  cell past its size shows only while it keeps a coarser cell's
+  point, the rest fading out over the level (alpha as its birth).
+- WRITTEN, not built (Dec 10, his: trees in the water) a cluster
+  fades out unless the ground under its four edges is land.
+- LIVE LIST (Dec 10, his, in his order; "write all of these down
+  now and do them all"; "very unpolished in general"):
+  1. WRITTEN, not built: no shuffling, one density near and far
+     (above).
+  2. WRITTEN, not built: no trees in the water (above).
+  3. OPEN a coastal shelf: real depth under every sea (ETOPO 2022
+     15 arc-second bathymetry, NOAA, public domain, under the
+     packs' sea posts, which Copernicus leaves at 0), so the
+     shallows read over the shelf and fall off it to deep blue.
+  4. OPEN realistic depth under the water: the bottom's colour
+     through the water by its depth (sand turquoise in the
+     shallows, green-blue over the shelf, dark blue deep), the
+     waterline soft over metres to kilometres by the view, never a
+     hard land / sea edge with nothing between.
+  5. OPEN rivers on land (HydroRIVERS, its licence checked first),
+     bright, lit by the sky, widening to their mouths.
+  6. OPEN the ocean surface and beach: surf in broken white lines
+     along the shore and round river mouths, wet sand, the sea's
+     glint and sky by Fresnel; his picture above.
+  7. OPEN grassland (above): grass and crop looks, the map by a
+     land cover map.
+  4b. BUILT, not seen (Dec 11, his: the coast a sawtooth from
+     600 km, the sea one colour) outside the 5 m square each post
+     is land (+1023) or sea (-1024) alone, so the waterline fell
+     at post midpoints and every coast effect saw no distance.
+     LandLit shore_d: the posts' land and sea softened over a post
+     plus a fractal shore fixed in world metres (each wavelength's
+     noise the same at every level); a shelf under it (1.2 m in
+     100 by perlin bars, the real depth past it) written as the
+     bottom's depth; sand, reef and weed patches by perlin.
+     clouds: clearer water (absorption 0.42 0.075 0.04 a metre:
+     turquoise over sand to ~10 m), a broken surf line kept from
+     orbit (its share of the pixel).
+     Then (his shots: the ocean all white; then a sawtooth and a
+     white band at the coast): the open sea had a 0.5 m shelf (the
+     coast's distance is known half a post out only: past it the
+     real depth now; the shore's wander only where land and sea
+     meet); a post's own coast only at 256 m posts or finer (the
+     1 km coast pack steps land to sea on coarser posts: the
+     sawtooth); the clouds' sea, a 6,371 km sphere, sits 10-40 m
+     off the WGS84 ground 200 km out, so its measured depth read
+     0 over the shelf (all surf): the shelf's depth now rides the
+     pixel's alpha (12 + 100 x sqrt(depth / 60 m), of 255; 1-7
+     stay the bay's shelter), read by clouds and Compose. Not seen.
+     Then (his shot: near land all grey, no trees): inland the
+     shore distance was half a post (metres near), so all land
+     read as coast (gravel, wet): all land or all sea round it is
+     1023 m now. And the clusters stopped 4 km from the eye for the
+     single plants, which exist only in the measured square: out of
+     it (LandGround.eye_sq) the clusters run to the eye. Not seen.
+  8. OPEN polish: each of these seen from 600 km, 50 km, 3 km,
+     still and moving, against his picture, before it is called
+     done.
 
 ## earth_terrain plants on flora's field system — live list (Dec 3 2026)
 

@@ -368,7 +368,7 @@ element chess : trinity
         pitch_to  = clamp[ pitch_to + dy * 0.008, 0.15, 1.5 ]
 
     public func on_wheel [ ev: Event ]
-        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.05 ]
+        zf : f32 [ 1.0 - ev.mouse.wheel_delta.y * 0.05 ]
         dist_to = clamp[ dist_to * zf, 6.0, 80.0 ]
 
     # ctrl / cmd + z takes a move back, ctrl / cmd + n starts over
@@ -425,8 +425,8 @@ element chess : trinity
         if [ t < 0.0 ] return -1
         x   : f32 [ n3.x + (f3.x - n3.x) * t ]
         z   : f32 [ n3.z + (f3.z - n3.z) * t ]
-        file : i32 [ i32[ floor[ x / sq + 4.0 ] ] ]
-        rank : i32 [ i32[ floor[ 4.0 - z / sq ] ] ]
+        file : i32 [ floor[ x / sq + 4.0 ] ]
+        rank : i32 [ floor[ 4.0 - z / sq ] ]
         if [ file < 0 || file > 7 || rank < 0 || rank > 7 ] return -1
         return sq_of[ file, rank ]
 
@@ -660,8 +660,8 @@ element chess : trinity
         mdl_board = Model [ vk: cv.vk, w: w, s: lit_board,
                             cull_none: true ]
         mdl_board.id = gm
-        gw : i32 [ i32[ bounds.w * 2.0 ] ]
-        gh : i32 [ i32[ bounds.h * 2.0 ] ]
+        gw : i32 [ bounds.w * 2.0 ]
+        gh : i32 [ bounds.h * 2.0 ]
         target = Render [ vk: cv.vk, w: w, width: gw, height: gh,
             use_depth: true,
             clear_color: vec4f [ 0.08, 0.09, 0.11, 1.0 ],
@@ -688,7 +688,7 @@ element chess : trinity
             for [ f: i32 0, f < 8, f += 1 ]
                 x0 : f32 [ (f32[ f ] - 4.0) * sq ]
                 z0 : f32 [ (3.0 - f32[ r ]) * sq ]
-                b  : u32 [ u32[ pos3.count / 3 ] ]
+                b  : u32 [ pos3.count / 3 ]
                 quad_up[ pos3, nrm, x0, z0, x0 + sq, z0 + sq, top ]
                 dark : bool [ ((f + r) & 1) == 0 ]
                 quad_index[ (dark) ? di : li, b ]
@@ -799,7 +799,7 @@ element chess : trinity
     func box [ p: vec f32, n: vec f32, idx: vec u32, x0: f32, y0: f32,
                z0: f32, x1: f32, y1: f32, z1: f32 ]
         for [ f: i32 0, f < 6, f += 1 ]
-            b : u32 [ u32[ p.count / 3 ] ]
+            b : u32 [ p.count / 3 ]
             ax : i32 [ f / 2 ]
             hi : bool [ (f & 1) == 1 ]
             for [ c: i32 0, c < 4, c += 1 ]
@@ -878,7 +878,7 @@ element chess : trinity
             ex : string f.ext[]
             if [ ex != 'ogg' && ex != 'wav' ] continue
             # into its place by name
-            at : i32 [ i32[ tunes.count ] ]
+            at : i32 [ tunes.count ]
             for [ i: i32 0, i < tunes.count, i += 1 ]
                 if [ '{f.filename[]}' < '{tunes[ i ].filename[]}' ]
                     at = i
@@ -906,7 +906,7 @@ element chess : trinity
         tune = null
         tune_held = false
         if [ !tunes || tunes.count == 0 ] return
-        tune_at = i % i32[ tunes.count ]
+        tune_at = i % tunes.count
         f : path tunes[ tune_at ]
         tune = (f.ext[] == 'wav') ? wav_load[ f ] : ogg_load[ f ]
         if [ !tune ] return

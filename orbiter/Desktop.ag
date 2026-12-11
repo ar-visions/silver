@@ -75,7 +75,7 @@ element HomeView
             # a build (orbiter's own, the window's app compiling)
             # takes the clock's place while it runs
             bn : string orb.bar_build[]
-            bp : i32 [ i32[ orb.bar_build_f * 100.0 ] ]
+            bp : i32 [ orb.bar_build_f * 100.0 ]
             # no share told yet (or none): its name alone
             bw : string [ (bp >= 0 && bp <= 100)
                 ? 'building {bn}  {bp}%' : 'building {bn}' ]
@@ -277,7 +277,7 @@ element DeskWidget
     func draw_chooser [ cv: Canvas, o: orbiter, ox: f32, oy: f32,
                         bw: f32, bh: f32 ]
         un : f32 ux_unit[ ux ]
-        fp : i32 [ i32[ round[ 15.0 * un ] ] ]
+        fp : i32 [ round[ 15.0 * un ] ]
         ff : string 'fonts/BarlowCondensed-Regular.ttf'
         cv.set_font[ shared_font[ cv, ff, fp ] ]
         cv.font_size[ f32[ fp ] ]
@@ -372,7 +372,7 @@ element DeskWidget
         av : AppView o.widget_view[ index ]
         # an app not up to take it: the column or desktop does
         if [ !av || !av.view_wheel[ ev ] ]
-            o.desk_wheel[ f32[ ev.mouse.wheel_delta.y ] ]
+            o.desk_wheel[ ev.mouse.wheel_delta.y ]
 
     func on_key [ ev: Event ]
         if [ menu ] return
@@ -662,7 +662,7 @@ element BuildScreen
             tops.push[ y ]
             kinds.push[ drill ]
             y += lh + round[ 6.0 * un ]
-            n : i32 [ i32[ (bounds.h - y - pd) / lh ] ]
+            n : i32 [ (bounds.h - y - pd) / lh ]
             first : i32 [ (ls.count > n) ? ls.count - n : 0 ]
             chart_font[ cv, 'Regular', round[ 15.0 * un ] ]
             for [ i: i32 first, i < ls.count, i += 1 ]
@@ -783,7 +783,7 @@ element WinRow
     # the card nearest the middle at a scroll
     func nearest [ sx: f32 ] -> i32
         if [ !keys || keys.count == 0 ] return -1
-        i : i32 [ i32[ round[ sx / (card_w[] + gap[]) ] ] ]
+        i : i32 [ round[ sx / (card_w[] + gap[]) ] ]
         if [ i < 0 ] return 0
         return (i >= keys.count) ? keys.count - 1 : i
 
@@ -808,7 +808,7 @@ element WinRow
         if [ !keys ] return -1
         st : f32 [ card_w[] + gap[] ]
         rx : f32 [ x + shift - lead[] ]
-        i : i32 [ i32[ floor[ rx / st ] ] ]
+        i : i32 [ floor[ rx / st ] ]
         if [ i < 0 || i >= keys.count || rx - f32[ i ] * st > card_w[] ]
             return -1
         return i
@@ -906,7 +906,7 @@ element WinRow
             rect [ x: x, y: y + ch * 0.45, w: cw, h: ch * 0.2 ],
             vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.ellipsis,
             null, true ]
-        fp : i32 [ i32[ round[ 16.0 * un ] ] ]
+        fp : i32 [ round[ 16.0 * un ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', fp ] ]
         cv.font_size[ f32[ fp ] ]
@@ -926,7 +926,7 @@ element WinRow
             keys.push[ 'a:{av.iid}' ]
         cw : f32 card_w[]
         ch : f32 card_h[]
-        fp : i32 [ i32[ round[ 16.0 * un ] ] ]
+        fp : i32 [ round[ 16.0 * un ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', fp ] ]
         cv.font_size[ f32[ fp ] ]
@@ -1018,7 +1018,7 @@ element WinRow
 
     public func on_wheel [ ev: Event ]
         ev.no_propagation = true
-        goal -= f32[ ev.mouse.wheel_delta.y ] * 40.0
+        goal -= ev.mouse.wheel_delta.y * 40.0
         ux.will_animate = true
 
     public func on_press [ ev: Event ]
@@ -1026,8 +1026,8 @@ element WinRow
         ev.no_propagation = true
         # a card still flying off: nothing new until it is gone
         if [ going >= 0 ] return
-        grab    = f32[ ux.mouse.x ]
-        grab_y  = f32[ ux.mouse.y ]
+        grab    = ux.mouse.x
+        grab_y  = ux.mouse.y
         tap     = ev.mouse.pos
         from    = goal
         moved   = false
@@ -1039,8 +1039,8 @@ element WinRow
 
     public func on_move [ ev: Event ]
         if [ grab < 0.0 ] return
-        d  : f32 [ f32[ ux.mouse.x ] - grab ]
-        dy : f32 [ f32[ ux.mouse.y ] - grab_y ]
+        d  : f32 [ ux.mouse.x - grab ]
+        dy : f32 [ ux.mouse.y - grab_y ]
         # the first 8 px decide: sideways scrolls, up lifts the card
         if [ !moved && !lifting ]
             if [ abs[ d ] > 8.0 && abs[ d ] >= abs[ dy ] ] moved = true
@@ -1141,7 +1141,7 @@ element PowerSlide
         un : f32 ux_unit[ ux ]
         h  : f32 [ bounds.h ]
         r  : f32 [ h * 0.5 ]
-        fp : i32 [ i32[ round[ 18.0 * un ] ] ]
+        fp : i32 [ round[ 18.0 * un ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', fp ] ]
         cv.font_size[ f32[ fp ] ]
@@ -1208,13 +1208,13 @@ element PowerSlide
             if [ o ] o.sys_pick[ act ]
             return
         if [ p.x < knob || p.x > knob + bounds.h ] return
-        grab = f32[ ux.mouse.x ]
+        grab = ux.mouse.x
         from = knob
         ux.set_capture[ a ]
 
     public func on_move [ ev: Event ]
         if [ grab < 0.0 ] return
-        knob = clamp[ from + f32[ ux.mouse.x ] - grab, 0.0, span[] ]
+        knob = clamp[ from + ux.mouse.x - grab, 0.0, span[] ]
         goal = knob
 
     public func on_release [ ev: Event ]
@@ -1260,7 +1260,7 @@ element WidgetPick
         cw : f32 [ side + round[ 24.0 * un ] ]
         ch : f32 [ side + round[ 30.0 * un ] ]
         cols : i32 [ max[ 1, i32[ bounds.w / cw ] ] ]
-        fp : i32 [ i32[ round[ 15.0 * un ] ] ]
+        fp : i32 [ round[ 15.0 * un ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', fp ] ]
         cv.font_size[ f32[ fp ] ]
@@ -1375,7 +1375,7 @@ element DeskTabs
         if [ !o || !o.desk_widgets ] return
         cv : Canvas w.screen
         un : f32 ux_unit[ ux ]
-        fp : i32 [ i32[ round[ 17.0 * un ] ] ]
+        fp : i32 [ round[ 17.0 * un ] ]
         gap : f32 [ round[ 18.0 * un ] ]
         tab_x = vec f32 []
         x : f32 [ 0.0 ]
@@ -1543,7 +1543,7 @@ func orbiter.over_chord_held [ k: string ] -> bool
     for [ ae: AppEntry ] in app_entries[]
         if [ !ae.chords || ae.chords.count == 0 ] continue
         for [ cw: string ] in ae.chords.split[ ' ' ]
-            eq : i32 [ i32[ cw.index_of[ '=' ] ] ]
+            eq : i32 [ cw.index_of[ '=' ] ]
             if [ eq > 0 && cw.mid[ 0, eq ] == k ] return true
     return false
 
@@ -1552,7 +1552,7 @@ func orbiter.over_chord [ k: string ] -> bool
     for [ ae: AppEntry ] in app_entries[]
         if [ !ae.chords || ae.chords.count == 0 ] continue
         for [ cw: string ] in ae.chords.split[ ' ' ]
-            eq : i32 [ i32[ cw.index_of[ '=' ] ] ]
+            eq : i32 [ cw.index_of[ '=' ] ]
             if [ eq <= 0 || cw.mid[ 0, eq ] != k ] continue
             over_take[ ae.name, cw.mid[ eq + 1, cw.count - eq - 1 ] ]
             return true
@@ -1707,8 +1707,8 @@ func orbiter.system_line [ line: string ]
                    w: f32[ ws[ 6 ].real_value[] ],
                    h: f32[ ws[ 7 ].real_value[] ] ]
     if [ kind == 'window' ]
-        px : f32 [ f32[ ws[ 4 ].real_value[] ] ]
-        py : f32 [ f32[ ws[ 5 ].real_value[] ] ]
+        px : f32 [ ws[ 4 ].real_value[] ]
+        py : f32 [ ws[ 5 ].real_value[] ]
         for [ i: i32 0, i < editor_slots.count, i += 1 ]
             pv : element pane_view[ i ]
             if [ !pv || !pv.bounds || pane_hidden[ i ] ] continue
@@ -1768,7 +1768,7 @@ func orbiter.job_line [ mod: string, jn: string ] -> string
     tx : string f.load[ typeid[ string ], null ]
     if [ !tx ] return ''
     for [ w: string ] in source_words[ tx, 'jobs:' ]
-        sp : i32 [ i32[ w.index_of[ ' ' ] ] ]
+        sp : i32 [ w.index_of[ ' ' ] ]
         if [ sp > 0 && w.mid[ 0, sp ] == jn ]
             return w.mid[ sp + 1, w.count - sp - 1 ]
     return ''
@@ -1868,7 +1868,7 @@ func orbiter.carry_drop [ ae: AppEntry, f: path ] -> bool
         return false
     editor_slots += -1
     pane_console += ''
-    nw : i32 [ i32[ editor_slots.count ] - 1 ]
+    nw : i32 [ editor_slots.count - 1 ]
     if [ k == 5 ] grp_join[ nw, drop_win ]
     el [ k == 8 ] dock_full[ nw ]
     el dock_edge[ nw, k ]
@@ -2233,9 +2233,9 @@ func orbiter.widget_ratio [ i: i32 ] -> f32
         if [ ae.name != mod || !ae.widget ] continue
         xi : i32 [ ae.widget.index_of[ 'x' ] ]
         if [ xi <= 0 ] continue
-        ww : f32 [ f32[ i32[ ae.widget.mid[ 0, xi ] ] ] ]
-        wh : f32 [ f32[ i32[ ae.widget.mid[ xi + 1,
-                            ae.widget.count - xi - 1 ] ] ] ]
+        ww : f32 [ i32[ ae.widget.mid[ 0, xi ] ] ]
+        wh : f32 [ i32[ ae.widget.mid[ xi + 1,
+                            ae.widget.count - xi - 1 ] ] ]
         if [ ww > 0.0 && wh > 0.0 ] return wh / ww
     return 0.75
 
@@ -2484,7 +2484,7 @@ func orbiter.desk_merge []
     if [ !pane_floats[ active_pane ] && !pane_out[ active_pane ]
          && pane_empty[ active_pane ] ]
         keep = active_pane
-    for [ i: i32 i32[ editor_slots.count ] - 1, i >= 0, i -= 1 ]
+    for [ i: i32 editor_slots.count - 1, i >= 0, i -= 1 ]
         if [ pane_floats[ i ] || pane_out[ i ] || !pane_empty[ i ] ]
             continue
         if [ pane_browsing[ i ] || pending_finder == i ] continue
@@ -2654,8 +2654,6 @@ func orbiter.store_poll []
                 if [ !was || was.compare[ wm ] != 0 ] on = true
                 store_seen[ wk ] = wm
         if [ !on ] continue
-        if [ !store_rerun_ms ] store_rerun_ms = map i64 [string] []
-        store_rerun_ms[ ae.name ] = epoch_millis[]
         sv : string '{install_root[]}/bin/silver'
         md : string '{ae.file}'
         ifdef [ windows ]
@@ -2815,7 +2813,7 @@ func orbiter.home_new [ pick: string ] -> string
             if [ home_pick_agent[ c ] == an ]
                 md = home_pick_model[ c ]
                 break
-    had : i32 [ (home_order) ? i32[ home_order.count ] : 0 ]
+    had : i32 [ (home_order) ? home_order.count : 0 ]
     home_start[ an, md ]
     if [ !home_order || home_order.count == had ] return ''
     return home_order.last[]
@@ -2998,12 +2996,6 @@ func orbiter.apps_pick [ pi: i32, ae: AppEntry ]
         dock_icon_click[ di ]
     if [ ux ] ux.restyle = true
 
-# the store's export ran again within the last 30 s
-func orbiter.store_rerun [ ae: AppEntry ] -> bool
-    if [ !store_rerun_ms || !store_rerun_ms.contains[ ae.name ] ]
-        return false
-    return epoch_millis[] - store_rerun_ms[ ae.name ] < 30000
-
 # the builds the switcher shows, newest first: only an app
 # launched here (an instance of it), while it builds, or failed
 # (a failure stays until put away or built again; at most 8)
@@ -3077,7 +3069,7 @@ func orbiter.home_launch [ nm: string, an: string, model: string,
     if [ home_order.index_of[ nm ] >= 0 ] return
     root : string '{startup_path}'
     # past the instances held (a reload starts the count again)
-    home_made = max[ home_made, i32[ home_order.count ] ] + 1
+    home_made = max[ home_made, home_order.count ] + 1
     sid : i32 [ 1000 + home_made ]
     line : agent_term_line_in[ sid, an, root, model, session ]
     if [ line.count == 0 ]

@@ -105,7 +105,7 @@ func is_fence [ t: string ] -> bool
 
 # 1..6 for a heading line, else 0
 func heading_of [ t: string ] -> i32
-    n : i32 [ i32[ t.count ] ]
+    n : i32 [ t.count ]
     h : i32 [ 0 ]
     while [ h < n && h < 7 && t.chars[ h ] == '#' ] h += 1
     if [ h >= 1 && h <= 6 && (h == n || t.chars[ h ] == ' ') ]
@@ -114,7 +114,7 @@ func heading_of [ t: string ] -> i32
 
 # three or more of one of - * _ and nothing else
 func rule_of [ t: string ] -> bool
-    n : i32 [ i32[ t.count ] ]
+    n : i32 [ t.count ]
     if [ n < 3 ] return false
     c : i32 [ t.chars[ 0 ] ]
     if [ c != '-' && c != '*' && c != '_' ] return false
@@ -128,7 +128,7 @@ func rule_of [ t: string ] -> bool
 
 # a list marker's bytes with its space ('- ', '12. '), else 0
 func mark_of [ t: string ] -> i32
-    n : i32 [ i32[ t.count ] ]
+    n : i32 [ t.count ]
     if [ n >= 2 && (t.chars[ 0 ] == '-' || t.chars[ 0 ] == '*'
          || t.chars[ 0 ] == '+') && t.chars[ 1 ] == ' ' ]
         return 2
@@ -149,7 +149,7 @@ func starts_block [ t: string ] -> bool
 
 # the spaces a line starts with
 func indent_of [ s: string ] -> i32
-    n : i32 [ i32[ s.count ] ]
+    n : i32 [ s.count ]
     i : i32 [ 0 ]
     while [ i < n && s.chars[ i ] == ' ' ] i += 1
     return i
@@ -164,7 +164,7 @@ func span_at [ out: vec WrSpan, s: string, from: i32, to: i32,
 
 func spans_of [ s: string ] -> vec WrSpan
     out : vec WrSpan []
-    n   : i32 [ i32[ s.count ] ]
+    n   : i32 [ s.count ]
     i   : i32 [ 0 ]
     seg : i32 [ 0 ]
     bold   : bool [ false ]
@@ -226,7 +226,7 @@ func read_block [ b: WrBlock ]
     f : string lines[ 0 ]
     # a marker's own space kept: '- ' is an empty item
     t : string f.ltrim[]
-    tn : i32 [ i32[ t.count ] ]
+    tn : i32 [ t.count ]
     b.depth = indent_of[ f ] / 2
     b.done  = false
     b.num   = 0
@@ -236,7 +236,7 @@ func read_block [ b: WrBlock ]
     if [ is_fence[ t ] ]
         b.kind = 7
         b.lang = t.mid[ 3, tn - 3 ].trim[]
-        last : i32 [ i32[ lines.count ] ]
+        last : i32 [ lines.count ]
         if [ last > 1 && is_fence[ lines[ last - 1 ].trim[] ] ]
             last -= 1
         body : vec string []
@@ -321,7 +321,7 @@ class WrDoc
         lead   = 0
         no_eol = false
         lines : vec string tx.split[ "\n" ]
-        n : i32 [ i32[ lines.count ] ]
+        n : i32 [ lines.count ]
         # split may keep the empty piece after a last newline
         if [ n > 0 && lines[ n - 1 ].count == 0 ] n -= 1
         no_eol = tx.count > 0 && !tx.ends_with[ "\n" ]
@@ -440,7 +440,7 @@ class WrDoc
 
     func step_back [] -> bool
         if [ undo_t.count == 0 ] return false
-        k : i32 [ i32[ undo_t.count ] - 1 ]
+        k : i32 [ undo_t.count - 1 ]
         redo_t.push[ text[] ]
         redo_b.push[ cur ]
         redo_c.push[ ci ]
@@ -453,7 +453,7 @@ class WrDoc
 
     func step_on [] -> bool
         if [ redo_t.count == 0 ] return false
-        k : i32 [ i32[ redo_t.count ] - 1 ]
+        k : i32 [ redo_t.count - 1 ]
         undo_t.push[ text[] ]
         undo_b.push[ cur ]
         undo_c.push[ ci ]
@@ -502,12 +502,12 @@ class WrDoc
             if [ b ] ci = (at < 0) ? i32[ b.raw.count ] : at
             ai = ci
             return
-        n : i32 [ i32[ blocks.count ] ]
+        n : i32 [ blocks.count ]
         was : i32 [ cur ]
         cur = -1
         settle[ was ]
         # the settle may have taken or split blocks before i
-        moved : i32 [ i32[ blocks.count ] - n ]
+        moved : i32 [ blocks.count - n ]
         to : i32 [ (was >= 0 && was < i) ? i + moved : i ]
         if [ to < 0 || to >= blocks.count ] return
         cur = to
@@ -665,7 +665,7 @@ element WriterPage
             if [ sep ] continue
             for [ c: string ] in row
                 cells.push[ c ]
-            per.push[ i32[ row.count ] ]
+            per.push[ row.count ]
         if [ per.count == 0 ] return 0.0
         nc : i32 [ 0 ]
         for [ k: i32 ] in per
@@ -843,7 +843,7 @@ element WriterPage
     # 4 heading words
     func look_bytes [ r: string ] -> vec i32
         out : vec i32 []
-        n : i32 [ i32[ r.count ] ]
+        n : i32 [ r.count ]
         for [ i: i32 0, i < n, i += 1 ] out.push[ 0 ]
         fence : bool [ is_fence[ r.trim[] ] ]
         ls : i32 [ 0 ]
@@ -916,7 +916,7 @@ element WriterPage
     func wrap_rows [ r: string, cols: i32 ]
         rows_s = vec i32 []
         rows_e = vec i32 []
-        n : i32 [ i32[ r.count ] ]
+        n : i32 [ r.count ]
         ls : i32 [ 0 ]
         while [ ls <= n ]
             le : i32 [ ls ]
@@ -980,7 +980,7 @@ element WriterPage
         mono_lh = round[ cv.get_line_height[] * 1.5 ]
         mono_cw = cv.measure_text[ "MMMMMMMMMM" ].w / 10.0
         cv.set_font[ null ]
-        cols : i32 [ i32[ floor[ cw / mono_cw ] ] ]
+        cols : i32 [ floor[ cw / mono_cw ] ]
         if [ cols < 8 ] cols = 8
         wrap_rows[ b.raw, cols ]
         b.h = f32[ rows_s.count ] * mono_lh
@@ -1191,7 +1191,7 @@ element WriterPage
                 paint_active[ cv, b, x0, by, cw ]
                 continue
             # the pieces in view
-            n : i32 [ i32[ ceil[ b.h / WR_PIECE ] ] ]
+            n : i32 [ ceil[ b.h / WR_PIECE ] ]
             for [ p: i32 0, p < max[ n, 1 ], p += 1 ]
                 py : f32 [ by + f32[ p ] * WR_PIECE ]
                 if [ py + WR_PIECE + 16.0 < vt || py - 16.0 > vb ]
@@ -1232,9 +1232,9 @@ element WriterPage
         d : WrDoc doc
         b : WrBlock d.block[]
         if [ !b || rows_s.count == 0 ] return 0
-        ri : i32 [ i32[ floor[ (py - b.y) / mono_lh ] ] ]
-        ri = clamp[ ri, 0, i32[ rows_s.count ] - 1 ]
-        k : i32 [ i32[ round[ (px - col_x) / mono_cw ] ] ]
+        ri : i32 [ floor[ (py - b.y) / mono_lh ] ]
+        ri = clamp[ ri, 0, rows_s.count - 1 ]
+        k : i32 [ round[ (px - col_x) / mono_cw ] ]
         if [ k < 0 ] k = 0
         return byte_at[ b.raw, ri, k ]
 
@@ -1367,7 +1367,7 @@ element WriterPage
         if [ d.blocks.count == 0 ]
             d.blocks.push[ WrBlock [ raw: '' ] ]
             d.gen += 1
-        d.enter[ i32[ d.blocks.count ] - 1, -1 ]
+        d.enter[ d.blocks.count - 1, -1 ]
 
     public func on_key [ ev: Event ]
         d : WrDoc doc
@@ -1433,7 +1433,7 @@ element WriterPage
             b : WrBlock d.block[]
             if [ cmd ]
                 to : i32 [ (key == 268) ? 0
-                    : i32[ d.blocks.count ] - 1 ]
+                    : d.blocks.count - 1 ]
                 d.enter[ to, (key == 268) ? 0 : -1 ]
             el
                 ri : i32 row_of[ d.ci ]
@@ -1567,7 +1567,7 @@ element WriterPage
         if [ pv.kind == 7 || pv.kind == 13 ]
             d.enter[ d.cur - 1, -1 ]
             return
-        at : i32 [ i32[ pv.raw.count ] ]
+        at : i32 [ pv.raw.count ]
         pv.raw = pv.raw + b.raw
         pv.gap = b.gap
         d.blocks.remove[ d.cur ]
@@ -1712,9 +1712,9 @@ element WriterPage
         el [ kind == 9 ] pre = "1. "
         el [ kind == 12 ] pre = "- [ ] "
         el [ kind == 10 ] pre = "> "
-        old_lead : i32 [ i32[ r.count - bare.count ] ]
+        old_lead : i32 [ r.count - bare.count ]
         b.raw = pre + bare
-        pl : i32 [ i32[ pre.count ] ]
+        pl : i32 [ pre.count ]
         d.ci = clamp[ d.ci - old_lead + pl, pl, i32[ b.raw.count ] ]
         d.ai = d.ci
         d.changed[]
@@ -1728,7 +1728,7 @@ element WriterPage
         r  : string b.raw
         lo : i32 d.sel_lo[]
         hi : i32 d.sel_hi[]
-        ml : i32 [ i32[ m.count ] ]
+        ml : i32 [ m.count ]
         if [ lo >= ml && hi + ml <= r.count
              && r.mid[ lo - ml, ml ].compare[ m ] == 0
              && r.mid[ hi, ml ].compare[ m ] == 0 ]
@@ -2033,7 +2033,7 @@ func tok [ tk: vec fmt_token, col: i32, len: i32, kind: Syntax ]
 
 # the index just past the closing run of ch, or -1
 func close_run [ s: string, from: i32, ch: i32, run: i32 ] -> i32
-    n : i32 [ i32[ s.count ] ]
+    n : i32 [ s.count ]
     j : i32 [ from ]
     while [ j + run <= n ]
         hit : bool [ true ]
@@ -2045,7 +2045,7 @@ func close_run [ s: string, from: i32, ch: i32, run: i32 ] -> i32
 
 # code spans, emphasis, links and tags inside one line of prose
 func inline_tokens [ s: string, from: i32, tk: vec fmt_token ]
-    n : i32 [ i32[ s.count ] ]
+    n : i32 [ s.count ]
     j : i32 [ from ]
     while [ j < n ]
         c : i32 [ s[j] ]
@@ -2085,9 +2085,9 @@ func syntax [ src: path ] -> fmt_file
     if [ text ]
         lines   : text.split[ "\n" ]
         in_code : bool [ false ]
-        for [ li: i32 0, li < i32[ lines.count ], li += 1 ]
+        for [ li: i32 0, li < lines.count, li += 1 ]
             s  : string lines[ li ]
-            n  : i32 [ i32[ s.count ] ]
+            n  : i32 [ s.count ]
             tk : vec fmt_token []
             i  : i32 [ 0 ]
             while [ i < n && s[i] == 32 ] i += 1

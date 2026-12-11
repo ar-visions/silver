@@ -962,7 +962,7 @@ expect func t_canvas_drain [] -> bool
         webgfx_canvas_free[ src ]
         webgfx_canvas_free[ dst ]
         webgfx_drain[]
-        if [ i == 3 ] midway = i32[ Au.alloc_count[ typeid[ Canvas ] ] ]
+        if [ i == 3 ] midway = Au.alloc_count[ typeid[ Canvas ] ]
     after : i32 [ Au.alloc_count[ typeid[ Canvas ] ] ]
     cmds_after : i32 [ Au.alloc_count[ typeid[ Command ] ] ]
     log 'canvases live: {midway} after 4 frames, {after} after 8 frames'
@@ -1330,7 +1330,7 @@ expect func t_filter_blur_wide [] -> bool
     log 'filter blur wide: middle {mid} left edge {le} right edge {re} far {far}'
     webgfx_canvas_free[ src ]
     webgfx_canvas_free[ dst ]
-    d_ : i32 [ i32[ le ] - i32[ re ] ]
+    d_ : i32 [ le - re ]
     return mid > 180 && mid < 235 && le > 70 && le < 160 && d_ < 20 &&
         d_ > -20 && far < 3
 
@@ -1896,12 +1896,12 @@ expect func t_hevc_decode [] -> bool
     if [ dm.tracks.count == 0 ] return false
     t0 : DemuxTrack dm.tracks[ 0 ]
     dec : Decoder [ vk: gfx.vk ]
-    if [ !dec.config_hevc[ @t0.config[ 0 ], i32[ t0.config.count ] ] ]
+    if [ !dec.config_hevc[ @t0.config[ 0 ], t0.config.count ] ]
         return false
     samples : i64 [ 0 ]
     for [ s: DemuxSample ] in dm.ready
         if [ s.track == t0.id ]
-            dec.decode[ @s.data[ 0 ], i32[ s.data.count ], s.pts ]
+            dec.decode[ @s.data[ 0 ], s.data.count, s.pts ]
             samples += 1
     dec.finish[]
     out : handle [ fopen[ ho, 'wb' ] ]
@@ -1927,7 +1927,7 @@ expect func t_video_decode [] -> bool
         if [ t.kind == 1 ] vt = t
     if [ !vt ] return false
     dec : Decoder [ vk: gfx.vk ]
-    if [ !dec.config[ @vt.config[ 0 ], i32[ vt.config.count ] ] ]
+    if [ !dec.config[ @vt.config[ 0 ], vt.config.count ] ]
         return false
     for [ i: i64 0, i < vt.samples[], i += 1 ]
         pts : i64 [ vt.pts[ i ] ]
@@ -1999,7 +1999,7 @@ expect func t_video_blend [] -> bool
     free[ fb ]
     tr : DemuxTrack mp.tracks[ 0 ]
     st : VideoStream [ vk: gfx.vk, w: d_ ]
-    st.config[ @tr.config[ 0 ], i32[ tr.config.count ] ]
+    st.config[ @tr.config[ 0 ], tr.config.count ]
     for [ s: DemuxSample ] in mp.ready
         st.push[ @s.data[ 0 ], s.data.count,
                  s.pts * 1000000 / s.timescale, s.sync, true ]
@@ -2058,7 +2058,7 @@ expect func t_video_stream [] -> bool
     free[ fb ]
     tr : DemuxTrack mp.tracks[ 0 ]
     st : VideoStream [ vk: gfx.vk, w: d_, smooth: false ]
-    st.config[ @tr.config[ 0 ], i32[ tr.config.count ] ]
+    st.config[ @tr.config[ 0 ], tr.config.count ]
     for [ s: DemuxSample ] in mp.ready
         st.push[ @s.data[ 0 ], s.data.count,
                  s.pts * 1000000 / s.timescale, s.sync, true ]
@@ -2080,7 +2080,7 @@ expect func t_video_stream [] -> bool
         s : DemuxSample mp.ready[ i ]
         if [ s.sync && s.pts * 1000000 / s.timescale <= target ] key = i
     st.flush[]
-    st.config[ @tr.config[ 0 ], i32[ tr.config.count ] ]
+    st.config[ @tr.config[ 0 ], tr.config.count ]
     for [ i: i64 key, i < mp.ready.count, i += 1 ]
         s : DemuxSample mp.ready[ i ]
         at  : i64 [ s.pts * 1000000 / s.timescale ]
@@ -2092,8 +2092,8 @@ expect func t_video_stream [] -> bool
         if [ !first ] usleep[ 5000 ]
     shown : i64 [ (first) ? first.pts : -1 ]
     log 'video stream: {seen} of {mp.ready.count} pictures once each, ordered {ordered}, decoded {st.decoded}; seek to 1 s shows {shown} us'
-    return seen == i32[
-        mp.ready.count ] && ordered && shown >= 960000 && shown <= target
+    return seen == (
+        mp.ready.count) && ordered && shown >= 960000 && shown <= target
 
 # aac fragments streamed: a 440 Hz tone and a clock of 1 s
 expect func t_audio_stream [] -> bool
@@ -2107,7 +2107,7 @@ expect func t_audio_stream [] -> bool
     free[ fb ]
     tr : DemuxTrack mp.tracks[ 0 ]
     st : AudioStream []
-    if [ !st.config[ @tr.config[ 0 ], i32[ tr.config.count ] ] ]
+    if [ !st.config[ @tr.config[ 0 ], tr.config.count ] ]
         return false
     for [ s: DemuxSample ] in mp.ready
         st.push[ @s.data[ 0 ], s.data.count,
@@ -2224,13 +2224,13 @@ func webgfx_video_new [ bytes: @u8, n: i64 ] -> i32
         if [ t.kind == 1 && t.config.count > 0 && !v.track ] v.track = t
     if [ !v.track || v.track.samples[] == 0 ] return 0
     v.dec = Decoder [ vk: gfx.vk ]
-    if [ !v.dec.config[ @v.track.config[ 0 ], i32[ v.track.config.count ] ] ]
+    if [ !v.dec.config[ @v.track.config[ 0 ], v.track.config.count ] ]
         return 0
     v.bt709  = v.dec.height >= 720
     # the first aac track plays beside the picture
     for [ t: DemuxTrack ] in v.demux.tracks
         if [ t.kind == 2 && t.config.count > 0 && !v.audio ]
-            v.audio = aac_clip[ @t.config[ 0 ], i32[ t.config.count ],
+            v.audio = aac_clip[ @t.config[ 0 ], t.config.count,
                                 v.bytes, t.offsets, t.sizes, t.shift ]
     v.planes = vec i32 []
     v.planes.push[ webgfx_plane_new[ v.dec.width, v.dec.height ] ]
@@ -2359,7 +2359,7 @@ func webgfx_video_seek [ id: i32, t: f64 ]
         if [ tr.sync[ i ] != 0 && v.seconds[ tr.pts[ i ] ] <= t ]
             key = i
     v.dec = Decoder [ vk: gfx.vk ]
-    v.dec.config[ @tr.config[ 0 ], i32[ tr.config.count ] ]
+    v.dec.config[ @tr.config[ 0 ], tr.config.count ]
     v.next  = key
     v.shown = -1
 
@@ -2415,12 +2415,12 @@ func webgfx_demux_inits [ id: i32 ] -> i32
 
 func webgfx_demux_tracks [ id: i32 ] -> i32
     m : demux_of[ id ]
-    return (m) ? i32[ m.tracks.count ] : 0
+    return (m) ? m.tracks.count : 0
 
 # 8 values: id, kind, codec, timescale, w, h, channels, rate
 func webgfx_demux_track [ id: i32, i: i32, info: @i64 ]
     m : demux_of[ id ]
-    if [ !m || i < 0 || i >= i32[ m.tracks.count ] ] return
+    if [ !m || i < 0 || i >= m.tracks.count ] return
     t : DemuxTrack m.tracks[ i ]
     info[0] = t.id
     info[1] = i64[ t.kind ]
@@ -2435,7 +2435,7 @@ func webgfx_demux_track [ id: i32, i: i32, info: @i64 ]
 func webgfx_demux_track_config [ id: i32, i: i32, out: @u8,
                                  cap: i32 ] -> i32
     m : demux_of[ id ]
-    if [ !m || i < 0 || i >= i32[ m.tracks.count ] ] return 0
+    if [ !m || i < 0 || i >= m.tracks.count ] return 0
     t : DemuxTrack m.tracks[ i ]
     n : i32 [ t.config.count ]
     if [ n > 0 && n <= cap && out ] memcpy[ out, @t.config[ 0 ], n ]
@@ -2444,12 +2444,12 @@ func webgfx_demux_track_config [ id: i32, i: i32, out: @u8,
 # samples ready, and the one at i: 6 values and its bytes
 func webgfx_demux_samples [ id: i32 ] -> i32
     m : demux_of[ id ]
-    return (m) ? i32[ m.ready.count ] : 0
+    return (m) ? m.ready.count : 0
 
 # track, dts, pts, duration, timescale, sync; returns its size
 func webgfx_demux_sample [ id: i32, i: i32, info: @i64 ] -> i64
     m : demux_of[ id ]
-    if [ !m || i < 0 || i >= i32[ m.ready.count ] ] return -1
+    if [ !m || i < 0 || i >= m.ready.count ] return -1
     s : DemuxSample m.ready[ i ]
     info[0] = s.track
     info[1] = s.dts
@@ -2461,7 +2461,7 @@ func webgfx_demux_sample [ id: i32, i: i32, info: @i64 ] -> i64
 
 func webgfx_demux_sample_data [ id: i32, i: i32, out: @u8 ]
     m : demux_of[ id ]
-    if [ !m || i < 0 || i >= i32[ m.ready.count ] ] return
+    if [ !m || i < 0 || i >= m.ready.count ] return
     s : DemuxSample m.ready[ i ]
     if [ s.data.count > 0 ] memcpy[ out, @s.data[ 0 ], s.data.count ]
 

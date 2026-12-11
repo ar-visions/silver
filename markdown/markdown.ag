@@ -101,7 +101,7 @@ element markdown : trinity
         quote   : string ''
         code    : string ''
         in_code : bool [ false ]
-        for [ i: i32 0, i < i32[ lines.count ], i += 1 ]
+        for [ i: i32 0, i < lines.count, i += 1 ]
             raw : string lines[ i ]
             t   : string raw.trim[]
             tn  : i32 [ i32 t.count ]
@@ -276,7 +276,7 @@ element markdown : trinity
         sw : cv.measure_text[ ' ' ]
         for [ s: MdSpan ] in sp
             words : s.text.split[ ' ' ]
-            for [ k: i32 0, k < i32[ words.count ], k += 1 ]
+            for [ k: i32 0, k < words.count, k += 1 ]
                 wtx : string words[ k ]
                 if [ wtx.count == 0 ] continue
                 m : cv.measure_text[ wtx ]
@@ -347,7 +347,7 @@ element markdown : trinity
                     MdItem [ kind: 2, x: 0.0, y: 0.0, w: cw, h: rh,
                              r: 8.0, color: '#1a1e28' ] ]
                 cy : f32 [ 8.0 ]
-                for [ k: i32 0, k < i32[ clines.count ], k += 1 ]
+                for [ k: i32 0, k < clines.count, k += 1 ]
                     it.push[
                         MdItem [ kind: 0, x: 12.0, y: cy, w: cw - 24.0,
                                  h: lh, fs: 14,
@@ -600,7 +600,7 @@ func syntax [ src: path ] -> fmt_file
     if [ text ]
         lines   : text.split[ '\n' ]
         in_code : bool [ false ]
-        for [ li: i32 0, li < i32[ lines.count ], li += 1 ]
+        for [ li: i32 0, li < lines.count, li += 1 ]
             s  : string lines[ li ]
             n  : i32 [ i32 s.count ]
             tk : vec fmt_token []

@@ -1001,10 +1001,10 @@ element ColorPick
 
     # a display colour and alpha as a stop (0xAABBGGRR)
     func packed_a [ c: rgba, al: f32 ] -> u32
-        r : u32 [ u32[ clamp[ c.r, 0.0, 1.0 ] * 255.0 ] ]
-        g : u32 [ u32[ clamp[ c.g, 0.0, 1.0 ] * 255.0 ] ]
-        b : u32 [ u32[ clamp[ c.b, 0.0, 1.0 ] * 255.0 ] ]
-        av : u32 [ u32[ clamp[ al, 0.0, 1.0 ] * 255.0 ] ]
+        r : u32 [ clamp[ c.r, 0.0, 1.0 ] * 255.0 ]
+        g : u32 [ clamp[ c.g, 0.0, 1.0 ] * 255.0 ]
+        b : u32 [ clamp[ c.b, 0.0, 1.0 ] * 255.0 ]
+        av : u32 [ clamp[ al, 0.0, 1.0 ] * 255.0 ]
         return (av << 24) | (b << 16) | (g << 8) | r
 
     func packed [ c: rgba ] -> u32
@@ -1025,8 +1025,8 @@ element ColorPick
         cv.rect_to[ x, y, w, h ]
         cv.paint[]
         cv.fill_color[ rgba [ '#5c5c64' ] ]
-        rows : i32 [ i32[ ceil[ h / 4.0 ] ] ]
-        cols_n : i32 [ i32[ ceil[ w / 4.0 ] ] ]
+        rows : i32 [ ceil[ h / 4.0 ] ]
+        cols_n : i32 [ ceil[ w / 4.0 ] ]
         for [ j: i32 0, j < rows, j += 1 ]
             for [ i: i32 0, i < cols_n, i += 1 ]
                 if [ (i + j) % 2 == 0 ] continue

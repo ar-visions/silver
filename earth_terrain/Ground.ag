@@ -107,7 +107,7 @@ func land_table [] -> vec LandBrush
 func land_brush_buf [ vk: vk_context ] -> Buffer
     t : vec LandBrush land_table[]
     nms : vec string land_normals[]
-    n : i32 [ i32[ t.count ] ]
+    n : i32 [ t.count ]
     b : Buffer [ vk: vk, size: i64[ n * 5 ] * 16, u_storage: true,
                  m_host_visible: true, m_host_coherent: true ]
     d : @f32 [ b.data ]

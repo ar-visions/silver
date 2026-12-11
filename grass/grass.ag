@@ -61,7 +61,7 @@ Plant GrassField
         used : vec bool []
         for [ k: GrassKind ] in book.kinds
             used.push[ false ]
-        nk : i32 [ i32[ book.kinds.count ] ]
+        nk : i32 [ book.kinds.count ]
         for [ n: i32 0, n < min[ blend, nk ], n += 1 ]
             bi : i32 [ -1 ]
             for [ i: i32 0, i < nk, i += 1 ]
@@ -453,7 +453,7 @@ element grass : trinity
     func on_key [ ev: Event ]
         if [ ev.key.state && book && book.kinds.count > 0 ]
             k : i32 [ i32 ev.key.unicode ]
-            nk : i32 [ i32[ book.kinds.count ] ]
+            nk : i32 [ book.kinds.count ]
             if [ k == 78 || k == 80 ]
                 at = (k == 78) ? (at + 1) % nk : (at + nk - 1) % nk
                 species = book.kinds[ at ].ident

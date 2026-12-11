@@ -312,13 +312,13 @@ class SVGModel
             by : f32 [ off_y + m.apply_y[ pt.bx, pt.by ] * s ]
             g = linear_gradient[ ax, ay, bx, by ]
         for [ i: i32 0, i < pt.offs.count, i += 1 ]
-            r : u32 [ u32[ clamp[ pt.cols[ i * 4 ], 0.0, 1.0 ] * 255.0 ] ]
-            gr : u32 [ u32[ clamp[ pt.cols[ i * 4 + 1 ], 0.0, 1.0 ]
-                            * 255.0 ] ]
-            b : u32 [ u32[ clamp[ pt.cols[ i * 4 + 2 ], 0.0, 1.0 ]
-                           * 255.0 ] ]
-            av : u32 [ u32[ clamp[ pt.cols[ i * 4 + 3 ] * al, 0.0, 1.0 ]
-                            * 255.0 ] ]
+            r : u32 [ clamp[ pt.cols[ i * 4 ], 0.0, 1.0 ] * 255.0 ]
+            gr : u32 [ clamp[ pt.cols[ i * 4 + 1 ], 0.0, 1.0 ]
+                            * 255.0 ]
+            b : u32 [ clamp[ pt.cols[ i * 4 + 2 ], 0.0, 1.0 ]
+                           * 255.0 ]
+            av : u32 [ clamp[ pt.cols[ i * 4 + 3 ] * al, 0.0, 1.0 ]
+                            * 255.0 ]
             # the canvas reads a stop as 0xAABBGGRR
             g.add_stop[ pt.offs[ i ], (av << 24) | (b << 16)
                                       | (gr << 8) | r ]
@@ -391,8 +391,8 @@ class SVGModel
         pad : f32 [ max[ max[ sig, tot ], ssig ] * 3.0 + sw_ + 2.0 ]
         lx : f32 [ floor[ x0 - pad ] ]
         ly : f32 [ floor[ y0 - pad ] ]
-        lw : i32 [ i32[ ceil[ x1 + pad - lx ] ] ]
-        lh : i32 [ i32[ ceil[ y1 + pad - ly ] ] ]
+        lw : i32 [ ceil[ x1 + pad - lx ] ]
+        lh : i32 [ ceil[ y1 + pad - ly ] ]
         if [ lw < 1 || lh < 1 ] return
         if [ !blur_layer ]
             blur_layer = Canvas [ vk: cv.vk, w: cv.w, width: lw,
@@ -1801,7 +1801,7 @@ func svg_entities [ raw: string ] -> string
     out : vec u8 []
     i : i64 [ 0 ]
     while [ i < raw.count ]
-        c : u8 [ u8[ raw.chars[ i ] ] ]
+        c : u8 [ raw.chars[ i ] ]
         semi : i64 [ -1 ]
         if [ c == 38 ]
             for [ j: i64 i + 1, j < raw.count && j < i + 12, j += 1 ]
@@ -1822,7 +1822,7 @@ func svg_entities [ raw: string ] -> string
         el [ nm.count > 1 && nm.chars[ 0 ] == '#' ]
             hex : bool [ nm.chars[ 1 ] == 'x' || nm.chars[ 1 ] == 'X' ]
             for [ k: i64 (hex) ? 2 : 1, k < nm.count, k += 1 ]
-                d : u32 [ u32[ u8[ nm.chars[ k ] ] ] ]
+                d : u32 [ u8[ nm.chars[ k ] ] ]
                 v : u32 [ (d >= 97) ? d - 87 : (d >= 65) ? d - 55
                           : d - 48 ]
                 cp = cp * ((hex) ? 16 : 10) + v
@@ -1879,7 +1879,7 @@ func svg_text_of [ nd: SVGNode ] -> string
     # a space waits for the next word: none at either end
     owed : bool [ false ]
     for [ i: i64 0, i < all.count, i += 1 ]
-        c : u8 [ u8[ all.chars[ i ] ] ]
+        c : u8 [ all.chars[ i ] ]
         if [ c == 32 || c == 9 || c == 10 || c == 13 ]
             owed = out.count > 0
         el
@@ -1891,7 +1891,7 @@ func svg_text_of [ nd: SVGNode ] -> string
 
 # the next code point of utf-8 text at i; i moves past it
 func svg_next_cp [ t: string, i: vec i64 ] -> u32
-    c : u32 [ u32[ u8[ t.chars[ i[ 0 ] ] ] ] ]
+    c : u32 [ u8[ t.chars[ i[ 0 ] ] ] ]
     n : i64 [ (c < 128) ? 1 : (c < 224) ? 2 : (c < 240) ? 3 : 4 ]
     cp : u32 [ (n == 1) ? c : (n == 2) ? c & 31 : (n == 3) ? c & 15
                : c & 7 ]

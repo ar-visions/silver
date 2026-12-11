@@ -749,7 +749,7 @@ class PlaySession
         pbw_str[ w, 4, '' ]
         pbw_str[ w, 5, 'unknown' ]
         pbw_str[ w, 6, 'android-google' ]
-        pbw_int[ w, 7, i64[ time[ null ] ] ]
+        pbw_int[ w, 7, time[ null ] ]
         pbw_int[ w, 8, gsf_version[] ]
         pbw_str[ w, 9, dev_name[] ]
         pbw_int[ w, 10, dev_sdk[] ]
@@ -1384,7 +1384,7 @@ element PlayApps : trinity
         if [ phase != 'list' || !apps || busy || row_h <= 0.0 ] return
         p : vec2f ev.mouse.pos
         if [ p.y < list_y ] return
-        i : i32 [ i32[ (p.y - list_y + scroll_y) / row_h ] ]
+        i : i32 [ (p.y - list_y + scroll_y) / row_h ]
         if [ i < 0 || i >= apps.count ] return
         ev.no_default = true
         if [ apps[ i ].state == 'here' ] return

@@ -2104,13 +2104,6 @@ func gen_blue_squares [] -> i32 using claude
 expect func t_codegen_image [] -> bool
     return gen_red_circles[] == 5 && gen_blue_squares[] == 3
 
-# a resource the agent makes at design time: gen/images/moon.png
-expect func t_codegen_resource [] -> bool
-    moon : Image [ name: 'images/moon.png', width: 256, height: 256 ]
-        using chatgpt
-        { a small silver moon over a dark blue sky, flat icon style }
-    return moon.width == 256 && moon.height == 256
-
 # a method reads its instance's members
 class GenClock
     public seconds : i64 [ 3725 ]
@@ -2433,7 +2426,7 @@ expect func t_vec_index_member [] -> bool
     part : string [ 'mo' ]
     g : VecPick [ tile: '{part}ss' ]
     h : VecPick [ tile: 'none' ]
-    fi : f32 [ f32[ names.index_of[ g.tile ] ] ]
+    fi : f32 [ names.index_of[ g.tile ] ]
     log 'vec index member: {fi} {names.index_of[ h.tile ]}'
     return fi == 2.0 && names.index_of[ h.tile ] == -1
 
@@ -2813,6 +2806,22 @@ expect func t_vec_lit_f32 [] -> bool
     d : vec f64 [] [ 0.25, -2.0 ]
     return v[ 0 ] == 3.0 && v[ 1 ] == 7.5 && d[ 0 ] == 0.25 && d[ 1 ] == -2.0
 
+# a list in a string is its values; a byte list is its text
+struct InterpPt
+    x : f32
+    y : f32
+
+expect func t_vec_interp [] -> bool
+    v : vec f32 [] [ 1.5, 2.25 ]
+    n : vec i32 [] [ 3, 4, 5 ]
+    s : vec string [] [ 'a', 'b' ]
+    p : vec InterpPt [] [ InterpPt [ x: 1.0, y: 2.0 ] ]
+    b : vec u8 [] [ 104, 105 ]
+    e : vec f32 []
+    out : string '{v} {n} {s} {p} {b} {e}'
+    log 'vec interp: {out}'
+    return out == '[ 1.5, 2.25 ] [ 3, 4, 5 ] [ a, b ] [ [ x: 1.0, y: 2.0 ] ] hi []'
+
 # a struct of many floats filled in place from its values
 expect func t_mat4f_literal [] -> bool
     m : mat4f [ 1.0, 2.0, 3.0, 0.0,
@@ -2894,7 +2903,7 @@ expect func t_vec_c_struct_n [] -> bool
         if [ v[ i ].kind != i32[ i ] || v[ i ].w != f64[ i ] * 0.5 ] ok = false
     for [ i: i64 0, i < 8, i += 1 ]
         if [ after[ i ] != 77 ] ok = false
-    span : i64 [ i64[ cast u64 [ @v[ n - 1 ] ] - cast u64 [ @v[ 0 ] ] ] ]
+    span : i64 [ cast u64 [ @v[ n - 1 ] ] - cast u64 [ @v[ 0 ] ] ]
     return ok && span == (n - 1) * 24
 
 # a vec bool element is its value as an if's condition

@@ -144,7 +144,7 @@ func font_families [ fixed: bool ] -> vec FindHit
         fam : cstr [ face.family_name ]
         # FT_FACE_FLAG_FIXED_WIDTH; style bits: italic 1, bold 2
         mono : bool [ (face.face_flags & 4) != 0 ]
-        off  : i32 [ i32[ face.style_flags & 3 ] ]
+        off  : i32 [ face.style_flags & 3 ]
         name : string [ (fam) ? string [ fam ] : '' ]
         FT_Done_Face[ face ]
         if [ name.count == 0 || (fixed && !mono) ] continue
@@ -189,8 +189,8 @@ func nav_sorted [ entries: vec path ] -> vec path
         nm : string e.filename[].lcase[]
         k  : string [ (e.is_dir[]) ? nm : '{e.ext[].lcase[]}\t{nm}' ]
         # insertion: the first key past it takes the place
-        at : i32 [ i32[ keys.count ] ]
-        for [ i: i32 0, i < i32[ keys.count ], i += 1 ]
+        at : i32 [ keys.count ]
+        for [ i: i32 0, i < keys.count, i += 1 ]
             if [ k.compare[ keys[ i ] ] < 0 ]
                 at = i
                 break
@@ -308,11 +308,11 @@ class AppIcon
                 x1 : f32 [ x0 + fx ]
                 acc : local f32 [ 4 ] [ 0.0, 0.0, 0.0, 0.0 ]
                 wt  : f32 [ 0.0 ]
-                for [ sy: i32 i32[ y0 ], f32[ sy ] < y1 && sy < sh, sy += 1 ]
+                for [ sy: i32 y0, f32[ sy ] < y1 && sy < sh, sy += 1 ]
                     wy : f32 [
                         min[ f32[ sy + 1 ], y1 ]
                         - max[ f32[ sy ], y0 ] ]
-                    for [ sx: i32 i32[ x0 ], f32[ sx ] < x1 && sx < sw, sx += 1 ]
+                    for [ sx: i32 x0, f32[ sx ] < x1 && sx < sw, sx += 1 ]
                         w_ : f32 [
                             wy
                             * (min[ f32[ sx + 1 ], x1 ] - max[ f32[ sx ], x0 ]) ]

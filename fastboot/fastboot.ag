@@ -131,7 +131,7 @@ class Fastboot
             left : i64 [ size ]
             while [ left > 0 ]
                 want : i32 [ (left > chunk) ? chunk : i32[ left ] ]
-                got : i32 [ i32[ fread[ @buf[0], 1, want, fh ] ] ]
+                got : i32 [ fread[ @buf[0], 1, want, fh ] ]
                 if [ got <= 0 || fb_usb_write[ @buf[0], got ] != got ]
                     fclose[ fh ]
                     problem = 'download of {file} broke off'
@@ -177,7 +177,7 @@ func hex8 [ n: i64 ] -> string
     out : string ''
     v : i64 [ n ]
     for [ i: i32 0, i < 8, i += 1 ]
-        d : i32 [ i32[ v & 15 ] ]
+        d : i32 [ v & 15 ]
         out = '{digits.mid[ d, 1 ]}{out}'
         v = v >> 4
     return out
@@ -192,7 +192,7 @@ func put_le [ fh: handle, v: i64, n: i32 ]
 func get_le [ fh: handle, n: i32 ] -> i64
     v : i64 [ 0 ]
     for [ i: i32 0, i < n, i += 1 ]
-        v = v | (i64[ fgetc[ fh ] & 255 ] << (8 * i))
+        v = v | ((fgetc[ fh ] & 255) << (8 * i))
     return v
 
 # Android's sparse format: one image as pieces of at most max
@@ -322,7 +322,7 @@ func vbmeta_disabled [ src: string, dst: string ] -> bool
     data : new u8 [ n ]
     fh : handle fopen[ src.chars, 'rb' ]
     if [ !fh ] return false
-    got : i64 [ i64[ fread[ @data[0], 1, n, fh ] ] ]
+    got : i64 [ fread[ @data[0], 1, n, fh ] ]
     fclose[ fh ]
     if [ got != n ] return false
     # AVB0, its magic
@@ -332,7 +332,7 @@ func vbmeta_disabled [ src: string, dst: string ] -> bool
     data[ 123 ] = data[ 123 ] | 3
     out : handle fopen[ dst.chars, 'wb' ]
     if [ !out ] return false
-    put : i64 [ i64[ fwrite[ @data[0], 1, n, out ] ] ]
+    put : i64 [ fwrite[ @data[0], 1, n, out ] ]
     fclose[ out ]
     return put == n
 

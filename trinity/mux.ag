@@ -24,9 +24,9 @@ func resample [ pcm: @i16, nfr: i32, channels: i32, rate: i32,
         next_i : i32 [ (near + 1 < nfr) ? near + 1 : near ]
         fr : f64 [ p - f64[ near ] ]
         l  : i16 [
-            i16[
+            
                 f64[ pcm[ near * channels ] ] * (1.0 - fr)
-                + f64[ pcm[ next_i * channels ] ] * fr ] ]
+                + f64[ pcm[ next_i * channels ] ] * fr ]
         r  : i16 [
             (channels > 1)
             ? i16[ f64[ pcm[ near * channels + 1 ] ] * (1.0 - fr) + f64[ pcm[ next_i * channels + 1 ] ] * fr ] : l ]
@@ -112,9 +112,9 @@ class Denoise
             for [ k: i32 0, k < 480, k += 1 ]
                 v : f32 [ fout[ k ] ]
                 s : i16 [
-                    i16[
+                    
                         (v > 32767.0) ? 32767.0
-                        : ((v < -32768.0) ? -32768.0 : v) ] ]
+                        : ((v < -32768.0) ? -32768.0 : v) ]
                 frm[ k * 2 ]     = s
                 frm[ k * 2 + 1 ] = s
             out.put[ @frm[ 0 ], 480 ]
@@ -1158,7 +1158,7 @@ expect func t_aac_encode [] -> bool
     for [ b: i32 0, b < 8, b += 1 ]
         for [ i: i32 0, i < 1024, i += 1 ]
             v : i16 [
-                i16[ sin[ f64[ b * 1024 + i ] * 0.0576 ] * 12000.0 ] ]
+                sin[ f64[ b * 1024 + i ] * 0.0576 ] * 12000.0 ]
             pcm[ i * 2 ]     = v
             pcm[ i * 2 + 1 ] = v
         n : i32 [ a.encode[ @pcm[ 0 ], @out[ 0 ], 8192 ] ]

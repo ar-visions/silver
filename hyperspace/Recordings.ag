@@ -27,11 +27,11 @@ func hs_when [ ms: i64 ] -> string
 
 # a value after 'key=' in a capture's words, '' none
 func hs_word [ tx: string, key: string ] -> string
-    at : i32 [ i32[ tx.index_of[ ' {key}=' ] ] ]
+    at : i32 [ tx.index_of[ ' {key}=' ] ]
     if [ at < 0 ] return ''
     from : i32 [ at + i32[ key.count ] + 2 ]
     rest : string tx.mid[ from, tx.count - from ]
-    sp : i32 [ i32[ rest.index_of[ ' ' ] ] ]
+    sp : i32 [ rest.index_of[ ' ' ] ]
     return (sp >= 0) ? rest.mid[ 0, sp ] : rest
 
 # every recording in the app's folders, newest first; gaze's kind is
@@ -72,7 +72,7 @@ func hs_sessions [] -> vec HsSession
                     ? 'edges' : 'gaze'
             out.push[ s ]
     # newest first
-    for [ i: i32 1, i < i32[ out.count ], i += 1 ]
+    for [ i: i32 1, i < out.count, i += 1 ]
         for [ j: i32 i, j > 0 && out[ j ].first > out[ j - 1 ].first,
               j -= 1 ]
             t : HsSession out[ j ]

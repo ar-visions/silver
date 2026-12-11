@@ -5649,6 +5649,32 @@ AU_EXPORT Au Au_member_object(Au a, Au_t m) {
     return result;
 }
 
+// a struct's fields as text: [ x: 1.0, y: 2.0 ]
+static void struct_text(Au_t t, string res, u8* ptr) {
+    append(res, "[ ");
+    bool once = false;
+    for (num i = 0; i < t->members.count; i++) {
+        Au_t m = (Au_t)t->members.origin[i];
+        if (m->member_type != AU_MEMBER_VAR) continue;
+        if (once) append(res, ", ");
+        append(res, m->ident);
+        append(res, ": ");
+        u8* fp = ptr + m->offset;
+        if (m->type->traits & (AU_TRAIT_PRIMITIVE | AU_TRAIT_ENUM))
+            serialize(m->type, res, (Au)fp);
+        else if (m->type->traits & AU_TRAIT_STRUCT)
+            struct_text(m->type, res, fp);
+        else {
+            Au e = *(Au*)fp;
+            string es = e ? Au_cast_string(e) : null;
+            if (es) concat(res, es);
+            else    append(res, "null");
+        }
+        once = true;
+    }
+    append(res, " ]");
+}
+
 AU_EXPORT string Au_cast_string(Au a) {
     Au_t type = isa(a);
     
@@ -5668,6 +5694,35 @@ AU_EXPORT string Au_cast_string(Au a) {
     Au a_header = header(a);
     bool  once = false; 
     if (instanceof(a, string)) return (string)a;
+    // a list: its elements, [ 1, 2 ]; a byte list is its text
+    if (instanceof(a, vector)) {
+        vector v  = (vector)a;
+        Au_t   et = vector_elem_type(v);
+        num    n  = len(v);
+        if (et == typeid(u8) || et == typeid(i8)) {
+            num k = 0;
+            while (k < n && ((cstr)vector_vget(v, 0))[k]) k++;
+            return new(string, chars, (cstr)vector_vget(v, 0), ref_length, k);
+        }
+        string res = new(string, alloc, 64);
+        append(res, n ? "[ " : "[");
+        for (num i = 0; i < n; i++) {
+            if (i) append(res, ", ");
+            ARef slot = vector_vget(v, i);
+            if (et->traits & (AU_TRAIT_PRIMITIVE | AU_TRAIT_ENUM))
+                serialize(et, res, (Au)slot);
+            else if (et->traits & AU_TRAIT_STRUCT)
+                struct_text(et, res, (u8*)slot);
+            else {
+                Au e = *(Au*)slot;
+                string es = e ? Au_cast_string(e) : null;
+                if (es) concat(res, es);
+                else    append(res, "null");
+            }
+        }
+        append(res, n ? " ]" : "]");
+        return res;
+    }
     string res = new(string, alloc, 1024);
     if (type->traits & AU_TRAIT_PRIMITIVE)
         serialize(type, res, a);

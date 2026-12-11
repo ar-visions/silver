@@ -435,7 +435,7 @@ class Stage
         for [ r: Running ] in runs
             if [ r.target != host ] continue
             for [ d: DrawRun ] in r.draws
-                for [ i: i32 i32[ host.models.count ] - 1, i >= 0,
+                for [ i: i32 host.models.count - 1, i >= 0,
                       i -= 1 ]
                     if [ host.models[ i ] == d.model ]
                         host.models.remove[ i ]

@@ -3400,6 +3400,8 @@ static void silver_package(silver a) { }
 // complete until the module's assets are baked. same launch as --test.
 static void silver_run_exports(silver a) {
     if (a->error || a->is_external) return;
+    // a --fix_casts build rewrites source, it installs nothing
+    for (silver p = a; p; p = p->is_child) if (p->fix_casts) return;
     // a cross product cannot run here; the native build ran them
     if (a->platform && len(a->platform) && cmp(a->platform, "native") != 0)
         return;
@@ -3453,7 +3455,7 @@ static void silver_run_tests(silver a) {
 // the ABI of what silver emits: bump it when object layouts, method
 // slots, calls or the runtime calls change. a fix that leaves the
 // emitted code as it was keeps it, and nothing rebuilds for it
-#define SILVER_ABI 1
+#define SILVER_ABI 2
 
 // the stamp a product is built under: the number above, and a hash
 // of Au's own headers (its object layout), so that never goes unseen
@@ -4076,12 +4078,16 @@ AU_EXPORT void silver_init(silver a) {
     ((aether)a)->share_name = hold(install_name);
     symbol build_tag = silver_build_tag(a);
     string ext_tag   = silver_ext_tag(a);
-    a->product_link = f(path, "%o/%o%o%s.product", a->build_dir,
-        install_name, ext_tag, build_tag);
-    a->artifacts_path = f(path, "%o/%o%o%s.artifacts", a->build_dir,
-        install_name, ext_tag, build_tag);
-    a->source_path = f(path, "%o/%o%o%s.source", a->build_dir,
-        install_name, ext_tag, build_tag);
+    // an import built with its importer's settings keeps its own link
+    // and records, as its product: a plain build never takes its place
+    string dh = len(a->defs_hash) ? f(string, "-%o", a->defs_hash)
+                                  : string("");
+    a->product_link = f(path, "%o/%o%o%o%s.product", a->build_dir,
+        install_name, ext_tag, dh, build_tag);
+    a->artifacts_path = f(path, "%o/%o%o%o%s.artifacts", a->build_dir,
+        install_name, ext_tag, dh, build_tag);
+    a->source_path = f(path, "%o/%o%o%o%s.source", a->build_dir,
+        install_name, ext_tag, dh, build_tag);
     if (!a->format || !len(a->format))
         a->format = f(path, "%o/syntax/%o.f", a->install, a->name);
 
@@ -5707,7 +5713,12 @@ static array parse_tokens(silver a, Au input, array output) { sequencer
             continue;
         }
 
-        if (chr == '"' || chr == '\'') {
+        // an apostrophe right after an interpolation ({name}'s) is
+        // text, not a quote: it reads with its word
+        bool apos = chr == '\'' && index > 0 &&
+            idx(input_string, index - 1) == '}' && index + 1 < length &&
+            isalpha(idx(input_string, index + 1));
+        if ((chr == '"' || chr == '\'') && !apos) {
             i32 quote_char = chr;
             num start = index;
             index += 1;
@@ -5827,6 +5838,13 @@ static array parse_tokens(silver a, Au input, array output) { sequencer
                                 neighbor, start > 0 && !isspace(idx(input_string, start - 1)),
                                 column, start - line_start));
             }
+            // a quoted string over several lines: its newlines
+            // counted, so the tokens after it keep their lines
+            for (num q = start; q < index; q++)
+                if (idx(input_string, q) == '\n') {
+                    line_num  += 1;
+                    line_start = q + 1;
+                }
             continue;
         }
 
@@ -6772,13 +6790,24 @@ enode silver_read_enode(silver a, etype mdl_expect, bool from_ref, bool load) { 
                         eq(close0, "]") && len(expr) > 2) {
                     cast_open  = open0;
                     cast_close = close0;
-                    cast_n     = len(expr) - 2;
+                    // parentheses only for an operator outside brackets
+                    // (a + b), never a name chain or a call (a.b[ c ])
+                    cast_n     = 1;
+                    int depth  = 0;
+                    for (int k = 1; k < len(expr) - 1; k++) {
+                        token q = (token)expr->origin[k];
+                        if (eq(q, "[") || eq(q, "(")) depth++;
+                        else if (eq(q, "]") || eq(q, ")")) depth--;
+                        else if (!depth && q->syntax == Syntax__op &&
+                                 !eq(q, ".") && !eq(q, "->"))
+                            cast_n = 2;
+                    }
                     // the value's own type, read without building
                     array inner = array(alloc, len(expr));
                     for (int k = 1; k < len(expr) - 1; k++)
                         push(inner, expr->origin[k]);
                     // its one token, read before the tokens are let go
-                    token one = cast_n == 1 ? (token)inner->origin[0] : null;
+                    token one = len(inner) == 1 ? (token)inner->origin[0] : null;
                     push_tokens(a, (tokens)inner, 0);
                     bool  nb = a->no_build;
                     token so = a->statement_origin;
@@ -6827,9 +6856,10 @@ enode silver_read_enode(silver a, etype mdl_expect, bool from_ref, bool load) { 
             for (int k = 0; declared && res0 && cm && k + 4 < len(cm); k += 5)
                 if (cm->origin[k] == (Au)res0 &&
                         canonical(res0) == canonical(mdl_found)) {
+                    // the whole value: no parentheses needed
                     cast_redundant(a, (token)cm->origin[k + 1],
                         (token)cm->origin[k + 2], (token)cm->origin[k + 3],
-                        (i32)*(i64*)cm->origin[k + 4], mdl_found);
+                        1, mdl_found);
                     break;
                 }
             enode conv = e_create(a, mdl_expect, (Au)res0, false);
@@ -14700,7 +14730,10 @@ static array read_expression(silver a, etype *mdl_res, bool *is_const) {
 // source, else an error. a literal's cast is allowed
 static bool cast_redundant(silver a, token t, token o, token c, i32 n,
                            etype mdl) { sequencer
-    if (!a->fix_casts)
+    // the flag is the root build's: its imports take it too
+    bool fix = false;
+    for (silver p = a; p && !fix; p = p->is_child) fix = p->fix_casts;
+    if (!fix)
         return validate(false, "%o:%i:%i: cast to '%o' changes nothing",
             t->source, t->line, t->column, mdl);
     if (!a->cast_edits) a->cast_edits = hold(array(alloc, 64));
@@ -14730,7 +14763,7 @@ static int cast_op_cmp(const void* x, const void* y) {
 // x, T[ a + b ] is (a + b); each checked against the file's text
 static void cast_fixes_apply(silver a) {
     array ed = a->cast_edits;
-    if (!a->fix_casts || !ed || !len(ed)) return;
+    if (!ed || !len(ed)) return;
     i64 ne = len(ed) / 4;
     cast_op* ops = calloc(ne * 2, sizeof(cast_op));
     i64 no = 0;
@@ -14878,8 +14911,7 @@ enode parse_object(silver a, etype mdl, bool within_expr) { sequencer
                         if (cm->origin[k] == (Au)expr) {
                             cast_redundant(a, (token)cm->origin[k + 1],
                                 (token)cm->origin[k + 2],
-                                (token)cm->origin[k + 3],
-                                (i32)*(i64*)cm->origin[k + 4], mdl);
+                                (token)cm->origin[k + 3], 1, mdl);
                             break;
                         }
                     validate(!expr->from_call || has_meta, "type '%o' is redundant; expression already returns this type", mdl);

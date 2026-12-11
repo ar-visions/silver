@@ -311,18 +311,18 @@ ModelViewProject PlutoSky
 # a face's picture read between its pixels (n a side, clamped)
 func cube_read [ d: @u8, ps: i32, n: i32, fx: f32, fy: f32,
                  ch: i32 ] -> f32
-    x0 : i32 [ i32[ floor[ fx ] ] ]
-    y0 : i32 [ i32[ floor[ fy ] ] ]
+    x0 : i32 [ floor[ fx ] ]
+    y0 : i32 [ floor[ fy ] ]
     ax : f32 [ fx - f32[ x0 ] ]
     ay : f32 [ fy - f32[ y0 ] ]
     xa : i32 [ clamp[ x0, 0, n - 1 ] ]
     xb : i32 [ clamp[ x0 + 1, 0, n - 1 ] ]
     ya : i32 [ clamp[ y0, 0, n - 1 ] ]
     yb : i32 [ clamp[ y0 + 1, 0, n - 1 ] ]
-    p00 : f32 [ f32[ d[ (ya * n + xa) * ps + ch ] ] ]
-    p10 : f32 [ f32[ d[ (ya * n + xb) * ps + ch ] ] ]
-    p01 : f32 [ f32[ d[ (yb * n + xa) * ps + ch ] ] ]
-    p11 : f32 [ f32[ d[ (yb * n + xb) * ps + ch ] ] ]
+    p00 : f32 [ d[ (ya * n + xa) * ps + ch ] ]
+    p10 : f32 [ d[ (ya * n + xb) * ps + ch ] ]
+    p01 : f32 [ d[ (yb * n + xa) * ps + ch ] ]
+    p11 : f32 [ d[ (yb * n + xb) * ps + ch ] ]
     top : f32 [ p00 + (p10 - p00) * ax ]
     bot : f32 [ p01 + (p11 - p01) * ax ]
     return (top + (bot - top) * ay) / 255.0

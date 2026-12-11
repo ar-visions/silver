@@ -699,7 +699,7 @@ class ConsoleSession
 
     # an OSC ended: 0 and 2 set the title (1 is the icon's name)
     func osc_end []
-        n : i32 [ (osc) ? i32[ osc.count ] : 0 ]
+        n : i32 [ (osc) ? osc.count : 0 ]
         # 133;...: the shell's marks round each command
         if [ n > 4 && osc[ 0 ] == 49 && osc[ 1 ] == 51
              && osc[ 2 ] == 51 && osc[ 3 ] == 59 ]
@@ -720,7 +720,7 @@ class ConsoleSession
 
     # the log's line under the cursor (scrollback, then screen)
     func line_here [] -> i32
-        return i32[ scrollback.count ] + cy
+        return scrollback.count + cy
 
     # C: the output begins (the command is the line above);
     # D;code;command: it ended
@@ -732,13 +732,13 @@ class ConsoleSession
                 if [ !cmd_lines ] cmd_lines = vec i32 []
                 cmd_lines.push[ run_from - 1 ]
             above : string line_get[ run_from - 1 ]
-            pa : i32 [ i32[ above.index_of[ '> ' ] ] ]
+            pa : i32 [ above.index_of[ '> ' ] ]
             run_cmd = (pa >= 0) ? above.mid[ pa + 2,
                 above.count - pa - 2 ] : above
             return
         if [ !m.starts_with[ 'D' ] || run_from < 0 ] return
         rest : string m.mid[ 2, m.count - 2 ]
-        sc : i32 [ i32[ rest.index_of[ ';' ] ] ]
+        sc : i32 [ rest.index_of[ ';' ] ]
         code : i32 [ (sc > 0) ? i32[ rest.mid[ 0, sc ].integer_value[] ]
             : 0 ]
         cmd : string [ (sc >= 0) ? rest.mid[ sc + 1,
@@ -768,8 +768,8 @@ class ConsoleSession
     public func transcript [ n: i32 ] -> string
         if [ runs.count == 0 && run_from < 0 ] return tail_lines[ 200 ]
         out : string ''
-        from : i32 [ max[ i32[ runs.count ] - n, 0 ] ]
-        for [ i: i32 from, i < i32[ runs.count ], i += 1 ]
+        from : i32 [ max[ runs.count - n, 0 ] ]
+        for [ i: i32 from, i < runs.count, i += 1 ]
             r : ConsoleRun runs[ i ]
             out = '{out}$ {r.cmd}\n{r.out}\n[exit {r.code}, {r.secs} s]\n\n'
         if [ run_from >= 0 ]
@@ -1102,6 +1102,19 @@ func paint_term [ cv: Canvas, con_el: object, s: ConsoleSession,
                  && (dcols != s.cols || drows != s.rows) ]
                 s.resize[ drows, dcols ]
 
+        fs : i32 [ (label_size > 0.0) ? i32[label_size] : 0 ]
+        s.frame_id   += 1
+        if [ !s.sb_lines ]   s.sb_lines   = vec TermLineCache []
+        if [ !s.live_lines ] s.live_lines = vec TermLineCache []
+        if [ cw != s.cache_cw || lh != s.cache_lh ]
+            for [ slc: TermLineCache ] in s.sb_lines
+                slc.li = -1
+            for [ slc: TermLineCache ] in s.live_lines
+                slc.li   = -1
+                slc.hash = -1
+            s.cache_cw = cw
+            s.cache_lh = lh
+
         if [ has_flt ]
             dr : i32 [ 0 ]
             for [ li: i32 0, li < sc_count, li += 1 ]
@@ -1112,13 +1125,13 @@ func paint_term [ cv: Canvas, con_el: object, s: ConsoleSession,
                 if [ y + lh < bounds.y ] continue
                 if [ y > bounds.y + bounds.h ] break
                 mk : i32 [ con.line_mark*[ ln ] ]
-                cv.fill_color[ (mk == 2) ? '#ffffff55'
-                    : ((err_line[ ln ]) ? '#ff8a80' : '#fff') ]
-                cv.draw_text[ ln,
-                              rect [ x: left, y: y, w: bounds.w,
-                                     h: lh ],
-                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0,
-                            0.0 ], Overflow.visible, null, false ]
+                slc : sb_slot[ cv, s, li, fs, lh, cw ]
+                if [ !slc || !slc.canvas ] continue
+                slc.frame = s.frame_id
+                mark_line[ cv, mk, left, y, bounds.w, lh ]
+                cv.draw_canvas[ slc.canvas, left, round[ y ],
+                                f32[ slc.canvas.content_w ], lh ]
+                if [ mk == 2 ] cv.set_opacity[ 1.0 ]
             for [ r: i32 0, r < s.rows, r += 1 ]
                 ln : string s.row_to_string[ r ]
                 if [ ln.index_of[ flt ] < 0 ] continue
@@ -1127,13 +1140,15 @@ func paint_term [ cv: Canvas, con_el: object, s: ConsoleSession,
                 if [ y + lh < bounds.y ] continue
                 if [ y > bounds.y + bounds.h ] break
                 mk : i32 [ con.line_mark*[ ln ] ]
-                cv.fill_color[ (mk == 2) ? '#ffffff55'
-                    : ((err_line[ ln ]) ? '#ff8a80' : '#fff') ]
-                cv.draw_text[ ln,
-                              rect [ x: left, y: y, w: bounds.w,
-                                     h: lh ],
-                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0,
-                            0.0 ], Overflow.visible, null, false ]
+                lvc : live_slot[ cv, s, r, fs, lh, cw ]
+                if [ !lvc || !lvc.canvas ] continue
+                mark_line[ cv, mk, left, y, bounds.w, lh ]
+                cv.draw_canvas[ lvc.canvas, left, round[ y ],
+                                f32[ lvc.canvas.content_w ], lh ]
+                if [ mk == 2 ] cv.set_opacity[ 1.0 ]
+            # a line no longer found gives its canvas back
+            for [ slc: TermLineCache ] in s.sb_lines
+                if [ slc.frame != s.frame_id ] slc.li = -1
             cv.paint[]
             return f32[dr] * lh
 
@@ -1197,19 +1212,6 @@ func paint_term [ cv: Canvas, con_el: object, s: ConsoleSession,
                            vb.w, vb.h,
             s.anchor_line, s.anchor_col, s.sel_line, s.sel_col,
             rgba['#264f78'] ]
-
-        fs : i32 [ (label_size > 0.0) ? i32[label_size] : 0 ]
-        s.frame_id   += 1
-        if [ !s.sb_lines ]   s.sb_lines   = vec TermLineCache []
-        if [ !s.live_lines ] s.live_lines = vec TermLineCache []
-        if [ cw != s.cache_cw || lh != s.cache_lh ]
-            for [ slc: TermLineCache ] in s.sb_lines
-                slc.li = -1
-            for [ slc: TermLineCache ] in s.live_lines
-                slc.li   = -1
-                slc.hash = -1
-            s.cache_cw = cw
-            s.cache_lh = lh
 
         pm : i32 [ 0 ]
         if [ !s.in_alt && sc_count > 0 ]
@@ -1717,6 +1719,8 @@ element Console
     # the program's title becomes the app's (a terminal's tab)
     public  titles     : bool
     mutable title_was  : string
+    # the words its log is filtered by, from its app (the bar's find)
+    public  find       : string
 
     func session [] -> ConsoleSession
         sid : string (session_id && session_id.count > 0) ? session_id : 'default'
@@ -1739,6 +1743,7 @@ element Console
         return 0
 
     func filter [] -> string
+        if [ find && find.count > 0 ] return find
         if [ !elements ] return null
         t : element elements['console_filter']
         if [ !t ] return null

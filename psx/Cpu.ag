@@ -376,8 +376,8 @@ class Cpu
 
     # DIV: by zero and the one overflow give the hardware's values
     func divide [ vs: u32, vt: u32 ]
-        n : i32 [ i32[ vs ] ]
-        d : i32 [ i32[ vt ] ]
+        n : i32 [ vs ]
+        d : i32 [ vt ]
         if [ d == 0 ]
             hi = vs
             lo = (n >= 0) ? 0xFFFFFFFF : 1

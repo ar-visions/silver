@@ -59,7 +59,7 @@ func hand_joint [ name: string, parent: i32, x: f32, y: f32, z: f32,
 func hand_finger [ js: vec HandJoint, nm: string, x: f32, y: f32,
                    across: f32, near: f32, mid: f32, far: f32,
                    k: f32 ]
-    at : i32 [ i32[ js.count ] ]
+    at : i32 [ js.count ]
     js.push[ hand_joint[ '{nm}_mcp', 0, x, y, 0.0, across, 0.0, 0.0,
              -25.0, 90.0, -15.0, 15.0, 0.011 * k, 0.0098 * k ] ]
     js.push[ hand_joint[ '{nm}_pip', at, 0.0, near, 0.0, 0.0, 0.0,
@@ -435,7 +435,7 @@ class HandMesh
     # an ellipsoid about cx cy cz with half sizes ax ay az
     func ellipsoid [ cx: f32, cy: f32, cz: f32, ax: f32, ay: f32,
                      az: f32 ]
-        first : u32 [ u32[ pos.count / 3 ] ]
+        first : u32 [ pos.count / 3 ]
         for [ i: i32 0, i <= 12, i += 1 ]
             t : f32 [ f32[ i ] * 3.14159265 / 12.0 ]
             for [ k: i32 0, k <= 20, k += 1 ]
@@ -450,7 +450,7 @@ class HandMesh
     # a tube up y from 0 to len, base_r thick at 0, end_r at len,
     # with a ball at each end
     func bone [ len: f32, base_r: f32, end_r: f32 ]
-        first : u32 [ u32[ pos.count / 3 ] ]
+        first : u32 [ pos.count / 3 ]
         lean : f32 [ (base_r - end_r) / len ]
         for [ i: i32 0, i < 2, i += 1 ]
             y : f32 [ (i == 0) ? len : 0.0 ]
@@ -493,7 +493,7 @@ func hand_join [ parts: vec string ] -> string
 # by the pose), a part a node but the tips, one skin material
 func hand_glb_write [ to: string, pose: HandPose ] -> bool
     js : vec HandJoint hand_joints[]
-    n : i32 [ i32[ js.count ] ]
+    n : i32 [ js.count ]
     parts : vec HandMesh []
     nodes : vec string []
     meshes : vec string []
@@ -503,8 +503,8 @@ func hand_glb_write [ to: string, pose: HandPose ] -> bool
     for [ i: i32 0, i < n, i += 1 ]
         m : HandMesh hand_part[ js, i ]
         if [ !m ] continue
-        nv : i32 [ i32[ m.pos.count / 3 ] ]
-        ni : i32 [ i32[ m.idx.count ] ]
+        nv : i32 [ m.pos.count / 3 ]
+        ni : i32 [ m.idx.count ]
         lo : vec f32 [] [ 9.0, 9.0, 9.0 ]
         hi : vec f32 [] [ -9.0, -9.0, -9.0 ]
         for [ k: i32 0, k < nv * 3, k += 1 ]
@@ -512,7 +512,7 @@ func hand_glb_write [ to: string, pose: HandPose ] -> bool
             v : f32 [ m.pos[ k ] ]
             if [ v < lo[ c ] ] lo[ c ] = v
             if [ v > hi[ c ] ] hi[ c ] = v
-        bv : i32 [ i32[ views.count ] ]
+        bv : i32 [ views.count ]
         pb : i32 [ nv * 12 ]
         pos_view :
             '{{"buffer":0,"byteOffset":{off},'
@@ -527,7 +527,7 @@ func hand_glb_write [ to: string, pose: HandPose ] -> bool
             + '"byteLength":{ni * 4},"target":34963}}'
         views.push[ idx_view ]
         off = off + pb + pb + ni * 4
-        ai : i32 [ i32[ accs.count ] ]
+        ai : i32 [ accs.count ]
         pos_acc :
             '{{"bufferView":{bv},"componentType":5126,'
             + '"count":{nv},"type":"VEC3",'
@@ -579,7 +579,7 @@ func hand_glb_write [ to: string, pose: HandPose ] -> bool
         + '"buffers":[{{"byteLength":{off}}}],'
         + '"bufferViews":[{hand_join[ views ]}],'
         + '"accessors":[{hand_join[ accs ]}]}}'
-    jn : i32 [ i32[ json.count ] ]
+    jn : i32 [ json.count ]
     jpad : i32 [ (jn + 3) / 4 * 4 ]
     total : i32 [ 12 + 8 + jpad + 8 + off ]
     out : new u8 [ total ]
@@ -601,13 +601,13 @@ func hand_glb_write [ to: string, pose: HandPose ] -> bool
     for [ m: HandMesh ] in parts
         pf : @f32 [ @out[ at ] ]
         for [ k: i32 0, k < m.pos.count, k += 1 ] pf[ k ] = m.pos[ k ]
-        at += i32[ m.pos.count ] * 4
+        at += m.pos.count * 4
         nf : @f32 [ @out[ at ] ]
         for [ k: i32 0, k < m.nrm.count, k += 1 ] nf[ k ] = m.nrm[ k ]
-        at += i32[ m.nrm.count ] * 4
+        at += m.nrm.count * 4
         iu : @u32 [ @out[ at ] ]
         for [ k: i32 0, k < m.idx.count, k += 1 ] iu[ k ] = m.idx[ k ]
-        at += i32[ m.idx.count ] * 4
+        at += m.idx.count * 4
     fp : @FILE [ fopen[ to.chars, 'wb' ] ]
     if [ !fp ] return false
     fwrite[ @out[ 0 ], 1, total, fp ]

@@ -71,7 +71,7 @@ func land_zip_member [ raw: vec u8, nm: string ] -> vec u8
             zs.avail_in = packed
             zs.next_out = @out[ 0 ]
             zs.avail_out = size
-            zn : i32 [ i32[ sizeof[ z_stream ] ] ]
+            zn : i32 [ sizeof[ z_stream ] ]
             inflateInit2_[ @zs, -15, ZLIB_VERSION, zn ]
             inflate[ @zs, Z_FINISH ]
             inflateEnd[ @zs ]
@@ -189,7 +189,7 @@ func land_ecomap [ regs: LandRegions ]
         # each row's crossings by its middle, even-odd over the
         # rings: counted a row, then placed by the counts
         nrow : i32 [ r1 - r0 + 1 ]
-        starts : vec i64 land_zeros_i64[ i64[ nrow + 1 ] ]
+        starts : vec i64 land_zeros_i64[ (nrow + 1) ]
         for [ pass: i32 0, pass < 2, pass += 1 ]
             if [ pass == 1 ]
                 for [ y: i32 1, y <= nrow, y += 1 ]
@@ -267,7 +267,7 @@ func land_look_green [ lk: ClusterLook ] -> f64
     g : f64 [ 0.0 ]
     b : f64 [ 0.0 ]
     for [ ly: i32 0, ly < lk.cover.count, ly += 1 ]
-        w : f64 [ f64[ lk.cover[ ly ] ] ]
+        w : f64 [ lk.cover[ ly ] ]
         r += w * f64[ lk.color[ ly * 3 ] ]
         g += w * f64[ lk.color[ ly * 3 + 1 ] ]
         b += w * f64[ lk.color[ ly * 3 + 2 ] ]
@@ -345,7 +345,7 @@ func land_cluster_map [ regs: LandRegions ]
                 dc : f64 [ c - want ]
                 dg : f64 [ greens[ rg * LAND_LIB_N + k ] - green ]
                 if [ dc * dc + 0.25 * dg * dg <= best + 0.004 ] n += 1
-            pick : i32 [ i32[ land_lib_unit[ x, y ] * f32[ n ] ] ]
+            pick : i32 [ land_lib_unit[ x, y ] * f32[ n ] ]
             for [ k: i32 0, k < LAND_LIB_N, k += 1 ]
                 c : f64 covers[ rg * LAND_LIB_N + k ]
                 if [ c < 0.0 ] continue

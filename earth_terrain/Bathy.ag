@@ -1,0 +1,82 @@
+extend earth_terrain
+
+# the sea's depth under North America's seas: NOAA's global DEM
+# mosaic (ETOPO 2022 and the coastal DEMs over it, public domain),
+# 1.5 arc-minutes, fetched once at the build into land/bathy.f32
+# (rows from the north, metres, the land's own heights too)
+LAND_BATHY_LAT0 : f64 [ 84.5 ]
+LAND_BATHY_LON0 : f64 [ -170.5 ]
+LAND_BATHY_STEP : f64 [ 0.025 ]
+LAND_BATHY_W    : i32 [ 4840 ]
+LAND_BATHY_H    : i32 [ 3120 ]
+LAND_BATHY_URL  : string [ 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage' ]
+
+func land_bathy_file [] -> path
+    return path '{land_dir[]}/bathy.f32'
+
+# the depths, a piece at a time (440 x 260 posts each)
+func land_bathy_fetch [] -> bool
+    if [ land_bathy_file[].exists[] ] return true
+    pw : i32 [ 440 ]
+    ph : i32 [ 260 ]
+    all : vec f32 land_zeros_f32[ i64[ LAND_BATHY_W ]
+                                  * i64[ LAND_BATHY_H ] ]
+    tmp : path '{land_dir[]}/bathy-piece.bsq'
+    for [ py: i32 0, py < LAND_BATHY_H, py += ph ]
+        for [ px: i32 0, px < LAND_BATHY_W, px += pw ]
+            w0 : f64 [ LAND_BATHY_LON0 + f64[ px ] * LAND_BATHY_STEP ]
+            n0 : f64 [ LAND_BATHY_LAT0 - f64[ py ] * LAND_BATHY_STEP ]
+            e0 : f64 [ w0 + f64[ pw ] * LAND_BATHY_STEP ]
+            s0 : f64 [ n0 - f64[ ph ] * LAND_BATHY_STEP ]
+            url : string '{LAND_BATHY_URL}?bbox={w0},{s0},{e0},{n0}&bboxSR=4326&imageSR=4326&size={pw},{ph}&adjustAspectRatio=false&format=bsq&pixelType=F32&interpolation=RSP_BilinearInterpolation&f=image'
+            got : i64 [ Http.download[ url, tmp ] ]
+            raw : vec u8 land_file_bytes[ tmp ]
+            if [ got <= 0 || raw.count < pw * ph * 4 ]
+                log 'earth_terrain: the sea depths did not download at {w0} {n0}'
+                return false
+            pf : @f32 [ cast @f32 [ @raw[ 0 ] ] ]
+            for [ y: i32 0, y < ph, y += 1 ]
+                row : i64 [ i64[ py + y ] * i64[ LAND_BATHY_W ] + px ]
+                for [ x: i32 0, x < pw, x += 1 ]
+                    all[ row + x ] = pf[ y * pw + x ]
+        log 'earth_terrain: sea depths: row {py} of {LAND_BATHY_H}'
+    land_save_bytes[ land_bathy_file[], cast @u8 [ @all[ 0 ] ],
+                     all.count * 4 ]
+    unlink[ '{tmp}'.chars ]
+    return true
+
+# the depths read once, a depth (m) at a place between its posts
+class LandBathy
+    mutable raw : vec u8
+    mutable at  : @f32
+
+    func init []
+        raw = land_file_bytes[ land_bathy_file[] ]
+        if [ raw.count == i64[ LAND_BATHY_W ] * i64[ LAND_BATHY_H ] * 4 ]
+            at = cast @f32 [ @raw[ 0 ] ]
+
+    func ready [] -> bool
+        if [ at ] return true
+        return false
+
+    # its height (m) at la, lo degrees; 1e9 outside the box
+    func height [ la: f64, lo: f64 ] -> f32
+        if [ !at ] return 1e9
+        fx : f64 [ (lo - LAND_BATHY_LON0) / LAND_BATHY_STEP - 0.5 ]
+        fy : f64 [ (LAND_BATHY_LAT0 - la) / LAND_BATHY_STEP - 0.5 ]
+        if [ fx < 0.0 || fy < 0.0 || fx >= f64[ LAND_BATHY_W - 1 ]
+             || fy >= f64[ LAND_BATHY_H - 1 ] ] return 1e9
+        x0 : i64 [ floor[ fx ] ]
+        y0 : i64 [ floor[ fy ] ]
+        wx : f32 [ fx - x0 ]
+        wy : f32 [ fy - y0 ]
+        o : i64 [ y0 * i64[ LAND_BATHY_W ] + x0 ]
+        a : f32 [ at[ o ] ]
+        b : f32 [ at[ o + 1 ] ]
+        c : f32 [ at[ o + LAND_BATHY_W ] ]
+        d : f32 [ at[ o + LAND_BATHY_W + 1 ] ]
+        return (a + (b - a) * wx) * (1.0 - wy) + (c + (d - c) * wx) * wy
+
+# the sea's depths, fetched once into the share
+export func land_bathy []
+    land_bathy_fetch[]

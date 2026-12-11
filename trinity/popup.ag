@@ -75,7 +75,7 @@ element PopMenu
         e : Elements []
         if [ !items ] return e
         y : f32 [ 0.0 ]
-        n : i32 [ i32[ items.count ] ]
+        n : i32 [ items.count ]
         for [ i: i32 0, i < n, i += 1 ]
             it : PopItem items[ i ]
             h : f32 pop_item_h[ it ]

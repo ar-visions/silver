@@ -20,6 +20,7 @@ ifndef [ windows ]
 
 import Contrib
 import View
+import Navigate
 
 # the font scale (ctrl +/-): 1 at rest
 func nav_unit [ cv: Canvas ] -> f32
@@ -213,7 +214,7 @@ func repo_cache_read [ p: path, at: @i64, page: @i32,
         if [ first ]
             first = false
             hp : vec string ln.split[ ' ' ]
-            at[0]   = (hp.count > 0) ? i64[ hp[0].integer_value[] ] : 0
+            at[0]   = (hp.count > 0) ? hp[0].integer_value[] : 0
             page[0] = (hp.count > 1) ? i32[ hp[1].integer_value[] ] : 1
             more[0] = (hp.count > 2) ? i32[ hp[2].integer_value[] ] : 0
             oldfmt  = hp.count < 3

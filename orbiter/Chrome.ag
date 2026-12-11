@@ -624,8 +624,8 @@ element TaskStrip
 
     func on_wheel [ ev: Event ]
         mx : f32 [ max[ span - bounds.w + pad * 2.0, 0.0 ] ]
-        d  : f32 [ f32[ ev.mouse.wheel_delta.y
-            + ev.mouse.wheel_delta.x ] * 26.0 ]
+        d  : f32 [ (ev.mouse.wheel_delta.y
+            + ev.mouse.wheel_delta.x) * 26.0 ]
         shift = clamp[ shift - d, 0.0, mx ]
         ev.no_propagation = true
         if [ ux ] ux.restyle = true
@@ -802,7 +802,7 @@ func orbiter.menu_sync [] -> bool
     menu_ms  = now
     menu_top = -1
     menu_items = fresh
-    menu_got = i32[ menu_items.count ]
+    menu_got = menu_items.count
     if [ was.count > 0 ]
         pane_menu[]
         for [ i: i32 0, i < menu_items.count, i += 1 ]
@@ -876,7 +876,7 @@ func orbiter.menu_open_at [ mt: MenuTop, same: bool ]
     drawer_anchor[ mt ]
     if [ menu_win != 0 ]
         menu_items = menu_read[ menu_win ]
-        menu_got = i32[ menu_items.count ]
+        menu_got = menu_items.count
     el
         menu_own = null
         if [ sys_up[] ] sys_menu_sync[]
@@ -1155,7 +1155,7 @@ func orbiter.fold_page_seed []
     fold_seed = false
     fl : vec string page_fields[ fold_page ].split[ '|' ]
     for [ i: i32 0, i < fl.count, i += 1 ]
-        eq : i32 [ i32[ fl[ i ].index_of[ '=' ] ] ]
+        eq : i32 [ fl[ i ].index_of[ '=' ] ]
         if [ eq < 0 ] continue
         v : string fl[ i ].mid[ eq + 1, fl[ i ].count - eq - 1 ]
         fe : element find_el[ a, 'pf_{i}' ]
@@ -1170,7 +1170,7 @@ func orbiter.fold_page_seed []
 func orbiter.fold_page_go []
     fs : MenuSource fold_now[]
     if [ !fs || !fold_page ] return
-    n : i32 [ i32[ page_fields[ fold_page ].split[ '|' ].count ] ]
+    n : i32 [ page_fields[ fold_page ].split[ '|' ].count ]
     words : string fold_page.action.mid[ 5,
                                          fold_page.action.count - 5 ]
     for [ i: i32 0, i < n, i += 1 ]
@@ -1782,7 +1782,8 @@ func orbiter.bar_title_press []
             pending_finder = active_pane
             force_update[]
             return
-        hm : string band_mod_of[ ed ]
+        # its app in front has no editor: the app names its module
+        hm : string [ (rv.app_mod) ? rv.app_mod : band_mod_of[ ed ] ]
         cur : string (rv.arg_text) ? rv.arg_text
             : default_arg_of[ rv.module_args ]
         pick_default[ ed, null, hm, cur ]
@@ -2406,6 +2407,12 @@ func orbiter.own_menu [ av: AppView, shown: bool ] -> vec TrayEntry
         : module_spec[ (am && am.count > 0) ? am : av.src.stem[] ] ]
     if [ sp && sp.count > 0 ] Au.parse_agi[ null, sp.chars, lp ]
     m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
+    # its code in this window (the app runs on behind it), or the
+    # app again; another of it in a window of its own
+    m.push[ own_entry[ (shown) ? 'Show Code' : 'Show App', 'orb.view',
+                       1 ] ]
+    m.push[ own_entry[ 'New Instance', 'orb.inst_new', 1 ] ]
+    m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
     m.push[ own_entry[ 'Properties', 'orb.props', 1 ] ]
     m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
     # the app's own views (its orbiter bar's chips)
@@ -2499,10 +2506,10 @@ func orbiter.own_pick [ e: TrayEntry ]
     # a new instance: held, then played here as Run does; Debug,
     # the same in debug mode
     dbn : bool [ e.action == 'orb.inst_new_dbg' ]
-    if [ (e.action == 'orb.inst_new' || dbn) && ed ]
+    if [ dbn && ed ]
         inst_debug_next = dbn
         inst_fresh = true
-        ed.start_instance[ false ]
+        ed_start[ ed, false ]
         inst_debug_next = false
         pending_run = ed.pane_index
         force_update[]
@@ -2555,11 +2562,36 @@ func orbiter.own_pick [ e: TrayEntry ]
             host_post2[ av.slot, 1, i32[ HM.view ],
                         (lit) ? -1 : vi, 0, 0 ]
         return
+    # another of the window's app, in a window of its own (over this
+    # one it would hide it), shown once that window is there
+    if [ e.action == 'orb.inst_new' ]
+        nsrc : path av.src
+        if [ !nsrc ] return
+        nv : AppView inst_reg[].want[ nsrc, av.doc, '', true ]
+        if [ insts.made ]
+            nv.viewer      = av.viewer
+            nv.module_args = av.module_args
+            # it fills its window from its launch (it starts before
+            # the window shows it)
+            nv.display     = 1
+            nv.pip         = false
+            inst_made[ nv ]
+        nt : i32 full_pane[]
+        active_pane = nt
+        launch_tab  = nt
+        show_wait   = nv.iid
+        force_update[]
+        return
     if [ e.action == 'orb.view' ]
         if [ pane_live[ active_pane ] ]
-            # its code asked for: edit mode from now
-            ed.win_code[]
-        el embed_app[ ed, av ]
+            # its code asked for, its source in this window: edit
+            # mode from now, the app running on behind it
+            own : path [ (av.src && av.src.ext[] == 'ag') ? av.src
+                : av.origin ]
+            if [ own && own.exists[] ] bind_pane[ own, active_pane ]
+            pane_show_code[ active_pane ]
+        el pane_front[ active_pane, true ]
+        force_update[]
     el [ e.action == 'orb.shot' ]
         copy_shot[ av ]
     el [ e.action.starts_with[ 'orb.call:' ] ]
@@ -2589,7 +2621,7 @@ func orbiter.popup [ title: string, setting: string, rows: vec string,
 
 # a field's name, its value after an = left off
 func orbiter.field_name [ f: string ] -> string
-    eq : i32 [ i32[ f.index_of[ '=' ] ] ]
+    eq : i32 [ f.index_of[ '=' ] ]
     return (eq >= 0) ? f.mid[ 0, eq ] : f
 
 # the bar's globe: the navigator, or (up already) it closes
@@ -2606,9 +2638,9 @@ func orbiter.globe_press []
 
 # the module a pane's launch page describes
 func orbiter.band_mod_of [ ed: Editor ] -> string
-    if [ ed.win_av[] && ed.win_av[].app_mod ]
-        return ed.win_av[].app_mod
-    return (ed.src) ? ed.src.stem[] : 'app'
+    av : AppView (ed) ? ed.win_av[] : null
+    if [ av && av.app_mod ] return av.app_mod
+    return (ed && ed.src) ? ed.src.stem[] : 'app'
 
 # the fields own their text (editable layers): read it back before a
 # search, or a shadow copy that drifted is what gets searched
@@ -2930,9 +2962,9 @@ func orbiter.win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
             vx -= aw
     el
         vx = nav_arrows_el[ t, pi, pane_close_el[ t, pi, vx ] ]
-    # the magnifier: the selected window's; the bar's for the
-    # navigator over the window
-    if [ pi == active_pane || (bar && nav_app && nav_view) ]
+    # the magnifier: on the window whose navigator or app searches
+    if [ (navc || pane_searches[ pi ])
+         && (pi == active_pane || (bar && nav_app && nav_view)) ]
         vx = bar_find_el[ t, vx ]
     if [ navc ]
         ce : f32 crumbs_el[ t,

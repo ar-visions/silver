@@ -225,7 +225,7 @@ element hyperspace : trinity
                 for [ ln: string ] in tx.split[ '\n' ]
                     ws : vec string ln.trim[].split[ ' ' ]
                     if [ ws.count > 1 ] done.push[ ws[ 0 ] ]
-        ann_done = i32[ done.count ]
+        ann_done = done.count
         ann_files = vec string []
         subs : vec string [] [ 'annotate', 'records' ]
         for [ sub: string ] in subs
@@ -375,7 +375,7 @@ element hyperspace : trinity
         all_step[]
         # record takes the whole screen while its dot runs, the
         # testbed always (its dot plotted as record's is)
-        n : i32 [ (points) ? i32[ points.count ] / 2 : 0 ]
+        n : i32 [ (points) ? points.count / 2 : 0 ]
         if [ full_view != view ]
             full_view = view
             left_full = false
@@ -428,7 +428,7 @@ element hyperspace : trinity
         rec_ids = vec string []
         pending = null
         taken = 0
-        if [ points ] at = i32[ points.count ] / 2
+        if [ points ] at = points.count / 2
         cancelled = true
         if [ ux ] ux.restyle = true
 
@@ -452,10 +452,10 @@ element hyperspace : trinity
                 for [ c: i32 0, c < 5, c += 1 ]
                     grid += 0.08 + f32[ c ] * 0.21 + nx
                     grid += 0.1 + f32[ r ] * 0.2667 + ny
-            n : i32 [ i32[ grid.count ] / 2 ]
+            n : i32 [ grid.count / 2 ]
             for [ i: i32 n - 1, i > 0, i -= 1 ]
                 seed = (seed * 1103515245 + 12345) % 2147483648
-                j : i32 [ i32[ seed % i64[ i + 1 ] ] ]
+                j : i32 [ seed % (i + 1) ]
                 for [ k: i32 0, k < 2, k += 1 ]
                     t : f32 grid[ i * 2 + k ]
                     grid[ i * 2 + k ] = grid[ j * 2 + k ]
@@ -472,13 +472,13 @@ element hyperspace : trinity
     # x the prompt's number
     func neg_points [ start: i64 ]
         seed : i64 start
-        n : i32 [ i32[ hs_prompt_keys[ route ].count ] ]
+        n : i32 [ hs_prompt_keys[ route ].count ]
         for [ rd: i32 0, rd < NEG_ROUNDS, rd += 1 ]
             order : vec i32 []
             for [ i: i32 0, i < n, i += 1 ] order += i
             for [ i: i32 n - 1, i > 0, i -= 1 ]
                 seed = (seed * 1103515245 + 12345) % 2147483648
-                j : i32 [ i32[ seed % i64[ i + 1 ] ] ]
+                j : i32 [ seed % (i + 1) ]
                 t : i32 order[ i ]
                 order[ i ] = order[ j ]
                 order[ j ] = t
@@ -489,7 +489,7 @@ element hyperspace : trinity
     # gestures: the hand course (hand_course_names), each pose once,
     # with either hand: an entry's x its place in the course
     func pose_points [ start: i64 ]
-        n : i32 [ i32[ hand_course_names[].count ] ]
+        n : i32 [ hand_course_names[].count ]
         for [ i: i32 0, i < n, i += 1 ]
             points += f32[ i ]
             points += 0.0
@@ -594,7 +594,7 @@ element hyperspace : trinity
     # a press: the shown pose starts recording, or ends and the next
     # one shows
     func gesture_press []
-        n : i32 [ (points) ? i32[ points.count ] / 2 : 0 ]
+        n : i32 [ (points) ? points.count / 2 : 0 ]
         if [ view != 'record' || !pressed[] || at >= n ]
             return
         if [ !g_on ]
@@ -671,7 +671,7 @@ element hyperspace : trinity
         for [ i: i32 ] in order
             near : f32 [ min[ max[ (sz[ i ] + sz[ par[ i ] ]) * 5.0
                                    + 0.5, 0.0 ], 1.0 ] ]
-            al : i32 [ i32[ 90.0 + 165.0 * near ] ]
+            al : i32 [ 90.0 + 165.0 * near ]
             cv.stroke_color[ rgba [ r: hr, g: hg, b: hb,
                                     a: f32[ al ] / 255.0 ] ]
             cv.stroke_width[ 4.0 + 6.0 * near ]
@@ -704,7 +704,7 @@ element hyperspace : trinity
     func draw_gesture [ cv: Canvas ]
         key : string prompt_key[]
         say : string hs_prompt_says[ route ][ 0 ]
-        n : i32 [ i32[ points.count ] / 2 ]
+        n : i32 [ points.count / 2 ]
         pose : HandPose hand_gesture[ 'open' ]
         if [ key == 'pose' ]
             pose = hand_course[ course_name[] ]
@@ -753,7 +753,7 @@ element hyperspace : trinity
     # the dot's place now, eased from the last point to this one
     func dot_at [] -> vec2f
         if [ route == 'edges' ] return edge_at[]
-        n : i32 [ i32[ points.count ] / 2 ]
+        n : i32 [ points.count / 2 ]
         k : i32 [ min[ at, n - 1 ] ]
         if [ k < 0 ] return vec2f [ 0.5, 0.5 ]
         p : vec2f [ points[ k * 2 ], points[ k * 2 + 1 ] ]
@@ -841,7 +841,7 @@ element hyperspace : trinity
                 for [ jn: string ] in joined
                     jw : vec string jn.split[ ' ' ]
                     pw : string jw[ 0 ]
-                    pid : i32 [ i32[ pw.integer_value[] ] ]
+                    pid : i32 [ pw.integer_value[] ]
                     if [ kill[ pid, 0 ] == 0 ] keep.push[ jn ]
             joined = keep
             if [ kill[ owner, 0 ] != 0 && keep.count == 0 ]
@@ -924,7 +924,7 @@ element hyperspace : trinity
         e : Elements []
         # record's cameras close once its run is done or cancelled;
         # annotate and training need none
-        rn : i32 [ (points) ? i32[ points.count ] / 2 : 0 ]
+        rn : i32 [ (points) ? points.count / 2 : 0 ]
         done : bool [ cancelled || (rn > 0 && at >= rn) ]
         # recordings: a row each, newest first; ctrl / cmd shows every
         # row's Delete, shift the hovered row's
@@ -934,7 +934,7 @@ element hyperspace : trinity
                 trash_n = hs_trash_count[]
             all : bool [ ux && ux.cmd ]
             y : f32 [ 3.0 ]
-            for [ i: i32 0, i < i32[ recs.count ], i += 1 ]
+            for [ i: i32 0, i < recs.count, i += 1 ]
                 was : cast element [ (elements) ? elements[ 'rec_{i}' ]
                                      : null ]
                 e[ 'rec_{i}' ] = RecRow [ s: recs[ i ],
@@ -972,7 +972,7 @@ element hyperspace : trinity
         # the eyes and shows nothing
         show : bool [ view == 'testbed' ]
         eyes : bool [ show || view == 'gaze' ]
-        n : i32 [ max[ i32[ devices.count ], 1 ] ]
+        n : i32 [ max[ devices.count, 1 ] ]
         if [ eyes && !hub ] hub = GazeHub []
         for [ i: i32 0, i < devices.count, i += 1 ]
             # the testbed's cameras: side by side in the screen's
@@ -1017,7 +1017,7 @@ element hyperspace : trinity
             cv.fill_color[ rgba [ '#050508' ] ]
             cv.rect_to[ 0.0, 0.0, bounds.w, bounds.h ]
             cv.paint[]
-            n : i32 [ (points) ? i32[ points.count ] / 2 : 0 ]
+            n : i32 [ (points) ? points.count / 2 : 0 ]
             if [ at < n && pressed[] ]
                 draw_gesture[ cv ]
             el [ at < n && prompted[] ]
@@ -1068,7 +1068,7 @@ element hyperspace : trinity
         cv.fill_color[ rgba [ '#050508' ] ]
         cv.rect_to[ 0.0, 0.0, bounds.w, bounds.h ]
         cv.paint[]
-        n : i32 [ i32[ ann_files.count ] ]
+        n : i32 [ ann_files.count ]
         if [ !ann_img ]
             hs_text[ cv, 'every frame marked: {ann_done} in '
                 + 'annotate/points.txt', 20.0, 16.0, 800.0, 24.0,
@@ -1096,7 +1096,7 @@ element hyperspace : trinity
             cv.paint[]
         steps : vec string [] [ 'left outer corner', 'left eye',
                                 'right eye', 'right outer corner' ]
-        at : i32 [ i32[ ann_clicks.count ] / 2 ]
+        at : i32 [ ann_clicks.count / 2 ]
         hs_text[ cv, 'click the {steps[ at ]}  ({at + 1} / 4)    '
             + 'frame {ann_i + 1} / {n}    backspace: undo    '
             + 'space: no eyes, pass',
@@ -1117,7 +1117,7 @@ element hyperspace : trinity
                 for [ ln: string ] in tx.split[ '\n' ]
                     ws : vec string ln.trim[].split[ ' ' ]
                     if [ ws.count > 1 ] done.push[ ws[ 0 ] ]
-        hb_done = i32[ done.count ]
+        hb_done = done.count
         all : vec string []
         d : path '{hs_dir[]}/hands'
         if [ d.exists[] ]
@@ -1293,7 +1293,7 @@ element hyperspace : trinity
             del_ms = epoch_millis[]
         if [ item.id.starts_with[ 'del_' ] && recs ]
             i : i32 [ item.id.mid[ 4, item.id.count - 4 ].integer_value[] ]
-            if [ i >= 0 && i < i32[ recs.count ] ]
+            if [ i >= 0 && i < recs.count ]
                 hs_session_trash[ recs[ i ] ]
             recs = null
             if [ ux ] ux.restyle = true

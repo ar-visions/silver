@@ -94,7 +94,7 @@ func is_png [ file: string ] -> bool
     fh : handle fopen[ file.chars, 'rb' ]
     if [ !fh ] return false
     head : new u8 [ 8 ]
-    got : i64 [ i64[ fread[ @head[0], 1, 8, fh ] ] ]
+    got : i64 [ fread[ @head[0], 1, 8, fh ] ]
     fclose[ fh ]
     return got == 8 && i64[ head[ 0 ] ] == 0x89 && i64[ head[ 1 ] ] == 0x50
         && i64[ head[ 2 ] ] == 0x4e && i64[ head[ 3 ] ] == 0x47
@@ -145,7 +145,7 @@ func pe64 [ file: string ] -> bool
     fh : handle fopen[ file.chars, 'rb' ]
     if [ !fh ] return false
     head : new u8 [ 4096 ]
-    got : i64 [ i64[ fread[ @head[0], 1, 4096, fh ] ] ]
+    got : i64 [ fread[ @head[0], 1, 4096, fh ] ]
     fclose[ fh ]
     b : ref u8 [ @head[0] ]
     if [ got < 64 ] return false
@@ -184,7 +184,7 @@ func app_exes [ file: string ] -> map string[string]
     size : i64 [ ftell[ fh ] ]
     fseek[ fh, 0, SEEK_SET ]
     data : new u8 [ size ]
-    got : i64 [ i64[ fread[ @data[0], 1, size, fh ] ] ]
+    got : i64 [ fread[ @data[0], 1, size, fh ] ]
     fclose[ fh ]
     b : ref u8 [ @data[0] ]
     if [ got != size || size < 16 || le32[ b, 0 ] != 0x07564429 ]
@@ -209,7 +209,7 @@ func app_exes [ file: string ] -> map string[string]
         oses : map string[string] []
         kinds : map string[string] []
         while [ q < end ]
-            t : i32 [ i32[ b[ q ] ] ]
+            t : i32 [ b[ q ] ]
             q += 1
             if [ t == 8 ]
                 if [ at.count == 0 ] break
@@ -337,7 +337,7 @@ func proc_text [ file: string ] -> string
     if [ !fh ] return ''
     out : string ''
     buf : new u8 [ 4097 ]
-    for [ n: i64 i64[ fread[ @buf[0], 1, 4096, fh ] ], n > 0,
+    for [ n: i64 fread[ @buf[0], 1, 4096, fh ], n > 0,
           n = i64[ fread[ @buf[0], 1, 4096, fh ] ] ]
         buf[ n ] = 0
         piece : string [ @buf[0] ]

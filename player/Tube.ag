@@ -188,7 +188,7 @@ class Tube
         if [ !fh ] return false
         fseek[ fh, taken, 0 ]
         buf : vec u8 [ 8388608 ]
-        n : i64 [ i64[ fread[ @buf[ 0 ], 1, 8388608, fh ] ] ]
+        n : i64 [ fread[ @buf[ 0 ], 1, 8388608, fh ] ]
         fclose[ fh ]
         if [ n <= 0 ] return false
         taken += n

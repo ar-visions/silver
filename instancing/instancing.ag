@@ -36,7 +36,7 @@ func inst_root [] -> path
 # bytes up to a 0 as text
 func inst_text [ b: vec u8 ] -> string
     tb : local i8 [ 1024 ]
-    tn : i32 [ (b.count < 1023) ? i32[ b.count ] : 1023 ]
+    tn : i32 [ (b.count < 1023) ? b.count : 1023 ]
     for [ j: i32 0, j < tn, j += 1 ]
         tb[ j ] = i8[ b[ j ] ]
     tb[ tn ] = 0
@@ -91,7 +91,7 @@ class Instances
 
     # one taken out (stopped and gone)
     public func remove [ av: AppView ]
-        for [ i: i32 i32[ list.count ] - 1, i >= 0, i -= 1 ]
+        for [ i: i32 list.count - 1, i >= 0, i -= 1 ]
             if [ list[ i ] == av ] list.remove[ i ]
 
     public func by [ iid: i32 ] -> AppView

@@ -167,7 +167,7 @@ func hy_paint_hair [ x: vec f32, q: vec f32, b: i64, h: i64,
     pic : vec f32 [ b * hh ]
     mask : vec f32 [ b * hh ]
     for [ n: i64 0, n < b, n += 1 ]
-        e : i64 [ i64[ k[ n ] ] ]
+        e : i64 [ k[ n ] ]
         w : i64 [ n * HY_ROW ]
         ex : f64 [ (f64[ q[ w ] ] + f64[ q[ w + 2 ] ]) / 2.0 ]
         ey : f64 [ (f64[ q[ w + 1 ] ] + f64[ q[ w + 3 ] ]) / 2.0 ]
@@ -231,7 +231,7 @@ func hy_paint_hair [ x: vec f32, q: vec f32, b: i64, h: i64,
         for [ i: i64 0, i < h, i += 1 ]
             for [ j: i64 0, j < h, j += 1 ]
                 at : i64 [ n * hh + i * h + j ]
-                m : f64 [ f64[ mask[ at ] ] ]
+                m : f64 [ mask[ at ] ]
                 for [ e: i64 4, e <= 6, e += 2 ]
                     ox : f64 [ hy_lin[ j, h ] - f64[ q[ w + e ] ] ]
                     oy : f64 [ hy_lin[ i, h ] - f64[ q[ w + e + 1 ] ] ]
@@ -314,8 +314,8 @@ func hy_surround_dark [ x: vec f32, q: vec f32, b: i64, h: i64,
     out : vec f32 [ b * hh ]
     for [ n: i64 0, n < b, n += 1 ]
         rag : vec f32 hy_bicubic[ small, n * 25, 5, h ]
-        cx : f64 [ f64[ q[ n * HY_ROW + 8 ] ] ]
-        cy : f64 [ f64[ q[ n * HY_ROW + 9 ] ] ]
+        cx : f64 [ q[ n * HY_ROW + 8 ] ]
+        cy : f64 [ q[ n * HY_ROW + 9 ] ]
         r : f64 [ f64[ q[ n * HY_ROW + 10 ] ] * rad[ n ] ]
         lit : f64 [ (on[ n ] < 0.9) ? 1.0 : 0.0 ]
         for [ i: i64 0, i < h, i += 1 ]
@@ -357,8 +357,8 @@ func hy_close_eyes [ x: vec f32, q: vec f32, b: i64, h: i64,
         lighter : vec f64 dr.uniform[ b, 0.85, 1.0 ]
         for [ n: i64 0, n < b, n += 1 ]
             p : i64 [ n * HY_ROW ]
-            px : f64 [ f64[ q[ p + pu ] ] ]
-            py : f64 [ f64[ q[ p + pu + 1 ] ] ]
+            px : f64 [ q[ p + pu ] ]
+            py : f64 [ q[ p + pu + 1 ] ]
             dx : f64 [ px - f64[ q[ p + oc ] ] ]
             dy : f64 [ py - f64[ q[ p + oc + 1 ] ] ]
             d : f64 [ fmax[ sqrt[ dx * dx + dy * dy ], 1.0e-4 ] ]
@@ -410,8 +410,8 @@ func hy_ir_look [ x: vec f32, q: vec f32, b: i64, h: i64,
     white : vec f64 dr.uniform[ b, 0.4, 0.85 ]
     out : vec f32 [ b * hh ]
     for [ n: i64 0, n < b, n += 1 ]
-        cx : f64 [ f64[ q[ n * HY_ROW + 8 ] ] ]
-        cy : f64 [ f64[ q[ n * HY_ROW + 9 ] ] ]
+        cx : f64 [ q[ n * HY_ROW + 8 ] ]
+        cy : f64 [ q[ n * HY_ROW + 9 ] ]
         lit : f64 [ 0.0 ]
         wsum : f64 [ 0.0 ]
         for [ i: i64 0, i < h, i += 1 ]
@@ -692,7 +692,7 @@ func hy_mouth_hand [ x: vec f32, q: vec f32, b: i64, h: i64,
         if [ his[ n ] >= 0.5 ] continue
         for [ c: i64 0, c < hh, c += 1 ]
             at : i64 [ n * hh + c ]
-            v : f64 [ f64[ mine.pic[ at ] ] ]
+            v : f64 [ mine.pic[ at ] ]
             pic[ at ] = v
             m[ at ] = f64[ mine.mask[ at ] ]
                 * hy_clamp[ (v - 0.2) / 0.15, 0.0, 1.0 ]
@@ -739,7 +739,7 @@ func hy_blow_out [ x: vec f32, q: vec f32, b: i64, h: i64,
     on : vec f64 dr.uniform[ b, 0.0, 1.0 ]
     out : vec f32 [ b * hh ]
     for [ n: i64 0, n < b, n += 1 ]
-        sz : f64 [ f64[ q[ n * HY_ROW + 10 ] ] ]
+        sz : f64 [ q[ n * HY_ROW + 10 ] ]
         mx : f64 [ f64[ q[ n * HY_ROW + 8 ] ] + sz * ox[ n ] ]
         my : f64 [ f64[ q[ n * HY_ROW + 9 ] ] + sz * oy[ n ] ]
         r : f64 [ sz * rad[ n ] ]
@@ -759,7 +759,7 @@ func hy_blow_out [ x: vec f32, q: vec f32, b: i64, h: i64,
         for [ i: i64 0, i < h, i += 1 ]
             for [ j: i64 0, j < h, j += 1 ]
                 at : i64 [ n * hh + i * h + j ]
-                v : f64 [ f64[ x[ at ] ] ]
+                v : f64 [ x[ at ] ]
                 if [ on[ n ] >= HY_BLOW ]
                     out[ at ] = v
                     continue
@@ -815,7 +815,7 @@ func hy_sift [ v: vec f64, from: i64, n: i64 ]
 # torch.quantile's value at share t of sorted values (linear)
 func hy_quantile [ v: vec f64, t: f64 ] -> f64
     pos : f64 [ t * f64[ v.count - 1 ] ]
-    lo : i64 [ i64[ floor[ pos ] ] ]
+    lo : i64 [ floor[ pos ] ]
     hi : i64 [ min[ lo + 1, v.count - 1 ] ]
     return v[ lo ] + (v[ hi ] - v[ lo ]) * (pos - f64[ lo ])
 
@@ -999,7 +999,7 @@ func hy_eye_batch [ bytes: vec u8, pts: vec f32, n: i64, aug: bool,
                 x[ k * s * s + i * s + j ] = r.win[ k * s * s + i * s
                     + from ]
         for [ c: i64 0, c < 4, c += 1 ]
-            v : f64 [ f64[ r.q[ k * HY_ROW + c ] ] ]
+            v : f64 [ r.q[ k * HY_ROW + c ] ]
             if [ mirror[ k ] && (c % 2) == 0 ] v = 1.0 - v
             y[ k * 4 + c ] = v
     return HyBatch [ n: n, s: s, wide: 4, x: x, y: y ]

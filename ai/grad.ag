@@ -2949,7 +2949,7 @@ class Grad
         nd : i64 [ t.tensor_shape.count ]
         dims : vec i64 [ nd ]
         for [ i: i64 0, i < nd, i += 1 ]
-            dims[ i ] = i64[ t.tensor_shape[ i ] ]
+            dims[ i ] = t.tensor_shape[ i ]
         g : GTensor param[ dims ]
         if [ !g ] return null
         upload_raw[ g, t.floats, g.count ]
@@ -4059,7 +4059,7 @@ func grad_gold [ dir: string, name: string ] -> vec f32
     fp : @FILE [ fopen[ '{dir}/{name}.f32', 'rb' ] ]
     if [ !fp ] return vec f32 []
     fseek[ fp, 0, SEEK_END ]
-    n : i64 [ i64[ ftell[ fp ] ] / 4 ]
+    n : i64 [ ftell[ fp ] / 4 ]
     rewind[ fp ]
     v : vec f32 [ n ]
     fread[ @v[ 0 ], 4, n, fp ]

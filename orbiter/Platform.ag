@@ -96,7 +96,7 @@ func plat_hex [] -> GltfModel
 
 func plat_model [ ps: vec f32, ns: vec f32, ts: vec f32 ]
         -> GltfModel
-    nv : i32 [ i32[ ps.count ] / 3 ]
+    nv : i32 [ ps.count / 3 ]
     vb : i32 [ nv * 12 ]
     tb : i32 [ nv * 8 ]
     ib : i32 [ nv * 4 ]
@@ -433,8 +433,8 @@ element PlatformView
             r += dr[ side ] * (n % k)
         # edge to edge: the bevels make the seams
         sp : f32 [ 1.0 ]
-        fq : f32 [ f32[ q ] ]
-        fr : f32 [ f32[ r ] ]
+        fq : f32 [ q ]
+        fr : f32 [ r ]
         return vec3f [ 1.5 * fq * sp, 0.0,
                        1.7320508 * (fr + fq * 0.5) * sp ]
 
@@ -442,7 +442,7 @@ element PlatformView
     func hexes [] -> i32
         if [ !top_down ] return 64
         # the rings that hold the agents, then one ring round them
-        need : i32 [ (names) ? i32[ names.count ] : 0 ]
+        need : i32 [ (names) ? names.count : 0 ]
         k : i32 [ 0 ]
         while [ 1 + 3 * k * (k + 1) < need ]
             k += 1
@@ -557,7 +557,7 @@ element PlatformView
         scene_tx = st
         models = vec Model []
         shades = vec PlatLit []
-        n : i32 [ i32[ names.count ] ]
+        n : i32 [ names.count ]
         # the floor's mirrors (straight colour); the avatars add
         # their bodies after them
         for [ k: i32 0, k < hexes[], k += 1 ]
@@ -710,7 +710,7 @@ element PlatformView
         dt : f32 [ (last_ms > 0) ? f32[ ms - last_ms ] / 1000.0 : 0.0 ]
         if [ dt > 0.1 ] dt = 0.1
         last_ms = ms
-        n : i32 [ i32[ names.count ] ]
+        n : i32 [ names.count ]
         pick : i32 [ -1 ]
         for [ i: i32 0, i < n, i += 1 ]
             on : bool [ orb.plat_agent[].count > 0 ]
@@ -900,8 +900,8 @@ element PlatformView
         # picture keeps its size while the box moves within it
         dscale = sc
         pick_nm = null
-        mw : f32 [ f32[ target.width / sample[ w ] ] ]
-        mh : f32 [ f32[ target.height / sample[ w ] ] ]
+        mw : f32 [ target.width / sample[ w ] ]
+        mh : f32 [ target.height / sample[ w ] ]
         # the chosen one's own 4x box: only on a 1x screen
         if [ pick >= 0 && sample[ w ] > 1 ]
             pl : vec4f place[ names[ pick ] ]
@@ -921,8 +921,8 @@ element PlatformView
                     close.height  = ch * 4
                     shrink.width  = cw
                     shrink.height = ch
-                fw2 : f32 [ f32[ cw ] ]
-                fh2 : f32 [ f32[ ch ] ]
+                fw2 : f32 [ cw ]
+                fh2 : f32 [ ch ]
                 rx : f32 [ floor[ pl.x * sc + (pl.z * sc - fw2) * 0.5 ] ]
                 ry : f32 [ floor[ pl.y * sc + (pl.w * sc - fh2) * 0.5 ] ]
                 rx = max[ 0.0, min[ rx, mw - fw2 ] ]

@@ -710,7 +710,7 @@ func resample_sinc [ pcm: vec f32, from: i32, to: i32 ] -> vec f32
     n : i64 [ pcm.count ]
     target : i64 [ (i64[ nw ] * n + i64[ orig ] - 1) / i64[ orig ] ]
     frames : i64 [
-        (n + i64[ 2 * width + orig ] - i64[ kn ]) / i64[ orig ] + 1 ]
+        (n + (2 * width + orig) - i64[ kn ]) / i64[ orig ] + 1 ]
     out : vec f32 [ target ]
     for [ i: i64 0, i < frames, i += 1 ]
         for [ j: i32 0, j < nw, j += 1 ]
@@ -933,7 +933,7 @@ func wav_load [ p: path ] -> AudioClip
     for [ o + 8 <= fsz ]
         cid : i64 [ be32[ buf, o ] ]
         # sizes are unsigned; a streamed file writes all ones
-        csz : i64 [ i64[ le32[ buf, o + 4 ] ] & 4294967295 ]
+        csz : i64 [ le32[ buf, o + 4 ] & 4294967295 ]
         room : i64 [ fsz - o - 8 ]
         if [ cid == 1718449184 && csz >= 16 && room >= 16 ]
             ch   = le16[ buf, o + 10 ]
@@ -948,7 +948,7 @@ func wav_load [ p: path ] -> AudioClip
     if [ rate < 1 || ch < 1 || bits != 16 || dsz < 2 ]
         log 'wav: unsupported format in {p} (need PCM S16)'
         return null
-    nfr : i64 [ i64[ dsz ] / i64[ ch * 2 ] ]
+    nfr : i64 [ i64[ dsz ] / (ch * 2) ]
     cnt : i32 [ i32[ nfr ] * ch ]
     pcm : new i16 [ cnt ]
     memcpy[ pcm, @buf[ doff ], i64[ cnt ] * 2 ]

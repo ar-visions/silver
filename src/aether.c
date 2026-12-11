@@ -6416,6 +6416,17 @@ enode aether_e_create(aether a, etype mdl, Au args, bool no_pool) { sequencer
         {
             Au_t iv9 = canonical(input) ? au_arg_type((Au)canonical(input)->autype) : null;
             Au_t tm9 = canonical(mdl) ? canonical(mdl)->autype : null;
+            // a list as a string: Au_cast_string writes its elements
+            // (a byte list stays its text)
+            if (iv9 && au_is_vector(iv9) && tm9 == typeid(string)) {
+                Au_t fn_cast = find_member(typeid(Au), "cast_string",
+                    AU_MEMBER_CAST, 0, false);
+                verify(u(efunc, fn_cast), "Au_cast_string not found");
+                enode lv9 = input->loaded ? input : enode_value(input, true);
+                enode au9 = with_value(_llvalue((enode)lv9),
+                    enode(mod, a, loaded, false, autype, typeid(Au)));
+                return e_fn_call(a, u(efunc, fn_cast), a(au9), false, false);
+            }
             if (iv9 && tm9 && au_is_vector(iv9) && tm9->is_class &&
                     !au_is_vector(tm9) && !inherits(iv9, tm9) &&
                     (constructs_with(tm9, typeid(cstr)) || constructs_with(tm9, typeid(symbol)))) {

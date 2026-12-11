@@ -247,7 +247,7 @@ element EditorView
         r : rview[]
         if [ r && r.doc ] return r.doc
         e : Editor text_of[]
-        return (e) ? e.band_src[] : file[]
+        return (e) ? orb[].ed_band_src[ e ] : file[]
 
     func title_text [] -> string
         if [ findbar_on[] ] return ''
@@ -468,6 +468,7 @@ element EditorView
             dbgr : dbg o.active_debugger[]
             edx : Editor [
                 src: file[]
+                host: o.ed_host_of[]
                 hide: browse_active[]
                 breakpoints: o.breakpoints,
                 code_font_size: o.code_font_size,
@@ -706,7 +707,7 @@ element EditorView
                 if [
                     bin.exists[] && li0.count == 0
                     && !ed0.handler_module_for[ ed0.src ] ]
-                    ed0.start_instance[ false ]
+                    orb[].ed_start[ ed0, false ]
         is_con : bool [ psess[].count > 0 ]
         if [ is_console != is_con ]
             is_console = is_con
@@ -1118,7 +1119,7 @@ element PipView
         ev.stop[]
         if [ !inst ] return
         # the window's pointer: the box moves under its own
-        grab = vec2f [ f32[ ux.mouse.x ], f32[ ux.mouse.y ] ]
+        grab = vec2f [ ux.mouse.x, ux.mouse.y ]
         from_r = inst.pip_r
         from_b = inst.pip_b
         from_w = inst.pip_w
@@ -1132,8 +1133,8 @@ element PipView
             cursor_for[ edges_at[ ev.mouse.pos ] ]
             return
         if [ !inst || !parent || !parent.bounds ] return
-        dx : f32 [ f32[ ux.mouse.x ] - grab.x ]
-        dy : f32 [ f32[ ux.mouse.y ] - grab.y ]
+        dx : f32 [ ux.mouse.x - grab.x ]
+        dy : f32 [ ux.mouse.y - grab.y ]
         if [ !moved && abs[ dx ] + abs[ dy ] < 4.0 ] return
         moved = true
         pb : rect parent.bounds
@@ -1498,8 +1499,8 @@ Layer WinGroundLayer
     func draw [ cv: Canvas ]
         if [ !parent || !parent.ux ] return
         w : Window parent.ux
-        sw : f32 [ f32[ w.width ] ]
-        sh : f32 [ f32[ w.height ] ]
+        sw : f32 [ w.width ]
+        sh : f32 [ w.height ]
         if [ sw <= 0.0 || sh <= 0.0 ] return
         wg : cast WinGround [ parent ]
         cv.save[]
@@ -1779,7 +1780,7 @@ element TabGhost
 # its name in a pill under the pointer
 func orbiter.ghost_paint [ cv: Canvas, w: Window, nm: string, hr: rect ]
     un : f32 ux_unit[ ux ]
-    fp : i32 [ i32[ round[ 18.0 * un ] ] ]
+    fp : i32 [ round[ 18.0 * un ] ]
     tw : f32 [ (f32[ nm.count ] * 9.5 + 22.0) * un ]
     th : f32 [ round[ 30.0 * un ] ]
     m : vec2f w.last_move
@@ -1900,7 +1901,7 @@ Console RunConsole
         s : ConsoleSession session[]
         o : cast orbiter [ ux.app_object ]
         if [ !s || !o || !ev.key.state ] return
-        k : i32 [ i32[ ev.key.unicode ] ]
+        k : i32 [ ev.key.unicode ]
         f : string [ (o.con_filter) ? o.con_filter : '' ]
         if [ k == 256 && f.count > 0 ]
             o.con_filter = ''
@@ -2215,7 +2216,7 @@ func orbiter.seq_set [ sq: vec i32 ]
 # the panes left to right before the layout: pane_seq when it
 # names each pane once, else by number
 func orbiter.seq_flat [] -> vec i32
-    n : i32 [ i32[ editor_slots.count ] ]
+    n : i32 [ editor_slots.count ]
     ok : bool [ pane_seq && pane_seq.count == n ]
     if [ ok ]
         for [ q: i32 0, q < n, q += 1 ]
@@ -2237,7 +2238,7 @@ func orbiter.split_side [ pi: i32, right: bool ] -> bool
     was : vec i32 pane_order[]
     editor_slots += -1
     pane_console += ''
-    n : i32 [ i32[ editor_slots.count ] - 1 ]
+    n : i32 [ editor_slots.count - 1 ]
     sq : vec i32 []
     # the desktop on the side the window left
     if [ right ] sq.push[ n ]
@@ -2315,6 +2316,9 @@ func orbiter.pane_floats [ i: i32 ] -> bool
 # its place set; a docked pane pulled free keeps its size, two
 # thirds of it when it filled the area
 func orbiter.pull_free [ i: i32, pv: element ]
+    over_x = 0.0
+    over_y = 0.0
+    grab_on = false
     if [ mobile_on[] || pane_floats[ i ] || !pv || !pv.bounds ]
         return
     # a half of a side-by-side split: a desktop takes its place,
@@ -2329,7 +2333,7 @@ func orbiter.pull_free [ i: i32, pv: element ]
         was : vec i32 pane_order[]
         editor_slots += -1
         pane_console += ''
-        n : i32 [ i32[ editor_slots.count ] - 1 ]
+        n : i32 [ editor_slots.count - 1 ]
         sq : vec i32 []
         for [ q: i32 ] in was
             if [ q == i ] sq.push[ n ]
@@ -2632,15 +2636,15 @@ func orbiter.tab_hold [ q: i32 ]
     grp_show[ q ]
     if [ !ux ] return
     tab_held = q
-    tab_x0   = f32[ ux.mouse.x ]
-    tab_y0   = f32[ ux.mouse.y ]
+    tab_x0   = ux.mouse.x
+    tab_y0   = ux.mouse.y
     ux.set_capture[ a ]
 
 # the held press: past 8 px it is the tab's drag
 func orbiter.tab_hold_frame []
     if [ tab_held < 0 || tab_drag >= 0 || !ux ] return
-    dx : f32 [ f32[ ux.mouse.x ] - tab_x0 ]
-    dy : f32 [ f32[ ux.mouse.y ] - tab_y0 ]
+    dx : f32 [ ux.mouse.x - tab_x0 ]
+    dy : f32 [ ux.mouse.y - tab_y0 ]
     if [ max[ dx, -dx ] + max[ dy, -dy ] > 8.0 ]
         drawer_shut[]
         tab_drag = tab_held
@@ -2670,14 +2674,14 @@ func orbiter.tree_docked [ n: PaneNode ] -> bool
 # made anew by the layout (a pane moved into another split)
 func orbiter.relay_keep []
     relay_size[]
-    n : i32 [ i32[ editor_slots.count ] ]
+    n : i32 [ editor_slots.count ]
     relay_at = epoch_millis[]
     for [ i: i32 0, i < n, i += 1 ]
         relay_keep_one[ i ]
 
 # the kept lists, a place each pane
 func orbiter.relay_size []
-    n : i32 [ i32[ editor_slots.count ] ]
+    n : i32 [ editor_slots.count ]
     if [ !pending_sel ]    pending_sel    = vec vec2i []
     if [ !pending_scroll ] pending_scroll = vec f32 []
     while [ pending_sel.count < n ]
@@ -2696,7 +2700,7 @@ func orbiter.relay_keep_one [ i: i32 ]
 # a closed pane's kept entries out, after the later panes moved
 # down a place (tree_set kept them by the old numbers)
 func orbiter.relay_drop [ pi: i32 ]
-    n : i32 [ i32[ editor_slots.count ] ]
+    n : i32 [ editor_slots.count ]
     if [ pending_sel && pi < pending_sel.count
          && pending_sel.count > n ]
         pending_sel.remove[ pi ]
@@ -2804,7 +2808,7 @@ func orbiter.pane_entry [ act: string ] -> bool
     if [ !act ] return false
     return act == 'orb.shot'
         || act.starts_with[ 'orb.code:' ]
-        || act.starts_with[ 'orb.inst:' ] || act == 'orb.inst_new'
+        || act.starts_with[ 'orb.inst:' ]
         || act == 'orb.prule'
         || act == 'orb.paneroot' || act.starts_with[ 'orb.pview:' ]
         || act == 'orb.build' || act == 'orb.clean'
@@ -2853,8 +2857,8 @@ func orbiter.pane_menu []
         if [ nm.count == 0 ] nm = 'Pane'
         menu_items.push[ own_entry[ nm, 'orb.paneroot', 0 ] ]
         f = menu_items.count - 1
-    # no instances here, and no new one: an instance made over
-    # another hid it; apps start from the dock, desktop and play
+    # no instances here: apps start from the dock, desktop and play;
+    # a new one (the app's own menu) opens in a window of its own
     at : i32 [ f + 1 ]
     while [ at < menu_items.count && menu_items[ at ].depth > 0 ]
         at += 1
@@ -3093,7 +3097,7 @@ func orbiter.take_send [ dt: string ]
         refs = (ln > 0) ? 'File: {src}:{ln}' : 'File: {src}'
     el
         cur : i32 [ (ux.session_cur >= 0) ? ux.session_cur
-            : i32[ ux.sessions.count ] - 1 ]
+            : ux.sessions.count - 1 ]
         ux.session_show[ cur ]
     if [ !ux.agent_pick || ux.agent_pick.count == 0 ]
         ux.agent_pick = agent_last
@@ -3322,7 +3326,7 @@ func orbiter.full_pane [] -> i32
         return window_pane[]
     pane_add[]
     pending_finder = -1
-    nt : i32 [ i32[ editor_slots.count ] - 1 ]
+    nt : i32 [ editor_slots.count - 1 ]
     take_place[ nt, old ]
     hide_now[ old ]
     if [ !pane_under ] pane_under = vec i32 []
@@ -3376,7 +3380,7 @@ func orbiter.window_pane [] -> i32
 # gone; its instance shows it again
 func orbiter.window_under [ pi: i32, gone: u64 ] -> u64
     back : u64 [ 0 ]
-    for [ i: i32 i32[ placed_win.count ] - 1, i >= 0, i -= 1 ]
+    for [ i: i32 placed_win.count - 1, i >= 0, i -= 1 ]
         if [ placed_pane[ i ] != pi ] continue
         w : u64 placed_win[ i ]
         if [ w != gone && wlc_window_open[ w ] != 0 ]
@@ -3612,7 +3616,7 @@ func orbiter.grip_sides [] -> vec i32
 # the layout, each pane in it once: a pane gone left out, a new
 # one put at the top row's end
 func orbiter.tree [] -> PaneNode
-    n : i32 [ i32[ editor_slots.count ] ]
+    n : i32 [ editor_slots.count ]
     t : PaneNode [ (pane_tree && pane_tree.count > 0)
         ? tree_read[ pane_tree, TreeAt [] ] : null ]
     if [ !t || t.pane >= 0 ] return tree_row[ seq_flat[] ]
@@ -3691,8 +3695,8 @@ func orbiter.view_thumb [ w: Window, pi: i32 ] -> Canvas
     th.fresh_state[]
     th.clear_recorded[ vec4f [ 0.0, 0.0, 0.0, 1.0 ] ]
     sc : f32 [ (w.scale > 0.0) ? w.scale : 1.0 ]
-    fw : f32 [ f32[ view_snap.width ] ]
-    fh : f32 [ f32[ view_snap.height ] ]
+    fw : f32 [ view_snap.width ]
+    fh : f32 [ view_snap.height ]
     x0 : f32 [ pane_left[ pi ] * sc / fw ]
     y0 : f32 [ pane_top[ pi ] * sc / fh ]
     th.draw_image_crop[ view_snap,
@@ -3877,7 +3881,7 @@ func orbiter.show_now [ pi: i32 ]
 
 # nw in old's place: its free rectangle, or its place docked
 func orbiter.take_place [ nw: i32, old: i32 ]
-    n : i32 [ i32[ editor_slots.count ] ]
+    n : i32 [ editor_slots.count ]
     if [ !pane_free ] pane_free = vec f32 []
     while [ pane_free.count < n * 4 ] pane_free.push[ 0.0 ]
     if [ !pane_shown ] pane_shown = vec f32 []
@@ -3902,8 +3906,8 @@ func orbiter.take_place [ nw: i32, old: i32 ]
         while [ grp_size.count <= g ] grp_size.push[ 0.0 ]
         grp_size[ g ] = ov.extent
     sq : vec i32 pane_order[]
-    ia : i32 [ i32[ sq.index_of[ old ] ] ]
-    ib : i32 [ i32[ sq.index_of[ nw ] ] ]
+    ia : i32 [ sq.index_of[ old ] ]
+    ib : i32 [ sq.index_of[ nw ] ]
     if [ ia < 0 || ib < 0 ] return
     sw : vec i32 []
     for [ k: i32 0, k < sq.count, k += 1 ]
@@ -4120,7 +4124,7 @@ func orbiter.close_box [ box: element ]
         edx : Editor pane_of[ box ]
         if [ edx ] edx.diff_commit = null
         if [ edx && edx.win_av[] ]
-            edx.toggle_app_run[ false ]
+            ed_run[ edx, false ]
         el
             set_pane_view[ edx, '' ]
     el [ id == 'newfile_cancel' ]

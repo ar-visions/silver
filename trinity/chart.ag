@@ -74,7 +74,7 @@ func sparkline_paint [ cv: Canvas, vs: vec f64, base: f64, x: f32,
                        y: f32, w: f32, h: f32, col: string,
                        width: f32 ]
     if [ !vs || vs.count < 2 ] return
-    n : i32 [ i32[ vs.count ] ]
+    n : i32 [ vs.count ]
     sp : vec2f chart_span[ vs, base, 0.0 ]
     rg : f32 [ sp.y - sp.x ]
     cv.save[]
@@ -142,27 +142,27 @@ element LineChart
 
     # the places along x
     func span_n [] -> i32
-        return max[ i32[ values.count ], slots ]
+        return max[ values.count, slots ]
 
     # the value on the line at view x px, between its points
     func value_at [ x: f32, w: f32, px: f32 ] -> f64
-        n : i32 [ i32[ values.count ] ]
+        n : i32 [ values.count ]
         f : f32 [ clamp[ (px - x) / w * f32[ span_n[] - 1 ], 0.0,
                          f32[ n - 1 ] ] ]
-        at : i32 [ i32[ floor[ f ] ] ]
+        at : i32 [ floor[ f ] ]
         nx : i32 [ min[ at + 1, n - 1 ] ]
         c0 : f64 [ values[ at ] ]
         return c0 + (values[ nx ] - c0) * f64[ f - f32[ at ] ]
 
     # the moment at view x px, between its points
     func time_at [ x: f32, w: f32, px: f32 ] -> i64
-        n : i32 [ i32[ times.count ] ]
+        n : i32 [ times.count ]
         f : f32 [ clamp[ (px - x) / w * f32[ span_n[] - 1 ], 0.0,
                          f32[ n - 1 ] ] ]
-        at : i32 [ i32[ floor[ f ] ] ]
+        at : i32 [ floor[ f ] ]
         nx : i32 [ min[ at + 1, n - 1 ] ]
-        t0 : f64 [ f64[ times[ at ] ] ]
-        part : f64 [ f64[ f - f32[ at ] ] ]
+        t0 : f64 [ times[ at ] ]
+        part : f64 [ f - f32[ at ] ]
         return i64[ t0 + (f64[ times[ nx ] ] - t0) * part ]
 
     public func draw [ w: Window ]
@@ -176,7 +176,7 @@ element LineChart
         cw : f32 [ bounds.w - round[ 48.0 * un ] ]
         ch : f32 [ bounds.h - y - round[ 26.0 * un ] ]
         if [ cw <= 10.0 || ch <= 10.0 ] return
-        n : i32 [ i32[ values.count ] ]
+        n : i32 [ values.count ]
         m : i32 span_n[]
         sp : vec2f chart_span[ values, base, 0.08 ]
         lo : f64 [ sp.x ]

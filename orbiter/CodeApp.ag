@@ -1,0 +1,442 @@
+# a code window's app: what runs in the window and whether it is
+# in front are orbiter's; the editor shows code and asks here
+extend orbiter
+
+# the file is the instance's own: its source, or the module it came
+# from (a program run from the apps view)
+func orbiter.av_owns [ av: AppView, f: path ] -> bool
+    fa : string '{f.absolute[]}'
+    if [ av.src && '{av.src.absolute[]}' == fa ] return true
+    return av.origin && '{av.origin.absolute[]}' == fa
+
+# while an app runs its band is the app's, not the file the code
+# walked to
+func orbiter.ed_band_src [ ed: Editor ] -> path
+    av : AppView pane_av[ ed.pane_index ]
+    if [ av && av.src ] return av.src
+    return ed.src
+
+# the window's app is the viewer of the file its code holds
+func orbiter.ed_doc_app [ ed: Editor ] -> bool
+    v : AppView pane_av[ ed.pane_index ]
+    if [ !v || !v.viewer || v.ended || !v.doc || !ed.src ] return false
+    es : string '{ed.src.absolute[]}'
+    ds : string '{v.doc.absolute[]}'
+    return ds == es || '{ed.src.parent_dir[].absolute[]}' == ds
+
+# a module's app in the code's window, on a file or with args alone
+func orbiter.ed_host [ ed: Editor, mod: string, p: path,
+                       args: string ]
+    root : path.path_startup[]
+    if [ !root ] return
+    ms : path '{root}/{mod}/{mod}.ag'
+    # a featured module lives a folder down
+    fs_ : path '{root}/featured/{mod}/{mod}.ag'
+    if [ !ms.exists[] && fs_.exists[] ] ms = fs_
+    dc : path p
+    # a folder argument opened by a file in it: the folder, so its
+    # view holds the file's neighbours (a disc's tracks)
+    if [ p && !p.is_dir[] && takes_dir[ mod ] ] dc = p.parent_dir[]
+    # no document: what it runs is its purpose (a console's line)
+    wt : string [ (dc) ? '' : ((args) ? args : '') ]
+    fr : bool [ inst_fresh ]
+    inst_fresh = false
+    nv : AppView inst_reg[].want[ ms, dc, wt, fr ]
+    if [ inst_reg[].made ]
+        nv.viewer = true
+        nv.module_args = args
+        nv.host_hz = (ux) ? ux.refresh_hz[] : 60
+        inst_made[ nv ]
+        nv.start[]
+    el
+        log 'instance {nv.iid}: {mod} running, shown'
+    pane_set_av[ ed.pane_index, nv ]
+    pane_front[ ed.pane_index, true ]
+    ed.pristine  = false
+    ed.no_scroll = true
+    ed.focusable = true
+    if [ ux ]
+        ux.set_focus[ ed ]
+        ux.restyle = true
+
+# a file's handler module on it, with its saved args (and a view)
+func orbiter.ed_handler [ ed: Editor, mod: string, p: path,
+                          vw: string ]
+    log 'launch_handler: {mod} for {p} view={vw}'
+    fa : string file_args[ p ]
+    args : string [ (fa && fa.count > 0) ? fa : module_args ]
+    # flags lead; the saved args may end in the app's default
+    # (positional)
+    if [ vw && vw.count > 0 ]
+        args = (args && args.count > 0) ? '--view {vw} {args}'
+            : '--view {vw}'
+    ed_host[ ed, mod, p, args ]
+
+# stop the window's app; another instance of its module takes the
+# window, else its code does
+func orbiter.ed_close_app [ ed: Editor ]
+    pi : i32 ed.pane_index
+    ms : path ed_band_src[ ed ]
+    av : AppView pane_av[ pi ]
+    if [ av ]
+        if [ av.app_mod ] stop_debug[ dbg_key[ av ] ]
+        av.release*[]
+        remove_instance[ av ]
+    keep : vec AppView instances_of[ ms ]
+    nv : AppView [ (keep && keep.count > 0) ? keep[ keep.count - 1 ]
+        : null ]
+    if [ nv ] pane_set_av[ pi, nv ]
+    el pane_drop_app[ pi ]
+    pane_front[ pi, nv != null ]
+
+# the instances of the module the window shows: its app's own
+# module when one was picked, else the code's file
+func orbiter.ed_instances [ ed: Editor ] -> vec AppView
+    av : AppView pane_av[ ed.pane_index ]
+    src_ : path (av && av.src) ? av.src : ed_band_src[ ed ]
+    return instances_of[ src_ ]
+
+# play or stop, from the code
+func orbiter.ed_run [ ed: Editor, clean: bool ]
+    pi : i32 ed.pane_index
+    av : AppView pane_av[ pi ]
+    if [ !av ]
+        ed_start[ ed, clean ]
+        return
+    if [ av.app_mod ]
+        es : ConsoleSession (ed_sessions)
+            ? ed_sessions[ av.console_id[] ] : null
+        if [ es ] es.print_text[ '\r\nstopped\r\n' ]
+    ed_close_app[ ed ]
+    ed.pristine = false
+    # another instance remains: it keeps the window
+    if [ pane_av[ pi ] ]
+        if [ ux ] ux.restyle = true
+        return
+    ed.no_scroll = false
+    # stopping is a view choice: the file shows, nothing runs again;
+    # a binary format lands in a byte view, not in text
+    ed.view_name = ed.fallback_view_for[ ed.src ]
+    ed.load_file[]
+    if [ ux ] ux.restyle = true
+
+# play: the code's app comes into view; a new one only when asked
+# for (the menu's New instance)
+func orbiter.ed_start [ ed: Editor, clean: bool ]
+    if [ !ed.src ] return
+    ed.view_name = ''
+    hm : string ed.handler_module_for[ ed.src ]
+    if [ hm ]
+        ed_handler[ ed, hm, ed.src, '' ]
+        return
+    fr : bool [ inst_fresh ]
+    inst_fresh = false
+    nv : AppView inst_reg[].want[ ed.src, null, '', fr ]
+    if [ !insts.made ]
+        if [ clean ] nv.restart[ true ]
+        embed_app[ ed, nv ]
+        return
+    nv.clean_build = clean
+    nv.edited = true
+    fa : string file_args[ ed.src ]
+    nv.module_args = (fa && fa.count > 0) ? fa : module_args
+    # not running until its row is clicked
+    nv.held = true
+    # a new instance shows by its display: PIP (the default) puts it
+    # in the pip once it has a frame, Full takes the window
+    nv.pip  = nv.display == 0
+    inst_made[ nv ]
+    pane_set_av[ ed.pane_index, nv ]
+    # held: the code stays in the window until it starts (starting
+    # sets the window from its display)
+    pane_front[ ed.pane_index, false ]
+    ed.pristine  = false
+    ed.no_scroll = true
+    if [ ux ] ux.restyle = true
+
+# F5: the window's app runs again (a held one starts); none, it plays
+func orbiter.ed_rerun [ ed: Editor, clean: bool ]
+    pi : i32 ed.pane_index
+    av : AppView pane_av[ pi ]
+    if [ !av ]
+        ed_run[ ed, clean ]
+        return
+    if [ av.held ]
+        av.clean_build = clean
+        set_display[ pi, av, 1 ]
+        instance_action[ ed, av, 'play' ]
+        return
+    av.restart*[ clean ]
+
+func orbiter.ed_select [ ed: Editor, i: i32 ]
+    li : vec AppView ed_instances[ ed ]
+    if [ !li || i < 0 || i >= li.count ] return
+    av : AppView li[ i ]
+    pane_set_av[ ed.pane_index, av ]
+    # a file's viewer is always the app: its file is not source
+    pane_front[ ed.pane_index, av.display == 1 || av.viewer ]
+    ed.pristine  = false
+    ed.no_scroll = true
+    if [ ux ] ux.restyle = true
+
+# the app or its code in front
+func orbiter.ed_app_view [ ed: Editor ]
+    pi : i32 ed.pane_index
+    tv : AppView pane_av[ pi ]
+    if [ !tv ] return
+    on : bool [ !pane_live[ pi ] ]
+    if [ on ] pane_front[ pi, true ]
+    el pane_show_code[ pi ]
+    # the pip belongs to the instance: it keeps it when another is
+    # selected
+    tv.pip = !on
+    if [ tv.display <= 1 ]
+        tv.display = (on) ? 1 : 0
+    if [ !on ]
+        tv.fitw = 0.0
+        tv.fith = 0.0
+    if [ !pane_live[ pi ] ] ed.load_file[]
+
+# resumed from a stop with the code showing: still running 150 ms
+# on, the app's frame fades in over it, then it is the app
+func orbiter.ed_resume [ ed: Editor ]
+    pi : i32 ed.pane_index
+    rv : AppView pane_av[ pi ]
+    if [ !rv || rv.ended || rv.held ] return
+    # with a debugger its running state is the word (a continue
+    # leaves paused set), else the host's pause
+    d_   : dbg rv.debugger
+    halt : bool [ (d_ && d_.active) ? !d_.running : rv.paused ]
+    now  : i64 [ epoch_millis[] ]
+    if [ halt ]
+        rv.resume_ms  = 0
+        rv.fade_in_ms = 0
+    el [ rv.halt_was && (pane_live[ pi ] || rv.in_view) ]
+        rv.resume_ms = now
+    el [ !rv.halt_was && rv.resume_ms == 0 && rv.fade_in_ms == 0 ]
+        rv.in_view = pane_live[ pi ]
+    rv.halt_was = halt
+    if [ rv.resume_ms > 0 && now - rv.resume_ms >= 150 ]
+        rv.resume_ms  = 0
+        rv.fade_in_ms = now
+        if [ ux ] ux.restyle = true
+    if [ rv.fade_in_ms == 0 ] return
+    if [ now - rv.fade_in_ms >= 300 ]
+        rv.fade_in_ms = 0
+        if [ !pane_live[ pi ] ] ed_app_view[ ed ]
+        if [ ux ] ux.restyle = true
+
+# a new file in the code: a document's viewer goes with its
+# document, but not for its own source (its code); a module picked
+# from the list lets the old one's instance go (it runs on), unless
+# stopped in the debugger (its frames open other modules); back on
+# a module, its instance again with the code in view
+func orbiter.ed_file [ ed: Editor ]
+    pi  : i32 ed.pane_index
+    # the navigator over the window: the editor under it is only its
+    # place; it changes nothing of the window's (here and in the
+    # views below)
+    if [ pane_browsing[ pi ] ] return
+    src : path ed.src
+    av  : AppView pane_av[ pi ]
+    if [ av && av.viewer && av.doc && src && !av_owns[ av, src ] ]
+        ed_close_app[ ed ]
+    el [ av && src && ed.stop_pending == 0 && !ed.stopped[]
+         && !av_owns[ av, src ] ]
+        pane_drop_app[ pi ]
+    if [ !pane_av[ pi ] && src ]
+        for [ v7: AppView ] in instances_of[ src ]
+            if [ !v7.viewer ] pane_set_av[ pi, v7 ]
+    pane_front[ pi, false ]
+
+# the code shows its file in its own view: a document's viewer goes
+# (a program run from the apps view stays, and so does one whose own
+# source this is), the code in front
+func orbiter.ed_own_view [ ed: Editor ]
+    if [ pane_browsing[ ed.pane_index ] ] return
+    av : AppView pane_av[ ed.pane_index ]
+    if [ av && av.viewer && av.doc
+         && !(ed.src && av_owns[ av, ed.src ]) ]
+        ed_close_app[ ed ]
+    pane_front[ ed.pane_index, false ]
+
+# a program module's file: the program runs on it in this window
+func orbiter.ed_program [ ed: Editor, line: string ]
+    if [ pane_browsing[ ed.pane_index ] ] return
+    av : AppView pane_av[ ed.pane_index ]
+    if [ av && av.viewer ] ed_close_app[ ed ]
+    run_line[ line, ed.pane_index ]
+
+# a peer module shows the file: the viewer already on it stays (or
+# one no window shows); else one runs on it, a view as --view
+func orbiter.ed_viewer [ ed: Editor, want: string ]
+    pi : i32 ed.pane_index
+    if [ pane_browsing[ pi ] ] return
+    ow : string view_module[ want ]
+    m_ : string [ (ow && ow.count > 0) ? ow : want ]
+    rk : AppView [ (ed_doc_app[ ed ]) ? pane_av[ pi ] : null ]
+    if [ !rk && !pane_av[ pi ] ] rk = viewer_unshown[ ed.src ]
+    if [ rk ]
+        pane_set_av[ pi, rk ]
+        pane_front[ pi, true ]
+        ed.pristine  = false
+        ed.no_scroll = true
+        return
+    av : AppView pane_av[ pi ]
+    if [ av && av.viewer ] ed_close_app[ ed ]
+    if [ m_ ]
+        ed_handler[ ed, m_, ed.src, (ow && ow.count > 0) ? want : '' ]
+
+# not drawn yet: a held app's launch takes its window's code area
+# as its size
+func orbiter.code_area [ av: AppView ]
+    if [ av.vw > 0.0 ] return
+    for [ pi: i32 0, pi < editor_slots.count, pi += 1 ]
+        if [ pane_av[ pi ] != av ] continue
+        ed : Editor pane_at[ pi ]
+        cl : Layer (ed && ed.layers) ? ed.layers[ 'content' ] : null
+        if [ !cl || !cl.bounds || cl.bounds.w <= 0.0 ] continue
+        av.vw = cl.bounds.w
+        av.vh = cl.bounds.h
+        bot : element (ed.elements) ? ed.elements[ 'bottom' ] : null
+        if [ bot && bot.bounds && bot.bounds.h > 0.0 ]
+            lim : f32 [ bot.bounds.y - cl.bounds.y ]
+            if [ lim > 0.0 && lim < cl.bounds.h ] av.vh = lim
+        return
+
+# its app shown whole in the window (AppPane), which serves it
+func orbiter.pane_app_up [ pi: i32 ] -> bool
+    av : AppView pane_av[ pi ]
+    return av && pane_live[ pi ] && !av.held && !stopped_at[ av ]
+        && !pane_browsing[ pi ]
+
+# back (-1) or forward (1): a hosted app walks its own history, the
+# code its files and views
+func orbiter.pane_nav_walk [ pi: i32, dir: i32 ]
+    av : AppView pane_av[ pi ]
+    if [ pane_live[ pi ] && av && av.slot >= 0 ]
+        host_post2[ av.slot, 1, i32[ HM.nav ], dir, 0, 0 ]
+        return
+    ed : Editor pane_at[ pi ]
+    if [ ed ] ed.nav_walk[ dir ]
+
+# a program in the console module, in the code's window; the display,
+# when given, is where a window it opens goes
+func orbiter.open_program [ ed: Editor, prog: string, display: string,
+                            fonts: string, bus: string ]
+    ed_host[ ed, 'console', null,
+             program_args[ prog, display, fonts, bus ] ]
+
+func program_args [ prog: string, display: string, fonts: string,
+                    bus: string ] -> string
+    fl : (fonts.count > 0) ? '--fonts {fonts} ' : ''
+    # paths, so a bound console is handed each one read only
+    bp : string (bus.starts_with[ 'unix:path=' ]) ? bus.mid[ 10,
+        bus.count - 10 ] : bus
+    bl : (bp.count > 0) ? '--bus {bp} ' : ''
+    # orbiter's socket: an address the program opens comes back
+    # here (orbiter's xdg-open), shown in aura
+    so : cstr getenv[ 'ORBITER_SOCKET' ]
+    ol : string [ (so) ? '--opener {string [ so ]} ' : '' ]
+    # orbiter's own X11 display, for programs that speak only X
+    xd : string [ (display.count > 0) ? wlc_x11_display[] : '' ]
+    # and the scale it has no way to say: the program is told it
+    xl : (xd.count > 0) ? '--x11 {xd} --x11_scale {wlc_scale[]} ' : ''
+    return (display.count > 0)
+        ? '--wayland {display} {xl}{fl}{bl}{ol}{prog}' : '{ol}{prog}'
+
+# the editor shown in orbiter's windows: its windows, apps, debugger
+# and consoles are orbiter's
+EditorHost OrbEdHost
+    public orb : orbiter
+
+    func buffers [] -> map FileBuf [string]
+        if [ !orb.file_cache ] orb.file_cache = map FileBuf [string] []
+        return orb.file_cache
+    func open_at_line [ p: path, pi: i32, line: i32 ]
+        orb.open_at_line[ p, pi, line ]
+    func bind_pane [ p: path, pi: i32 ]
+        orb.bind_pane[ p, pi ]
+    func pane_drop_file [ pi: i32 ]
+        orb.pane_drop_file[ pi ]
+    func project_root [] -> path
+        return orb.project_root[]
+    func nav [] -> Navigator
+        return orb.nav
+    func nav_showing [] -> bool
+        return orb.nav_showing
+    func file_changes [ p: path ] -> FileChg
+        return orb.file_changes[ p ]
+    func title_at [ pi: i32 ] -> element
+        return orb.title_at[ pi ]
+    func exit_find_mode []
+        orb.exit_find_mode[]
+    func focus_finder []
+        orb.focus_finder[]
+    func module_lib [ ln: string ] -> path
+        return orb.module_lib[ ln ]
+
+    func console_of [ nm: string ] -> bool
+        return orb.console_of[ nm ]
+    func console_icon [ nm: string ] -> string
+        return orb.console_icon[ nm ]
+    # the folder in view is what the process gets, not a file
+    func console_view [ e: Editor, nm: string ] -> ResourceView
+        fold : path [ (orb.nav.nav_root) ? orb.nav.nav_root
+                      : orb.project_root[] ]
+        return ConsoleView [ session: nm, sessions: orb.ed_sessions,
+                             launch: orb.agent_cmd[ nm ], folder: fold ]
+    func console_reveal [ pi: i32, key: string ]
+        orb.console_reveal[ pi, key ]
+
+    func err_text_for [ p: path ] -> string
+        return orb.err_text_for[ p ]
+    func err_line_no [] -> i32
+        return orb.err_line_no[]
+    func goto_error []
+        orb.goto_error[]
+
+    func active_debugger [] -> dbg
+        return orb.active_debugger[]
+    func breakpoints_changed []
+        orb.breakpoints_changed[]
+
+    func pane_av [ pi: i32 ] -> AppView
+        return orb.pane_av[ pi ]
+    func pane_live [ pi: i32 ] -> bool
+        return orb.pane_live[ pi ]
+    func pane_set_av [ pi: i32, av: AppView ]
+        orb.pane_set_av[ pi, av ]
+    func pane_drop_app [ pi: i32 ]
+        orb.pane_drop_app[ pi ]
+    func pane_front [ pi: i32, on: bool ]
+        orb.pane_front[ pi, on ]
+    func pane_show_code [ pi: i32 ]
+        orb.pane_show_code[ pi ]
+    func av_owns [ av: AppView, f: path ] -> bool
+        return orb.av_owns[ av, f ]
+    func app_pause_toggle [ av: AppView ]
+        orb.app_pause_toggle[ av ]
+    func ed_host [ e: Editor, mod: string, p: path, args: string ]
+        orb.ed_host[ e, mod, p, args ]
+    func ed_resume [ e: Editor ]
+        orb.ed_resume[ e ]
+    func ed_own_view [ e: Editor ]
+        orb.ed_own_view[ e ]
+    func ed_program [ e: Editor, line: string ]
+        orb.ed_program[ e, line ]
+    func ed_viewer [ e: Editor, want: string ]
+        orb.ed_viewer[ e, want ]
+    func ed_file [ e: Editor ]
+        orb.ed_file[ e ]
+    func ed_run [ e: Editor, clean: bool ]
+        orb.ed_run[ e, clean ]
+    func ed_rerun [ e: Editor, clean: bool ]
+        orb.ed_rerun[ e, clean ]
+    func ed_app_view [ e: Editor ]
+        orb.ed_app_view[ e ]
+
+# the one host every code window's editor is given
+func orbiter.ed_host_of [] -> OrbEdHost
+    if [ !code_host ] code_host = OrbEdHost [ orb: a ]
+    return code_host

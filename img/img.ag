@@ -391,7 +391,7 @@ class Image
                         rd[ o ] = hall[ base + x * 4 + lane ]
                         o += 1
             exr_pack[ raw, zsrc, nb ]
-            dlen : uLongf [ uLongf[ bound ] ]
+            dlen : uLongf [ bound ]
             rc : i32 [
                 compress2[ @cbuf[ cused ], @dlen, zsrc, uLong[ nb ],
                            6 ] ]
@@ -407,10 +407,10 @@ class Image
 
         # offsets are known only now: the table sits between header and
         # data
-        pos : i64 [ ftell[ file ] + i64[ nchunk * 8 ] ]
+        pos : i64 [ ftell[ file ] + (nchunk * 8) ]
         for [ c: i32 0, c < nchunk, c += 1 ]
             exr_u64 file, u64[ pos ]
-            pos += i64[ 8 + csize[ c ] ]
+            pos += (8 + csize[ c ])
         off : i32 [ 0 ]
         for [ c: i32 0, c < nchunk, c += 1 ]
             exr_i32 file, c * EXR_ROWS
@@ -475,7 +475,7 @@ class Image
             ro : i64 [ i64[ ry ] * i64[ width ] * i64[ ps ] ]
             for [ rx: i32 0, rx < width, rx += 1 ]
                 so : i64 [ ro + i64[ rx ] * i64[ ps ] ]
-                df : i64 [ ro + i64[ width - 1 - rx ] * i64[ ps ] ]
+                df : i64 [ ro + (width - 1 - rx) * i64[ ps ] ]
                 memcpy @dst[ df ], @src[ so ], i64[ ps ]
         return output
 
@@ -1144,7 +1144,7 @@ func exr_decode [ u: path ] -> Image
                     lane[ nch ] = l
                     nch += 1
         el [ an == 'compression' ]
-            comp = i32[ fgetc[ f ] ]
+            comp = fgetc[ f ]
         el [ an == 'dataWindow' ]
             x0 = exr_ri32[ f ]
             y0 = exr_ri32[ f ]
@@ -1188,7 +1188,7 @@ func exr_decode [ u: path ] -> Image
         if [ lane[ c ] == 3 ] has_a = true
 
     # the offset table restates what a sequential read already knows
-    fseek f, i64[ nchunk * 8 ], SEEK_CUR
+    fseek f, (nchunk * 8), SEEK_CUR
 
     for [ c: i32 0, c < nchunk, c += 1 ]
         cy : i32 [ exr_ri32[ f ] ]
@@ -1200,7 +1200,7 @@ func exr_decode [ u: path ] -> Image
             fread[ raw, 1, i64[ nb ], f ]
         el
             fread[ packed, 1, i64[ sz ], f ]
-            dlen : uLongf [ uLongf[ nb ] ]
+            dlen : uLongf [ nb ]
             rc : i32 [ uncompress[ raw, @dlen, packed, uLong[ sz ] ] ]
             if [ rc != 0 ]
                 log 'exr: uncompress rc {rc} sz {sz} nb {nb}'
@@ -1223,7 +1223,7 @@ func exr_decode [ u: path ] -> Image
                         half_to_f32_n[ @hs[ o / 2 ], frow, w ]
                     el
                         fs : @f32 raw
-                        memcpy[ frow, @fs[ o / 4 ], i64[ w * 4 ] ]
+                        memcpy[ frow, @fs[ o / 4 ], (w * 4) ]
                     for [ x: i32 0, x < w, x += 1 ]
                         dst[ row + x * 4 + l ] = frow[ x ]
                 o += bpp * w

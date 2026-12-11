@@ -145,7 +145,7 @@ element qemu : trinity
     func rd [ p: @u8, n: i32 ] -> bool
         got : i32 [ 0 ]
         while [ got < n ]
-            r : i32 [ i32[ read[ sock, p + got, n - got ] ] ]
+            r : i32 [ read[ sock, p + got, n - got ] ]
             if [ r <= 0 ] return false
             got += r
         return true
@@ -325,8 +325,8 @@ element qemu : trinity
 
     func send_pointer [ px: f32, py: f32 ]
         if [ fit.w <= 0.0 || fb_w == 0 ] return
-        gx : i32 [ i32[ (px - fit.x) / fit.w * f32[ fb_w ] ] ]
-        gy : i32 [ i32[ (py - fit.y) / fit.h * f32[ fb_h ] ] ]
+        gx : i32 [ (px - fit.x) / fit.w * f32[ fb_w ] ]
+        gy : i32 [ (py - fit.y) / fit.h * f32[ fb_h ] ]
         if [ gx < 0 ] gx = 0
         if [ gy < 0 ] gy = 0
         if [ gx >= fb_w ] gx = fb_w - 1

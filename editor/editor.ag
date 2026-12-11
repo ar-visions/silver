@@ -1,0 +1,151 @@
+# editor: the code editor. orbiter shows it in its windows (its host
+# gives it the windows, apps and debugger); alone it is an app that
+# edits one file at a time, picked by the navigator
+export 0.1.0
+export software ['developer']
+
+import vec
+import img
+import gltf
+import trinity
+import devices
+import silver
+import project
+import dbg
+import code
+import lang
+import navigator
+import instancing
+
+
+import <stdio.h>
+    -lm
+import <stdlib.h>
+import <string.h>
+import <host.h>
+    -I{project_path}/devices
+ifndef [ windows ]
+    import <unistd.h>
+        +_DEFAULT_SOURCE
+        +_XOPEN_SOURCE=500
+    import <pthread.h>
+import <fcntl.h>
+import <sys/stat.h>
+import <signal.h>
+import <time.h>
+
+import Editor
+
+# silver's install folder
+func editor_install [] -> path
+    i : path path.path_install[]
+    return (i) ? i : path '{path.path_startup[]}/install'
+
+# what an editor asks of where it is shown. alone it edits its own
+# file; orbiter's (OrbEdHost) gives it windows, apps, a debugger
+class EditorHost
+    # the file buffers, shared by every editor here
+    public files : map FileBuf [string]
+    # an editor alone: the one this host serves
+    public ed : Editor
+
+    func buffers [] -> map FileBuf [string]
+        if [ !files ] files = map FileBuf [string] []
+        return files
+
+    # a file at a line: alone, in the editor itself
+    func open_at_line [ p: path, pi: i32, line: i32 ]
+        if [ !ed || !p ] return
+        ed.src = p
+        ed.goto_pending = line
+        ed.load_file[]
+
+    # the window shows another file: alone, the editor's own
+    func bind_pane [ p: path, pi: i32 ] return
+    func pane_drop_file [ pi: i32 ] return
+    func project_root [] -> path
+        return path.path_startup[]
+    func nav [] -> Navigator [ null ]
+    func nav_showing [] -> bool [ false ]
+    func file_changes [ p: path ] -> FileChg [ null ]
+    func title_at [ pi: i32 ] -> element [ null ]
+    func exit_find_mode [] return
+    func focus_finder [] return
+    func module_lib [ ln: string ] -> path
+        return path '{editor_install[]}/build/lib{ln}.so'
+
+    # consoles a project declares (a view of their own)
+    func console_of [ nm: string ] -> bool [ false ]
+    func console_icon [ nm: string ] -> string [ null ]
+    func console_view [ e: Editor, nm: string ] -> ResourceView [ null ]
+    func console_reveal [ pi: i32, key: string ] return
+
+    # errors of a build or a run
+    func err_text_for [ p: path ] -> string [ null ]
+    func err_line_no [] -> i32 [ 0 ]
+    func goto_error [] return
+
+    # the debugger
+    func active_debugger [] -> dbg [ null ]
+    func breakpoints_changed [] return
+
+    # the window's app: alone there is none
+    func pane_av [ pi: i32 ] -> AppView [ null ]
+    func pane_live [ pi: i32 ] -> bool [ false ]
+    func pane_set_av [ pi: i32, av: AppView ] return
+    func pane_drop_app [ pi: i32 ] return
+    func pane_front [ pi: i32, on: bool ] return
+    func pane_show_code [ pi: i32 ] return
+    func av_owns [ av: AppView, f: path ] -> bool [ false ]
+    func app_pause_toggle [ av: AppView ] return
+    func ed_host [ e: Editor, mod: string, p: path,
+                   args: string ] return
+    func ed_resume [ e: Editor ] return
+    func ed_own_view [ e: Editor ] return
+    func ed_program [ e: Editor, line: string ] return
+    func ed_viewer [ e: Editor, want: string ] return
+    func ed_file [ e: Editor ] return
+    func ed_run [ e: Editor, clean: bool ] return
+    func ed_rerun [ e: Editor, clean: bool ] return
+    func ed_app_view [ e: Editor ] return
+
+# the editor alone: one file, the navigator's picks open it
+element editor : trinity
+    width  : i32    [ 1100 ]
+    height : i32    [ 760 ]
+    public title : string [ 'editor' ]
+    # the file shown
+    default [ Launch, Live ] file : string
+    intern host : EditorHost
+
+    func init []
+        host = EditorHost []
+
+    # hosted, the window starts clear: orbiter's frost shows through
+    public func screen_ground [] -> bool
+        return true
+
+    # the file the navigator picked
+    public func nav_folder [] -> path
+        if [ file && file.count > 0 ]
+            return (path file).parent_dir[]
+        return path.path_startup[]
+
+    public func nav_open [ p: path ] -> bool
+        if [ !p || p.is_dir[] ] return false
+        file = '{p.absolute[]}'
+        if [ ux ] ux.restyle = true
+        return true
+
+    func render [] -> Elements
+        t : Elements []
+        sp : path [ (file && file.count > 0) ? path file : null ]
+        t['edit'] = Editor [ src: sp, host: host, focusable: true,
+                             area: Region { l0 t0 r0 b0 } ]
+        if [ sp ] set_title[ sp.filename[] ]
+        return t
+
+    # the host serves the editor mounted (render's is its template)
+    func on_frame [ w: Window ]
+        if [ host && elements ]
+            host.ed = cast Editor [ elements[ 'edit' ] ]

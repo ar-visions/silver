@@ -119,7 +119,7 @@ class Helper
             if [ at < 0 ] return false
             end : i32 [ at + want.count ]
             if [ end >= t.count ] return true
-            c : i32 [ i32[ t.chars[ end ] ] ]
+            c : i32 [ t.chars[ end ] ]
             word : bool [ (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
                 || (c >= 48 && c <= 57) || c == 95 || c == 47
                 || c == 45 ]
@@ -150,7 +150,7 @@ class Helper
         make_dirs[ fd ]
         b : Talk app.buf[ sk, ch ]
         recent : string ''
-        from : i32 [ i32[ b.lines.count ] - 12 ]
+        from : i32 [ b.lines.count - 12 ]
         if [ from < 0 ] from = 0
         for [ i: i32 from, i < b.lines.count, i += 1 ]
             ln : Line b.lines[ i ]
@@ -252,7 +252,7 @@ class Helper
                 if [ x != al ] rest.push[ x ]
             app.links = rest
             links.rm[ k ]
-            bar : i32 [ i32[ k.index_of[ '|' ] ] ]
+            bar : i32 [ k.index_of[ '|' ] ]
             l : Link app.link_of[ k.mid[ 0, bar ] ]
             if [ l && l.up ]
                 link_for[ l, k.mid[ bar + 1, k.count - bar - 1 ] ]

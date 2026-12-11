@@ -976,7 +976,7 @@ element n64 : trinity
 			o : u32 [ b & 0xFFF ]
 			return (u32[m[o]] << 24) | (u32[m[o+1]] << 16) | (u32[m[o+2]] << 8) | u32[m[o+3]]
 		if [ pa >= 0x10000000 && pa < 0x10000000 + u32[ rom_size ] ]
-			return rom32[ i64[ pa - 0x10000000 ] ]
+			return rom32[ (pa - 0x10000000) ]
 		if [ pa >= 0x1FC00000 && pa < 0x1FC00800 ]
 			if [ si_status & 0x2 ]                                # ioBusy: a bus write is in flight
 				si_status = si_status & (~u32[0x2])              # read force-finishes it (ares writeForceFinish)
@@ -1349,7 +1349,7 @@ element n64 : trinity
 			return
 		if [ pa == 0x0460000C ]                              # PI write length: cart -> RDRAM
 			ln : u32 [ (v & 0xFFFFFF) + 1 ]
-			src : i64 [ i64[ pi_cart & 0x1FFFFFFF ] - 0x10000000 ]
+			src : i64 [ (pi_cart & 0x1FFFFFFF) - 0x10000000 ]
 			if [ trace ]
 				printf[ "n64 PIDMA cart=%08X dram=%06X len=%u f%u\n", pi_cart, pi_dram, ln, frames ]
 			for [ i: u32 0, i < ln, i += 1 ]
@@ -2569,7 +2569,7 @@ element n64 : trinity
 		if [ tl_fmt[ tn ] == 2 ]                             # CI: palette contents matter
 			for [ i: i32 0, i < 256, i += 1 ]
 				hh = (hh ^ i64[ tlut_raw[ u32[ i ] ] ]) * 1099511628211
-			hh = (hh ^ i64[ gx_oth_h & 0xC000 ]) * 1099511628211
+			hh = (hh ^ (gx_oth_h & 0xC000)) * 1099511628211
 		for [ i: i32 0, i < atk_n, i += 1 ]
 			if [ atk_key[ i ] == hh ] return i
 		# pack: shelf allocator. a reset here, mid-frame, strands every material
@@ -2719,7 +2719,7 @@ element n64 : trinity
 			if [ gx_geom & 0x40000 ] flv = flv | 2
 			if [ dbg_on && hold_f > 0 && frames == hold_f - 1 && (gx_geom & 0x40000) && trc_n < 2000 ]
 				trc_n += 1
-				printf[ "n64 TGN n=(%.2f,%.2f,%.2f) uv=(%.1f,%.1f) mvi=%d f%u\n", f64[ gx_vraw[ rb + 5 ] ], f64[ gx_vraw[ rb + 6 ] ], f64[ gx_vraw[ rb + 7 ] ], f64[ (gx_vraw[ rb + 5 ] * gx_look[ 0 ] + gx_vraw[ rb + 6 ] * gx_look[ 1 ] + gx_vraw[ rb + 7 ] * gx_look[ 2 ]) * 16.0 + 16.0 ], f64[ 16.0 - (gx_vraw[ rb + 5 ] * gx_look[ 3 ] + gx_vraw[ rb + 6 ] * gx_look[ 4 ] + gx_vraw[ rb + 7 ] * gx_look[ 5 ]) * 16.0 ], gx_mvi, frames ]
+				printf[ "n64 TGN n=(%.2f,%.2f,%.2f) uv=(%.1f,%.1f) mvi=%d f%u\n", f64[ gx_vraw[ rb + 5 ] ], f64[ gx_vraw[ rb + 6 ] ], f64[ gx_vraw[ rb + 7 ] ], ((gx_vraw[ rb + 5 ] * gx_look[ 0 ] + gx_vraw[ rb + 6 ] * gx_look[ 1 ] + gx_vraw[ rb + 7 ] * gx_look[ 2 ]) * 16.0 + 16.0), (16.0 - (gx_vraw[ rb + 5 ] * gx_look[ 3 ] + gx_vraw[ rb + 6 ] * gx_look[ 4 ] + gx_vraw[ rb + 7 ] * gx_look[ 5 ]) * 16.0), gx_mvi, frames ]
 		if [ !gx_zset && (flv & 4096) == 0 && (flv & 8192) == 0 ]   # first z-enabled (non-clear) vertex → backdrop split
 			gx_zsplit = gxv_n
 			gx_zset = true
@@ -4864,17 +4864,17 @@ element n64 : trinity
 
 	# counts until the earliest thing that can wake an idle CPU
 	func idle_wait [] -> i64
-		best : i64 [ u32[ cpu.c_compare - cpu.c_count ] ]
+		best : i64 [ (cpu.c_compare - cpu.c_count) ]
 		dv : i64 [ (vi_line_clk - sys_clk) / 2 + 1 ]
 		if [ dv < best ] best = dv
 		if [ ai_period > 0 ]
 			da : i64 [ (ai_clk - sys_clk) / 2 + 1 ]
 			if [ da < best ] best = da
 		if [ si_dma_p ]
-			ds : i64 [ u32[ si_dma_at - cpu.c_count ] ]
+			ds : i64 [ (si_dma_at - cpu.c_count) ]
 			if [ ds < best ] best = ds
 		if [ pi_dma_p ]
-			dp : i64 [ u32[ pi_dma_at - cpu.c_count ] ]
+			dp : i64 [ (pi_dma_at - cpu.c_count) ]
 			if [ dp < best ] best = dp
 		return best
 
@@ -5838,7 +5838,7 @@ element n64 : trinity
 	func now_ns [] -> i64
 		ts : local timespec [ 1 ]
 		clock_gettime[ CLOCK_MONOTONIC, ts ]
-		return i64[ ts[ 0 ].tv_sec ] * 1000000000 + i64[ ts[ 0 ].tv_nsec ]
+		return ts[ 0 ].tv_sec * 1000000000 + ts[ 0 ].tv_nsec
 
 	func emu_tick []
 		root : path.path_startup[]

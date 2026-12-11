@@ -49,6 +49,13 @@ ModelViewProject FieldMarch
     # sun's glow in it (rgb, a share of the sun's light)
     mutable air : vec4f
     mutable air_sun : vec4f
+    # kept only where its cover is at least x and (y over 0) under y
+    mutable cut : vec4f
+    # species in one draw: each root's kind its sixth vec4's x, each
+    # kind's own numbers a root's room at the roots' start (plant,
+    # field size, low, high, autumn, its place in the shared bake:
+    # x y its corner, z its share); 0 one species, the uniforms'
+    mutable many : i32
     attrib roots : StorageBuffer [ type:typeid[ FieldMap ],
         id:FieldMap.roots, count:1, format:typeid[ vec4f ] ]
     attrib order : StorageBuffer [ type:typeid[ FieldMap ],
@@ -79,12 +86,54 @@ ModelViewProject FieldMarch
     attrib timing : VertexOutput [ type:typeid[ f32 ] ]
     attrib water : VertexOutput [ type:typeid[ vec2f ] ]
     attrib shown : VertexOutput [ type:typeid[ f32 ] ]
+    # its own seed (the sixth vec4's w; 0: from its place)
+    attrib chance : VertexOutput [ type:typeid[ f32 ] ]
+    attrib kind : VertexOutput [ type:typeid[ i32 ], flat: true ]
     attrib atlas : VertexOutput [ type:typeid[ vec4f ] ]
     attrib lower_left : VertexOutput [ type:typeid[ vec4f ] ]
     attrib lower_right : VertexOutput [ type:typeid[ vec4f ] ]
     attrib upper_left : VertexOutput [ type:typeid[ vec4f ] ]
     attrib upper_right : VertexOutput [ type:typeid[ vec4f ] ]
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    # a kind's own numbers: from its room at the roots' start when
+    # many, else the uniforms
+    func kind_num [ j: int ] -> GLSL vec4f {
+        int st = clamp(int(ubo.world.z + 0.5), 2, 6);
+        return roots[kind * st + j];
+    }
+
+    func plant_at [] -> GLSL vec4f {
+        return (ubo.many > 0) ? kind_num(0) : ubo.plant;
+    }
+
+    func fsize [] -> GLSL vec4f {
+        return (ubo.many > 0) ? kind_num(1) : ubo.field_size;
+    }
+
+    func low_at [] -> GLSL vec3f {
+        return (ubo.many > 0) ? kind_num(2).xyz : ubo.low;
+    }
+
+    func high_at [] -> GLSL vec3f {
+        return (ubo.many > 0) ? kind_num(3).xyz : ubo.high;
+    }
+
+    func autumn_at [] -> GLSL vec4f {
+        return (ubo.many > 0) ? kind_num(4) : ubo.autumn;
+    }
+
+    # a place in its bake to the shared bake's
+    func sheet [ at: vec2f ] -> GLSL vec2f {
+        if (ubo.many == 0) return at;
+        vec4 k = kind_num(5);
+        return k.xy + at * k.z;
+    }
+
+    # its bake's share of the texture's side
+    func sheet_share [] -> GLSL float {
+        return (ubo.many > 0) ? kind_num(5).z : 1.0;
+    }
 
     func frame [] -> GLSL mat3f {
         vec3 along = normalize(vec3(1.0, ubo.world.x, 0.0));
@@ -93,8 +142,8 @@ ModelViewProject FieldMarch
     }
 
     func direction [ tile: vec2f ] -> GLSL vec4f {
-        vec2 e = (min(tile, ubo.field_size.w - 1.0) + 0.5)
-               / ubo.field_size.w * 2.0 - 1.0;
+        vec2 e = (min(tile, fsize().w - 1.0) + 0.5)
+               / fsize().w * 2.0 - 1.0;
         vec2 axes = vec2(e.x + e.y, e.x - e.y) * 0.5;
         vec3 d = normalize(vec3(axes.x, 1.0 - dot(abs(axes),
                                 vec2(1)), axes.y));
@@ -108,6 +157,7 @@ ModelViewProject FieldMarch
         timing = 0.0;
         water = vec2(0);
         shown = 1.0;
+        kind = 0;
         under = vec4(0, 0, 0, 1);
         rise = 0.0;
         slope = vec2(0);
@@ -146,6 +196,11 @@ ModelViewProject FieldMarch
         timing = (st >= 5) ? roots[at + 4].w : 0.0;
         // how wet and how dry it stands
         water = (st >= 6) ? roots[at + 5].xy : vec2(0);
+        chance = (st >= 6) ? roots[at + 5].w : 0.0;
+        if (ubo.many > 0) {
+            kind = int(roots[at + 5].x + 0.5);
+            water = vec2(0);
+        }
         under = (st >= 4) ? roots[at + 3] : vec4(0, 0, 0, 1);
         place = root.xy;
         // a new tile's plants fade in (its birth in the sixth
@@ -162,10 +217,10 @@ ModelViewProject FieldMarch
         lean = facing.zw;
         mat2 rot = mat2(pose.x, pose.y, -pose.y, pose.x);
         mat4 camera = ubo.proj * ubo.view;
-        float h = ubo.high.y * root.w;
+        float h = high_at().y * root.w;
         if (ubo.raised != 0) {
-            vec2 mid = (ubo.low.xz + ubo.high.xz) * (0.5 * root.z);
-            vec2 ext = (ubo.high.xz - ubo.low.xz) * (0.5 * root.z);
+            vec2 mid = (low_at().xz + high_at().xz) * (0.5 * root.z);
+            vec2 ext = (high_at().xz - low_at().xz) * (0.5 * root.z);
             vec2 delta = place + rot * mid - eye.xz;
             vec2 along = normalize(delta + vec2(1e-7, 0));
             mat2 plane = mat2(vec2(along.y, -along.x), along);
@@ -189,7 +244,7 @@ ModelViewProject FieldMarch
             float front = -1.0;
             for (int i = 0; i < 8; i++) {
                 vec3 edge = vec3(i & 1, i >> 2, (i >> 1) & 1);
-                vec3 p = mix(ubo.low, ubo.high, edge) * root.zwz;
+                vec3 p = mix(low_at(), high_at(), edge) * root.zwz;
                 p.xz = place + rot * p.xz + lean * p.y;
                 p.y += rise + dot(slope, p.xz - place);
                 vec3 w = frame() * p;
@@ -202,7 +257,6 @@ ModelViewProject FieldMarch
             vec2 ndc = mix(max(lo,-1.0), min(hi,1.0),
                            a_pos.xy * 0.5 + 0.5);
             gl_Position = vec4(ndc, 0.5, 1);
-            if (ubo.grid.w == 0.0 && gl_InstanceIndex < 40) { gl_Position = vec4(a_pos.xy * 0.02 + vec2(float(gl_InstanceIndex) * 0.04 - 0.8, 0.0), 0.0, 1); return; } // TEMPQUAD
             if (front < 0.02 || any(greaterThan(lo, vec2(1))) ||
                 any(lessThan(hi,vec2(-1))))
                 gl_Position = vec4(0,0,2,1);
@@ -213,12 +267,12 @@ ModelViewProject FieldMarch
         vec3 local = eye;
         local.y -= rise + dot(slope, eye.xz - place);
         local.xz = transpose(rot) * (eye.xz - place - lean*local.y);
-        vec3 view = normalize(local / root.zwz - ubo.plant.xyz);
+        vec3 view = normalize(local / root.zwz - plant_at().xyz);
         view.y = max(view.y, 0.0);
         vec2 oct = view.xz / max(dot(abs(view), vec3(1)), 0.001);
         vec2 g = (vec2(oct.x + oct.y, oct.x - oct.y) * 0.5 + 0.5)
-               * ubo.field_size.w - 0.5;
-        g = clamp(g, vec2(0), vec2(ubo.field_size.w - 1.0));
+               * fsize().w - 0.5;
+        g = clamp(g, vec2(0), vec2(fsize().w - 1.0));
         atlas = vec4(floor(g), smoothstep(0.28, 0.72, fract(g)));
         lower_left = direction(atlas.xy);
         lower_right = direction(atlas.xy + vec2(1,0));
@@ -228,7 +282,7 @@ ModelViewProject FieldMarch
 
     func sunlight [ pos: vec3f ] -> FragGLSL float {
         vec2 ground = pos.xz - pos.y * ubo.sun.xz / ubo.sun.y;
-        vec2 uv = ground / (2.0 * ubo.field_size.x) + 0.5;
+        vec2 uv = ground / (2.0 * fsize().x) + 0.5;
         if (any(greaterThan(abs(uv - 0.5), vec2(0.499)))) return 1.0;
         vec4 light = textureLod(shade, uv, 0.0);
         float h = clamp(pos.y / ubo.sun.w * 4.0, 0.0, 3.9999);
@@ -259,10 +313,10 @@ ModelViewProject FieldMarch
     # own time (0.15 to 0.65 into it) over the next 0.3, a pixel
     # mostly leaf counted whole
     func turn_of [ leaf: float ] -> FragGLSL float {
-        if (ubo.autumn.w <= 0.0 || leaf <= 0.0) return 0.0;
+        if (autumn_at().w <= 0.0 || leaf <= 0.0) return 0.0;
         float from = 0.15 + 0.5 * timing;
         return clamp((ubo.season.x - from) / 0.3, 0.0, 1.0)
-             * ubo.autumn.w * min(leaf * 1.5, 1.0);
+             * autumn_at().w * min(leaf * 1.5, 1.0);
     }
 
     # a leaf's colour by its water: wet darker and fuller, dry
@@ -284,9 +338,9 @@ ModelViewProject FieldMarch
         if (t <= 0.0) return dye;
         vec3 h = hsv_of(dye);
         // leaves' hues (green to red) lie on one side of the wheel
-        h.x = mix(h.x, ubo.autumn.x, t);
-        h.y = clamp(h.y * mix(1.0, ubo.autumn.y, t), 0.0, 1.0);
-        h.z *= mix(1.0, ubo.autumn.z, t);
+        h.x = mix(h.x, autumn_at().x, t);
+        h.y = clamp(h.y * mix(1.0, autumn_at().y, t), 0.0, 1.0);
+        h.z *= mix(1.0, autumn_at().z, t);
         return rgb_of(h);
     }
 
@@ -303,7 +357,7 @@ ModelViewProject FieldMarch
         float facing = dot(n, sun);
         float sky = mix(0.72, 1.0, n.y * 0.5 + 0.5);
         float h = at.y;
-        float open = smoothstep(0.0, ubo.high.y, h);
+        float open = smoothstep(0.0, high_at().y, h);
         vec3 ambient = vec3(1.04, 1.19, 1.38) * sky
                      * mix(0.63, 1.0, open);
         vec3 direct = vec3(2.7, 2.53, 2.16) * max(facing, 0.0);
@@ -324,9 +378,9 @@ ModelViewProject FieldMarch
         // in the world: its own shade, 80% at the foot and by the
         // trunk, none at the top or the crown's edge
         if (ubo.world.w > 0.0) {
-            vec2 reach = max(abs(ubo.low.xz), abs(ubo.high.xz));
+            vec2 reach = max(abs(low_at().xz), abs(high_at().xz));
             float side = length(at.xz / max(reach, vec2(1e-4)));
-            float up = h / ubo.high.y;
+            float up = h / high_at().y;
             // the trunk's shade fades out toward the sunlit top (a
             // patch's middle is no trunk: its foot's shade alone)
             float shade = (ubo.form.x > 0.5) ? up
@@ -355,23 +409,24 @@ ModelViewProject FieldMarch
         vec3 up = cross(d, right);
         float den = dot(ray, d);
         if (abs(den) < 0.001) return mat3(0);
-        float plane = dot(ubo.plant.xyz - origin, d) / den;
+        float plane = dot(plant_at().xyz - origin, d) / den;
         float across = dot(ray.xz, ray.xz);
-        float stem = dot(ubo.plant.xz - origin.xz, ray.xz)
+        float stem = dot(plant_at().xz - origin.xz, ray.xz)
                    / max(across, 1e-6);
         float t = clamp(mix(plane, stem, smoothstep(0.05, 0.25,
                         across)), enter, leave);
-        vec3 delta = origin + ray * t - ubo.plant.xyz;
-        float diameter = 2.0 * ubo.plant.w;
+        vec3 delta = origin + ray * t - plant_at().xyz;
+        float diameter = 2.0 * plant_at().w;
         vec2 uv = vec2(dot(delta,right), -dot(delta,up)) / diameter;
-        float pixels = textureSize(colour, 0).x / ubo.field_size.w;
+        float pixels = textureSize(colour, 0).x * sheet_share()
+                     / fsize().w;
         float lod = clamp(log2(t * ubo.eye.w * pixels
                           / (abs(den)*diameter)) + bias, 0.0,
                           float(textureQueryLevels(colour) - 1));
         float inset = min(0.5, exp2(lod) / pixels);
         vec2 base = (tile + clamp(uv + 0.5, inset, 1.0 - inset))
-                  / ubo.field_size.w;
-        vec2 mat = textureLod(extra, base, lod).rg;
+                  / fsize().w;
+        vec2 mat = textureLod(extra, sheet(base), lod).rg;
         if (mat.y < 0.004) return mat3(0);
         float depth = mat.x / max(mat.y, 0.004) - 0.5;
         float dt = (depth*diameter - dot(delta,d)) / den;
@@ -379,27 +434,30 @@ ModelViewProject FieldMarch
         uv += shift / max(1.0, length(shift)*pixels / 1.5);
         if (any(greaterThan(abs(uv), vec2(0.5)))) return mat3(0);
         vec2 at = (tile + clamp(uv + 0.5, inset, 1.0 - inset))
-                / ubo.field_size.w;
-        vec4 c = textureLod(colour, at, lod);
+                / fsize().w;
+        vec4 c = textureLod(colour, sheet(at), lod);
         if (c.a < 0.004) return mat3(0);
-        vec4 n = textureLod(normal, at, lod);
+        vec4 n = textureLod(normal, sheet(at), lod);
         return mat3(c.rgb*c.rgb/c.a, n.rgb*2.0 - c.a,
                     vec3(c.a, n.a, (origin.y + ray.y*t)*c.a));
     }
 
     func project_bake [ origin: vec3f, ray: vec3f, enter: float,
                         leave: float ] -> FragGLSL vec4f {
-        // each plant's own seed, from its place
-        vec3 seed = fract(place.xyx * vec3(0.1031, 0.1030, 0.0973));
+        // each plant's own seed: its given one, else from its place
+        // (a place from the eye moves with it)
+        vec3 from = (chance != 0.0) ? chance * vec3(917.3, 577.1, 311.7)
+                  : place.xyx;
+        vec3 seed = fract(from * vec3(0.1031, 0.1030, 0.0973));
         seed += dot(seed, seed.yzx + 33.33);
         seed = fract((seed.xxy + seed.yzz) * seed.zyx);
         // its bake read a little shifted, sharper or softer
         vec3 o = origin;
-        o.xz += (seed.xy - 0.5) * 0.06 * ubo.plant.w;
+        o.xz += (seed.xy - 0.5) * 0.06 * plant_at().w;
         float bias = (seed.z - 0.5) * 0.6;
         // under 12 pixels across, its nearest view alone (the
         // blend between views is under a pixel there)
-        float wide = 2.0 * ubo.plant.w
+        float wide = 2.0 * plant_at().w
                    / max(enter * ubo.detail_pixel, 1e-6);
         vec2 near = step(0.5, atlas.zw);
         mat3 material = mat3(0);
@@ -443,8 +501,8 @@ ModelViewProject FieldMarch
                        greaterThan(abs(ray), vec3(1e-8)));
         vec3 stepDir = sign(dir);
         vec3 pos = origin + ray * (start + 0.000001);
-        vec3 cell = floor((pos - ubo.low) / cs);
-        vec3 wall = ubo.low + (cell + step(vec3(0), dir)) * cs;
+        vec3 cell = floor((pos - low_at()) / cs);
+        vec3 wall = low_at() + (cell + step(vec3(0), dir)) * cs;
         vec3 next = (wall - origin) / dir;
         vec3 delta = abs(cs / dir);
         vec4 sum = vec4(0);
@@ -461,15 +519,15 @@ ModelViewProject FieldMarch
             if (run.z > 1.0) {
                 vec3 block = floor(cell / run.z) * run.z;
                 vec3 edge = block + step(vec3(0), dir) * run.z;
-                vec3 exitAt = (ubo.low + edge * cs - origin) / dir;
+                vec3 exitAt = (low_at() + edge * cs - origin) / dir;
                 float leave = min(exitAt.x, min(exitAt.y,exitAt.z));
                 if (leave >= end) break;
                 t = max(t, leave);
-                vec3 at = floor((origin + ray*t - ubo.low) / cs);
+                vec3 at = floor((origin + ray*t - low_at()) / cs);
                 cell = clamp(at, block, block + run.z - 1.0);
                 cell = mix(cell, edge - step(dir, vec3(0)),
                            lessThanEqual(exitAt, vec3(leave)));
-                wall = ubo.low + (cell + step(vec3(0), dir)) * cs;
+                wall = low_at() + (cell + step(vec3(0), dir)) * cs;
                 next = (wall - origin) / dir;
                 continue;
             }
@@ -515,7 +573,7 @@ ModelViewProject FieldMarch
         vec3 rd = normalize(point);
         float t = -eye.y / (abs(rd.y) < 1e-6 ? 1e-6 : rd.y);
         vec2 p = eye.xz + rd.xz * t;
-        if (t > 0.0 && all(lessThan(abs(p),vec2(ubo.field_size.x)))) {
+        if (t > 0.0 && all(lessThan(abs(p),vec2(fsize().x)))) {
             float litter = 0.5 + 0.25*sin(p.x*2.7 + sin(p.y*2.2))
                                + 0.25*sin(p.y*3.1 + cos(p.x*1.4));
             vec3 soil = mix(vec3(0.25,0.27,0.14),vec3(0.48,0.43,0.27),
@@ -533,7 +591,6 @@ ModelViewProject FieldMarch
             gl_FragDepth = gl_FragCoord.z;
             return;
         }
-        if (ubo.grid.w == 0.0) { fragColor = vec4(1,0,0,1); gl_FragDepth = 0.0; return; } // TEMPQUAD
         mat2 invRot = mat2(pose.x, -pose.y, pose.y, pose.x);
         vec3 origin = transpose(frame()) * ubo.eye.xyz;
         origin.y -= rise + dot(slope, origin.xz - place);
@@ -545,8 +602,8 @@ ModelViewProject FieldMarch
         ray.y *= pose.z / pose.w;
         vec3 inv = 1.0 / mix(vec3(0.000001), ray,
                              greaterThan(abs(ray), vec3(0.000001)));
-        vec3 a = (ubo.low - origin) * inv;
-        vec3 b = (ubo.high - origin) * inv;
+        vec3 a = (low_at() - origin) * inv;
+        vec3 b = (high_at() - origin) * inv;
         vec3 near = min(a, b), far = max(a, b);
         float begin = max(max(max(near.x, near.y), near.z), 0.0);
         float end = min(min(far.x, far.y), far.z);
@@ -558,7 +615,7 @@ ModelViewProject FieldMarch
         // (field_size.z m), the bake past it, faded over its last
         // fifth
         if (ubo.world.w > 0.0) {
-            float rr = ubo.field_size.z;
+            float rr = fsize().z;
             lod = mix(min(lod, ubo.grid.w - 1.0), ubo.grid.w,
                       smoothstep(0.8 * rr, rr, begin * pose.z));
         }
@@ -576,8 +633,8 @@ ModelViewProject FieldMarch
             vec4 z = (ubo.bands[1] - origin.z) * inv.z;
             vec4 xx = (ubo.bands[2] - origin.x) * inv.x;
             vec4 zz = (ubo.bands[3] - origin.z) * inv.z;
-            float rise = (ubo.high.y - ubo.low.y)*0.25 * inv.y;
-            vec4 y = (ubo.low.y - origin.y)*inv.y + vec4(0,1,2,3)*rise;
+            float rise = (high_at().y - low_at().y)*0.25 * inv.y;
+            vec4 y = (low_at().y - origin.y)*inv.y + vec4(0,1,2,3)*rise;
             vec4 a = max(max(min(x,xx), min(z,zz)), y + min(rise,0.0));
             vec4 b = min(min(max(x,xx), max(z,zz)), y + max(rise,0.0));
             bvec4 hit = greaterThan(b,a);
@@ -602,7 +659,8 @@ ModelViewProject FieldMarch
         // its colour from its own cover, before the fade thins it
         vec3 shown_rgb = sum.rgb / max(sum.a, 1e-4);
         sum.a *= shown;
-        if (sum.a < 0.004) discard;
+        if (sum.a < max(0.004, ubo.cut.x)
+            || (ubo.cut.y > 0.0 && sum.a >= ubo.cut.y)) discard;
         // the ground's log depth of where the ray enters the box:
         // begin is in the plant's units (metres / its size), the
         // depth the camera's w, as the ground writes it

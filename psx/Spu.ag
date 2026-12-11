@@ -226,8 +226,8 @@ class SpuVoice
         return samples[ i ]
 
     func interpolate [] -> i32
-        g : i32 [ i32[ (counter >> 4) & 255 ] ]
-        s : i32 [ i32[ (counter >> 12) & 31 ] ]
+        g : i32 [ (counter >> 4) & 255 ]
+        s : i32 [ (counter >> 12) & 31 ]
         t : @i32 [ spu.gauss ]
         out : i32 [ t[ 255 - g ] * gauss_read[ s - 3 ] ]
         out += t[ 511 - g ] * gauss_read[ s - 2 ]
@@ -479,7 +479,7 @@ class Spu
     func write_block []
         if [ fifo_n < 8 ] return
         for [ k: i32 0, k < 8, k += 1 ]
-            d : u32 [ u32[ fifo[ k ] ] ]
+            d : u32 [ fifo[ k ] ]
             if [ tr_type == 3 ] d = u32[ fifo[ k & 6 ] ]
             el [ tr_type == 4 ] d = u32[ fifo[ k & 4 ] ]
             el [ tr_type == 5 ] d = u32[ fifo[ 0 ] ]
@@ -728,7 +728,7 @@ class Spu
     # up to n samples into out; the rest silence; how many were real
     public func take [ out: @i16, n: i32 ] -> i32
         ring_lock.lock[]
-        got : i32 [ i32[ min[ i64[ n ], ring_w - ring_r ] ] ]
+        got : i32 [ min[ i64[ n ], ring_w - ring_r ] ]
         for [ i: i32 0, i < got, i += 1 ]
             at : i32 [ i32[ (ring_r + i64[ i ]) % i64[ SPU_RING ] ] * 2 ]
             out[ i * 2 ] = ring[ at ]

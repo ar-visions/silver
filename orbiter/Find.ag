@@ -818,6 +818,6 @@ func orbiter.tok_pass [ key: string, mt: i64, content: string,
     tok_lock.lock[]
     if [ n <= 307200 && tok_bytes < tok_most[] ]
         tok_cache[ key ] = tb
-        tok_bytes += i64[ want / 8 ] + tok_each[]
+        tok_bytes += (want / 8) + tok_each[]
     tok_lock.unlock[]
     return hit

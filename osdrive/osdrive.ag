@@ -21,7 +21,7 @@ class OsPart
 func file_value [ text: string, key: string ] -> string
     t : string '\n{text}'
     k : string '\n{key}='
-    at : i32 [ i32[ t.index_of[ k ] ] ]
+    at : i32 [ t.index_of[ k ] ]
     if [ at < 0 ] return ''
     from : i32 [ at + i32[ k.count ] ]
     e : i32 [ from ]
@@ -37,7 +37,7 @@ func text_of [ file: string ] -> string
     if [ !fh ] return ''
     out : string ''
     b : local i8 [ 4097 ]
-    n : i64 [ i64[ fread[ @b[0], 1, 4096, fh ] ] ]
+    n : i64 [ fread[ @b[0], 1, 4096, fh ] ]
     while [ n > 0 ]
         b[ n ] = i8[ 0 ]
         got : string [ @b[0] ]
@@ -67,7 +67,7 @@ func os_parts [ fs: string ] -> vec OsPart
         if [ kind != fs ] continue
         dev : string '/dev/{d.filename[]}'
         # its mount: the second word of its line in the mounts
-        at : i32 [ i32[ mounts.index_of[ '\n{dev} ' ] ] ]
+        at : i32 [ mounts.index_of[ '\n{dev} ' ] ]
         mnt : string ''
         if [ at >= 0 ]
             from : i32 [ at + i32[ dev.count ] + 2 ]
@@ -107,7 +107,7 @@ func os_mount [ p: OsPart, name: string, password: string ] -> string
     fh : handle popen[ line.chars, "w" ]
     if [ !fh ] return ''
     fputs[ '{password}\n'.chars, fh ]
-    st : i32 [ i32[ pclose[ fh ] ] ]
+    st : i32 [ pclose[ fh ] ]
     return (st == 0) ? dir : ''
 
 # a line inside an .ag string: its quotes escaped
@@ -249,7 +249,7 @@ element OsGo
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
         cv : Canvas w.screen
-        px : i32 [ i32[ round[ 17.0 * ux_unit[ w ] ] ] ]
+        px : i32 [ round[ 17.0 * ux_unit[ w ] ] ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Bold.ttf', px ] ]
         cv.font_size[ px ]
@@ -329,8 +329,8 @@ element OsLogin
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
         cv : Canvas w.screen
         uu : f32 ux_unit[ w ]
-        tp : i32 [ i32[ round[ 24.0 * uu ] ] ]
-        sp : i32 [ i32[ round[ 16.0 * uu ] ] ]
+        tp : i32 [ round[ 24.0 * uu ] ]
+        sp : i32 [ round[ 16.0 * uu ] ]
         # a unit: the font's line height, 33 px at rest
         un : f32 [ 33.0 * uu ]
         cv.set_font[ shared_font[ cv,

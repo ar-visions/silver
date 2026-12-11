@@ -727,7 +727,7 @@ abstract live_app media_app
             drop_bytes.push[ u8 b ]
             return
         if [ !drop_bytes || drop_bytes.count == 0 ] return
-        n : i32 [ (drop_bytes.count < 4095) ? i32[ drop_bytes.count ] : 4095 ]
+        n : i32 [ (drop_bytes.count < 4095) ? drop_bytes.count : 4095 ]
         tb : local i8 [ 4096 ]
         for [ i: i32 0, i < n, i += 1 ]
             tb[ i ] = i8[ drop_bytes[ i ] ]
@@ -1149,7 +1149,6 @@ abstract live_app media_app
             if [ in_pane != paned ]
                 paned = in_pane
                 win.set_shown[ !in_pane ]
-            if [ in_pane ] attach_pump[]
             # the guest display has no ide consumer, and venus faults on
             # the dma-buf export the share path uses — never share on
             # kms
@@ -1157,6 +1156,8 @@ abstract live_app media_app
                  && !win.ide_active && (drew || !in_pane) ]
                 share_publish[ 0 ]
             if [ !w.kms ] instr_publish[]
+            # after the frame went out: a resize clears the screen
+            if [ in_pane ] attach_pump[]
             # no present paces a hidden window: the host does. one frame
             # per frame it draws, so the pane shows every frame once, in
             # step; its own refresh rate is the fallback when no request
@@ -1258,15 +1259,24 @@ abstract live_app media_app
                                     share_uw, share_uh ]
                 share_back = 1 - share_back
             # room to spare: a pane dragged larger reuses the pair (new
-            # textures cost the host an import and three frames); made
-            # again when a frame does not fit, or fits in half
+            # textures cost the host an import and three frames). the
+            # host's monitor holds any pane, so a pair that size is
+            # made once; else made again when a frame does not fit, or
+            # fits in half
+            mon_w : i32 [ wn.monitor_w ]
+            mon_h : i32 [ wn.monitor_h ]
+            whole : bool [ share_tex0 && mon_w > 0
+                           && share_tex0.width >= mon_w
+                           && share_tex0.height >= mon_h ]
             fits : bool [ share_tex0 && share_tex0.width >= tx.width
                           && share_tex0.height >= tx.height
-                          && (share_tex0.width <= tx.width * 2
+                          && (whole || share_tex0.width <= tx.width * 2
                               || share_tex0.height <= tx.height * 2) ]
             if [ !fits ]
                 cw : i32 [ (tx.width + tx.width / 4 + 255) / 256 * 256 ]
                 ch : i32 [ (tx.height + tx.height / 4 + 255) / 256 * 256 ]
+                if [ cw < mon_w ] cw = mon_w
+                if [ ch < mon_h ] ch = mon_h
                 share_tex0 = Texture [ vk: vk, w: wn, width: cw,
                                        height: ch,
                     vk_format: tx.vk_format, shareable: true ]
@@ -1609,6 +1619,8 @@ abstract live_app media_app
 
         func attach_pump [] -> bool
             wn : Window [ w ]
+            want_w : i32 [ 0 ]
+            want_h : i32 [ 0 ]
             for [ i: i32 0, i < 64, i += 1 ]
                 t : i32 [ host_poll[ 1 ] ]
                 if [ t == 0 ] break
@@ -1732,29 +1744,34 @@ abstract live_app media_app
                             wide = tall * aspect_w / aspect_h
                         rw = wide
                         rh = tall
-                    if [ rw > 0 && rh > 0
-                         && (rw != wn.width || rh != wn.height) ]
-                        vk.qlock.lock[]
-                        vkQueueWaitIdle[ vk.queue ]
-                        vk.qlock.unlock[]
-                        # the display reads its size from the window:
-                        # size the (hidden) window itself, in points,
-                        # then resize
-                        if [ wn.pwin ]
-                            platform_window_set_size[ wn.pwin, rw, rh ]
-                        wn.resize[ rw, rh ]
-                        # a new size draws even when nothing moves
-                        host_sized = 3
-                        width  = rw
-                        height = rh
+                    want_w = rw
+                    want_h = rh
+            # only the newest size: the host sends one every frame
+            # during a drag, and each costs a resize
+            if [ want_w > 0 && want_h > 0
+                 && (want_w != wn.width || want_h != wn.height) ]
+                vk.qlock.lock[]
+                vkQueueWaitIdle[ vk.queue ]
+                vk.qlock.unlock[]
+                # the display reads its size from the window: size the
+                # (hidden) window itself, in points, then resize
+                if [ wn.pwin ]
+                    platform_window_set_size[ wn.pwin, want_w, want_h ]
+                wn.resize[ want_w, want_h ]
+                # a new size draws even when nothing moves
+                host_sized = 3
+                width  = want_w
+                height = want_h
             return true
 
         func ide_pump []
             wn : Window [ w ]
             aa : cast element [ wn.app_object ]
+            want_w : i32 [ 0 ]
+            want_h : i32 [ 0 ]
             for [ i: i32 0, i < 64, i += 1 ]
                 t : i32 [ host_poll[ 0 ] ]
-                if [ t == 0 ] return
+                if [ t == 0 ] break
                 if [ t == i32[ HM.dictate ] || t == i32[ HM.shell ] ]
                     if [ aa ]
                         aa.on_host*[ t, host_pa[], host_pb[],
@@ -1804,17 +1821,17 @@ abstract live_app media_app
                     drop_byte[ host_pb[] ]
                     drop_byte[ host_pc[] ]
                 el [ t == i32[ HM.resize ] ]
-                    wide : i32 [ host_pa[] ]
-                    tall : i32 [ host_pb[] ]
-                    if [ wide > 0 && tall > 0 ]
-                        # the display reads its size from the window:
-                        # size the (hidden) window itself, in points,
-                        # then resize
-                        if [ wn.pwin ]
-                            platform_window_set_size[ wn.pwin, wide,
-                                    tall ]
-                        wn.resize[ wide, tall ]
-                        host_sized = 3
+                    want_w = host_pa[]
+                    want_h = host_pb[]
+
+            # only the newest size, once
+            if [ want_w > 0 && want_h > 0 ]
+                # the display reads its size from the window: size the
+                # (hidden) window itself, in points, then resize
+                if [ wn.pwin ]
+                    platform_window_set_size[ wn.pwin, want_w, want_h ]
+                wn.resize[ want_w, want_h ]
+                host_sized = 3
 
         # agent socket (debug builds): line commands become real Events
         func agent_find [ e: element, aid: string ] -> element
@@ -2136,6 +2153,13 @@ abstract live_app media_app
                         : ((got < 0) ? 'missing arguments\n'
                                      : 'unknown\n') ]
                     continue
+                # search <words>: the host's search, to the app
+                el [ cmd == 'search' ]
+                    st : string (line.count > 7)
+                        ? line.mid[ 7, line.count - 7 ] : ''
+                    agent_sock_reply[ (wn.search[ st ]) ? 'ok\n'
+                        : 'unknown\n' ]
+                    continue
                 el [ cmd == 'set' && parts.count >= 2 ]
                     member : Au_t [ (aa) ? find_member[ typeid[ aa ],
                             parts[1].chars,
@@ -2376,7 +2400,7 @@ abstract live_app media_app
         existing_vk : handle Au.live_vk_get[]
         if [ existing_vk ]
             vk = cast vk_context [ existing_vk ]
-            dh : handle [ vk.dev_handle[] ]
+            dh : u64 [ cast u64 [ vk.dev_handle[] ] ]
             log 'media_app: reusing vk device {dh}'
         el
             vk = vk_context[]
@@ -2537,7 +2561,7 @@ func ms_list [ label: string, names: vec string, us: vec f32,
                per: f32 ] -> string
     if [ !names || names.count == 0 ] return ''
     out : ' | {label}'
-    n : i32 [ i32[ names.count ] ]
+    n : i32 [ names.count ]
     # each turn takes the largest of those left; the order is
     # sorted, never the names (a moved name is dropped)
     order : vec i32 [ n ]
@@ -4453,7 +4477,8 @@ Display Window
     func panel_post []
         ae : cast element [ app_object ]
         has : i32 [ ((ae && ae.has_panel*[]) ? 1 : 0)
-                    | ((ae && ae.has_outline*[]) ? 2 : 0) ]
+                    | ((ae && ae.has_outline*[]) ? 2 : 0)
+                    | ((ae && ae.searches*[]) ? 4 : 0) ]
         open : i32 [ ((panel_open) ? 1 : 0) | ((outline_open) ? 2 : 0) ]
         st : i32 [ has * 4 + open ]
         if [ st == panel_sent ] return
@@ -4678,8 +4703,8 @@ Display Window
                 tl.push[ '+' ]
                 for [ sess: ExchangeSession ] in sessions
                     tl.push[ sess.title ]
-                tw : i32 [ i32[ tl.count ] * 140 ]
-                cm : i32 [ ((1 << i32[ tl.count ]) - 1) & ~1 ]
+                tw : i32 [ tl.count * 140 ]
+                cm : i32 [ ((1 << tl.count) - 1) & ~1 ]
                 e[ 'session_tabs' ] = SessionTabs [ topmost: true,
                         fading: swap_fade, buttons: tl,
                     selected: session_cur + 1, close_mask: cm,
@@ -4804,6 +4829,15 @@ Display Window
             if [ e.navigate*[ dir ] ] return true
         if [ app_object && app_object != focus ]
             return app_object.navigate*[ dir ]
+        return false
+
+    # the host's search: the focused element, its parents, then the
+    # app object; the first to take it wins
+    public func search [ text: string ] -> bool
+        for [ e: element* focus, e, e = e.parent ]
+            if [ e.search*[ text ] ] return true
+        if [ app_object && app_object != focus ]
+            return app_object.search*[ text ]
         return false
 
     # hosted in another app's pane (orbiter's): its bar is the
@@ -5209,7 +5243,7 @@ Display Window
     func near_now []
         if [ !root ] return
         ne : Event []
-        ne.mouse.pos = vec2f [ f32[ mouse.x ], f32[ mouse.y ] ]
+        ne.mouse.pos = vec2f [ mouse.x, mouse.y ]
         f : element find_target[ root, ne, null ]
         cov : element [ null ]
         held : element [ (capture) ? capture : f ]
@@ -6779,8 +6813,8 @@ Display Window
         tm : TextMetrics screen.measure_text[ lb ]
         w  : f32 [ tm.w + 24.0 * u ]
         h  : f32 [ 28.0 * u ]
-        x  : f32 [ f32[ mouse.x ] + 14.0 * u ]
-        y  : f32 [ f32[ mouse.y ] + 10.0 * u ]
+        x  : f32 [ mouse.x + 14.0 * u ]
+        y  : f32 [ mouse.y + 10.0 * u ]
         screen.fill_color[ (drag_on) ? '#4d3dbcdd' : '#20202ccc' ]
         screen.rounded_rect[ x, y, w, h, h * 0.5, h * 0.5,
                              h * 0.5, h * 0.5 ]
@@ -6915,7 +6949,7 @@ Display Window
             scroll_under = null
             if [ !capture && !locked ]
                 ev.clear[]
-                ev.mouse.pos = [ f32[ mouse.x ], f32[ mouse.y ] ]
+                ev.mouse.pos = [ mouse.x, mouse.y ]
                 move_event[ ev ]
 
     func on_screen []
@@ -8007,8 +8041,8 @@ Display Window
     # frame that copy put down blurred by e.blur_px at e's opacity
     func draw_blurred [ e: element*, stage: CanvasType, last: element ]
         m  : f32 [ 108.0 ]
-        lw : i32 [ i32[ ceilf[ e.bounds.w + m * 2.0 ] ] ]
-        lh : i32 [ i32[ ceilf[ e.bounds.h + m * 2.0 ] ] ]
+        lw : i32 [ ceilf[ e.bounds.w + m * 2.0 ] ]
+        lh : i32 [ ceilf[ e.bounds.h + m * 2.0 ] ]
         if [ !e.blur_layer ]
             e.blur_layer = Canvas [ vk: vk, w: a, width: lw, height: lh,
                                     load_existing: true, quantize: true ]
@@ -11274,8 +11308,8 @@ element CloseBox
         if [ ev.mouse.button != 0 || !ux || !bounds
              || ux.action_pressed != a ] return
         wo : vec2f ux.win_origin[ a ]
-        mx : f32 [ f32[ ux.mouse.x ] - wo.x ]
-        my : f32 [ f32[ ux.mouse.y ] - wo.y ]
+        mx : f32 [ ux.mouse.x - wo.x ]
+        my : f32 [ ux.mouse.y - wo.y ]
         if [ mx < 0.0 || my < 0.0 || mx >= bounds.w || my >= bounds.h ]
             return
         closed*[]
@@ -11757,7 +11791,7 @@ func note_col [ cv: Canvas, t: string, x: f32 ] -> i32
 # the highlight goes under the text, so this runs before it
 func note_row [ w: Window, cv: Canvas, t: string, soft: bool,
                 row: rect ]
-    r  : i32 [ i32[ w.note_rows.count ] ]
+    r  : i32 [ w.note_rows.count ]
     w.note_rows.push[ NoteRow [ text: t, soft: soft ] ]
     # the press first: a drag in the same frame moves on from it
     py : f32 [ w.note_press_y ]
@@ -12012,7 +12046,7 @@ func draw_notes [ cv: Canvas, notes: vec ShotEntry, b: rect,
         en.y1 = y
     # a press below the last row is the end of it
     if [ w.note_rows.count > 0 ]
-        last : i32 [ i32[ w.note_rows.count ] - 1 ]
+        last : i32 [ w.note_rows.count - 1 ]
         end  : i32 [ w.note_rows[ last ].text.count ]
         if [ w.note_press ]
             w.note_a_row = last
@@ -12332,7 +12366,7 @@ TextInput ShotPrompt
             return
         if [ k == 257 && w.shot_ask ]
             text : string [ (edit) ? edit : '' ]
-            na  : i32 [ (w.attached) ? i32[ w.attached.count ] : 0 ]
+            na  : i32 [ (w.attached) ? w.attached.count : 0 ]
             if [ text.count == 0 && na == 0 && (!w.shot_text
                  || w.shot_text.count == 0) && w.agent_view ]
                 return

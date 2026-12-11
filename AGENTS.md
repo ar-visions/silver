@@ -19,6 +19,10 @@ fault in the debugger first (Dec 10: a bounds guard added to an
 element() call that already checked its bounds, the first time
 this rule applied; the fault was a token list read after
 pop_tokens let it go).
+A change to the code silver emits (aether, Au's runtime calls)
+bumps SILVER_ABI in src/silver.c in the same change, so every
+product built before rebuilds (Dec 10: the list printing fix
+left flora's old code in place, and it printed garbage still).
 
 ---
 
@@ -194,6 +198,9 @@ the user's runs, bakes, builds, apps, nothing. "stop" means
 stop talking and acting, never end the user's process (Dec 10:
 two of the user's bakes killed, 30 minutes lost). End only a
 process you started, by its pid.
+A build of a module ends its running instances (silver-host: app
+ended): before building one, check it is not running (pgrep), and
+wait or ask (Dec 10: a build for a log line ended the user's bake).
 
 ## Rule #7b — No temp scratch folders
 
@@ -16809,10 +16816,7 @@ the user's picks, none started:
    the view (else read only); seen: writer in orbiter saved its file.
    writer/fonts: Barlow (OFL, THIRD_PARTY.md). OPEN: an icon (his);
    a trinity click arrives twice (writer takes one a 100 ms).
-3. OPEN files shown flat: what you work on, across projects, newest
-   first, folders kept on disk (the navigator's index and the
-   session's files).
-4. OPEN (offered, his call) hide a card from the desktop's list
+3. OPEN (offered, his call) hide a card from the desktop's list
    (arranging mode), with a hidden heading to bring it back.
 His model: the desktop is the one list of every app (a start list,
 no desktop clutter); a new document is made by its app.

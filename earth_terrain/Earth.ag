@@ -79,6 +79,8 @@ class LandGround
     mutable under   : vec f32
     # the plants; the finest tiles read for heights at any place
     mutable flora   : LandFlora
+    # the super clusters past the plants, all on the GPU
+    mutable clusters : LandClusters
     mutable h_keys  : vec i64
     mutable h_tiles : vec Au
     mutable a_tiles : vec Au
@@ -98,6 +100,8 @@ class LandGround
     mutable box_lon1 : f64
     # the cube's packs read (North America from 30 m)
     mutable cube    : LandPacks
+    # the seas' depths (NOAA's), read once
+    mutable bathy   : LandBathy
     # the horizon's distance from the eye this frame (m)
     mutable hz_eye  : f64
     # the view's height (px), and the finest level drawn: a cell
@@ -108,6 +112,8 @@ class LandGround
     mutable px_rad  : f64
     # the eye over the ground under it (m)
     mutable eye_over : f64
+    # the eye inside the measured square (its plants drawn near)
+    public eye_sq   : bool
     # the view's four sides: each one's inward way (eye frame)
     mutable sides   : vec Dvec
 
@@ -125,16 +131,17 @@ class LandGround
         drawn  = vec LandSlot []
         masks  = vec i32 []
         runs   = vec i32 []
-        hs = land_zeros_f32[ i64[ 129 * 129 ] ]
-        cs = land_zeros_u8[ i64[ 129 * 129 * 4 ] ]
-        ao = land_zeros_u8[ i64[ 129 * 129 ] ]
-        up = land_zeros_f32[ i64[ 135 * 135 * 4 ] ]
-        ca = land_zeros_u8[ i64[ 135 * 135 * 4 ] ]
-        cb = land_zeros_u8[ i64[ 135 * 135 * 4 ] ]
-        one = land_zeros_f32[ i64[ 129 * 129 * 4 ] ]
-        under = land_zeros_f32[ i64[ 129 * 129 ] ]
+        hs = land_zeros_f32[ (129 * 129) ]
+        cs = land_zeros_u8[ (129 * 129 * 4) ]
+        ao = land_zeros_u8[ (129 * 129) ]
+        up = land_zeros_f32[ (135 * 135 * 4) ]
+        ca = land_zeros_u8[ (135 * 135 * 4) ]
+        cb = land_zeros_u8[ (135 * 135 * 4) ]
+        one = land_zeros_f32[ (129 * 129 * 4) ]
+        under = land_zeros_f32[ (129 * 129) ]
         under_key = ''
         cube = LandPacks []
+        bathy = LandBathy []
         box_lat0 = 10.0
         box_lat1 = -10.0
         box_lon0 = 10.0
@@ -193,16 +200,16 @@ class LandGround
                 pos.push[ sx ]
                 pos.push[ 1.0 ]
                 pos.push[ sy ]
-        cols : u32 [ u32[ sn ] ]
+        cols : u32 [ sn ]
         hn : i32 [ n / 2 ]
         quad_at = vec i32 []
         for [ q: i32 0, q < 4, q += 1 ]
             qx : i32 [ q & 1 ]
             qy : i32 [ q >> 1 ]
-            quad_at.push[ i32[ idx.count ] ]
+            quad_at.push[ idx.count ]
             for [ y: i32 qy * hn, y < qy * hn + hn, y += 1 ]
                 for [ x: i32 qx * hn, x < qx * hn + hn, x += 1 ]
-                    c : u32 [ u32[ y * sn + x ] ]
+                    c : u32 [ y * sn + x ]
                     idx.push[ c ]
                     idx.push[ c + 1 ]
                     idx.push[ c + cols + 1 ]
@@ -229,15 +236,15 @@ class LandGround
                     el
                         top = u32[ k * sn + n ]
                         nxt = u32[ (k + 1) * sn + n ]
-                    low : u32 [ u32[ inner + e * sn + k ] ]
+                    low : u32 [ inner + e * sn + k ]
                     idx.push[ top ]
                     idx.push[ nxt ]
                     idx.push[ low + 1 ]
                     idx.push[ top ]
                     idx.push[ low + 1 ]
                     idx.push[ low ]
-            quad_at.push[ i32[ idx.count ] - quad_at[ q * 2 ] ]
-        nv : i32 [ i32[ pos.count / 3 ] ]
+            quad_at.push[ idx.count - quad_at[ q * 2 ] ]
+        nv : i32 [ pos.count / 3 ]
         ni : i32 [ idx.count ]
         pb : i32 [ nv * 12 ]
         ub : i32 [ nv * 8 ]
@@ -353,7 +360,9 @@ class LandGround
         # the whole Earth's colour, for the ground seen from far
         sm[ 'globe' ] = Image [ uri: path '../silver-earth/textures/earth-color-8192x4096.png',
             surface: LandMap.globe, linear: true, wrap_u: true ]
-        brush_n = i32[ land_table[].count ]
+        brush_n = land_table[].count
+        clusters = LandClusters []
+        if [ !clusters.make[ flora, vk, w, atlas ] ] clusters = null
         # written whole, not blended: a sea pixel (clear) in front
         # clears the ground behind it, so the sky's sea shows there
         model = Model [ vk: vk, w: w, s: shader, id: grid,
@@ -366,10 +375,16 @@ class LandGround
         ms.push[ sky_mdl ]
         for [ sp: LandSpecies ] in flora.kinds
             ms.push[ sp.model ]
+        # the clusters' one draw, its passes
+        if [ clusters ]
+            ms.push[ clusters.model ]
+            ms.push[ clusters.m_count ]
+            ms.push[ clusters.m_scan ]
+            ms.push[ clusters.m_put ]
         render = Render [ vk: vk, w: w, width: width, height: height,
             use_depth: true,
             clear_color: vec4f [ 0.0, 0.0, 0.0, (own_sky) ? 1.0 : 0.0 ],
-            paint_n: cols * rows + 64, models: ms,
+            paint_n: cols * rows * 2 + 64, models: ms,
             tag: 'earth-land' ]
         render.owner = own
         render.skip = true
@@ -452,7 +467,7 @@ class LandGround
         t : vec f32 land_zeros_f32[ 129 * 129 * 4 ]
         for [ k: i32 0, k < 129 * 129 * 4, k += 1 ]
             t[ k ] = one[ k ]
-        i : i32 [ i32[ s_keys.count ] ]
+        i : i32 [ s_keys.count ]
         if [ i >= 256 ]
             i = s_next
             s_next = (s_next + 1) % 256
@@ -482,8 +497,8 @@ class LandGround
         sp : f64 [ size_of[ s ] / 128.0 ]
         gx : f64 [ e / sp ]
         gy : f64 [ n / sp ]
-        x0 : i32 [ i32[ floor[ gx ] ] ]
-        y0 : i32 [ i32[ floor[ gy ] ] ]
+        x0 : i32 [ floor[ gx ] ]
+        y0 : i32 [ floor[ gy ] ]
         fx : f32 [ gx - x0 ]
         fy : f32 [ gy - y0 ]
         a : vec4f sq_post[ s, x0, y0 ]
@@ -546,6 +561,11 @@ class LandGround
                     # or dry by the height)
                     th : f32 cube.height[ f, lv, c * 128 + x - 3,
                                            r * 128 + 131 - y ]
+                    # the sea's floor: NOAA's depth, a metre at least
+                    if [ th < 0.4 && bathy.ready[] ]
+                        bd : f32 bathy.height[ g.x * 57.29577951308232,
+                                               g.y * 57.29577951308232 ]
+                        if [ bd < 1e8 ] th = min[ bd, -1.0 ]
                     v = vec4f [ th, (th >= 0.4) ? 1023.0 : -1024.0,
                                 0.0, 1.0 ]
                 o : i32 [ (y * 135 + x) * 4 ]
@@ -711,7 +731,7 @@ class LandGround
             if [ (mask & (1 << q)) != 0 ] continue
             qf : i32 [ quad_at[ q * 2 ] ]
             qn : i32 [ quad_at[ q * 2 + 1 ] ]
-            tn : i32 [ i32[ runs.count ] ]
+            tn : i32 [ runs.count ]
             if [ tn > 0 && runs[ tn - 2 ] + runs[ tn - 1 ] == qf ]
                 runs[ tn - 1 ] = runs[ tn - 1 ] + qn
                 continue
@@ -728,7 +748,7 @@ class LandGround
     # place in the cache
     func tile_at [ lv: i32, c: i32, r: i32 ] -> i32
         pk : LandPack packs[ lv ]
-        at : i64 [ i64[ pk.at[ c, r ] ] ]
+        at : i64 [ pk.at[ c, r ] ]
         key : i64 [ at * 16 + i64[ lv ] ]
         if [ !h_keys ]
             h_keys = vec i64 []
@@ -743,17 +763,17 @@ class LandGround
             if [ h_keys[ i ] == key ]
                 h_last[ lv ] = i
                 return i
-        t : vec f32 land_zeros_f32[ i64[ 129 * 129 ] ]
+        t : vec f32 land_zeros_f32[ (129 * 129) ]
         f1 : handle [ fopen[ '{pk.dat[]}'.chars, 'rb' ] ]
         pk.get[ i32[ at ], @t[ 0 ], f1 ]
         if [ f1 ] fclose[ f1 ]
         ap : AoPack aos[ lv ]
-        av : vec u8 land_zeros_u8[ i64[ 129 * 129 ] ]
+        av : vec u8 land_zeros_u8[ (129 * 129) ]
         f2 : handle [ fopen[ '{ap.dat[]}'.chars, 'rb' ] ]
         ap.get[ i32[ at ], @av[ 0 ], f2 ]
         if [ f2 ] fclose[ f2 ]
         # full: the slots taken again in turn
-        i : i32 [ i32[ h_keys.count ] ]
+        i : i32 [ h_keys.count ]
         if [ i >= 512 ]
             i = h_next
             h_next = (h_next + 1) % 512
@@ -793,8 +813,8 @@ class LandGround
         sp : f64 [ size_of[ lv ] / 128.0 ]
         gx : f64 [ e / sp ]
         gy : f64 [ n / sp ]
-        x0 : i32 [ i32[ gx ] ]
-        y0 : i32 [ i32[ gy ] ]
+        x0 : i32 [ gx ]
+        y0 : i32 [ gy ]
         fx : f64 [ gx - f64[ x0 ] ]
         fy : f64 [ gy - f64[ y0 ] ]
         a0 : f64 post_at[ lv, x0, y0, false ]
@@ -809,8 +829,8 @@ class LandGround
     # shader paints them) and its sky openness in a
     func ground_look [ e: f64, n: f64, lv: i32 ] -> vec4f
         sp : f64 [ size_of[ lv ] / 128.0 ]
-        gx : i32 [ i32[ e / sp + 0.5 ] ]
-        gy : i32 [ i32[ n / sp + 0.5 ] ]
+        gx : i32 [ e / sp + 0.5 ]
+        gy : i32 [ n / sp + 0.5 ]
         # kept per post beside its tile's heights (-1: not yet)
         n8 : i32 [ 1 << lv ]
         x : i32 [ clamp[ gx, 0, n8 * 128 ] ]
@@ -820,7 +840,7 @@ class LandGround
         i : i32 tile_at[ lv, c, r ]
         o : i32 [ ((128 - (y - r * 128)) * 129 + (x - c * 128)) * 4 ]
         if [ !l_tiles[ i ] ]
-            l_tiles[ i ] = land_full_f32[ i64[ 129 * 129 * 4 ], -1.0 ]
+            l_tiles[ i ] = land_full_f32[ (129 * 129 * 4), -1.0 ]
         lt : vec f32 l_tiles[ i ]
         if [ lt[ o + 3 ] < 0.0 ]
             lk : vec4f look_post[ lv, gx, gy ]
@@ -836,20 +856,20 @@ class LandGround
         sp : f64 [ size_of[ lv ] / 128.0 ]
         e : f64 [ f64[ gx ] * sp ]
         n : f64 [ f64[ gy ] * sp ]
-        h  : f32 [ f32[ post_at[ lv, gx, gy, false ] ] ]
+        h  : f32 [ post_at[ lv, gx, gy, false ] ]
         ge : f64 [ (post_at[ lv, gx + 1, gy, false ]
                     - post_at[ lv, gx - 1, gy, false ]) / (2.0 * sp) ]
         gn : f64 [ (post_at[ lv, gx, gy + 1, false ]
                     - post_at[ lv, gx, gy - 1, false ]) / (2.0 * sp) ]
         ln : f64 [ sqrt[ ge * ge + gn * gn + 1.0 ] ]
-        ny : f32 [ f32[ 1.0 / ln ] ]
-        nz : f32 [ f32[ 0.0 - gn / ln ] ]
+        ny : f32 [ 1.0 / ln ]
+        nz : f32 [ 0.0 - gn / ln ]
         # terrain's place (x west, z north) for the perlin
         ax : f64 [ 0.0 - e ]
         az : f64 [ n ]
         col : vec3f [ 0.0, 0.0, 0.0 ]
         lft : f32 [ 1.0 ]
-        for [ r: i32 i32[ table.count ] - 1, r >= 0, r -= 1 ]
+        for [ r: i32 table.count - 1, r >= 0, r -= 1 ]
             b : LandBrush table[ r ]
             w : f32 [ land_band_c[ h + b.facing * nz, b.height ]
                       * land_band_c[ ny, b.flat ] ]
@@ -878,8 +898,8 @@ class LandGround
             return cube.height[ fq.z, LAND_PACK_LV, (fq.x + 1.0) * 0.5 * np,
                                  (fq.y + 1.0) * 0.5 * np ]
         sz : f64 size_of[ deepest ]
-        c : i32 [ i32[ e / sz ] ]
-        r : i32 [ i32[ n / sz ] ]
+        c : i32 [ e / sz ]
+        r : i32 [ n / sz ]
         k : string '{c} {r}'
         pk : LandPack packs[ deepest ]
         if [ k != under_key ]
@@ -890,21 +910,83 @@ class LandGround
         gx : f64 [ min[ (e - f64[ c ] * sz) / sz * 128.0, 127.999 ] ]
         gy : f64 [ min[ 128.0 - (n - f64[ r ] * sz) / sz * 128.0,
                         127.999 ] ]
-        x0 : i32 [ i32[ gx ] ]
-        y0 : i32 [ i32[ gy ] ]
+        x0 : i32 [ gx ]
+        y0 : i32 [ gy ]
         fx : f64 [ gx - f64[ x0 ] ]
         fy : f64 [ gy - f64[ y0 ] ]
         o : i32 [ y0 * 129 + x0 ]
-        a : f64 [ f64[ under[ o ] ] ]
-        b : f64 [ f64[ under[ o + 1 ] ] ]
-        d : f64 [ f64[ under[ o + 129 ] ] ]
-        q : f64 [ f64[ under[ o + 130 ] ] ]
+        a : f64 [ under[ o ] ]
+        b : f64 [ under[ o + 1 ] ]
+        d : f64 [ under[ o + 129 ] ]
+        q : f64 [ under[ o + 130 ] ]
         return (a + (b - a) * fx) * (1.0 - fy) + (d + (q - d) * fx) * fy
 
     # this frame: the eye (latitude, longitude radians, height m over
     # the ellipsoid), its way (yaw from north clockwise, pitch up;
     # radians), the view's height angle (radians) and the sun's way
     # (its bearing and height, radians) and strength
+    # drawn tile k's uniforms on the ground's shader (its runs in
+    # runs); false when none of it draws
+    func tile_set [ k: i32, h: f64, sun_k: f32 ] -> bool
+        sl : LandSlot drawn[ k ]
+        if [ !quarter_runs[ masks[ k ] ] ] return false
+        sh : LandLit shader
+        sz : f64 cube_size[ sl.lv ]
+        rch : f64 cube_reach[ sl.lv ]
+        # its corner on its face (m), within 262 km: the
+        # patterns' place (a float holds no more finely)
+        ox : f64 [ f64[ sl.c ] * sz ]
+        oy : f64 [ f64[ sl.r ] * sz ]
+        ox -= floor[ ox / 262144.0 ] * 262144.0
+        oy -= floor[ oy / 262144.0 ] * 262144.0
+        sh.cell = sl.cell
+        sh.sun_col = vec4f [ 1.0, 0.95, 0.88,
+                             (debug) ? f32[ sl.lv + 1 ]
+                             : ((wireframe) ? -1.0 : 0.0) ]
+        sh.morph = vec4f [ f32[ rch * 0.75 ], f32[ rch * 0.97 ],
+                           f32[ sz * 0.0004 ], far ]
+        sh.tile = vec4f [ f32[ sz ], f32[ h ], sun_k, 1.0 ]
+        sh.orig = vec4f [ f32[ ox ], f32[ oy ], f32[ brush_n ],
+                          relief_tilt ]
+        sh.paint = vec4f [ paint_cell, paint_zmin, paint_zmax,
+                           paint_turn ]
+        sh.ax_x = dir_eye[ Dvec [ 1.0, 0.0, 0.0 ] ]
+        sh.ax_y = dir_eye[ Dvec [ 0.0, 1.0, 0.0 ] ]
+        sh.ax_z = dir_eye[ Dvec [ 0.0, 0.0, 1.0 ] ]
+        sh.trees = vec4f [ (flora && flora.shown)
+            ? f32[ flora.reach ] : 0.0, sl.nn, sl.ne,
+            (own_sky) ? 0.0 : 1.0 ]
+        g : vec f64 sl.geo
+        ps : vec vec4f []
+        us : vec vec4f []
+        for [ j: i32 0, j < 9, j += 1 ]
+            o : i32 [ j * 6 ]
+            q : Dvec to_eye[ Dvec [ g[ o ], g[ o + 1 ], g[ o + 2 ] ] ]
+            # w: the latitude's sine (its up's polar part)
+            ps.push[ vec4f [ f32[ q.x ], f32[ q.y ], f32[ q.z ],
+                             f32[ g[ o + 5 ] ] ] ]
+            us.push[ dir_eye[ Dvec [ g[ o + 3 ], g[ o + 4 ],
+                                     g[ o + 5 ] ] ] ]
+        sh.p0 = ps[ 0 ]
+        sh.p1 = ps[ 1 ]
+        sh.p2 = ps[ 2 ]
+        sh.p3 = ps[ 3 ]
+        sh.p4 = ps[ 4 ]
+        sh.p5 = ps[ 5 ]
+        sh.p6 = ps[ 6 ]
+        sh.p7 = ps[ 7 ]
+        sh.p8 = ps[ 8 ]
+        sh.u0 = us[ 0 ]
+        sh.u1 = us[ 1 ]
+        sh.u2 = us[ 2 ]
+        sh.u3 = us[ 3 ]
+        sh.u4 = us[ 4 ]
+        sh.u5 = us[ 5 ]
+        sh.u6 = us[ 6 ]
+        sh.u7 = us[ 7 ]
+        sh.u8 = us[ 8 ]
+        return true
+
     public func frame [ lat: f64, lon: f64, h: f64, yaw: f64,
                         pitch: f64, fov: f32, asp: f32, sun_az: f64,
                         sun_el: f64, sun_k: f32 ]
@@ -923,6 +1005,7 @@ class LandGround
                              top: vec3f, fov: f32, asp: f32, sv: vec4f,
                              sun_k: f32 ]
         frame_n += 1
+        eye_sq = sq_place[ Dvec [ lat, lon, 0.0 ] ].z > 0.5
         # a placement round's leftovers (the first's: setup's too),
         # freed two frames on: their memory back to the system (glibc
         # keeps it, full of holes)
@@ -957,7 +1040,7 @@ class LandGround
         sides.push[ side_of[ dv_sub[ f8, dv_scale[ u8, ty ] ], r8, f8 ] ]
         # its height over the ground, or the water's surface
         gh : f64 [ max[ ground_at[ lat, lon ], 0.0 ] ]
-        near : f32 [ f32[ clamp[ (h - gh) * 0.3, 0.2, 50.0 ] ] ]
+        near : f32 [ clamp[ (h - gh) * 0.3, 0.2, 50.0 ] ]
         px_rad = 2.0 * tan[ f64[ fov ] * 0.5 ] / max[ screen_h, 1.0 ]
         px : f64 px_rad
         eye_over = max[ h - gh, 1.0 ]
@@ -981,70 +1064,23 @@ class LandGround
         sh.tile = vec4f [ 0.0, f32[ h ], sun_k, 1.0 ]
         drawn.clear[]
         masks.clear[]
+        if [ clusters ] clusters.begin[]
         for [ f: i32 0, f < 6, f += 1 ]
             visit[ f, 0, 0, 0 ]
         one : vec Model []
         one.push[ model ]
         if [ drawn.count == 0 ] render.draw_with[ vec Model [] ]
+        # the clusters' roots made first (a pass mid-frame would
+        # begin the frame's drawing again): every tile's place
+        if [ clusters ]
+            for [ k: i32 0, k < drawn.count, k += 1 ]
+                if [ tile_set[ k, h, sun_k ] ]
+                    clusters.add[ sh, drawn[ k ], px_rad, eye_over ]
+            if [ flora.shown ] clusters.roots_make[ a, flora ]
         for [ k: i32 0, k < drawn.count, k += 1 ]
-            sl : LandSlot drawn[ k ]
-            if [ !quarter_runs[ masks[ k ] ] ] continue
-            sz : f64 cube_size[ sl.lv ]
-            rch : f64 cube_reach[ sl.lv ]
-            # its corner on its face (m), within 262 km: the
-            # patterns' place (a float holds no more finely)
-            ox : f64 [ f64[ sl.c ] * sz ]
-            oy : f64 [ f64[ sl.r ] * sz ]
-            ox -= floor[ ox / 262144.0 ] * 262144.0
-            oy -= floor[ oy / 262144.0 ] * 262144.0
-            sh.cell = sl.cell
-            sh.sun_col = vec4f [ 1.0, 0.95, 0.88,
-                                 (debug) ? f32[ sl.lv + 1 ]
-                                 : ((wireframe) ? -1.0 : 0.0) ]
-            sh.morph = vec4f [ f32[ rch * 0.75 ], f32[ rch * 0.97 ],
-                               f32[ sz * 0.0004 ], far ]
-            sh.tile = vec4f [ f32[ sz ], f32[ h ], sun_k, 1.0 ]
-            sh.orig = vec4f [ f32[ ox ], f32[ oy ], f32[ brush_n ],
-                              relief_tilt ]
-            sh.paint = vec4f [ paint_cell, paint_zmin, paint_zmax,
-                               paint_turn ]
-            sh.ax_x = dir_eye[ Dvec [ 1.0, 0.0, 0.0 ] ]
-            sh.ax_y = dir_eye[ Dvec [ 0.0, 1.0, 0.0 ] ]
-            sh.ax_z = dir_eye[ Dvec [ 0.0, 0.0, 1.0 ] ]
-            sh.trees = vec4f [ (flora && flora.shown)
-                ? f32[ flora.reach ] : 0.0, sl.nn, sl.ne,
-                (own_sky) ? 0.0 : 1.0 ]
-            g : vec f64 sl.geo
-            ps : vec vec4f []
-            us : vec vec4f []
-            for [ j: i32 0, j < 9, j += 1 ]
-                o : i32 [ j * 6 ]
-                q : Dvec to_eye[ Dvec [ g[ o ], g[ o + 1 ], g[ o + 2 ] ] ]
-                # w: the latitude's sine (its up's polar part)
-                ps.push[ vec4f [ f32[ q.x ], f32[ q.y ], f32[ q.z ],
-                                 f32[ g[ o + 5 ] ] ] ]
-                us.push[ dir_eye[ Dvec [ g[ o + 3 ], g[ o + 4 ],
-                                         g[ o + 5 ] ] ] ]
-            sh.p0 = ps[ 0 ]
-            sh.p1 = ps[ 1 ]
-            sh.p2 = ps[ 2 ]
-            sh.p3 = ps[ 3 ]
-            sh.p4 = ps[ 4 ]
-            sh.p5 = ps[ 5 ]
-            sh.p6 = ps[ 6 ]
-            sh.p7 = ps[ 7 ]
-            sh.p8 = ps[ 8 ]
-            sh.u0 = us[ 0 ]
-            sh.u1 = us[ 1 ]
-            sh.u2 = us[ 2 ]
-            sh.u3 = us[ 3 ]
-            sh.u4 = us[ 4 ]
-            sh.u5 = us[ 5 ]
-            sh.u6 = us[ 6 ]
-            sh.u7 = us[ 7 ]
-            sh.u8 = us[ 8 ]
+            if [ !tile_set[ k, h, sun_k ] ] continue
             model.runs  = @runs[ 0 ]
-            model.run_n = i32[ runs.count ] / 3
+            model.run_n = runs.count / 3
             render.draw_with[ one ]
         model.run_n = 0
         # the sky where no ground drew
@@ -1054,10 +1090,14 @@ class LandGround
             flora.frame[ u0.x - east0, u0.y - north0, view, prj, sv,
                          f32[ 2.0 * tan[ f64[ fov ] * 0.5 ] ]
                          / f32[ render.height ] ]
+            if [ clusters && flora.shown ]
+                clusters.draw[ a, flora, view, prj, sv,
+                                f32[ 2.0 * tan[ f64[ fov ] * 0.5 ] ]
+                                / f32[ render.height ] ]
             render.seal[]
             return
         sk : LandSky sky
-        th : f32 [ f32[ tan[ f64[ fov ] * 0.5 ] ] ]
+        th : f32 [ tan[ f64[ fov ] * 0.5 ] ]
         sk.sun = sv
         sk.sun_col = vec4f [ 1.0, 0.95, 0.88, 1.0 ]
         sk.tile = vec4f [ 0.0, f32[ h ], sun_k, 1.0 ]
@@ -1073,6 +1113,10 @@ class LandGround
         flora.frame[ u.x - east0, u.y - north0, view, prj, sv,
                      f32[ 2.0 * tan[ f64[ fov ] * 0.5 ] ]
                      / f32[ render.height ] ]
+        if [ clusters && flora.shown ]
+            clusters.draw[ a, flora, view, prj, sv,
+                            f32[ 2.0 * tan[ f64[ fov ] * 0.5 ] ]
+                            / f32[ render.height ] ]
         render.seal[]
 
 # the view: the eye on the Earth, moved by the keys, turned by a
@@ -1201,10 +1245,12 @@ element EarthView
         ke : f64 [ 1.0 - exp[ -dt * 14.0 ] ]
         e_yaw += (t_yaw - e_yaw) * ke
         e_pitch += (t_pitch - e_pitch) * ke
-        # the keys: along the view (level), across it, up and down;
+        # the keys: along the view, across it, up and down;
         # a move starts slow and gains its speed over boost_s (shift
         # as fast as it was), and coasts a moment when let go
-        sp : f64 [ pace * ((ux && ux.shift) ? 40.0 : 1.0) ]
+        # the pace is a kilometre up's: higher, faster by the height
+        sp : f64 [ pace * max[ e_over / 1000.0, 1.0 ]
+                   * ((ux && ux.shift) ? 40.0 : 1.0) ]
         fwd : f64 [ 0.0 ]
         sid : f64 [ 0.0 ]
         upd : f64 [ 0.0 ]
@@ -1222,10 +1268,12 @@ element EarthView
         v_fwd += (fwd * gain - v_fwd) * kv
         v_sid += (sid * gain - v_sid) * kv
         v_upd += (upd * gain - v_upd) * kv
-        fwd = v_fwd * dt
+        # forward is along the view: looking down, it descends
+        rp : f64 [ e_pitch * 0.017453292519943295 ]
+        fwd = v_fwd * dt * cos[ rp ]
         sid = v_sid * dt
         ry : f64 [ e_yaw * 0.017453292519943295 ]
-        e_over = max[ e_over + v_upd * dt, 1.5 ]
+        e_over = max[ e_over + (v_upd + v_fwd * sin[ rp ]) * dt, 1.5 ]
         if [ abs[ fwd ] + abs[ sid ] > 1e-6 ]
             p : Dvec geodetic_to_ecef[ rl, rg, h ]
             e : Dvec enu_east[ rl, rg ]

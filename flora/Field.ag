@@ -36,10 +36,10 @@ class VoxelField
     # every variant grown and made into its grid
     public func bake []
         t0 : i64 [ epoch_micros[] ]
-        nv = i32[ variants.count ]
-        nx : i32 [ i32[ dim.x ] ]
-        ny : i32 [ i32[ dim.y ] ]
-        nz : i32 [ i32[ dim.z ] ]
+        nv = variants.count
+        nx : i32 [ dim.x ]
+        ny : i32 [ dim.y ]
+        nz : i32 [ dim.z ]
         W  : i32 [ nx * nv ]
         vimg = Image [ width: W, height: ny * nz,
                        format: Pixel.rgba8, linear: true ]
@@ -82,7 +82,7 @@ class VoxelField
                 vi.push[ 0.0 ]
             ok = fread[ @vi[ 0 ], 4, nv * 8, fp ] == nv * 8
         if [ ok ]
-            nx : i32 [ i32[ dim.x ] ]
+            nx : i32 [ dim.x ]
             vimg = Image [ width: nx * nv,
                            height: i32[ dim.y ] * i32[ dim.z ],
                            format: Pixel.rgba8, linear: true ]
@@ -164,7 +164,7 @@ class VoxelField
             td[ row * 8 + 6 ] = 1000.0 * floor[ cages[ o + 6 ] ]
             td[ row * 8 + 7 ] = cages[ o + 7 ]
             for [ k: i32 0, k < 4, k += 1 ]
-                kd[ row * 4 + k ] = (i32[ corners.count ] >= c * 4 + 4)
+                kd[ row * 4 + k ] = (corners.count >= c * 4 + 4)
                     ? corners[ c * 4 + k ] : 0.0
 
     # its cages drawn in r, lit as src lights the plants
@@ -194,6 +194,6 @@ func host_floats_vk [ vk: vk_context, v: vec f32 ] -> Buffer
     b : Buffer [ vk: vk, size: i64[ v.count + 8 ] * 4,
         u_storage: true, m_host_visible: true, m_host_coherent: true ]
     d : @f32 [ b.data ]
-    for [ i: i32 0, i < i32[ v.count ], i += 1 ]
+    for [ i: i32 0, i < v.count, i += 1 ]
         d[ i ] = v[ i ]
     return b

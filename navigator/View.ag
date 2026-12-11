@@ -4,7 +4,7 @@
 extend navigator
 
 func nav_font [ cv: Canvas, px: i32 ]
-    sz : i32 [ i32[ round[ f32[ px ] * nav_unit[ cv ] ] ] ]
+    sz : i32 [ round[ f32[ px ] * nav_unit[ cv ] ] ]
     cv.set_font[ shared_font[ cv, 'fonts/BarlowCondensed-Regular.ttf',
                               sz ] ]
     cv.font_size[ sz ]
@@ -675,7 +675,7 @@ Layer CommitLayer
                     h.is_header && !h.is_spacer && !h.is_newfile
                     && h.text.count == 0 ]
                     continue
-                if [ nls >= i32[ cb.lay_x.count ] ] break
+                if [ nls >= cb.lay_x.count ] break
                 rh  : f32 [ cb.lay_h[ nls ] ]
                 ry  : f32 [ ly + cb.lay_y[ nls ] ]
                 cx_ : f32 [ bounds.x + cb.lay_x[ nls ] ]
@@ -1279,7 +1279,7 @@ element CommitView
         r : i32 [ row_at[ ry, rx, trs ] ]
         if [ r < band_st ] return null
         dr : i32 [ r - band_st ]
-        if [ !lay_x || dr >= i32[ lay_x.count ] ] return null
+        if [ !lay_x || dr >= lay_x.count ] return null
         if [ o.icons ] return null
         ox : f32 [ (from_right) ? lay_x[ dr ] + lay_w[ dr ]
             : lay_x[ dr ] ]
@@ -1303,7 +1303,7 @@ element CommitView
         r : i32 [ row_at[ ry, rx, trs ] ]
         if [ r < band_st ] return -1
         dr : i32 [ r - band_st ]
-        if [ !lay_x || dr >= i32[ lay_x.count ] ] return -1
+        if [ !lay_x || dr >= lay_x.count ] return -1
         if [ rx < lay_x[ dr ] || rx >= lay_x[ dr ] + lay_w[ dr ] ]
             return -1
         return dr
@@ -1565,7 +1565,7 @@ element CommitView
             its.push[ PopItem [ label: 'a new name', field: true ] ]
             return its
         o : Navigator nav
-        n : i32 [ i32[ sel.count ] ]
+        n : i32 [ sel.count ]
         one : FindHit sel_hit[]
         if [ n > 0 ]
             its.push[ PopItem [ label: 'Open', act: 'open' ] ]
@@ -1751,7 +1751,7 @@ element CommitView
     # a run of plain rows into columns, top to bottom then across
     func lay_run [ run: vec i32, y: f32, left: f32, colw: f32,
                    cols: i32, rh: f32, least: i32 ] -> f32
-        n : i32 [ i32[ run.count ] ]
+        n : i32 [ run.count ]
         if [ n == 0 ] return y
         per : i32 [ (n + cols - 1) / cols ]
         # a column holds a few rows at least before the next one starts
@@ -1790,7 +1790,7 @@ element CommitView
         cellw : f32 [ (icons) ? 104.0 * u : 300.0 * u ]
         rh    : f32 [ (icons) ? 84.0 * u : 30.0 * u ]
         least : i32 [ (icons) ? 3 : 8 ]
-        cols  : i32 [ i32[ (right - left) / cellw ] ]
+        cols  : i32 [ (right - left) / cellw ]
         if [ cols < 1 ] cols = 1
         colw  : f32 [ (right - left) / f32[ cols ] ]
         y   : f32 [ 0.0 ]
@@ -1811,7 +1811,7 @@ element CommitView
             if [ !plain ]
                 y = lay_run[ run, y, left, colw, cols, rh, least ]
                 run = vec i32 []
-            ri : i32 [ i32[ lay_x.count ] ]
+            ri : i32 [ lay_x.count ]
             lay_x.push[ left ]
             lay_y.push[ y ]
             lay_w.push[ right - left ]
@@ -1853,7 +1853,7 @@ element CommitView
         # the rows' places, as the draw laid them out
         o : Navigator nav
         if [ !o || !o.find_hits || !lay_x ] return -1
-        for [ dr: i32 0, dr < i32[ lay_x.count ], dr += 1 ]
+        for [ dr: i32 0, dr < lay_x.count, dr += 1 ]
             lx : f32 [ lay_x[ dr ] ]
             ly8 : f32 [ lay_y[ dr ] ]
             if [ ly_ < ly8 || ly_ >= ly8 + lay_h[ dr ] ] continue
@@ -2358,7 +2358,7 @@ element CommitView
         dx : i32 [ (k == 262) ? 1 : (k == 263) ? -1 : 0 ]
         dy : i32 [ (k == 264) ? 1 : (k == 265) ? -1 : 0 ]
         if [ dx == 0 && dy == 0 ] return false
-        n : i32 [ i32[ lay_x.count ] ]
+        n : i32 [ lay_x.count ]
         at : i32 [ -1 ]
         for [ dr: i32 0, dr < n, dr += 1 ]
             hi : i32 [ list_hit[ dr ] ]

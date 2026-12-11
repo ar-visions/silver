@@ -35,6 +35,8 @@ element console : trinity
     public  [ Launch ] opener : string
     # the program to run; empty: an interactive shell
     default [ Launch ] run : string
+    # the host's search: the log shows only the lines holding it
+    intern  find       : string
     intern  sessions   : map ConsoleSession [string]
     # its standard input read without waiting (set once)
     intern  stdin_set  : bool
@@ -86,8 +88,18 @@ element console : trinity
         cmd : (run) ? run : ''
         return Elements [
             'shell' : Console [ session_id: 'shell', sessions: sessions,
-                titles: true,
+                titles: true, find: find,
                 cwd: at, launch: cmd, area: Region { l0 t0 r0 b0 } ] ]
+
+    public func searches [] -> bool
+        return true
+
+    public func search [ text: string ] -> bool
+        find = text
+        sh : element [ (elements) ? elements[ 'shell' ] : null ]
+        if [ sh ] sh.pristine = false
+        if [ ux ] ux.restyle = true
+        return true
 
     # its see-through ground shows the screen's (the host's scene)
     public func screen_ground [] -> bool

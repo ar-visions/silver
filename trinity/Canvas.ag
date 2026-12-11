@@ -2063,10 +2063,10 @@ func sk_color [ clr: rgba ] -> vec4f
             f32[ 1 ]
         ]
     res : vec4f [
-        f32[ clr.r ],
-        f32[ clr.g ],
-        f32[ clr.b ],
-        f32[ clr.a ]
+        clr.r,
+        clr.g,
+        clr.b,
+        clr.a
     ]
     return res
 
@@ -2723,7 +2723,7 @@ Render Canvas
         ds : f32 [ (w && w.scale > 0) ? w.scale : 1.0 ]
         if [ !fnt || fnt.pixel_scale > 0.0 || ds == 1.0 ] return fnt
         if [ !fnt.uri || fnt.uri.count == 0 ] return fnt
-        px : i32 [ i32[ round[ f32[ fnt.size_px ] * ds ] ] ]
+        px : i32 [ round[ f32[ fnt.size_px ] * ds ] ]
         if [ !vk.font_cache ] vk.font_cache = map Au [ string ] []
         key : string '{fnt.uri}@{px}x{ds}'
         cf  : CanvasFont vk.font_cache[ key ]
@@ -3156,7 +3156,7 @@ Render Canvas
             sync_fence[]
         # a canvas that draws no text keeps one slot, never all 64
         while [
-            i32[ text_vbo_ring.count ] <= text_vbo_idx % text_ring_n ]
+            text_vbo_ring.count <= text_vbo_idx % text_ring_n ]
             text_ring_add[]
         text_vbo = text_vbo_ring[ text_vbo_idx % text_ring_n ]
         text_pipeline.vbo = text_vbo
@@ -3449,7 +3449,7 @@ Render Canvas
     # the canvas (and the crop, when one is set) in the path's own
     # space, the transform taken back: x0 y0 x1 y1
     func seen_box [ st: CanvasState ] -> vec4f
-        ucs : f32 [ (w && w.scale > 0) ? f32[ w.scale ] : 1.0 ]
+        ucs : f32 [ (w && w.scale > 0) ? w.scale : 1.0 ]
         vx0 : f32 [ 0.0 ]
         vy0 : f32 [ 0.0 ]
         vx1 : f32 [ f32[ width ] / ucs ]
@@ -3697,8 +3697,8 @@ Render Canvas
              && src.content_h > 0 ]
             if [ src.ink_x1 <= src.ink_x0 || src.ink_y1 <= src.ink_y0 ]
                 return
-            cw : f32 [ f32[ src.content_w ] ]
-            chh : f32 [ f32[ src.content_h ] ]
+            cw : f32 [ src.content_w ]
+            chh : f32 [ src.content_h ]
             u0 : f32 [ clamp[ src.ink_x0 / cw, 0.0, 1.0 ] ]
             v0 : f32 [ clamp[ src.ink_y0 / chh, 0.0, 1.0 ] ]
             u1 : f32 [ clamp[ src.ink_x1 / cw, 0.0, 1.0 ] ]
@@ -3770,8 +3770,8 @@ Render Canvas
         u1 : f32 [ 1.0 ]
         v1 : f32 [ 1.0 ]
         if [ src.ink_known && src.content_w > 0 && src.content_h > 0 ]
-            cw : f32 [ f32[ src.content_w ] ]
-            chh : f32 [ f32[ src.content_h ] ]
+            cw : f32 [ src.content_w ]
+            chh : f32 [ src.content_h ]
             u0 = clamp[ src.ink_x0 / cw, 0.0, 1.0 ]
             v0 = clamp[ src.ink_y0 / chh, 0.0, 1.0 ]
             u1 = clamp[ src.ink_x1 / cw, 0.0, 1.0 ]
@@ -4695,7 +4695,7 @@ Render Canvas
             pad    : f32 [ maxf [ 4.0, band + 4.0 ] + reach ]
             spread : f32 [ maxf [ 8.0, band + 4.0 ] + reach ]
             # whole pixels: a field that fits is a texel a pixel
-            k   : f32 [ (w && w.scale > 0) ? f32[ w.scale ] : 1.0 ]
+            k   : f32 [ (w && w.scale > 0) ? w.scale : 1.0 ]
             pbx : f32 [ floor[ (box_left - pad) * k ] / k ]
             pby : f32 [ floor[ (box_top - pad) * k ] / k ]
             pbw : f32 [ ceil[ (box_left + bw + pad) * k ] / k - pbx ]
@@ -4788,7 +4788,7 @@ Render Canvas
             sdf_compute.stroke_only = (has_open && st.fill_color.w <= 0.0 && st.stroke_width > 0.0) ? 1 : 0
             sdf_compute.cap = i32[ st.stroke_cap ]
             # joins only matter to a stroke
-            jn : i32 [ i32[ st.stroke_join ] ]
+            jn : i32 [ st.stroke_join ]
             sdf_compute.join = (st.stroke_width > 0.0
                                 && (jn == 1 || jn == 3)) ? jn : 0
             sdf_compute.miter = (st.miter_limit > 0.0)
@@ -5779,7 +5779,7 @@ func sdf_tiles [ vis: vec SDFEdge, wx: f32, wy: f32, sx: f32,
             if [ py < lo || py >= hi ] continue
             xc : f32 [ e.x0 + (py - e.y0) * (e.x1 - e.x0)
                        / (e.y1 - e.y0) ]
-            col : i32 [ i32[ floor[ (xc - wx) / tsx ] ] ]
+            col : i32 [ floor[ (xc - wx) / tsx ] ]
             if [ col < 0 ] continue
             if [ col > cols ] col = cols
             acc[ g * (cols + 1) + col ] += sign
@@ -5812,7 +5812,7 @@ func sdf_tiles [ vis: vec SDFEdge, wx: f32, wy: f32, sx: f32,
                     if [ py < lo || py >= hi ] continue
                     xc : f32 [ e.x0 + (py - e.y0) * (e.x1 - e.x0)
                                / (e.y1 - e.y0) ]
-                    col : i32 [ i32[ floor[ (xc - wx) / tsx ] ] ]
+                    col : i32 [ floor[ (xc - wx) / tsx ] ]
                     if [ col > c ] base[ g * cols + c ] -= sign
 
 
@@ -5877,7 +5877,7 @@ func sdf_inner_flags [ vis: vec SDFEdge, even_odd: bool ]
 func band_winding [ vis: vec SDFEdge, band: vec i32, starts: vec i32,
                     counts: vec i32, lo: f32, bh: f32, nb: i32,
                     px: f32, py: f32 ] -> i32
-    b : i32 [ i32[ (py - lo) / bh ] ]
+    b : i32 [ (py - lo) / bh ]
     if [ b < 0 || b >= nb ] return 0
     wn : i32 [ 0 ]
     for [ k: i32 starts[ b ], k < starts[ b ] + counts[ b ], k += 1 ]

@@ -4,7 +4,13 @@ extend earth_terrain
 # (clusters/<region>/<nn> in the share), the closest one a tile's
 LAND_LIB_N : i32 [ 32 ]
 # how many of a region's patches are baked (the rest left out)
-LAND_LIB_BAKE : i32 [ 8 ]
+LAND_LIB_BAKE : i32 [ 4 ]
+# a patch's views and each one's side (px)
+LAND_LIB_VIEWS : i32 [ 8 ]
+LAND_LIB_TILE : i32 [ 256 ]
+# a patch's least side (m): small plants spread over it, so every
+# cluster draws at about one scale
+LAND_LIB_SIDE : f32 [ 12.0 ]
 
 # a number 0..1 from a seed and a draw
 func land_lib_unit [ s: i32, k: i32 ] -> f32
@@ -26,13 +32,18 @@ func land_lib_grows [ ident: string ] -> bool
         if [ w.ident == ident ] return true
     return false
 
-# a pick's plant, grown coarse as a cluster's
+# a pick's plant, grown coarse as a cluster's: its level 3 alone
+# (an eighth the detail), never its full one; seen as a few pixels
 func land_lib_plant [ ident: string, seed: i32 ] -> Plant
     ck : ConiferKind conifer_kind[ ident ]
-    if [ ck ] return conifer_tree[ ck, seed, 3, true ]
-    w : WoodyPlant woody_plant[ ident, seed, 3, true ]
+    if [ ck ]
+        t : PineTree conifer_tree[ ck, seed, 4, false ]
+        t.first = 3
+        return t
+    w : WoodyPlant woody_plant[ ident, seed, 4, false ]
     if [ !w || w.kind.ident != ident ] return null
     w.distant = true
+    w.first = 3
     return w
 
 # the picks a region can grow
@@ -149,13 +160,41 @@ func land_lib_patch [ trees: vec LandPick, shrubs: vec LandPick,
     # a dwarf shrub's patch still spans ground a tile can show
     top = max[ top, 1.5 ]
     tall = tall / f32[ ts.count ]
-    ac : i32 [ i32[ ceil[ sqrt[ f32[ up_to ] ] ] ] ]
+    ac : i32 [ ceil[ sqrt[ f32[ up_to ] ] ] ]
     cp : ClusterPlant [ trees: ts, shares: sh, across: ac, up_to: up_to,
                         tier: ti, tier_n: tn, tier_gap: tg,
-                        spacing: top * 0.3, seed: seed, tall: tall,
+                        spacing: max[ top * 0.3,
+                                      LAND_LIB_SIDE / f32[ ac ] ],
+                        seed: seed, tall: tall,
                         levels: 1 ]
-    cp.save_as[ base, names, 8, 256 ]
+    cp.save_as[ base, names, LAND_LIB_VIEWS, LAND_LIB_TILE ]
     return true
+
+# a patch baked by these settings (its views and side): an older
+# one is baked again
+func land_lib_current [ base: string ] -> bool
+    done : path '{base}.agi'
+    if [ !done.exists[] ] return false
+    ib : ImpostorBake []
+    if [ !ib.load_info[ base ] ] return false
+    if [ ib.res != LAND_LIB_TILE || ib.views != LAND_LIB_VIEWS ]
+        return false
+    # one baked before patches were spread to the least side
+    tx : string done.load[ typeid[ string ], null ]
+    if [ !tx ] return false
+    lk : ClusterLook []
+    Au.parse_agi[ null, tx.chars, lk ]
+    return lk.square >= LAND_LIB_SIDE * 0.75
+
+# a region's patches past the count baked now: gone
+func land_lib_trim [ slug: string ]
+    for [ v: i32 LAND_LIB_BAKE, v < LAND_LIB_N, v += 1 ]
+        nn : string [ (v < 10) ? '0{v}' : '{v}' ]
+        exts : vec string [] [ '.agi', '.bin', '-color.png',
+                               '-normal.png', '-extra.png', '-field.bc' ]
+        for [ ext: string ] in exts
+            f : path 'clusters/{slug}/{nn}{ext}'
+            if [ f.exists[] ] f.remove[]
 
 # seconds as m:ss
 func land_clock [ s: i64 ] -> string
@@ -187,8 +226,8 @@ func land_library [ which: string ]
             continue
         for [ v: i32 0, v < LAND_LIB_BAKE, v += 1 ]
             nn : string [ (v < 10) ? '0{v}' : '{v}' ]
-            done : path 'clusters/{slug}/{nn}.agi'
-            if [ !done.exists[] ] todo += 1
+            if [ !land_lib_current[ 'clusters/{slug}/{nn}' ] ]
+                todo += 1
     log 'library: {todo} to bake'
     step : i32 [ 0 ]
     ri : i32 [ 0 ]
@@ -204,11 +243,11 @@ func land_library [ which: string ]
             continue
         dir : path 'clusters/{slug}'
         dir.make_dir[]
+        land_lib_trim[ slug ]
         for [ v: i32 0, v < LAND_LIB_BAKE, v += 1 ]
             nn : string [ (v < 10) ? '0{v}' : '{v}' ]
             base : string 'clusters/{slug}/{nn}'
-            done : path '{base}.agi'
-            if [ done.exists[] ] continue
+            if [ land_lib_current[ base ] ] continue
             # this patch's temporaries freed at its end
             mark : i32 [ Au.auto_mark[] ]
             if [ land_lib_patch[ trees, shrubs, v, ri * 1000 + v,

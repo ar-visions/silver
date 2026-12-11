@@ -148,22 +148,22 @@ AgentRun ClaudeAgent
     # the last value of a record's key in t: to its closing quote
     func title_in [ t: string, key: string ] -> string
         if [ !t ] return ''
-        at : i32 [ i32[ t.rindex_of[ key ] ] ]
+        at : i32 [ t.rindex_of[ key ] ]
         if [ at < 0 ] return ''
         st : i32 [ at + i32[ key.count ] ]
         rest : string t.mid[ st, t.count - st ]
-        e : i32 [ i32[ rest.index_of[ '","sessionId"' ] ] ]
+        e : i32 [ rest.index_of[ '","sessionId"' ] ]
         if [ e < 0 ] e = i32[ rest.index_of[ '"' ] ]
         return (e > 0) ? rest.mid[ 0, e ] : ''
 
     # a session id: a version 4 uuid
     func new_session [] -> string
-        seed : u64 [ u64[ Au.epoch_micros[] ] ]
+        seed : u64 [ Au.epoch_micros[] ]
         digits : string '0123456789abcdef'
         out : string ''
         for [ i: i32 0, i < 32, i += 1 ]
             seed = seed * 6364136223846793005 + 1442695040888963407
-            d : i32 [ i32[ seed >> 60 ] ]
+            d : i32 [ seed >> 60 ]
             if [ i == 12 ] d = 4
             if [ i == 16 ] d = 8 + d % 4
             if [ i == 8 || i == 12 || i == 16 || i == 20 ]

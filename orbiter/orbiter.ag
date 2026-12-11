@@ -41,6 +41,8 @@ import keyboard
 import lang
 import machine
 import instancing
+import splits
+import editor
 
 
 # import c headers
@@ -76,9 +78,6 @@ ifdef [ windows ]
     import <posix.h>    # declares forkpty, which always fails here
 
 # import our own sub-modules
-import Layout
-import Navigate
-import Editor
 import NodeList
 import Platform
 import Git
@@ -397,6 +396,12 @@ element orbiter : trinity # implements compiler
     # the window a drag on the bar is pulling (-1 none): the grab
     # stays while the window leaves the bar
     intern grab_pane        : i32 [ -1 ]
+    # how far the pointer is past a dragged window held at an edge
+    intern over_x           : f32
+    intern over_y           : f32
+    # where on a dragged window the pointer holds it, x
+    intern grab_x           : f32
+    intern grab_on          : bool
     intern [ StatePersist ] console_w        : i32
     intern console_w_save   : i32
     intern [ StatePersist ] band_h           : i32
@@ -430,6 +435,8 @@ element orbiter : trinity # implements compiler
     public file_cache    : map FileBuf [string]
     # the navigator's model: the index, the rows, git, repositories
     public nav : Navigator
+    # every code window's editor's host (CodeApp.ag)
+    intern code_host : OrbEdHost
     # the navigator app over the window, from the bar's globe: its
     # hosted instance (kept once started) and whether it shows
     public nav_view : AppView
@@ -474,6 +481,8 @@ element orbiter : trinity # implements compiler
     # files found once for the current pick; keystrokes filter it
     mutable pick_cache   : vec path
     mutable pick_editor  : Editor
+    # the window a pick is for (its app may show, with no editor)
+    mutable pick_pane    : i32 [ -1 ]
     # the pick starts this instance
     mutable pick_launch  : AppView
     # a pick put aside keeps its files for its return (the walk)
@@ -540,7 +549,6 @@ element orbiter : trinity # implements compiler
     intern crumb_items   : vec TrayEntry
     # an anonymous menu: its rows, and the setting a pick sets
     # a store's export rerun (its apps re-read): not a build of it
-    intern store_rerun_ms : map i64 [string]
     intern popup_items   : vec TrayEntry
     intern popup_for     : string
     # a card's info menu (a right press): the app, its rows, its url
@@ -1376,7 +1384,8 @@ element orbiter : trinity # implements compiler
 
     func pick_show [ av: AppView ]
 
-    func app_pick [ pe: Editor ]
+    func app_pick [ pi: i32 ]
+    func pick_av [] -> AppView
 
     func pick_default [ pe: Editor, launch: AppView, mod: string,
                         cur: string ]
@@ -2170,12 +2179,39 @@ element orbiter : trinity # implements compiler
     public func pane_place [ e: element ] -> i32
     public func pane_av [ pi: i32 ] -> AppView
     public func pane_live [ pi: i32 ] -> bool
+    public func pane_searches [ pi: i32 ] -> bool
     public func pane_show_app [ pi: i32, av: AppView ]
     public func pane_show_code [ pi: i32 ]
     public func pane_drop_app [ pi: i32 ]
     public func pane_set_av [ pi: i32, av: AppView ]
     public func pane_front [ pi: i32, on: bool ]
     func win_drop [ pi: i32 ]
+    # a code window's app (CodeApp.ag)
+    public func av_owns [ av: AppView, f: path ] -> bool
+    public func ed_band_src [ ed: Editor ] -> path
+    public func ed_doc_app [ ed: Editor ] -> bool
+    public func ed_host [ ed: Editor, mod: string, p: path,
+                          args: string ]
+    public func ed_handler [ ed: Editor, mod: string, p: path,
+                             vw: string ]
+    public func ed_close_app [ ed: Editor ]
+    public func ed_instances [ ed: Editor ] -> vec AppView
+    public func ed_run [ ed: Editor, clean: bool ]
+    public func ed_start [ ed: Editor, clean: bool ]
+    public func ed_rerun [ ed: Editor, clean: bool ]
+    func ed_host_of [] -> OrbEdHost
+    public func open_program [ ed: Editor, prog: string, display: string,
+                               fonts: string, bus: string ]
+    public func ed_select [ ed: Editor, i: i32 ]
+    public func ed_app_view [ ed: Editor ]
+    public func ed_resume [ ed: Editor ]
+    public func ed_file [ ed: Editor ]
+    public func ed_own_view [ ed: Editor ]
+    public func ed_program [ ed: Editor, line: string ]
+    public func ed_viewer [ ed: Editor, want: string ]
+    func code_area [ av: AppView ]
+    public func pane_app_up [ pi: i32 ] -> bool
+    public func pane_nav_walk [ pi: i32, dir: i32 ]
     func relay_keep_one [ i: i32 ]
     func relay_size []
     public func carry_label [] -> string
@@ -2626,7 +2662,6 @@ element orbiter : trinity # implements compiler
 
     func install_word [ ae: AppEntry ] -> string
 
-    func store_rerun [ ae: AppEntry ] -> bool
 
     func install_frac [ ae: AppEntry ] -> f32
 
@@ -2959,6 +2994,7 @@ expect func t_scene_exports_refresh [] -> bool
 import Chrome
 import Panes
 import AppPane
+import CodeApp
 import Agents
 import Desktop
 import Debug

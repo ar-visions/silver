@@ -555,7 +555,7 @@ class SceneEdit
         # an svg shape's value: on its element, and drawn so now
         if [ r.kind == 5 ]
             # by its number: a document change reads shapes anew
-            at : i32 [ i32[ r.pass ] ]
+            at : i32 [ r.pass ]
             if [ at < 0 || at >= doc.count[] ] return
             # a linked offset's distance: its outline made again
             if [ r.name.compare[ 'offset' ] == 0 ]

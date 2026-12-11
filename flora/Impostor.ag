@@ -76,9 +76,9 @@ class ImpostorBake
     # px and up the first, 256 the second ...), the pictures at
     # most 16384 px a side; nl the levels each has
     func bake_all [ ps: vec Plant, nl: i32, vw: i32, tile: i32 ]
-        nv : i32 [ i32[ ps.count ] ]
+        nv : i32 [ ps.count ]
         views = clamp[ vw, 2, 16 ]
-        cl : i32 [ i32[ ceil[ sqrt[ f32[ nv ] ] ] ] ]
+        cl : i32 [ ceil[ sqrt[ f32[ nv ] ] ] ]
         res = (tile > 0) ? tile : ((nv == 1) ? 256 : 128)
         res = clamp[ res, 16, 16384 / (views * cl) ]
         open[ nv ]
@@ -126,7 +126,7 @@ class ImpostorBake
         cols  = i32[ hd[ 2 ] ]
         W     = i32[ hd[ 3 ] ]
         H     = i32[ hd[ 4 ] ]
-        n : i32 [ i32[ hd[ 5 ] ] ]
+        n : i32 [ hd[ 5 ] ]
         info = vec f32 []
         for [ i: i32 0, i < n, i += 1 ]
             info.push[ 0.0 ]

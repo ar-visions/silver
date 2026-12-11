@@ -134,7 +134,7 @@ element screenshots : trinity
 
     func on_key [ ev: Event ]
         if [ !ev.key.state || mode == '' ] return
-        k : i32 [ i32[ ev.key.unicode ] ]
+        k : i32 [ ev.key.unicode ]
         if [ k == 257 || k == 335 ]
             ev.no_default = true
             go[]
@@ -374,7 +374,7 @@ element screenshots : trinity
     func dialog [ cv: Canvas ]
         bl = vec string [] [ 'Screen', 'Window', 'Area', 'Screenshot',
             'Video' ]
-        n : i32 [ i32[ bl.count ] ]
+        n : i32 [ bl.count ]
         gap : f32 [ 4.0 ]
         split : f32 [ 20.0 ]
         bw = 76.0

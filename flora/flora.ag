@@ -1223,8 +1223,8 @@ class Plant
             coarse = f32[ 1 << lv ]
             from : i32 [ n ]
             level_at.push[ n ]
-            soft_at.push[ i32[ soft.count ] ]
-            hard_at.push[ i32[ hard.count ] ]
+            soft_at.push[ soft.count ]
+            hard_at.push[ hard.count ]
             if [ merged && lv > first ]
                 merge_level[ level_at[ lv - first - 1 ], from ]
             el
@@ -1232,10 +1232,10 @@ class Plant
             for [ i: i32 from, i < n, i += 1 ]
                 if [ src[ i * 24 + 19 ] > 0.5 ] hard.push[ i ]
                 el soft.push[ i ]
-            most  = max[ most, i32[ soft.count ] - soft_at[ lv ] ]
-            mhard = max[ mhard, i32[ hard.count ] - hard_at[ lv ] ]
-        soft_at.push[ i32[ soft.count ] ]
-        hard_at.push[ i32[ hard.count ] ]
+            most  = max[ most, soft.count - soft_at[ lv ] ]
+            mhard = max[ mhard, hard.count - hard_at[ lv ] ]
+        soft_at.push[ soft.count ]
+        hard_at.push[ hard.count ]
         level_at.push[ n ]
 
     # one level's Gaussians (the plant's own)
@@ -1271,15 +1271,15 @@ class Plant
         for [ i: i32 0, i < m, i += 1 ]
             o  : i32 [ (g0 + i) * 24 ]
             c  : i32 [ slot[ i ] * nf ]
-            op : f64 [ f64[ src[ o + 3 ] ] ]
-            l1 : f64 [ f64[ axis_len[ o + 4 ] ] ]
-            l2 : f64 [ f64[ axis_len[ o + 8 ] ] ]
-            l3 : f64 [ f64[ axis_len[ o + 12 ] ] ]
+            op : f64 [ src[ o + 3 ] ]
+            l1 : f64 [ axis_len[ o + 4 ] ]
+            l2 : f64 [ axis_len[ o + 8 ] ]
+            l3 : f64 [ axis_len[ o + 12 ] ]
             ar : f64 [ l1 * l2 + l1 * l3 + l2 * l3 ]
             w  : f64 [ op * ar + 1e-12 ]
-            px : f64 [ f64[ src[ o ] ] ]
-            py : f64 [ f64[ src[ o + 1 ] ] ]
-            pz : f64 [ f64[ src[ o + 2 ] ] ]
+            px : f64 [ src[ o ] ]
+            py : f64 [ src[ o + 1 ] ]
+            pz : f64 [ src[ o + 2 ] ]
             acc[ c ]     = acc[ c ] + w
             acc[ c + 1 ] = acc[ c + 1 ] + w * px
             acc[ c + 2 ] = acc[ c + 2 ] + w * py
@@ -1292,8 +1292,8 @@ class Plant
                 for [ a: i32 0, a < 3, a += 1 ]
                     sv += f64[ src[ o + 4 + a * 4 + ia ] ]
                         * f64[ src[ o + 4 + a * 4 + ib ] ]
-                pa : f64 [ f64[ src[ o + ia ] ] ]
-                pb : f64 [ f64[ src[ o + ib ] ] ]
+                pa : f64 [ src[ o + ia ] ]
+                pb : f64 [ src[ o + ib ] ]
                 acc[ c + 4 + q ] = acc[ c + 4 + q ] + w * (sv + pa * pb)
             for [ q: i32 0, q < 3, q += 1 ]
                 acc[ c + 10 + q ] = acc[ c + 10 + q ]
@@ -1418,9 +1418,9 @@ class Plant
         x0 : f32 [ floor[ x ] ]
         y0 : f32 [ floor[ y ] ]
         z0 : f32 [ floor[ z ] ]
-        ix : i64 [ i64[ x0 ] ]
-        iy : i64 [ i64[ y0 ] ]
-        iz : i64 [ i64[ z0 ] ]
+        ix : i64 [ x0 ]
+        iy : i64 [ y0 ]
+        iz : i64 [ z0 ]
         fx : f32 [ x - x0 ]
         fy : f32 [ y - y0 ]
         fz : f32 [ z - z0 ]
@@ -1538,7 +1538,7 @@ Plant ClusterPlant
     func take [ t: Plant, share: i32 ]
         # grown first, when no one has made it yet
         if [ !t.level_at || t.level_at.count < 2 ] t.make[]
-        nl : i32 [ i32[ t.level_at.count ] - 1 ]
+        nl : i32 [ t.level_at.count - 1 ]
         lv : i32 [ 0 ]
         while [ lv < nl - 1 && (t.level_at[ lv + 1 ]
                 - t.level_at[ lv ]) > share * 4 ]
@@ -1589,7 +1589,7 @@ Plant ClusterPlant
     # cz): seen from far a crown lit on its sun's side, dark on the
     # other, as one rounded mass (a crown wider than tall)
     func crown_turn [ cx: f32, cy: f32, cz: f32 ]
-        b : i32 [ i32[ src.count ] - 24 ]
+        b : i32 [ src.count - 24 ]
         kd : f32 [ src[ b + 19 ] ]
         if [ kd <= 0.2 || kd >= 0.5 ] return
         ox : f32 [ src[ b ] - cx ]
@@ -1641,7 +1641,7 @@ Plant ClusterPlant
                 kinds.push[ t ]
         el
             kinds.push[ tree ]
-        nk : i32 [ i32[ kinds.count ] ]
+        nk : i32 [ kinds.count ]
         layered : bool [ tier && tier.count == nk && tier_n
                          && tier_n.count > 0 ]
         nt : i32 [ (up_to > 0) ? up_to : across * across ]
@@ -1672,7 +1672,7 @@ Plant ClusterPlant
         put_s : vec f32 []
         put_h : vec f32 []
         if [ up_to > 0 || layered ]
-            nl : i32 [ (layered) ? i32[ tier_n.count ] : 1 ]
+            nl : i32 [ (layered) ? tier_n.count : 1 ]
             for [ ly: i32 0, ly < nl, ly += 1 ]
                 want : i32 [ (layered) ? tier_n[ ly ] : up_to ]
                 gap : f32 [ spacing * 0.5 ]
@@ -1690,7 +1690,7 @@ Plant ClusterPlant
                     if [ rnd[] > clamp[ 0.55 + th * 1.2, 0.05, 1.0 ] ]
                         continue
                     room : bool [ true ]
-                    for [ q: i32 0, q < i32[ sg.count ], q += 1 ]
+                    for [ q: i32 0, q < sg.count, q += 1 ]
                         dx : f32 [ spots[ q * 2 ] - sx ]
                         dz : f32 [ spots[ q * 2 + 1 ] - sz2 ]
                         r : f32 [ min[ gap, sg[ q ] ] ]
@@ -1722,7 +1722,7 @@ Plant ClusterPlant
                     spots.push[ gx ]
                     spots.push[ gz ]
                     sl.push[ -1 ]
-        for [ sp: i32 0, sp < i32[ spots.count ], sp += 2 ]
+        for [ sp: i32 0, sp < spots.count, sp += 2 ]
             px : f32 [ spots[ sp ] ]
             pz : f32 [ spots[ sp + 1 ] ]
             an : f32 [ rnd[] * 6.2831853 ]
@@ -1775,7 +1775,7 @@ Plant ClusterPlant
                    nk: i32 ] -> ClusterLook
         nl : i32 [ 1 ]
         if [ tier_n && tier_n.count > 0 && tier && tier.count == nk ]
-            nl = i32[ tier_n.count ]
+            nl = tier_n.count
         lk : ClusterLook [ square: half * 2.0, kinds: vec f32 [],
             cover: vec f32 [], height: vec f32 [], color: vec f32 [] ]
         g : i32 [ 128 ]
@@ -1794,7 +1794,7 @@ Plant ClusterPlant
             cs.push[ 0.0 ]
         for [ k: i32 0, k < nk, k += 1 ]
             lk.kinds.push[ 0.0 ]
-        np : i32 [ i32[ put_k.count ] ]
+        np : i32 [ put_k.count ]
         for [ q: i32 0, q < np, q += 1 ]
             ki : i32 [ put_k[ q ] ]
             ly : i32 [ clamp[ sl[ q ], 0, nl - 1 ] ]
@@ -2102,7 +2102,7 @@ class PlantStand
             lv : i32 [ gr / 3 ]
             aim : f32 [ aims[ gr % 3 ] ]
             tuft_at.push[ i32[ mids.count / 3 ] ]
-            lst_at.push[ i32[ lst.count ] ]
+            lst_at.push[ lst.count ]
             ng : i32 gauss[ lv ]
             # each variant's tufts (5 numbers: first, count, middle)
             # and Gaussians, before the padding
@@ -2114,7 +2114,7 @@ class PlantStand
             for [ v: i32 0, v < nv, v += 1 ]
                 p : Plant variants[ v ]
                 vt_at.push[ i32[ vt.count / 5 ] ]
-                vg_at.push[ i32[ vg.count ] ]
+                vg_at.push[ vg.count ]
                 s0 : i32 [ p.soft_at[ lv ] ]
                 n  : i32 [ p.soft_at[ lv + 1 ] - s0 ]
                 cs : f32 [ 0.05 * f32[ 1 << (p.first + lv) ] ]
@@ -2140,12 +2140,12 @@ class PlantStand
                         sy += p.src[ g * 24 + 1 ]
                         sw += p.src[ g * 24 + 2 ]
                         k += 1
-                    m : f32 [ f32[ k - f ] ]
+                    m : f32 [ k - f ]
                     vs : vec f32 [] [ f32[ f ], m, sx / m, sy / m, sw / m ]
                     for [ x: f32 ] in vs
                         vt.push[ x ]
             vt_at.push[ i32[ vt.count / 5 ] ]
-            vg_at.push[ i32[ vg.count ] ]
+            vg_at.push[ vg.count ]
             bins.push[ cs_sum / f32[ nv ] ]
             ncl : i32 [ 0 ]
             for [ v: i32 0, v < nv, v += 1 ]
@@ -2171,7 +2171,7 @@ class PlantStand
                     lst.push[ (j < vg_at[ v + 1 ]) ? vg[ j ] : blank ]
             log 'flora: level {lv} set {gr % 3}: {ng} soft and {ncl} tufts a tree, {nv} variants'
         tuft_at.push[ i32[ mids.count / 3 ] ]
-        lst_at.push[ i32[ lst.count ] ]
+        lst_at.push[ lst.count ]
         keys  = vec i32 []
         order = vec i32 []
         spare = vec i32 []
@@ -2183,7 +2183,7 @@ class PlantStand
             u_storage: true, m_host_visible: true,
             m_host_coherent: true ]
         d : @f32 [ b.data ]
-        for [ i: i32 0, i < i32[ v.count ], i += 1 ]
+        for [ i: i32 0, i < v.count, i += 1 ]
             d[ i ] = v[ i ]
         return b
 
@@ -2216,7 +2216,7 @@ class PlantStand
         if [ !variants || variants.count == 0 ]
             variants = vec Plant []
             variants.push[ plant ]
-        nv = i32[ variants.count ]
+        nv = variants.count
         # every variant grown; where each one's Gaussians start
         goff = vec i32 []
         total : i32 [ 0 ]
@@ -2258,7 +2258,7 @@ class PlantStand
                 ap[ o + i64[ i ] ] = p.src[ i ]
         for [ i: i32 0, i < 24, i += 1 ]
             ap[ i64[ total ] * 24 + i64[ i ] ] = 0.0
-        sbuf = gpu_floats[ vk, ap, i64[ total + 1 ] * 24 ]
+        sbuf = gpu_floats[ vk, ap, (total + 1) * 24 ]
         lf : vec f32 []
         for [ g: i32 ] in lst
             lf.push[ f32[ g ] ]
@@ -2267,7 +2267,7 @@ class PlantStand
         hf : vec f32 []
         hard_lv = vec i32 []
         for [ lv: i32 0, lv < nlev[], lv += 1 ]
-            hard_lv.push[ i32[ hf.count ] ]
+            hard_lv.push[ hf.count ]
             for [ v: i32 0, v < nv, v += 1 ]
                 p : Plant variants[ v ]
                 h0 : i32 [ p.hard_at[ lv ] ]
@@ -2275,7 +2275,7 @@ class PlantStand
                 for [ i: i32 0, i < per_hard[ lv ], i += 1 ]
                     hf.push[ f32[ (i < hn) ? p.hard[ h0 + i ] + goff[ v ]
                                            : blank ] ]
-        hard_lv.push[ i32[ hf.count ] ]
+        hard_lv.push[ hf.count ]
         hbuf = host_floats[ vk, hf ]
         cbuf = host_floats[ vk, tufts ]
         tbuf = Buffer [ vk: vk, size: i64[ nt + 1 ] * 32 * 8,
@@ -2353,15 +2353,15 @@ class PlantStand
     # (16-bit keys, two radix passes), then grouped by band
     func sort_set [ gr: i32, ls: vec i32, eye: vec3f, at: i32 ]
         nc : i32 tuft_count[ gr ]
-        n  : i32 [ i32[ ls.count ] * nc ]
-        while [ i32[ keys.count ] < n ]
+        n  : i32 [ ls.count * nc ]
+        while [ keys.count < n ]
             keys.push[ 0 ]
             order.push[ 0 ]
             spare.push[ 0 ]
             depth.push[ 0.0 ]
         lo : f32 [ 1e30 ]
         hi : f32 [ -1e30 ]
-        for [ ti: i32 0, ti < i32[ ls.count ], ti += 1 ]
+        for [ ti: i32 0, ti < ls.count, ti += 1 ]
             t  : i32 [ ls[ ti ] ]
             o  : i32 [ t * 8 ]
             an : f32 [ trees[ o + 4 ] * 6.2831853 / f32[ turns ] ]
@@ -2429,7 +2429,7 @@ class PlantStand
     # tufts sorted for the way they are seen
     func frame [ eye: vec3f, fw: vec3f, rt: vec3f, up: vec3f,
                  th: f32, asp: f32, kp: f32, detail: i32 ]
-        nt  : i32 [ i32[ tlev.count ] ]
+        nt  : i32 [ tlev.count ]
         top : i32 [ nlev[] - 1 ]
         H   : f32 [ plant.tall ]
         near : vec f32 []
@@ -2452,7 +2452,7 @@ class PlantStand
             near.push[ f32[ t ] ]
         # nearest first, by the metre (ties by the tree's number):
         # the same trees in the same order wherever the camera turns
-        m : i32 [ i32[ near.count / 2 ] ]
+        m : i32 [ near.count / 2 ]
         cnt : vec i32 []
         for [ c: i32 0, c < 4002, c += 1 ]
             cnt.push[ 0 ]
@@ -2482,7 +2482,7 @@ class PlantStand
         # drawn before one behind it
         full : bool [ false ]
         for [ i: i32 0, i < m, i += 1 ]
-            t  : i32 [ i32[ near[ i * 2 + 1 ] ] ]
+            t  : i32 [ near[ i * 2 + 1 ] ]
             px : f32 [ H / near[ i * 2 ] * kp ]
             lv : i32 [ top ]
             if [ fixed >= 0 ] lv = min[ fixed, top ]
@@ -2548,14 +2548,14 @@ class PlantStand
         for [ gr: i32 0, gr < ngrp[], gr += 1 ]
             ls : vec i32 []
             for [ i: i32 m - 1, i >= 0, i -= 1 ]
-                t : i32 [ i32[ near[ i * 2 + 1 ] ] ]
+                t : i32 [ near[ i * 2 + 1 ] ]
                 if [ tlev[ t ] >= 0 && tgrp[ t ] == gr ] ls.push[ t ]
             lists.push[ ls ]
             tree_at.push[ row ]
             seen_at.push[ sa ]
             box_at.push[ ba ]
-            sa += i32[ ls.count ] * gauss[ gr / 3 ]
-            ba += i32[ ls.count ] * tuft_count[ gr ]
+            sa += ls.count * gauss[ gr / 3 ]
+            ba += ls.count * tuft_count[ gr ]
             for [ t: i32 ] in ls
                 tree_row[ row, t, 0.0 ]
                 row += 1
@@ -2570,7 +2570,7 @@ class PlantStand
         imp_t   = vec i32 []
         imp_f   = vec f32 []
         for [ i: i32 m - 1, i >= 0, i -= 1 ]
-            t : i32 [ i32[ near[ i * 2 + 1 ] ] ]
+            t : i32 [ near[ i * 2 + 1 ] ]
             if [ tgrp[ t ] != -2 ] continue
             if [ mixed ]
                 vf : f32 [ trees[ t * 8 + 6 ] ]
@@ -2585,7 +2585,7 @@ class PlantStand
             kd : @f32 [ kbuf.data ]
             for [ k: i32 0, k < 4, k += 1 ]
                 kd[ row * 4 + k ] = (corners
-                    && i32[ corners.count ] >= t * 4 + 4)
+                    && corners.count >= t * 4 + 4)
                     ? corners[ t * 4 + k ] : 0.0
             row   += 1
             vox_n += 1
@@ -2627,7 +2627,7 @@ class PlantStand
         fo : f32 [ (inner[ t ]) ? 0.5 : 0.0 ]
         d[ 6 ] = floor[ ph ] + fo + 1000.0 * f32[ vnum[ t ] ]
         d[ 7 ] = fade
-        has : bool [ corners && i32[ corners.count ] >= t * 4 + 4 ]
+        has : bool [ corners && corners.count >= t * 4 + 4 ]
         for [ k: i32 0, k < 4, k += 1 ]
             d[ 8 + k ] = (has) ? corners[ t * 4 + k ] : 0.0
         d[ 12 ] = f32[ sp ]
@@ -2645,7 +2645,7 @@ class PlantStand
 
     # its projected Gaussians this frame (all its sets)
     public func seen_n [] -> i32
-        if [ i32[ seen_at.count ] <= ngrp[] ] return 0
+        if [ seen_at.count <= ngrp[] ] return 0
         return seen_at[ ngrp[] ]
 
     # tree t's variant (its 7th number, kept to those there are)
@@ -2685,11 +2685,11 @@ class PlantStand
     public func set_trees [ v: vec f32 ]
         trees = v
         nt : i32 [ min[ i32[ v.count / 8 ], max_trees ] ]
-        while [ i32[ tlev.count ] > nt ]
+        while [ tlev.count > nt ]
             tlev.pop[]
             tgrp.pop[]
             lev_want.pop[]
-        while [ i32[ tlev.count ] < nt ]
+        while [ tlev.count < nt ]
             tlev.push[ -1 ]
             tgrp.push[ -1 ]
             lev_want.push[ -1 ]
@@ -2701,13 +2701,13 @@ class PlantStand
             inner = vec bool []
             chead = vec i32 []
             cnext = vec i32 []
-        while [ i32[ inner.count ] > nt ]
+        while [ inner.count > nt ]
             inner.pop[]
             cnext.pop[]
-        while [ i32[ inner.count ] < nt ]
+        while [ inner.count < nt ]
             inner.push[ false ]
             cnext.push[ -1 ]
-        while [ i32[ chead.count ] < 65536 ]
+        while [ chead.count < 65536 ]
             chead.push[ -1 ]
         for [ k: i32 0, k < 65536, k += 1 ]
             chead[ k ] = -1
@@ -2736,8 +2736,8 @@ class PlantStand
 
     # a 16 m cell's bucket
     func cell_of [ x: f32, z: f32 ] -> i32
-        ix : i64 [ i64[ floor[ x / 16.0 ] ] ]
-        iz : i64 [ i64[ floor[ z / 16.0 ] ] ]
+        ix : i64 [ floor[ x / 16.0 ] ]
+        iz : i64 [ floor[ z / 16.0 ] ]
         return i32[ ((ix * 73856093) ^ (iz * 19349663)) & 65535 ]
 
     func project [ r: Render, src: SplatLit ]
@@ -3027,14 +3027,14 @@ func vox_grid [ p: Plant, lv: i32, v: i32, nx: i32, ny: i32,
         py : f32 [ (sr[ o + 1 ] - lo.y) / csy - 0.5 ]
         pz : f32 [ (sr[ o + 2 ] - lo.z) / csz - 0.5 ]
         r3 : f32 [ 3.0 * max[ max[ l1, l2 ], l3 ] ]
-        rx : i32 [ i32[ r3 / csx ] ]
-        ry : i32 [ i32[ r3 / csy ] ]
-        rz : i32 [ i32[ r3 / csz ] ]
+        rx : i32 [ r3 / csx ]
+        ry : i32 [ r3 / csy ]
+        rz : i32 [ r3 / csz ]
         if [ rx < 1 && ry < 1 && rz < 1 ]
             # smaller than a cell: shared over the nearest eight
-            x0 : i32 [ i32[ floor[ px ] ] ]
-            y0 : i32 [ i32[ floor[ py ] ] ]
-            z0 : i32 [ i32[ floor[ pz ] ] ]
+            x0 : i32 [ floor[ px ] ]
+            y0 : i32 [ floor[ py ] ]
+            z0 : i32 [ floor[ pz ] ]
             fx : f32 [ px - f32[ x0 ] ]
             fy : f32 [ py - f32[ y0 ] ]
             fz : f32 [ pz - f32[ z0 ] ]
@@ -3062,9 +3062,9 @@ func vox_grid [ p: Plant, lv: i32, v: i32, nx: i32, ny: i32,
         i1 : f32 [ 1.0 / max[ l1 * l1, 1e-12 ] ]
         i2 : f32 [ 1.0 / max[ l2 * l2, 1e-12 ] ]
         i3 : f32 [ 1.0 / max[ l3 * l3, 1e-12 ] ]
-        xc : i32 [ i32[ floor[ px + 0.5 ] ] ]
-        yc : i32 [ i32[ floor[ py + 0.5 ] ] ]
-        zm : i32 [ i32[ floor[ pz + 0.5 ] ] ]
+        xc : i32 [ floor[ px + 0.5 ] ]
+        yc : i32 [ floor[ py + 0.5 ] ]
+        zm : i32 [ floor[ pz + 0.5 ] ]
         ws : f32 [ 0.0 ]
         for [ pass: i32 0, pass < 2, pass += 1 ]
             # a tile's cells past its edges wrap round
@@ -3996,7 +3996,7 @@ element PlantView
         pitch_to = clamp[ pitch_to + dy * 0.008, -0.4, 1.5 ]
 
     public func on_wheel [ ev: Event ]
-        zf : f32 [ 1.0 - f32[ ev.mouse.wheel_delta.y ] * 0.06 ]
+        zf : f32 [ 1.0 - ev.mouse.wheel_delta.y * 0.06 ]
         dist_to = clamp[ dist_to * zf, 0.5, 400.0 ]
 
     # space: impostors on and off; i: real, impostors, side by
@@ -4022,13 +4022,13 @@ element PlantView
     # size, turn and wind; with more than one, a ground under all
     func setup [ cv: Canvas, w: Window ]
         t0 : i64 [ epoch_micros[] ]
-        gw : i32 [ i32[ bounds.w * 2.0 ] ]
-        gh : i32 [ i32[ bounds.h * 2.0 ] ]
+        gw : i32 [ bounds.w * 2.0 ]
+        gh : i32 [ bounds.h * 2.0 ]
         pd = PlantDraw [ ]
         pd.setup[ cv.vk, w, a, gw, gh, 'flora_wood_{id}' ]
         H  : f32 [ plant.tall ]
         n  : i32 [ clamp[ count, 1, 4096 ] ]
-        sd : i32 [ i32[ ceil[ sqrt[ f32[ n ] ] ] ] ]
+        sd : i32 [ ceil[ sqrt[ f32[ n ] ] ] ]
         gp : f32 [ spacing * H ]
         mid : f32 [ f32[ sd - 1 ] * 0.5 ]
         tr : vec f32 []

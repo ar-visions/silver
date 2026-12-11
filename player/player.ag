@@ -131,7 +131,7 @@ func clip_of [ t: DemuxTrack, got: vec DemuxSample ] -> AudioClip
             offs.push[ o ]
             szs.push[ n ]
             o += n
-    return aac_clip[ @t.config[ 0 ], i32[ t.config.count ], @data[ 0 ],
+    return aac_clip[ @t.config[ 0 ], t.config.count, @data[ 0 ],
                      offs, szs, t.shift ]
 
 # the video's samples in decode order, its config and sound
@@ -174,7 +174,7 @@ class Movie
                 samples.push[ ds ]
             if [ at && at.samples[] > 0 ]
                 sound = aac_clip[ @at.config[ 0 ],
-                                  i32[ at.config.count ], @bytes[ 0 ],
+                                  at.config.count, @bytes[ 0 ],
                                   at.offsets, at.sizes, at.shift ]
         el
             for [ ds: DemuxSample ] in dm.ready
@@ -639,8 +639,8 @@ element player : trinity
     func span_file [ ext: string ] -> path
         nm : string [ (out_name && out_name.count > 0) ? out_name
                       : file.stem[] ]
-        a : i32 [ i32[ sel_from * 1000.0 ] ]
-        b : i32 [ i32[ sel_to * 1000.0 ] ]
+        a : i32 [ sel_from * 1000.0 ]
+        b : i32 [ sel_to * 1000.0 ]
         return out_path[ '{nm}-{a}-{b}.{ext}' ]
 
     func chosen [] -> bool
@@ -867,7 +867,7 @@ element player : trinity
     func decode_one []
         ds : DemuxSample clip.samples[ next ]
         before : i64 [ dec.frames.count ]
-        dec.decode[ @ds.data[ 0 ], i32[ ds.data.count ], ds.pts ]
+        dec.decode[ @ds.data[ 0 ], ds.data.count, ds.pts ]
         next += 1
         if [ next == clip.samples.count && !growing[] ] dec.finish[]
         if [ clip.raw ]
@@ -882,9 +882,9 @@ element player : trinity
             dec = Decoder [ vk: cv.vk ]
             ok : bool [ (clip.hevc)
                 ? dec.config_hevc[ @clip.config[ 0 ],
-                                   i32[ clip.config.count ] ]
+                                   clip.config.count ]
                 : dec.config[ @clip.config[ 0 ],
-                              i32[ clip.config.count ] ] ]
+                              clip.config.count ] ]
             if [ !ok ]
                 failed = 'the decoder refused {file}'
                 return
@@ -992,8 +992,8 @@ element player : trinity
         c : f64 x_time[ ev.mouse.pos.x ]
         span : f64 [ min[ wave.length,
                           max[ 0.05, (view_to - view_from) * k ] ] ]
-        f : f64 [ f64[ clamp[ (ev.mouse.pos.x - panel_x)
-                            / max[ panel_w, 1.0 ], 0.0, 1.0 ] ] ]
+        f : f64 [ (clamp[ (ev.mouse.pos.x - panel_x)
+                            / max[ panel_w, 1.0 ], 0.0, 1.0 ]) ]
         view_from = max[ 0.0, c - span * f ]
         view_to = min[ wave.length, view_from + span ]
         view_from = view_to - span
@@ -1152,7 +1152,7 @@ element player : trinity
         return 'bar'
 
     func hms [ t: f64 ] -> string
-        n : i64 [ i64[ max[ t, 0.0 ] ] ]
+        n : i64 [ max[ t, 0.0 ] ]
         h : i64 [ n / 3600 ]
         m : i64 [ (n / 60) % 60 ]
         sc : i64 [ n % 60 ]
@@ -1325,7 +1325,7 @@ element player : trinity
             cv.paint[]
         cv.restore[]
         # the time, in the tool font (orbiter's setting swaps it)
-        tpx : i32 [ i32[ 17.0 * u ] ]
+        tpx : i32 [ 17.0 * u ]
         cv.set_font[ shared_font[ cv,
             'fonts/BarlowCondensed-Regular.ttf', tpx ] ]
         cv.font_size[ tpx ]
@@ -1412,9 +1412,9 @@ element player : trinity
                 wave_halt[]
                 at = stop_at
                 t = at
-        iw : i32 [ i32[ aw ] ]
-        ish : i32 [ i32[ sh ] ]
-        iwh : i32 [ i32[ wh ] ]
+        iw : i32 [ aw ]
+        ish : i32 [ sh ]
+        iwh : i32 [ wh ]
         key : string '{view_from} {view_to} {iw} {ish} {iwh}'
         if [ !spec_tex || key != pic_key ]
             sp : vec u8 wave.spec_picture[ view_from, view_to, iw, ish ]
@@ -1474,7 +1474,7 @@ element player : trinity
         while [ tk <= view_to ]
             if [ tk >= view_from ]
                 x : f32 [ px0 + f32[ (tk - view_from) / span ] * aw ]
-                nr : f64 [ f64[ i64[ tk / st + 0.5 ] ] ]
+                nr : f64 [ i64[ tk / st + 0.5 ] ]
                 big : bool [ abs[ tk / st - nr ] < 0.001 ]
                 cv.fill_color[ rgba[ (big) ? '#ffffff66'
                                            : '#ffffff26' ] ]

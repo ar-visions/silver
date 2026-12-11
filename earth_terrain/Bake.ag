@@ -26,7 +26,7 @@ class LandPack
             qs.push[ 0 ]
         fp : handle [ fopen[ '{idx[]}'.chars, 'rb' ] ]
         if [ !fp ] return
-        got : i64 [ i64[ fread[ @lohi[ 0 ], 4, n * n * 2, fp ] ] ]
+        got : i64 [ fread[ @lohi[ 0 ], 4, n * n * 2, fp ] ]
         got += i64[ fread[ @offs[ 0 ], 8, n * n, fp ] ]
         fclose[ fp ]
         if [ got != i64[ n ] * i64[ n ] * 3 ]
@@ -80,7 +80,7 @@ class LandPack
         for [ k: i32 0, k < 129 * 129, k += 1 ]
             qs[ k ] = u16[ (hs[ k ] - lo) / span * 65535.0 + 0.5 ]
         fseek[ fp, 0, 2 ]
-        o : i64 [ i64[ ftell[ fp ] ] ]
+        o : i64 [ ftell[ fp ] ]
         fwrite[ @qs[ 0 ], 2, 129 * 129, fp ]
         offs[ i ] = o
 
@@ -92,7 +92,7 @@ class LandPack
                 hs[ k ] = 0.0
             return o == -2
         fseek[ fp, o, 0 ]
-        got : i64 [ i64[ fread[ @qs[ 0 ], 2, 129 * 129, fp ] ] ]
+        got : i64 [ fread[ @qs[ 0 ], 2, 129 * 129, fp ] ]
         if [ got != 129 * 129 ] return false
         lo : f32 [ lohi[ i * 2 ] ]
         step : f32 [ max[ lohi[ i * 2 + 1 ] - lo, 0.01 ] / 65535.0 ]
@@ -116,7 +116,7 @@ class AoPack
             offs.push[ -1 ]
         fp : handle [ fopen[ '{idx[]}'.chars, 'rb' ] ]
         if [ !fp ] return
-        got : i64 [ i64[ fread[ @offs[ 0 ], 8, n * n, fp ] ] ]
+        got : i64 [ fread[ @offs[ 0 ], 8, n * n, fp ] ]
         fclose[ fp ]
         if [ got != i64[ n ] * i64[ n ] ]
             for [ i: i32 0, i < n * n, i += 1 ]
@@ -133,7 +133,7 @@ class AoPack
 
     func put [ i: i32, ao: @u8, fp: handle ]
         fseek[ fp, 0, 2 ]
-        offs[ i ] = i64[ ftell[ fp ] ]
+        offs[ i ] = ftell[ fp ]
         fwrite[ ao, 1, 129 * 129, fp ]
 
     # a tile's openness; none kept reads open sky
@@ -141,7 +141,7 @@ class AoPack
         o : i64 [ offs[ i ] ]
         if [ o >= 0 && fp ]
             fseek[ fp, o, 0 ]
-            got : i64 [ i64[ fread[ ao, 1, 129 * 129, fp ] ] ]
+            got : i64 [ fread[ ao, 1, 129 * 129, fp ] ]
             if [ got == 129 * 129 ] return
         for [ k: i32 0, k < 129 * 129, k += 1 ]
             ao[ k ] = 255
@@ -193,7 +193,7 @@ class ShorePack
             offs.push[ -1 ]
         fp : handle [ fopen[ '{idx[]}'.chars, 'rb' ] ]
         if [ !fp ] return
-        got : i64 [ i64[ fread[ @offs[ 0 ], 8, n * n, fp ] ] ]
+        got : i64 [ fread[ @offs[ 0 ], 8, n * n, fp ] ]
         fclose[ fp ]
         if [ got != i64[ n ] * i64[ n ] ]
             for [ i: i32 0, i < n * n, i += 1 ]
@@ -210,7 +210,7 @@ class ShorePack
 
     func put [ i: i32, cs: @u8, fp: handle ]
         fseek[ fp, 0, 2 ]
-        offs[ i ] = i64[ ftell[ fp ] ]
+        offs[ i ] = ftell[ fp ]
         fwrite[ cs, 1, 129 * 129 * 4, fp ]
 
     # a tile's coast; none kept: open sea (sea) or inland
@@ -218,7 +218,7 @@ class ShorePack
         o : i64 [ offs[ i ] ]
         if [ o >= 0 && fp ]
             fseek[ fp, o, 0 ]
-            got : i64 [ i64[ fread[ cs, 1, 129 * 129 * 4, fp ] ] ]
+            got : i64 [ fread[ cs, 1, 129 * 129 * 4, fp ] ]
             if [ got == 129 * 129 * 4 ] return
         for [ k: i32 0, k < 129 * 129, k += 1 ]
             cs[ k * 4 ] = (sea) ? 0 : 255
@@ -281,8 +281,8 @@ func land_noise2_c [ px: f64, py: f64 ] -> f64
     fy : f64 [ py - iy ]
     ux : f64 [ fx * fx * (3.0 - 2.0 * fx) ]
     uy : f64 [ fy * fy * (3.0 - 2.0 * fy) ]
-    a  : i64 [ i64[ ix ] ]
-    b  : i64 [ i64[ iy ] ]
+    a  : i64 [ ix ]
+    b  : i64 [ iy ]
     h00 : f64 land_hash2_c[ a, b ]
     h10 : f64 land_hash2_c[ a + 1, b ]
     h01 : f64 land_hash2_c[ a, b + 1 ]
@@ -330,7 +330,7 @@ func land_u32 [ b: @u8, o: i64 ] -> i64
 
 # a positive number in full, to four places ('6620000.0000')
 func land_num [ v: f64 ] -> string
-    tenths : i64 [ i64[ v * 10000.0 + 0.5 ] ]
+    tenths : i64 [ v * 10000.0 + 0.5 ]
     whole : i64 [ tenths / 10000 ]
     part : i64 [ tenths % 10000 ]
     pad : string [ (part < 10) ? '000'
@@ -349,7 +349,7 @@ func land_tiff [ src: path, out: @f32, n: i32 ] -> bool
         fclose[ fp ]
         return false
     bytes : vec u8 [ size ]
-    got : i64 [ i64[ fread[ @bytes[ 0 ], 1, size, fp ] ] ]
+    got : i64 [ fread[ @bytes[ 0 ], 1, size, fp ] ]
     fclose[ fp ]
     if [ got != size ] return false
     b : @u8 [ @bytes[ 0 ] ]
@@ -639,11 +639,11 @@ class LandBake
             for [ q: i32 0, q < h, q += 1 ]
                 n0 : i32 [ nx[ q * w + x ] ]
                 if [ n0 < 0 ] continue
-                fq : f64 [ f64[ (x - n0) * (x - n0) ] ]
-                qq : f64 [ f64[ q ] ]
+                fq : f64 [ (x - n0) * (x - n0) ]
+                qq : f64 [ q ]
                 placed : bool [ false ]
                 while [ !placed && kk >= 0 ]
-                    vq : f64 [ f64[ cv[ kk ] ] ]
+                    vq : f64 [ cv[ kk ] ]
                     sp : f64 [ ((fq + qq * qq) - (cf[ kk ] + vq * vq))
                                / (2.0 * qq - 2.0 * vq) ]
                     if [ sp <= cz[ kk ] ]
@@ -676,7 +676,7 @@ class LandBake
     func runoff [ g: i32 ]
         gg : i64 [ i64[ g ] * i64[ g ] ]
         nb : i32 [ 70001 ]
-        start : vec i32 land_zeros_i32[ i64[ nb + 1 ] ]
+        start : vec i32 land_zeros_i32[ (nb + 1) ]
         for [ k: i64 0, k < gg, k += 1 ]
             if [ land[ k ] == 0 ] continue
             b : i32 [ min[ i32[ hg[ k ] * 20.0 ], nb - 1 ] ]
@@ -723,8 +723,8 @@ class LandBake
                     v : f32 [ (pass == 0) ? max[ hg[ k ], 0.0 ] : rtmp[ k ] ]
                     lg[ t ] = (t % bw == 0) ? v : max[ lg[ t - 1 ], v ]
                 for [ t: i32 g - 1, t >= 0, t -= 1 ]
-                    k : i64 [ (pass == 0) ? i64[ line ] * i64[ g ] + i64[ t ]
-                                          : i64[ t ] * i64[ g ] + i64[ line ] ]
+                    k : i64 [ (pass == 0) ? i64[ line ] * i64[ g ] + t
+                                          : t * i64[ g ] + i64[ line ] ]
                     v : f32 [ (pass == 0) ? max[ hg[ k ], 0.0 ] : rtmp[ k ] ]
                     lh[ t ] = (t % bw == bw - 1 || t == g - 1) ? v
                             : max[ lh[ t + 1 ], v ]
@@ -742,7 +742,7 @@ class LandBake
     # bt blurred in place: a box of r posts each way, rows then
     # columns, twice
     func blur [ g: i32, r: i32 ]
-        n : f32 [ f32[ r * 2 + 1 ] ]
+        n : f32 [ r * 2 + 1 ]
         for [ it: i32 0, it < 4, it += 1 ]
             cols : bool [ it % 2 == 1 ]
             for [ line: i32 0, line < g, line += 1 ]
@@ -769,7 +769,7 @@ class LandBake
         fx : f32 [ clamp[ x - f32[ x0 ], 0.0, 1.0 ] ]
         fy : f32 [ clamp[ y - f32[ y0 ], 0.0, 1.0 ] ]
         k : i64 [ i64[ y0 ] * i64[ g ] + i64[ x0 ] ]
-        g64 : i64 [ i64[ g ] ]
+        g64 : i64 [ g ]
         a : f32 field[ which, k ]
         b : f32 field[ which, k + 1 ]
         c : f32 field[ which, k + g64 ]
@@ -795,10 +795,10 @@ class LandBake
         for [ r: i32 0, r < 64, r += 1 ]
             for [ c: i32 0, c < 64, c += 1 ]
                 p6.get[ p6.at[ c, r ], @hs[ 0 ], f6 ]
-                top : i64 [ i64[ (63 - r) * 128 ] ]
+                top : i64 [ ((63 - r) * 128) ]
                 for [ y: i32 0, y < 129, y += 1 ]
                     for [ x: i32 0, x < 129, x += 1 ]
-                        hg[ (top + i64[ y ]) * i64[ g ] + i64[ c * 128 + x ] ]
+                        hg[ (top + i64[ y ]) * i64[ g ] + (c * 128 + x) ]
                             = hs[ y * 129 + x ]
         if [ f6 ] fclose[ f6 ]
         land = land_zeros_u8[ gg ]
@@ -865,9 +865,9 @@ class LandBake
         bv = bt
         bt = null
         hg = null
-        cs = land_zeros_u8[ i64[ 129 * 129 * 4 ] ]
-        dl = land_zeros_f32[ i64[ 129 * 129 ] ]
-        sat = land_zeros_i32[ i64[ 226 * 226 ] ]
+        cs = land_zeros_u8[ (129 * 129 * 4) ]
+        dl = land_zeros_f32[ (129 * 129) ]
+        sat = land_zeros_i32[ (226 * 226) ]
         seabed_fine[ g ]
         accv = null
         near = null
@@ -1039,7 +1039,7 @@ class LandBake
         hk : LandPack packs[ lv + 1 ]
         src : handle [ fopen[ '{ch.dat[]}'.chars, 'rb' ] ]
         fp : handle [ fopen[ '{pc.dat[]}'.chars, 'ab' ] ]
-        kc : vec u8 land_zeros_u8[ i64[ 129 * 129 * 4 * 4 ] ]
+        kc : vec u8 land_zeros_u8[ (129 * 129 * 4 * 4) ]
         for [ r: i32 0, r < pc.n, r += 1 ]
             for [ c: i32 0, c < pc.n, c += 1 ]
                 kept : bool [ false ]
@@ -1089,11 +1089,11 @@ class LandBake
         for [ r: i32 0, r < 64, r += 1 ]
             for [ c: i32 0, c < 64, c += 1 ]
                 p6.get[ p6.at[ c, r ], @hs[ 0 ], f6 ]
-                top : i64 [ i64[ (63 - r) * 128 ] ]
+                top : i64 [ ((63 - r) * 128) ]
                 for [ y: i32 0, y < 129, y += 1 ]
                     for [ x: i32 0, x < 129, x += 1 ]
                         mo[ (top + i64[ y ]) * i64[ g6 ]
-                            + i64[ c * 128 + x ] ] = hs[ y * 129 + x ]
+                            + (c * 128 + x) ] = hs[ y * 129 + x ]
         if [ f6 ] fclose[ f6 ]
         for [ lv: i32 0, lv <= deep, lv += 1 ]
             pk : LandPack packs[ lv ]
@@ -1197,20 +1197,20 @@ func land_ao_h [ j: AoJob, c: i32, e: f64, nm: f64 ] -> f32
     if [ j.lvl >= 7 ]
         gx : f64 [ e / j.sl ]
         gs : f64 [ nm / j.sl ]
-        cc : i32 [ i32[ floor[ gx / 128.0 ] ] ]
-        rr : i32 [ i32[ floor[ gs / 128.0 ] ] ]
+        cc : i32 [ floor[ gx / 128.0 ] ]
+        rr : i32 [ floor[ gs / 128.0 ] ]
         if [ cc >= c - 1 && cc <= c + 1 && rr >= j.r - 1
              && rr <= j.r + 1 && cc < j.n && rr < j.n ]
             lx : f64 [ min[ gx - f64[ cc * 128 ], 127.999 ] ]
             ly : f64 [ min[ 128.0 - (gs - f64[ rr * 128 ]), 127.999 ] ]
-            x0 : i32 [ i32[ lx ] ]
-            y0 : i32 [ i32[ ly ] ]
-            fx : f32 [ f32[ lx - f64[ x0 ] ] ]
-            fy : f32 [ f32[ ly - f64[ y0 ] ] ]
+            x0 : i32 [ lx ]
+            y0 : i32 [ ly ]
+            fx : f32 [ lx - f64[ x0 ] ]
+            fy : f32 [ ly - f64[ y0 ] ]
             rowp : @f32 [ j.mid ]
             if [ rr < j.r ] rowp = j.dn
             if [ rr > j.r ] rowp = j.up
-            o : i64 [ i64[ cc ] * 16641 + i64[ y0 * 129 + x0 ] ]
+            o : i64 [ i64[ cc ] * 16641 + (y0 * 129 + x0) ]
             a : f32 [ rowp[ o ] ]
             b : f32 [ rowp[ o + 1 ] ]
             d : f32 [ rowp[ o + 129 ] ]
@@ -1219,12 +1219,12 @@ func land_ao_h [ j: AoJob, c: i32, e: f64, nm: f64 ] -> f32
                  + (d + (q - d) * fx) * fy
     mx : f64 [ min[ e / j.s6, f64[ j.g6 - 1 ] - 0.001 ] ]
     my : f64 [ min[ (j.side - nm) / j.s6, f64[ j.g6 - 1 ] - 0.001 ] ]
-    x0 : i32 [ i32[ mx ] ]
-    y0 : i32 [ i32[ my ] ]
-    fx : f32 [ f32[ mx - f64[ x0 ] ] ]
-    fy : f32 [ f32[ my - f64[ y0 ] ] ]
+    x0 : i32 [ mx ]
+    y0 : i32 [ my ]
+    fx : f32 [ mx - f64[ x0 ] ]
+    fy : f32 [ my - f64[ y0 ] ]
     o : i64 [ i64[ y0 ] * i64[ j.g6 ] + i64[ x0 ] ]
-    g : i64 [ i64[ j.g6 ] ]
+    g : i64 [ j.g6 ]
     a : f32 [ j.mo[ o ] ]
     b : f32 [ j.mo[ o + 1 ] ]
     d : f32 [ j.mo[ o + g ] ]
@@ -1241,7 +1241,7 @@ func land_ao_run [ arg: object :: b: LandBake ]
         if [ j.keep[ c ] == 0 ] continue
         for [ y: i32 0, y < 129, y += 1 ]
             for [ x: i32 0, x < 129, x += 1 ]
-                o : i64 [ i64[ c ] * 16641 + i64[ y * 129 + x ] ]
+                o : i64 [ i64[ c ] * 16641 + (y * 129 + x) ]
                 h0 : f32 [ j.mid[ o ] ]
                 e0 : f64 [ f64[ c * 128 + x ] * j.sl ]
                 n0 : f64 [ f64[ j.r * 128 + 128 - y ] * j.sl ]
@@ -1256,7 +1256,7 @@ func land_ao_run [ arg: object :: b: LandBake ]
                         h : f32 land_ao_h[ j, c, e0 + de * d,
                                             n0 + dm * d ]
                         if [ h < -1e8 ] break
-                        fall : f32 [ f32[ d * d / 12742000.0 ] ]
+                        fall : f32 [ d * d / 12742000.0 ]
                         t : f32 [ (h - fall - h0) / f32[ d ] ]
                         if [ t > top ] top = t
                         d *= 1.25

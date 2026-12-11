@@ -12,7 +12,7 @@ import osdrive
 # a value of a .desktop entry's [Desktop Entry]: Key=value
 func desk_value [ text: string, key: string ] -> string
     k : string '\n{key}='
-    at : i32 [ i32[ text.index_of[ k ] ] ]
+    at : i32 [ text.index_of[ k ] ]
     if [ at < 0 ] return ''
     from : i32 [ at + i32[ k.count ] ]
     e : i32 [ from ]

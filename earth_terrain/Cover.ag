@@ -31,7 +31,7 @@ class LandCover
     func bake []
         if [ file[].exists[] ] return
         cls = land_zeros_u8[ i64[ n ] * i64[ n ] ]
-        piece : vec u8 land_zeros_u8[ i64[ 1024 * 1024 ] ]
+        piece : vec u8 land_zeros_u8[ (1024 * 1024) ]
         # a piece's place: its north-west corner (m east, north) and
         # a cell's size east and north, as the service says
         geo : vec f64 [] [ 0.0, 0.0, 0.0, 0.0 ]
@@ -53,19 +53,19 @@ class LandCover
                 # each of the square's cells in this piece (row 0
                 # north) read from the piece's own grid (NLCD's
                 # 30 m: the service keeps it, whatever is asked)
-                top : i64 [ i64[ 7 - cy ] * 1024 ]
+                top : i64 [ (7 - cy) * 1024 ]
                 for [ y: i32 0, y < 1024, y += 1 ]
                     nm : f64 [ north0 + side
                                - (f64[ top + i64[ y ] ] + 0.5) * cell ]
-                    py : i64 [ i64[ floor[ (nm - geo[ 1 ])
-                                           / geo[ 3 ] ] ] ]
+                    py : i64 [ floor[ (nm - geo[ 1 ])
+                                           / geo[ 3 ] ] ]
                     o : i64 [ (top + i64[ y ]) * i64[ n ]
-                              + i64[ cx * 1024 ] ]
+                              + (cx * 1024) ]
                     for [ x: i32 0, x < 1024, x += 1 ]
                         e : f64 [ east0
                             + (f64[ cx * 1024 + x ] + 0.5) * cell ]
-                        px : i64 [ i64[ floor[ (e - geo[ 0 ])
-                                               / geo[ 2 ] ] ] ]
+                        px : i64 [ floor[ (e - geo[ 0 ])
+                                               / geo[ 2 ] ] ]
                         if [ px >= 0 && px < 1024 && py >= 0
                              && py < 1024 ]
                             cls[ o + i64[ x ] ]
@@ -92,7 +92,7 @@ class LandCover
         fp : handle [ fopen[ '{f}'.chars, 'rb' ] ]
         if [ !fp ] return false
         nn : i64 [ i64[ n ] * i64[ n ] ]
-        got : i64 [ i64[ fread[ @cls[ 0 ], 1, nn, fp ] ] ]
+        got : i64 [ fread[ @cls[ 0 ], 1, nn, fp ] ]
         fclose[ fp ]
         return got == nn
 
@@ -101,9 +101,9 @@ class LandCover
     func at [ e: f64, nm: f64 ] -> i32
         if [ !cls || e < 0.0 || nm < 0.0 || e >= side || nm >= side ]
             return 0
-        x : i64 [ i64[ e / side * f64[ n ] ] ]
-        y : i64 [ i64[ f64[ n ] - nm / side * f64[ n ] ] ]
-        y = min[ y, i64[ n - 1 ] ]
+        x : i64 [ e / side * f64[ n ] ]
+        y : i64 [ f64[ n ] - nm / side * f64[ n ] ]
+        y = min[ y, (n - 1) ]
         return i32[ cls[ y * i64[ n ] + x ] ]
 
 # a class's name
@@ -157,7 +157,7 @@ func land_cover_tiff [ src: path, out: @u8, n: i32, geo: @f64 ]
         fclose[ fp ]
         return false
     bytes : vec u8 [ size ]
-    got : i64 [ i64[ fread[ @bytes[ 0 ], 1, size, fp ] ] ]
+    got : i64 [ fread[ @bytes[ 0 ], 1, size, fp ] ]
     fclose[ fp ]
     if [ got != size ] return false
     b : @u8 [ @bytes[ 0 ] ]

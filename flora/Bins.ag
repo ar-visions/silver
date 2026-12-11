@@ -312,13 +312,13 @@ class FieldBins
         none : vec4f [ 0.0, 0.0, 0.0, -1.0 ]
         bp : path '{base}.bins'
         if [ !bp.exists[] ] return none
-        nm : i32 [ i32[ made.count ] ]
+        nm : i32 [ made.count ]
         v : vec f32 []
         for [ i: i32 0, i < nm + 27, i += 1 ] v.push[ 0.0 ]
         fh : handle [ fopen[ '{bp}'.chars, 'rb' ] ]
-        got : i64 [ i64[ fread[ @v[ 0 ], 4, nm + 27, fh ] ] ]
+        got : i64 [ fread[ @v[ 0 ], 4, nm + 27, fh ] ]
         fclose[ fh ]
-        if [ got != i64[ nm + 27 ] || i32[ v[ 0 ] ] != nm ] return none
+        if [ got != (nm + 27) || i32[ v[ 0 ] ] != nm ] return none
         for [ i: i32 0, i < nm, i += 1 ]
             if [ v[ i + 1 ] != made[ i ] ] return none
         o : i32 [ nm + 1 ]

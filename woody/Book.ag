@@ -116,7 +116,7 @@ func woody_count [ s: string, i: i32 ] -> i32
 
 # the count before a word ('3-5 lobes'): its larger end
 func woody_count_before [ s: string, word: string ] -> i32
-    at : i32 [ i32[ s.index_of[ word.chars ] ] ]
+    at : i32 [ s.index_of[ word.chars ] ]
     if [ at < 1 ] return 0
     st : i32 [ max[ at - 30, 0 ] ]
     best : i32 [ 0 ]
@@ -136,7 +136,7 @@ func woody_first_of [ s: string, ws: string ] -> i32
     best : i32 [ -1 ]
     for [ w: Au ] in ws.split[ "|" ]
         ww : string [ w ]
-        at : i32 [ i32[ s.index_of[ ww.chars ] ] ]
+        at : i32 [ s.index_of[ ww.chars ] ]
         if [ at >= 0 && (best < 0 || at < best) ] best = at
     return best
 

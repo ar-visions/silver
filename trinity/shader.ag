@@ -1951,7 +1951,7 @@ func subdiv_build [ m: Model, base: Gpu, sems_of: @i32, render_id: i32,
                                      true ]
     if [ crease && crease.count >= 6 ]
         crease_topo : topos[ 0 ]
-        ncr : i32 [ i32[ crease.count ] / 6 ]
+        ncr : i32 [ crease.count / 6 ]
         nmark : i32 [ 0 ]
         for [ ci: i32 0, ci < ncr, ci += 1 ]
             ax : i64 [ round[ crease[ ci*6 + 0 ] * 100000.0 ] ]

@@ -3015,13 +3015,13 @@ class gpt2_vocab
         for [ i: i64 0, i < st.count, i += 1 ]
             k : string key[ b, st[ i ], ln[ i ] ]
             if [ table.contains[ k ] ]
-                out.push[ i64[ table[ k ] ] ]
+                out.push[ table[ k ] ]
             el
                 # every single byte is a token
                 for [ j: i64 0, j < ln[ i ], j += 1 ]
                     one : string key[ b, st[ i ] + j, 1 ]
                     if [ table.contains[ one ] ]
-                        out.push[ i64[ table[ one ] ] ]
+                        out.push[ table[ one ] ]
 
     # text to ids, gpt2's way: chunks (a word with its leading
     # space, a number, a run of marks, white space) each merged

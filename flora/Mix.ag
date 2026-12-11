@@ -25,7 +25,7 @@ class ImpostorMix
             u_storage: true, m_host_visible: true,
             m_host_coherent: true ]
         d : @f32 [ b.data ]
-        for [ i: i32 0, i < i32[ v.count ], i += 1 ]
+        for [ i: i32 0, i < v.count, i += 1 ]
             d[ i ] = v[ i ]
         return b
 
@@ -40,7 +40,7 @@ class ImpostorMix
         inf : vec f32 []
         sp  : vec f32 []
         for [ st: PlantStand ] in species
-            b : i32 [ i32[ inf.count / 8 ] ]
+            b : i32 [ inf.count / 8 ]
             for [ f: f32 ] in st.ib.info
                 inf.push[ f ]
             sp.push[ f32[ st.ib.views ] ]
@@ -60,7 +60,7 @@ class ImpostorMix
             'iinfo': ibuf, 'rim': species[ 0 ].sky_tex,
             'cshadow': species[ 0 ].shade_tex ]
         for [ i: i32 0, i < 8, i += 1 ]
-            st : PlantStand species[ (i < i32[ species.count ]) ? i : 0 ]
+            st : PlantStand species[ (i < species.count) ? i : 0 ]
             sm[ 'lc{i}' ] = st.itc
             sm[ 'ln{i}' ] = st.itn
             sm[ 'le{i}' ] = st.ite
@@ -94,9 +94,9 @@ class ImpostorMix
         cnt : vec i32 []
         for [ c: i32 0, c < 80002, c += 1 ]
             cnt.push[ 0 ]
-        for [ si: i32 0, si < i32[ species.count ], si += 1 ]
+        for [ si: i32 0, si < species.count, si += 1 ]
             st : PlantStand species[ si ]
-            for [ j: i32 0, j < i32[ st.imp_t.count ], j += 1 ]
+            for [ j: i32 0, j < st.imp_t.count, j += 1 ]
                 t  : i32 [ st.imp_t[ j ] ]
                 dx : f32 [ st.trees[ t * 8 ] - eye.x ]
                 dy : f32 [ st.trees[ t * 8 + 1 ] - eye.y ]
@@ -108,7 +108,7 @@ class ImpostorMix
                 mf.push[ st.imp_f[ j ] ]
                 dk.push[ d ]
                 cnt[ d + 1 ] += 1
-        nm : i32 [ i32[ ms.count ] ]
+        nm : i32 [ ms.count ]
         for [ c: i32 1, c < 80002, c += 1 ]
             cnt[ c ] += cnt[ c - 1 ]
         md : @f32 [ mbuf.data ]

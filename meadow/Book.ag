@@ -90,7 +90,7 @@ func petal_colour [ s: string ] -> vec3f
     best : i32 [ -1 ]
     at : i32 [ 100000 ]
     for [ k: i32 0, k < 14, k += 1 ]
-        w : i32 [ i32[ s.index_of[ names[ k ].chars ] ] ]
+        w : i32 [ s.index_of[ names[ k ].chars ] ]
         if [ w >= 0 && w < at ]
             at = w
             best = k
@@ -109,7 +109,7 @@ func count_before [ s: string, at: i32 ] -> i32
     best : i32 [ 0 ]
     first : i32 [ 100000 ]
     for [ i: i32 0, i < 12, i += 1 ]
-        w : i32 [ i32[ pre.index_of[ ' {words[ i ]} '.chars ] ] ]
+        w : i32 [ pre.index_of[ ' {words[ i ]} '.chars ] ]
         if [ w >= 0 && w < first ]
             first = w
             best = i + 1
@@ -124,7 +124,7 @@ func count_before [ s: string, at: i32 ] -> i32
 # the length right before a word (' tall', ' high'): the last
 # metric length in the 60 characters before it
 func len_by [ s: string, word: string ] -> vec f32
-    at : i32 [ i32[ s.index_of[ word.chars ] ] ]
+    at : i32 [ s.index_of[ word.chars ] ]
     if [ at < 0 ] return vec f32 []
     st : i32 [ max[ at - 60, 0 ] ]
     part : string ' {s.mid[ st, at - st ]}'
@@ -133,7 +133,7 @@ func len_by [ s: string, word: string ] -> vec f32
 # the first metric length in the 45 characters after a word
 # ('a maximum height near 30 centimeters')
 func len_after [ s: string, word: string ] -> vec f32
-    at : i32 [ i32[ s.index_of[ word.chars ] ] ]
+    at : i32 [ s.index_of[ word.chars ] ]
     if [ at < 0 ] return vec f32 []
     st : i32 [ at + word.count ]
     part : string ' {s.mid[ st, min[ 45, s.count - st ] ]}'
@@ -151,7 +151,7 @@ func flower_said [ s: string ] -> vec3f
                            'flowers which are', 'ray flower',
                            'corolla', 'flowers, ', 'whitish flower' ]
     for [ k: string ] in keys
-        at : i32 [ i32[ s.index_of[ k.chars ] ] ]
+        at : i32 [ s.index_of[ k.chars ] ]
         if [ at < 0 ] continue
         st : i32 [ max[ at - 40, 0 ] ]
         en : i32 [ min[ at + k.count + 30, s.count ] ]
@@ -349,14 +349,14 @@ func flower_text [ f: FlowerKind, t: string ]
             f.tall_lo = (h.count > 1) ? h[ 0 ] / 1000.0
                         : f.tall_hi * 0.5
             used = true
-        pt : i32 [ i32[ s.index_of[ ' petal' ] ] ]
+        pt : i32 [ s.index_of[ ' petal' ] ]
         if [ pt > 0 ]
             n : i32 count_before[ s, pt ]
             if [ n >= 3 && n <= 12 ]
                 f.petals = n
                 used = true
         # a daisy's rays: their count, a ray's length
-        rf : i32 [ i32[ s.index_of[ ' ray flower' ] ] ]
+        rf : i32 [ s.index_of[ ' ray flower' ] ]
         if [ rf > 0 ]
             n : i32 count_before[ s, rf ]
             if [ n >= 3 && n <= 40 ]
@@ -366,7 +366,7 @@ func flower_text [ f: FlowerKind, t: string ]
             if [ l.count > 0 && l[ l.count - 1 ] <= 40.0 ]
                 ray_mm = l[ l.count - 1 ]
         # its heads (a daisy's) in a cluster
-        hc : i32 [ i32[ s.index_of[ ' inflorescences' ] ] ]
+        hc : i32 [ s.index_of[ ' inflorescences' ] ]
         if [ hc > 0 && f.inflo == 'head' ]
             n : i32 count_before[ s, hc ]
             if [ n >= 3 ]
@@ -428,7 +428,7 @@ func flower_text [ f: FlowerKind, t: string ]
             if [ book_has[ s, 'opposite' ]
                  && !book_has[ s, 'rather than opposite' ] ]
                 f.opposite = true
-            lt : i32 [ i32[ s.index_of[ ' leaflet' ] ] ]
+            lt : i32 [ s.index_of[ ' leaflet' ] ]
             if [ lt > 0 ]
                 n : i32 count_before[ s, lt ]
                 if [ n >= 3 && n <= 25 ]
@@ -500,7 +500,7 @@ export func flower_book []
         if [ looked >= 400 ] break
         cm : map ce
         key : string book_str[ cm, 'name' ]
-        recs : i32 [ i32[ book_str[ cm, 'count' ].integer_value[] ] ]
+        recs : i32 [ book_str[ cm, 'count' ].integer_value[] ]
         sp_url : string 'https://api.gbif.org/v1/species/{key}'
         sp_file : path '{dir}/gbif-{key}.json'
         sp : map book_json[ book_fetch[ sp_url, sp_file ] ]

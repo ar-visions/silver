@@ -95,7 +95,7 @@ func hy_write_floats [ to: string, v: vec f32 ] -> bool
 func hy_read_into [ from: string, v: vec u8, at: i64, n: i64 ] -> bool
     fp : @FILE [ fopen[ from.chars, 'rb' ] ]
     if [ !fp ] return false
-    got : i64 [ i64[ fread[ @v[ at ], 1, n, fp ] ] ]
+    got : i64 [ fread[ @v[ at ], 1, n, fp ] ]
     fclose[ fp ]
     return got == n
 
@@ -387,7 +387,7 @@ func hy_fit [ nets: HyNets, set: HySet, a: HyArgs, name: string ]
     dr : HyDraws [ state: 7 ]
     per : i64 [ (hy_one_pass[ set.bins.train, 1, a.size, dr ].count
                  + a.batch - 1) / a.batch ]
-    total : i64 [ i64[ a.epochs ] * per ]
+    total : i64 [ a.epochs * per ]
     labels : vec string hy_labels[ nets.kind ]
     tested : i64 [ 0 ]
     for [ gr: HyGroup ] in set.bins.test

@@ -367,7 +367,7 @@ func orbiter.tick [ w: Window ]
                     if [ iv.held && iv.src && '{iv.src}' == '{hed.src}' ]
                         hv = iv
             if [ !hv ]
-                hed.start_instance[ false ]
+                ed_start[ hed, false ]
                 hv = hed.win_av[]
             # the instance we came from is the pane's selection; the
             # source stays in the pane until it starts
@@ -392,13 +392,13 @@ func orbiter.tick [ w: Window ]
     if [ console_pane >= 0 ]
         ced : Editor pane_at[ console_pane ]
         if [ ced ]
-            ced.host_module[ 'console', null,
-                             '--folder {console_dir}' ]
+            ed_host[ ced, 'console', null,
+                     '--folder {console_dir}' ]
             console_pane = -1
             console_dir  = null
     if [ page_pane >= 0 ]
         ped : Editor pane_at[ page_pane ]
-        if [ ped ] ped.host_module[ page_mod, null, page_url ]
+        if [ ped ] ed_host[ ped, page_mod, null, page_url ]
         page_pane = -1
     if [ pending_run >= 0 ]
         red : Editor pane_at[ pending_run ]
@@ -406,7 +406,7 @@ func orbiter.tick [ w: Window ]
             # one that ended (quit, failed) gives way to a new one
             if [ red.win_av[] && red.win_av[].ended ]
                 red.win_set[ null ]
-            if [ !red.win_av[] ] red.toggle_app_run[ false ]
+            if [ !red.win_av[] ] ed_run[ red, false ]
             # launched on this app: its held instance takes the pane
             # and runs
             rv : AppView red.win_av[]
@@ -414,10 +414,10 @@ func orbiter.tick [ w: Window ]
                 if [
                     rv.held && rv.src && red.src
                     && '{rv.src}' == '{red.src}' ]
-                    li_ : vec AppView red.instances[]
+                    li_ : vec AppView ed_instances[ red ]
                     for [ i_: i32 0, i_ < li_.count, i_ += 1 ]
                         if [ li_[ i_ ] == rv ]
-                            red.select_instance[ i_ ]
+                            ed_select[ red, i_ ]
                     set_display[ pending_run, rv, 1 ]
                     instance_action[ red, rv, 'play' ]
             pending_run = -1
@@ -476,6 +476,8 @@ func orbiter.tick [ w: Window ]
                 dp8 : i32 [ av8.disp_pending ]
                 av8.disp_pending = -1
                 set_display[ pane_showing[ av8 ], av8, dp8 ]
+            # not drawn yet: its window's code area is its size
+            code_area[ av8 ]
             # a held one waits for its row; an unstarted one starts
             # here even unshown
             if [ av8.held || av8.ended ] continue
@@ -489,12 +491,14 @@ func orbiter.tick [ w: Window ]
                     if [ apid > 0 && app_up[ av8 ] ]
                         log 'release: {av8.app_mod} slot {av8.slot} pid {apid}'
                         attach_appview[ av8, apid ]
-            # a window showing it services it; in none (a tab behind
-            # another, minimized) it is serviced here
+            # a window showing it whole services it (AppPane); in
+            # none (its code in front, a tab behind another,
+            # minimized) it is serviced here
             shown8 : bool [ false ]
             if [ !hide_ui ]
                 for [ pi8: i32 0, pi8 < editor_slots.count, pi8 += 1 ]
-                    if [ pane_av[ pi8 ] == av8 && !pane_gone[ pi8 ] ]
+                    if [ pane_av[ pi8 ] == av8 && !pane_gone[ pi8 ]
+                         && pane_app_up[ pi8 ] ]
                         shown8 = true
             if [ !shown8 ]
                 av8.stopped = (av8.debugger && av8.debugger.active && !av8.debugger.running) ? true : false

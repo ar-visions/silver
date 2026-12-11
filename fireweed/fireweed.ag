@@ -130,7 +130,7 @@ Plant Fireweed
         gc : f32 [ (level < 3) ? g : g * g ]
         gl : f32 [ (level < 3) ? 1.0 : g ]
         # leaves on the spiral below the spike, shrinking upward
-        nl : i32 [ i32[ f32[ leaves ] / gc ] ]
+        nl : i32 [ f32[ leaves ] / gc ]
         for [ j: i32 0, j < nl, j += 1 ]
             uj : f32 [ 0.08 + (f32[ j ] + 0.5) / f32[ nl ]
                        * (1.0 - sp - 0.08) ]
@@ -140,7 +140,7 @@ Plant Fireweed
                      (lv_len * (1.0 - 0.55 * uj) * gl * 0.7
                       + lv_len * 0.3) * bf, bf ]
         # the spike: pods below the bloom, flowers in it, buds above
-        nf : i32 [ i32[ sp * sh_H / (0.012 * gc) ] ]
+        nf : i32 [ sp * sh_H / (0.012 * gc) ]
         # the spike's height a drawn flower stands for
         sl : f32 [ sp * sh_H * 0.97 / f32[ max[ nf, 1 ] ] ]
         for [ j: i32 0, j < nf, j += 1 ]

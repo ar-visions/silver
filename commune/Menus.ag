@@ -208,7 +208,7 @@ MenuSource CommuneMenus
                 sv : string state_of[ k ]
                 st = (sv.index_of[ 'refused' ] >= 0) ? sv : 'off'
             el [ here ]
-                pt : i32 [ i32[ ws[ 1 ].integer_value[] ] ]
+                pt : i32 [ ws[ 1 ].integer_value[] ]
                 up : bool [ commune_port_open[ pt ] == 1 ]
                 if [ !up ] down = true
                 st = (up) ? 'running' : 'starting'
@@ -263,7 +263,7 @@ MenuSource CommuneMenus
         hp : string [ (fs.count > 2) ? fs[ 2 ].trim[] : '' ]
         nm : string [ (fs.count > 3) ? fs[ 3 ].trim[] : '' ]
         here : bool [ fs.count > 4 && fs[ 4 ] == 'on' ]
-        at : i32 [ i32[ hp.rindex_of[ ':' ] ] ]
+        at : i32 [ hp.rindex_of[ ':' ] ]
         h : string [ (at >= 0) ? hp.mid[ 0, at ] : hp ]
         ps : string [ (at >= 0) ? hp.mid[ at + 1, hp.count - at - 1 ]
             : '' ]
@@ -313,7 +313,7 @@ MenuSource CommuneMenus
     func digits [ t: string ] -> bool
         if [ t.count == 0 ] return false
         for [ i: i32 0, i < t.count, i += 1 ]
-            c : i32 [ i32[ t.chars[ i ] ] ]
+            c : i32 [ t.chars[ i ] ]
             # 48..57: 0..9
             if [ c < 48 || c > 57 ] return false
         return true
@@ -359,7 +359,7 @@ MenuSource CommuneMenus
             return
         # a server's page saved: its line made again from it
         if [ action.starts_with[ 'edit ' ] ]
-            tb : i32 [ i32[ action.index_of[ '\t' ] ] ]
+            tb : i32 [ action.index_of[ '\t' ] ]
             if [ tb < 0 ] return
             was : string action.mid[ 5, tb - 5 ]
             rest : string action.mid[ tb, action.count - tb ]
@@ -368,7 +368,7 @@ MenuSource CommuneMenus
         if [ action == 'contract' ]
             contract_open[]
             return
-        sp : i32 [ i32[ action.index_of[ ' ' ] ] ]
+        sp : i32 [ action.index_of[ ' ' ] ]
         if [ sp < 0 ] return
         verb : string action.mid[ 0, sp ]
         k : string action.mid[ sp + 1, action.count - sp - 1 ]

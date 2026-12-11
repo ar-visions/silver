@@ -108,8 +108,8 @@ func hg_load [ state: string, models: string, vk: vk_context ] -> HgSet
         log 'gaze: frames must be square'
         return null
     n : i64 cs.count
-    es : i64 [ i64[ rint[ f64[ HY_EYE_CLIP ] * HY_WIDE ] ] ]
-    fs : i64 [ i64[ rint[ f64[ HY_CLIP ] * HY_WIDE ] ] ]
+    es : i64 [ rint[ f64[ HY_EYE_CLIP ] * HY_WIDE ] ]
+    fs : i64 [ rint[ f64[ HY_CLIP ] * HY_WIDE ] ]
     bk : HyClipBank [ n: n, es: es, fs: fs,
                       eyes: vec u8 [ n * 4 * es * es ],
                       faces: vec u8 [ n * 2 * fs * fs ],
@@ -237,7 +237,7 @@ func hg_depth [ p: HgPick, goal: vec f32, spot: vec f32, reach: f64,
         for [ i: i64 0, i < HY_NAUX, i += 1 ]
             p.aux[ k * 19 + i ] = f64[ p.aux[ k * 19 + i ] ] / f
         for [ c: i64 0, c < 2, c += 1 ]
-            s : f64 [ f64[ spot[ k * 2 + c ] ] ]
+            s : f64 [ spot[ k * 2 + c ] ]
             goal[ k * 2 + c ] = s + f * (f64[ goal[ k * 2 + c ] ] - s)
 
 # the net's answers for the captures idx, unjittered, 128 at a time
@@ -383,7 +383,7 @@ func hg_ridge [ set: HgSet, cams: vec i64 ] -> vec f64
         s : f64 [ 0.0 ]
         q : f64 [ 0.0 ]
         for [ k: i64 ] in set.train
-            v : f64 [ f64[ set.bank.nums[ k * 38 + cols[ j ] ] ] ]
+            v : f64 [ set.bank.nums[ k * 38 + cols[ j ] ] ]
             s += v
             q += v * v
         m : f64 [ s / f64[ set.train.count ] ]

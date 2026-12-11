@@ -22,7 +22,7 @@ class StarData
 
 func star_curve [ outline: vec vec2f, shape: vec vec2f,
                   at: i32 ]
-    count : i32 [ i32[ shape.count ] ]
+    count : i32 [ shape.count ]
     before : vec2f [ shape[ (at + count - 1) % count ] ]
     point : vec2f [ shape[ at ] ]
     after : vec2f [ shape[ (at + 1) % count ] ]
@@ -51,7 +51,7 @@ func star_curve [ outline: vec vec2f, shape: vec vec2f,
 
 func star_smooth [ source: vec vec2f ] -> vec vec2f
     result : vec vec2f []
-    count : i32 [ i32[ source.count ] ]
+    count : i32 [ source.count ]
     for [ i: i32 0, i < count, i += 1 ]
         before : vec2f [ source[ (i + count - 1) % count ] ]
         point : vec2f [ source[ i ] ]
@@ -155,10 +155,10 @@ func star_triangle [ data: StarData, a: i32, b: i32, c: i32 ]
 func star_face [ data: StarData, outline: vec vec2f, back: bool,
                  rings: i32, half: f32, crown: f32 ] -> i32
     sign : f32 [ (back) ? -1.0 : 1.0 ]
-    center : i32 [ i32[ data.pos.count / 3 ] ]
+    center : i32 [ data.pos.count / 3 ]
     star_vertex[ data, vec2f [ 0.0, 0.0 ], 0.0,
                  sign * (half + crown), back ]
-    base : i32 [ i32[ data.pos.count / 3 ] ]
+    base : i32 [ data.pos.count / 3 ]
     for [ ring: i32 1, ring <= rings, ring += 1 ]
         t : f32 [ f32[ ring ] / f32[ rings ] ]
         z : f32 [ sign * (half + crown
@@ -173,7 +173,7 @@ func star_face [ data: StarData, outline: vec vec2f, back: bool,
             y : f32 [ point.y / radius * t * center_radius
                       * (1.0 - blend) + point.y * t * blend ]
             star_vertex[ data, vec2f [ x, y ], 1.0, z, back ]
-    count : i32 [ i32[ outline.count ] ]
+    count : i32 [ outline.count ]
     for [ i: i32 0, i < count, i += 1 ]
         next : i32 [ (i + 1) % count ]
         if [ back ]
@@ -207,9 +207,9 @@ func star_side [ data: StarData, front: i32, back: i32,
 
 func star_normals [ data: StarData ]
     for [ at: i32 0, at < data.idx.count, at += 3 ]
-        ia : i32 [ i32[ data.idx[ at ] ] ]
-        ib : i32 [ i32[ data.idx[ at + 1 ] ] ]
-        ic : i32 [ i32[ data.idx[ at + 2 ] ] ]
+        ia : i32 [ data.idx[ at ] ]
+        ib : i32 [ data.idx[ at + 1 ] ]
+        ic : i32 [ data.idx[ at + 2 ] ]
         ax : f32 [ data.pos[ ia * 3 ] ]
         ay : f32 [ data.pos[ ia * 3 + 1 ] ]
         az : f32 [ data.pos[ ia * 3 + 2 ] ]
@@ -232,7 +232,7 @@ func star_normals [ data: StarData ]
             data.nrm[ vertex * 3 ] += nx
             data.nrm[ vertex * 3 + 1 ] += ny
             data.nrm[ vertex * 3 + 2 ] += nz
-    count : i32 [ i32[ data.pos.count / 3 ] ]
+    count : i32 [ data.pos.count / 3 ]
     for [ i: i32 0, i < count, i += 1 ]
         nx : f32 [ data.nrm[ i * 3 ] ]
         ny : f32 [ data.nrm[ i * 3 + 1 ] ]
@@ -254,7 +254,7 @@ func star_data [] -> StarData
                              half, crown ] ]
     back : i32 [ star_face[ data, outline, true, rings,
                             half, crown ] ]
-    star_side[ data, front, back, i32[ outline.count ] ]
+    star_side[ data, front, back, outline.count ]
     star_normals[ data ]
     return data
 
@@ -266,8 +266,8 @@ func label_data [] -> StarData
     data : StarData [ pos: vec f32 [], nrm: vec f32 [], uv: vec f32 [],
                       idx: vec u32 [] ]
     for [ i: i32 0, i < 4, i += 1 ]
-        u : f32 [ f32[ i % 2 ] ]
-        v : f32 [ f32[ i / 2 ] ]
+        u : f32 [ i % 2 ]
+        v : f32 [ i / 2 ]
         data.pos.push[ u * 2.0 - 1.0 ]
         data.pos.push[ v - 0.5 ]
         data.pos.push[ 0.0 ]
@@ -281,10 +281,10 @@ func label_data [] -> StarData
     return data
 
 func make_model [ data: StarData ] -> GltfModel
-    vertices : i32 [ i32[ data.pos.count / 3 ] ]
+    vertices : i32 [ data.pos.count / 3 ]
     pos_bytes : i32 [ vertices * 12 ]
     uv_bytes : i32 [ vertices * 8 ]
-    idx_bytes : i32 [ i32[ data.idx.count ] * 4 ]
+    idx_bytes : i32 [ data.idx.count * 4 ]
     total : i32 [ pos_bytes + pos_bytes + uv_bytes + idx_bytes ]
     bytes : new u8 [ total ]
     floats : @f32 [ bytes ]
@@ -552,7 +552,7 @@ func number_word [ w: string ] -> i64
     for [ i: i32 0, i < ones.count, i += 1 ]
         if [ w == ones[ i ] ] return i64[ i ]
     for [ i: i32 0, i < tens.count, i += 1 ]
-        if [ w == tens[ i ] ] return i64[ 20 + i * 10 ]
+        if [ w == tens[ i ] ] return (20 + i * 10)
     if [ w == 'for' ] return 4
     if [ w == 'ate' ] return 8
     if [ w == 'hundred' ] return 100
@@ -570,7 +570,7 @@ func spoken_number [ said: string ] -> i64
         if [ i < n ] c = (i32 low.chars[ i ]) & 255
         if [ c >= 48 && c <= 57 ]
             if [ digits < 0 ] digits = 0
-            digits = digits * 10 + i64[ c - 48 ]
+            digits = digits * 10 + (c - 48)
             continue
         if [ digits >= 0 && c != 44 ] return digits
         letter : bool [ c >= 97 && c <= 122 ]
@@ -714,8 +714,8 @@ element StarView
         if [ !app || !app.gaze ] return
         ws : vec string app.gaze.trim[].split[ ' ' ]
         if [ ws.count < 2 ] return
-        gx : f32 [ f32[ ws[ 0 ].real_value[] ] ]
-        gy : f32 [ f32[ ws[ 1 ].real_value[] ] ]
+        gx : f32 [ ws[ 0 ].real_value[] ]
+        gy : f32 [ ws[ 1 ].real_value[] ]
         monitor : rect w.on_monitor[]
         if [ monitor.w <= 0.0 || monitor.h <= 0.0 ] return
         origin : vec2f w.win_origin[ a ]
@@ -969,7 +969,7 @@ element StarView
         shown : f32 [ ease[ (ft - 3.8) / 0.8 ]
                       * (1.0 - ease[ (ft - 13.0) / 1.0 ]) ]
         if [ shown <= 0.0 ] return
-        secs : i64 [ i64[ round_secs + 0.5 ] ]
+        secs : i64 [ round_secs + 0.5 ]
         # the fonts: digits in the math one, words in the title one
         parts : vec string [] [ '{secs / 60}', ' min ',
             '{secs % 60}', ' sec    ', '{right_percent[]}',
@@ -1219,8 +1219,8 @@ element StarView
     # under the sharp stars
     func draw_glow [ cv: Canvas, w: Window ]
         full : rect [ x: 0.0, y: 0.0, w: bounds.w, h: bounds.h ]
-        wi : i32 [ i32[ bounds.w ] ]
-        hi : i32 [ i32[ bounds.h ] ]
+        wi : i32 [ bounds.w ]
+        hi : i32 [ bounds.h ]
         if [ !glow_cv ]
             glow_cv = Canvas [ vk: cv.vk, w: w, width: wi, height: hi,
                                load_existing: true ]
@@ -1535,7 +1535,7 @@ element reader : trinity
 
 func star_geometry_valid [] -> bool
     data : star_data[]
-    vertices : i32 [ i32[ data.pos.count / 3 ] ]
+    vertices : i32 [ data.pos.count / 3 ]
     if [ vertices != 9218 ] return false
     if [ data.nrm.count != data.pos.count ] return false
     if [ data.uv.count != i64[ vertices ] * 2 ] return false

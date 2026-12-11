@@ -114,7 +114,7 @@ func book_swap [ s: string, was: string, to: string ] -> string
     out : string [ '' ]
     rest : string [ s ]
     while [ true ]
-        i : i32 [ i32[ rest.index_of[ was.chars ] ] ]
+        i : i32 [ rest.index_of[ was.chars ] ]
         if [ i < 0 ] break
         out = '{out}{rest.mid[ 0, i ]}{to}'
         rest = rest.mid[ i + was.count, rest.count - i - was.count ]
@@ -204,12 +204,12 @@ func delta_state [ v: string, k: i32 ] -> bool
     t : string book_swap[ book_swap[ v, "&", "/" ], " ", '' ]
     for [ p: Au ] in t.split[ "/" ]
         ps : string [ p ]
-        dk : i32 [ i32[ ps.index_of[ "-" ] ] ]
+        dk : i32 [ ps.index_of[ "-" ] ]
         if [ dk > 0 ]
             ls : string ps.mid[ 0, dk ]
             hs : string ps.mid[ dk + 1, ps.count - dk - 1 ]
-            lo : i32 [ i32[ ls.integer_value[] ] ]
-            hi : i32 [ i32[ hs.integer_value[] ] ]
+            lo : i32 [ ls.integer_value[] ]
+            hi : i32 [ hs.integer_value[] ]
             if [ k >= lo && k <= hi ] return true
         el [ ps.count > 0 && i32[ ps.integer_value[] ] == k ]
             return true
@@ -225,13 +225,13 @@ func delta_only [ v: string, k: i32 ] -> bool
 # a genus's attributes in the DELTA items file: number to value
 func delta_genus [ items: string, genus: string ] -> map
     key : string '# \\i{{}}{genus}\\i0{{}}'
-    at : i32 [ i32[ items.index_of[ key.chars ] ] ]
+    at : i32 [ items.index_of[ key.chars ] ]
     if [ at < 0 ] return null
     rest : string items.mid[ at + 2, items.count - at - 2 ]
-    nx : i32 [ i32[ rest.index_of[ '\n# ' ] ] ]
+    nx : i32 [ rest.index_of[ '\n# ' ] ]
     rec : string (nx > 0) ? rest.mid[ 0, nx ] : rest
     # the name's line ends at its first "/"
-    sl : i32 [ i32[ rec.index_of[ "/" ] ] ]
+    sl : i32 [ rec.index_of[ "/" ] ]
     if [ sl < 0 ] return null
     body : string rec.mid[ sl + 1, rec.count - sl - 1 ]
     # comments in <> (nested) out
@@ -248,7 +248,7 @@ func delta_genus [ items: string, genus: string ] -> map
     for [ p: Au ] in flat.split[ " " ]
         ps : string [ p ]
         if [ ps.count == 0 ] continue
-        cm : i32 [ i32[ ps.index_of[ "," ] ] ]
+        cm : i32 [ ps.index_of[ "," ] ]
         if [ cm <= 0 ] continue
         m[ ps.mid[ 0, cm ] ] = ps.mid[ cm + 1, ps.count - cm - 1 ]
     return m
@@ -416,13 +416,13 @@ func from_text [ g: GrassKind, t: string ]
                 used = true
         lf : bool [ book_has[ s, 'blade' ] || book_has[ s, 'leaf' ]
                     || book_has[ s, 'leaves' ] ]
-        wd : i32 [ i32[ s.index_of[ ' wide' ] ] ]
+        wd : i32 [ s.index_of[ ' wide' ] ]
         if [ lf && wd > 0 ]
             w : vec f32 book_len[ s, wd ]
             if [ w.count > 0 && w[ w.count - 1 ] <= 40.0 ]
                 g.blade_w = (w[ 0 ] + w[ w.count - 1 ]) * 0.5
                 used = true
-        lg : i32 [ i32[ s.index_of[ ' long' ] ] ]
+        lg : i32 [ s.index_of[ ' long' ] ]
         if [ lf && lg > 0 && !book_has[ s, 'ligule' ] ]
             l : vec f32 book_len[ s, lg ]
             if [ l.count > 0 && l[ l.count - 1 ] >= 10.0 ]
@@ -458,7 +458,7 @@ func from_text [ g: GrassKind, t: string ]
             if [ l.count > 0 && l[ l.count - 1 ] <= 40.0 ]
                 g.spikelet = (l[ 0 ] + l[ l.count - 1 ]) * 0.5
                 used = true
-        fl : i32 [ i32[ s.index_of[ ' floret' ] ] ]
+        fl : i32 [ s.index_of[ ' floret' ] ]
         if [ fl > 0 ]
             # the numbers just before 'florets' ('2-6', '3 to 6')
             j : i32 [ fl - 1 ]
@@ -474,7 +474,7 @@ func from_text [ g: GrassKind, t: string ]
                                          * 0.5 ] ]
                 used = true
         if [ book_has[ s, ' awn' ] ]
-            aw : i32 [ i32[ s.index_of[ ' awn' ] ] ]
+            aw : i32 [ s.index_of[ ' awn' ] ]
             l : vec f32 book_len[ s, s.count ]
             if [ book_any[ s, 'awnless|without awn' ] ]
                 g.awn = 0.0
@@ -552,7 +552,7 @@ export func grass_book []
     for [ ce: Au ] in counts
         cm : map ce
         key : string book_str[ cm, 'name' ]
-        recs : i32 [ i32[ book_str[ cm, 'count' ].integer_value[] ] ]
+        recs : i32 [ book_str[ cm, 'count' ].integer_value[] ]
         n_seen += 1
         sp_url : string 'https://api.gbif.org/v1/species/{key}'
         sp_file : path '{dir}/gbif-{key}.json'

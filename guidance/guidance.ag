@@ -677,7 +677,7 @@ class Socp
             s[ i ] = sv
             ev : f64 [ e[ i ] ]
             z[ i ] = ev
-        degree : f64 [ f64[ p + cones.count ] ]
+        degree : f64 [ p + cones.count ]
         close : bool [ false ]
         kept : vec f64 []
         last : f64 [ 1e300 ]
@@ -1293,10 +1293,10 @@ class Scvx
     public func drag_factor [ hz: f64, sp: f64 ] -> f64
         if [ !drag || drag.count < 2 || area <= 0.0 ] return 0.0
         at : f64 [ (hz + deck + 50.0) / 25.0 ]
-        last : f64 [ f64[ air_rho.count - 2 ] ]
+        last : f64 [ air_rho.count - 2 ]
         if [ at < 0.0 ] at = 0.0
         if [ at > last ] at = last
-        i : i32 [ i32[ at ] ]
+        i : i32 [ at ]
         fr : f64 [ at - f64[ i ] ]
         rho : f64 [ air_rho[ i ]
                     + (air_rho[ i + 1 ] - air_rho[ i ]) * fr ]
@@ -1305,7 +1305,7 @@ class Scvx
         mk : f64 [ sp / snd / 0.25 ]
         top : f64 [ f64[ drag.count - 1 ] - 0.001 ]
         if [ mk > top ] mk = top
-        ki : i32 [ i32[ mk ] ]
+        ki : i32 [ mk ]
         ca : f64 [ drag[ ki ] + (drag[ ki + 1 ] - drag[ ki ])
                    * (mk - f64[ ki ]) ]
         return 0.5 * rho * sp * ca * area
@@ -1713,7 +1713,7 @@ class Scvx
         dt : f64 [ tf / f64[ nst ] ]
         for [ k: i32 0, k < nst, k += 1 ]
             t : f64 [ late + (f64[ k ] + 0.5) * dt ]
-            pk : i32 [ i32[ t / pdt ] ]
+            pk : i32 [ t / pdt ]
             if [ pk >= pn ] pk = pn - 1
             for [ i: i32 0, i < 4, i += 1 ]
                 pv : f64 [ prev.z[ pk * 4 + i ] ]
@@ -1880,7 +1880,7 @@ func predict_impact [ r: Dvec, v: Dvec, t: f64, turn_start: f64,
         ar : standard_air[ geo.z ]
         mk : f64 [ sp / ar.sound / 0.25 ]
         if [ mk > 39.999 ] mk = 39.999
-        ki : i32 [ i32[ mk ] ]
+        ki : i32 [ mk ]
         ca : f64 [ table[ ki ] + (table[ ki + 1 ] - table[ ki ])
                    * (mk - f64[ ki ]) ]
         k : f64 [ 0.5 * ar.density * sp * ca * area / mass ]

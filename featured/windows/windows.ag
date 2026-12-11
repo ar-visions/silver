@@ -25,7 +25,7 @@ func lnk_target [ file: string ] -> string
     fh : handle fopen[ file.chars, "rb" ]
     if [ !fh ] return ''
     buf : new u8 [ 65536 ]
-    n : i64 [ i64[ fread[ @buf[0], 1, 65535, fh ] ] ]
+    n : i64 [ fread[ @buf[0], 1, 65535, fh ] ]
     fclose[ fh ]
     b : ref u8 [ @buf[0] ]
     if [ n < 76 || lnk32[ b, 0 ] != 76 ] return ''
@@ -194,7 +194,7 @@ func win_pe64 [ file: string ] -> bool
     fh : handle fopen[ file.chars, "rb" ]
     if [ !fh ] return false
     head : new u8 [ 4096 ]
-    got : i64 [ i64[ fread[ @head[0], 1, 4096, fh ] ] ]
+    got : i64 [ fread[ @head[0], 1, 4096, fh ] ]
     fclose[ fh ]
     b : ref u8 [ @head[0] ]
     if [ got < 64 ] return false

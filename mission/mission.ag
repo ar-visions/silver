@@ -95,7 +95,7 @@ class DragTable
         mk : f64 [ m / 0.25 ]
         if [ mk > 39.999 ] mk = 39.999
         if [ mk < 0.0 ] mk = 0.0
-        ki : i32 [ i32[ mk ] ]
+        ki : i32 [ mk ]
         fr : f64 [ mk - f64[ ki ] ]
         if [ burning ]
             return lit[ ki ] + (lit[ ki + 1 ] - lit[ ki ]) * fr
@@ -881,8 +881,8 @@ class Mission
             e.throttle = x[ 1 ]
             e.pitch = x[ 2 ]
             e.yaw = x[ 3 ]
-            ox : i32 [ i32[ x[ 4 ] ] ]
-            fu : i32 [ i32[ x[ 5 ] ] ]
+            ox : i32 [ x[ 4 ] ]
+            fu : i32 [ x[ 5 ] ]
             if [ ox >= 0 && ox < c.tanks.count ]
                 e.oxidiser = c.tanks[ ox ].name
             if [ fu >= 0 && fu < c.tanks.count ]
@@ -1190,7 +1190,7 @@ class Mission
         if [ at <= 0.0 ] return plan_l[ 0 ]
         last : i32 [ plan_l.count - 1 ]
         if [ at >= f64[ last ] ] return plan_l[ last ]
-        i : i32 [ i32[ at ] ]
+        i : i32 [ at ]
         fr_t : f64 [ at - f64[ i ] ]
         return plan_l[ i ] + (plan_l[ i + 1 ] - plan_l[ i ]) * fr_t
 
@@ -2934,7 +2934,7 @@ class Mission
             nst : i32 [ plan.steps ]
             dt : f64 [ plan.flight / f64[ nst ] ]
             at_k : f64 [ max[ (met - plan_t) / dt, 0.0 ] ]
-            k : i32 [ i32[ at_k ] ]
+            k : i32 [ at_k ]
             # never past the end of a plan: then the braking law;
             # between its steps the push moves on from one to the
             # next (a plan is replaced before its first step ends);
@@ -3070,7 +3070,7 @@ class Mission
     # from one step's to the next
     func plan_push [ ld: Landing, at: f64 ] -> Dvec
         nst : i32 [ ld.steps ]
-        k : i32 [ i32[ at ] ]
+        k : i32 [ at ]
         if [ k >= nst ] k = nst - 1
         nk : i32 [ (k + 1 < nst) ? k + 1 : k ]
         fk : f64 [ at - f64[ k ] ]
@@ -3175,7 +3175,7 @@ class Mission
     func k_now [] -> i32
         if [ !plan || !plan.feasible ] return -1
         dt : f64 [ plan.flight / f64[ plan.steps ] ]
-        k : i32 [ i32[ (met - plan_t) / dt ] ]
+        k : i32 [ (met - plan_t) / dt ]
         return (k < 0) ? 0 : k
 
     # the drag the plans count on: straight back along the flight,
@@ -3691,7 +3691,7 @@ expect func t_tanker_orbit [] -> bool
     period : f64 [ 6.28318530717959 * sqrt[ rr * rr * rr / EARTH_GM ] ]
     lo : f64 [ 1e30 ]
     hi : f64 [ 0.0 ]
-    steps : i32 [ i32[ period / 0.5 ] ]
+    steps : i32 [ period / 0.5 ]
     for [ i: i32 0, i < steps, i += 1 ]
         tk.step[ 0.5 ]
         h : f64 [ dv_len[ tk.state.r ] - EARTH_A ]

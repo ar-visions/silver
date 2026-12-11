@@ -317,7 +317,7 @@ func orbiter.scene_menu_pick [ i: i32 ]
     q : i32 [ (act) ? act.index_of[ '=' ] : -1 ]
     if [ q <= 0 ] return
     nm : act.mid[ 0, q ]
-    k : i32 [ i32[ act.mid[ q + 1, act.count - q - 1 ].integer_value[] ] ]
+    k : i32 [ act.mid[ q + 1, act.count - q - 1 ].integer_value[] ]
     ps : LaunchProps []
     sp : string scene_spec[]
     if [ sp.count > 0 ] Au.parse_agi[ null, sp.chars, ps ]

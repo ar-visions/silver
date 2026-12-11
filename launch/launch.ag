@@ -646,7 +646,7 @@ class MeshBuild
                 sa : f32 [ sin[ ang ] ]
                 vert[ ox + rad * ca, ht, oz + rad * sa, ca * dy,
                       0.0 - dr, sa * dy, mat ]
-        cols : u32 [ u32[ seg + 1 ] ]
+        cols : u32 [ seg + 1 ]
         for [ r: i32 0, r < rings - 1, r += 1 ]
             for [ sg: i32 0, sg < seg, sg += 1 ]
                 c : u32 [ first + u32[ r ] * cols + u32[ sg ] ]
@@ -669,7 +669,7 @@ class MeshBuild
                 sa : f32 [ sin[ ang ] ]
                 vert[ rad * ca, ht, rad * sa, ca * dy, 0.0 - dr,
                       sa * dy, mat ]
-        cols : u32 [ u32[ seg + 1 ] ]
+        cols : u32 [ seg + 1 ]
         for [ r: i32 0, r < rings - 1, r += 1 ]
             for [ s: i32 0, s < seg, s += 1 ]
                 c : u32 [ first + u32[ r ] * cols + u32[ s ] ]
@@ -1351,9 +1351,9 @@ func build_puffs [] -> GltfModel
         px : f32 [ f32[ j.at.y ] / kr ]
         py : f32 [ f32[ j.at.x ] / kl + 1.4 ]
         pz : f32 [ f32[ 0.0 - j.at.z ] / kr ]
-        ex : f32 [ f32[ 0.0 - j.dir.y ] ]
-        ey : f32 [ f32[ 0.0 - j.dir.x ] ]
-        ez : f32 [ f32[ j.dir.z ] ]
+        ex : f32 [ 0.0 - j.dir.y ]
+        ey : f32 [ 0.0 - j.dir.x ]
+        ez : f32 [ j.dir.z ]
         puff_at[ b, i, vec3f [ px, py, pz ], vec3f [ ex, ey, ez ] ]
     b.ride = 0.0
     return b.gltf[ 'puffs' ]
@@ -2509,7 +2509,7 @@ element PlanetView
             ddy : f64 [ m.y - cy ]
             ddz : f64 [ m.z - cz ]
             dist : f64 [ sqrt[ ddx * ddx + ddy * ddy + ddz * ddz ] ]
-            th : f32 [ f32[ 70.0 / dist ] ]
+            th : f32 [ 70.0 / dist ]
             if [ th > 0.55 ] th = 0.55
             if [ th < 0.004 ] th = 0.004
             cam_th = th
@@ -2609,7 +2609,7 @@ element PlanetView
     # as two traces in a box; the box's middle is lo + hi over 2
     func scope_trace [ cv: Canvas, de: DockEye, k: i32, name: string,
                        x: f32, y: f32, w: f32, h: f32 ]
-        n : i32 [ i32[ de.times.count ] ]
+        n : i32 [ de.times.count ]
         cv.fill_color[ rgba [ '#000a' ] ]
         cv.rect_to[ x, y, w, h ]
         cv.paint[]
@@ -2838,7 +2838,7 @@ element PlanetView
             right = vec3f [ rn.x / nl, rn.y / nl, rn.z / nl ]
             cu = cross3[ right, fwd ]
         aspect : f32 [ bounds.w / bounds.h ]
-        cam_alt : f32 [ f32[ f64[ cl ] - PLANET_R ] ]
+        cam_alt : f32 [ f64[ cl ] - PLANET_R ]
         se : f32 [ cos[ sun_el ] ]
         sun : vec3f [ se * sin[ sun_az ], sin[ sun_el ],
                       se * cos[ sun_az ] ]
@@ -2913,7 +2913,7 @@ element PlanetView
         bz : dir_of[ q_rotate[ c.state.q, Dvec [ 0.0, 0.0, 1.0 ] ],
                      c.time ]
         g : c.geodetic[]
-        alt : f32 [ f32[ g.z ] ]
+        alt : f32 [ g.z ]
         ar : standard_air[ g.z ]
         return Pose [ at: vec3f [ f32[ o.x - cx ], f32[ o.y - cy ],
                                   f32[ o.z - cz ] ],
@@ -2951,8 +2951,8 @@ element PlanetView
                 if [ fk.group != grp || abs[ fk.off.z - oz ] > 0.5 ]
                     continue
                 out = fk.frac
-                idx : i32 [ i32[ round[ (fk.roll - 0.5235988)
-                                        / 1.0471976 ] ] ]
+                idx : i32 [ round[ (fk.roll - 0.5235988)
+                                        / 1.0471976 ] ]
                 slot : i32 [ 5 - ((idx % 6 + 6) % 6) ]
                 turn[ slot ] = fk.deflect
         s.fold = vec4f [ f32[ 1.0 - out ] * 1.5707963,
@@ -3068,14 +3068,14 @@ element PlanetView
     func plume_draw [ g: PlumeGlow, c: Craft, lead: Engine, p: Pose,
                       lit: i32, vacuum: bool, cam_up: vec3f,
                       cam_alt: f32, vw: mat4f, prj: mat4f ] -> vec4f
-        n : f32 [ f32[ lit ] ]
+        n : f32 [ lit ]
         many : f32 [ sqrt[ n / 9.0 ] ]
         # its shape from the exit pressure against the air's
         pa : f64 [ 101325.0 ]
         if [ c && c.air ] pa = c.air.pressure
         pl : Plume [ exit_r: 1.0, jet_r: 1.0, length: 1.0 ]
         if [ lead ] pl = plume_of[ lead, lit, pa, vacuum ]
-        reach : f32 [ f32[ pl.length * 1.5 ] ]
+        reach : f32 [ pl.length * 1.5 ]
         if [ reach > 3000.0 ] reach = 3000.0
         # the core's spread past the lip: half its light within a
         # quarter of the edge's turn (Simons 1972)
@@ -3087,8 +3087,8 @@ element PlanetView
             if [ reach > fade ] reach = fade
         # mixing with the air widens it (an estimate)
         spread : f32 [ 0.06 * p.air ]
-        r_exit : f32 [ f32[ pl.exit_r ] ]
-        r_jet : f32 [ f32[ pl.jet_r ] ]
+        r_exit : f32 [ pl.exit_r ]
+        r_jet : f32 [ pl.jet_r ]
         if [ r_jet > reach * 0.6 ] r_jet = reach * 0.6
         bound : f32 [ max[ r_exit, r_jet ] * 1.6 + reach * spread ]
         if [ core > 0.0 ]

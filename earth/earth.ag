@@ -1205,7 +1205,7 @@ func moon_relief [ out: @f32 ] -> bool
                                     0.1 ] ]
                     gx = gx + nx / nz
                     gy = gy + ny / nz
-            cnt : f64 [ f64[ (x1 - x0) * (y1 - y0) ] ]
+            cnt : f64 [ (x1 - x0) * (y1 - y0) ]
             i  : i32 [ y * n + x ]
             # slope east, and down the rows (green points up)
             xr[ i ] = 0.0 - gx / cnt
@@ -1215,10 +1215,10 @@ func moon_relief [ out: @f32 ] -> bool
     moon_fft2[ xr, xi, n, false ]
     moon_fft2[ yr, yi, n, false ]
     for [ y: i32 0, y < n, y += 1 ]
-        fy : f64 [ f64[ (y < n / 2) ? y : y - n ] ]
+        fy : f64 [ (y < n / 2) ? y : y - n ]
         ky : f64 [ fy / f64[ n ] * 6.283185307179586 ]
         for [ x: i32 0, x < n, x += 1 ]
-            fx : f64 [ f64[ (x < n / 2) ? x : x - n ] ]
+            fx : f64 [ (x < n / 2) ? x : x - n ]
             kx : f64 [ fx / f64[ n ] * 6.283185307179586 ]
             k2 : f64 [ kx * kx + ky * ky ]
             i  : i32 [ y * n + x ]
@@ -1294,7 +1294,7 @@ func moon_pyr_build [ hgt: @f64, pyr: @f64, wd: i32, hg: i32 ]
 # level lv under map pixel x, y (bicubic)
 func moon_pyr_at [ pyr: @f64, wd: i32, hg: i32, lv: i32, x: f64,
                    y: f64, wy: bool ] -> f64
-    cell : f64 [ f64[ 1 << lv ] ]
+    cell : f64 [ 1 << lv ]
     return moon_coarse[ pyr, moon_pyr_off[ wd, hg, lv ], wd >> lv,
                         hg >> lv, x / cell - 0.5, y / cell - 0.5, wy ]
 
@@ -1386,7 +1386,7 @@ func moon_brush [ hgt: @f64, fr: @f32, tmp: @f64, wd: i32, hg: i32,
         if [ mto > mfrom && g >= mfrom ]
             flux = 0.04 + 0.96 * exp[ -4.0 * f32[ g - mfrom ]
                                         / f32[ mto - mfrom ] ]
-        cnt  : i32 [ i32[ dens * span * flux ] ]
+        cnt  : i32 [ dens * span * flux ]
         log 'moon: generation {g}, {cnt} craters up to {rtop} px'
         for [ k: i32 0, k < cnt, k += 1 ]
             ua : f32 [ moon_rand[ k, g, 1, seed ] ]
@@ -1411,7 +1411,7 @@ func moon_brush [ hgt: @f64, fr: @f32, tmp: @f64, wd: i32, hg: i32,
             # the bigger, the more complex its type
             tz : f32 [ log[ rp / rmin ] / log[ rmax / rmin ] ]
             tq : f32 [ clamp[ tz + (ue - 0.5) * 0.25, 0.0, 1.0 ] ]
-            ti : i32 [ i32[ tq * f32[ moon_types[] - 1 ] ] ]
+            ti : i32 [ tq * f32[ moon_types[] - 1 ] ]
             at : i32 [ ti * side * side ]
             # no two alike: the outline bends by three harmonics
             # (an oblique impact stretches it, rims go lumpy)
@@ -1485,7 +1485,7 @@ func moon_brush [ hgt: @f64, fr: @f32, tmp: @f64, wd: i32, hg: i32,
                 if [ far < 1.55 ]
                     hx = i32[ rp * 1.8 / cos[ far ] ] + 1
                 if [ hx > wd / 2 ] hx = wd / 2
-            ic : i32 [ i32[ cx ] ]
+            ic : i32 [ cx ]
             jc : i32 [ clamp[ i32[ cy ], 0, hg - 1 ] ]
             ci : i32 [ jc * wd + ((ic % wd) + wd) % wd ]
             # a small impact rarely shows on a bigger crater's floor
@@ -1494,7 +1494,7 @@ func moon_brush [ hgt: @f64, fr: @f32, tmp: @f64, wd: i32, hg: i32,
                     continue
             age : f32 [
                 (f32[ g ] + f32[ k ] / f32[ cnt ]) / f32[ gens ] ]
-            sc  : f64 [ f64[ rp * unit ] ]
+            sc  : f64 [ rp * unit ]
             for [ j: i32 jc - hy, j <= jc + hy, j += 1 ]
                 jj : i32 [ j ]
                 if [ sphere && (j < 0 || j >= hg) ] continue
@@ -1542,7 +1542,7 @@ func moon_brush [ hgt: @f64, fr: @f32, tmp: @f64, wd: i32, hg: i32,
                         base : f64 [ moon_pyr_at[ tmp, wd, hg, lv,
                             f64[ ii ] + 0.5, f64[ jj ] + 0.5,
                             !sphere ] ]
-                        hv = base + (hv - base) * f64[ 1.0 - 0.85 * m ]
+                        hv = base + (hv - base) * (1.0 - 0.85 * m)
                     # what the impact throws out settles beyond the
                     # rim: overlapping, it builds slight hills
                     lay : f32 [ (r > 1.0) ? 0.005 * (1.0 - moon_ss[
@@ -1679,7 +1679,7 @@ func moon_brush [ hgt: @f64, fr: @f32, tmp: @f64, wd: i32, hg: i32,
             ox : f32 [ moon_rand[ g, 0, 41, seed ] * 1024.0 ]
             oy : f32 [ moon_rand[ g, 0, 42, seed ] * 1024.0 ]
             # the rock's rms slope is 0.06 at any zoom
-            ramp : f64 [ f64[ 0.2 / zoom * unit ] ]
+            ramp : f64 [ (0.2 / zoom * unit) ]
             for [ y: i32 0, y < hg, y += 1 ]
                 for [ x: i32 0, x < wd, x += 1 ]
                     w : f32 [ moon_pw_at[ pw, wd / 8, hg / 8, x, y ] ]
@@ -1714,7 +1714,7 @@ func moon_brush [ hgt: @f64, fr: @f32, tmp: @f64, wd: i32, hg: i32,
                 fl[ i ] = fl[ i ] * (1.0 - km)
             # the colour follows how far the ground went
             if [ g == mto - 1 ]
-                passes : f32 [ f32[ mto - mfrom ] ]
+                passes : f32 [ mto - mfrom ]
                 for [ i: i32 0, i < n, i += 1 ]
                     bm[ i ] = 1.0 - pow[ 1.0 - bm[ i ] * 0.3, passes ]
 
@@ -1819,8 +1819,8 @@ func moon_row [ y: i32, ch: i32, wy: bool ] -> i32
 # a coarse grid at off, bicubic: x wraps, y wraps or clamps
 func moon_coarse [ co: @f64, off: i32, cw: i32, ch: i32, fx: f64,
                    fy: f64, wy: bool ] -> f64
-    x  : i32 [ i32[ floor[ fx ] ] ]
-    y  : i32 [ i32[ floor[ fy ] ] ]
+    x  : i32 [ floor[ fx ] ]
+    y  : i32 [ floor[ fy ] ]
     tx : f64 [ fx - floor[ fx ] ]
     ty : f64 [ fy - floor[ fy ] ]
     ya : i32 [ off + moon_row[ y - 1, ch, wy ] * cw ]
@@ -1841,13 +1841,13 @@ func moon_coarse [ co: @f64, off: i32, cw: i32, ch: i32, fx: f64,
 func moon_streaks [ fr: @f32, rel: @f32, big: vec f32 ]
     wd : i32 [ moon_w[] ]
     hg : i32 [ moon_h[] ]
-    cnt : i32 [ i32[ big.count ] / 4 ]
+    cnt : i32 [ big.count / 4 ]
     log 'moon: painting streaks on {cnt} craters'
     for [ b: i32 0, b < cnt, b += 1 ]
         cx  : f32 [ big[ b * 4 ] ]
         lat0 : f32 [ big[ b * 4 + 1 ] ]
         rp  : f32 [ big[ b * 4 + 2 ] ]
-        sd  : i32 [ i32[ big[ b * 4 + 3 ] ] ]
+        sd  : i32 [ big[ b * 4 + 3 ] ]
         if [ abs[ lat0 ] > 1.3 ] continue
         len : f32 [ 3.0 + 2.0 * moon_rand[ sd, 0, 1, 53 ] ]
         na  : f32 [ floor[ 12.0 + 18.0 * moon_rand[ sd, 0, 2, 53 ] ] ]
@@ -1860,8 +1860,8 @@ func moon_streaks [ fr: @f32, rel: @f32, big: vec f32 ]
         cl  : f32 [ max[ cos[ lat0 ], 0.25 ] ]
         hy  : i32 [ i32[ rp * len ] + 1 ]
         hx  : i32 [ min[ i32[ rp * len / cl ] + 1, wd / 2 ] ]
-        ic  : i32 [ i32[ cx ] ]
-        jc  : i32 [ i32[ cy ] ]
+        ic  : i32 [ cx ]
+        jc  : i32 [ cy ]
         for [ j: i32 jc - hy, j <= jc + hy, j += 1 ]
             if [ j < 1 || j >= hg - 1 ] continue
             for [ i: i32 ic - hx, i <= ic + hx, i += 1 ]
@@ -1913,7 +1913,7 @@ func moon_spec [ hgt: @f64, bm: @f32, fr: @f32, fl: @f32,
                              dz * 40.0 ] * 0.4 ]
             fi : i32 [ (y * 2) * moon_w[] + x * 2 ]
             fresh : f32 [ clamp[ fr[ fi ] * 0.8, 0.0, 1.0 ] ]
-            hn : f32 [ f32[ (hgt[ fi ] - lo) / span ] ]
+            hn : f32 [ (hgt[ fi ] - lo) / span ]
             bb : f32 [ clamp[ bm[ fi ], 0.0, 1.0 ] ]
             # on the lava what freshness is left breaks up in perlin
             pm : f32 [ eu_gnoise[ dx * 30.0 + 2.2, dy * 30.0,
@@ -1945,10 +1945,10 @@ func moon_pick [ px: @u8, iw: i32, ih: i32, ch: i32, u: f32, v: f32,
     ay : f32 [ fy - floor[ fy ] ]
     for [ c: i32 0, c < 3, c += 1 ]
         k  : i32 [ min[ c, ch - 1 ] ]
-        pa : f32 [ f32[ px[ (ya * iw + xa) * ch + k ] ] ]
-        pb : f32 [ f32[ px[ (ya * iw + xb) * ch + k ] ] ]
-        pc : f32 [ f32[ px[ (yb * iw + xa) * ch + k ] ] ]
-        pd : f32 [ f32[ px[ (yb * iw + xb) * ch + k ] ] ]
+        pa : f32 [ px[ (ya * iw + xa) * ch + k ] ]
+        pb : f32 [ px[ (ya * iw + xb) * ch + k ] ]
+        pc : f32 [ px[ (yb * iw + xa) * ch + k ] ]
+        pd : f32 [ px[ (yb * iw + xb) * ch + k ] ]
         top : f32 [ pa + (pb - pa) * ax ]
         bot : f32 [ pc + (pd - pc) * ax ]
         out[ c ] = (top + (bot - top) * ay) / 255.0
@@ -2112,7 +2112,7 @@ func moon_bake [] -> bool
             hl : f32 [ eu_gnoise[ dx * 4.0, dy * 4.0, dz * 4.0 ] - 0.5 ]
             hs : f32 [ eu_gnoise[ dx * 30.0 + 3.3, dy * 30.0,
                                   dz * 30.0 ] - 0.5 ]
-            hgt[ y * moon_w[] + x ] = f64[ hl * 0.006 + hs * 0.0012 ]
+            hgt[ y * moon_w[] + x ] = (hl * 0.006 + hs * 0.0012)
             fr[ y * moon_w[] + x ] = 0.0
     bm  : new f32 [ n ]
     fl  : new f32 [ n ]
@@ -3226,7 +3226,7 @@ Backdrop Moon
     func ephem []
         if [ sky_t0 == 0.0 ]
             sky_t0 = f64[ Au.epoch_millis[] ] / 1000.0
-        t  : f64 [ sky_t0 + f64[ ux.time ] * 1000.0 * sky_rate[] ]
+        t  : f64 [ sky_t0 + ux.time * 1000.0 * sky_rate[] ]
         d  : f64 [ t / 86400.0 - 10957.5 ]
         rd : f64 [ 0.017453292519943295 ]
         ob : f64 [ (23.439 - 0.0000004 * d) * rd ]
@@ -3303,13 +3303,13 @@ Backdrop Moon
         if [ e_cur == 0.0 ] e_cur = a_t
         e_cur = filter_n[ e_cur, a_t, 0.08, ux.frame_factor ]
         ux.orbit_moving = abs[ e_cur - a_t ] > 0.0004
-        ts  : f64 [ f64[ ux.time ] * 1000.0 * sky_rate[] ]
+        ts  : f64 [ ux.time * 1000.0 * sky_rate[] ]
         ek  : f32 [ ex_dist ]
         epos : vec3f [ e_dir.x * ek, e_dir.y * ek, e_dir.z * ek ]
         rt_set[ e_dir, nn, ea, epos, e_cur ]
-        now : f64 [ f64[ ux.time ] * 1000.0 ]
-        rl  : f64 [ f64[ rt_len[] ] ]
-        sec : f32 [ f32[ now - floor[ now / rl ] * rl ] ]
+        now : f64 [ ux.time * 1000.0 ]
+        rl  : f64 [ rt_len[] ]
+        sec : f32 [ now - floor[ now / rl ] * rl ]
         dbs : cstr [ getenv[ "MOON_SEC" ] ]
         if [ dbs ] sec = f32[ atof[ dbs ] ]
         _eye : vec3f route_at[ sec ]
@@ -3321,7 +3321,7 @@ Backdrop Moon
         # to the earth and rolls a quarter turn to the moon's north,
         # keeps the earth in view round it (no flip), turns back to
         # the moon on the way home and settles to the flight again
-        er  : f32 [ f32[ earth_km[] / moon_km[] ] ]
+        er  : f32 [ earth_km[] / moon_km[] ]
         rel : vec3f [ _eye.x - epos.x, _eye.y - epos.y,
                       _eye.z - epos.z ]
         um  : vec3f norm3[ _eye ]

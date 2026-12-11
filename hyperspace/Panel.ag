@@ -291,7 +291,7 @@ element HyperspacePanel
         gr : string hs_gaze_result[]
         if [ gr.count > 0 ]
             # its mean and median, the baselines after it left out
-            bar : i32 [ i32[ gr.index_of[ ', worst' ] ] ]
+            bar : i32 [ gr.index_of[ ', worst' ] ]
             if [ bar > 0 ] gr = gr.mid[ 0, bar ]
             text[ cv, gr, 12.5 * unit, 18.5 * unit, 11.0 * unit, unit,
                 13.0, '#ffffff80' ]

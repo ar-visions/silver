@@ -49,7 +49,7 @@ class HyDraws
         fp : @FILE [ fopen[ '{dir}/{name}.f64', 'rb' ] ]
         if [ !fp ] return false
         fseek[ fp, 0, SEEK_END ]
-        n : i64 [ i64[ ftell[ fp ] ] / 8 ]
+        n : i64 [ ftell[ fp ] / 8 ]
         rewind[ fp ]
         vals = vec f64 [ n ]
         fread[ @vals[ 0 ], 8, n, fp ]
@@ -57,7 +57,7 @@ class HyDraws
         cf : @FILE [ fopen[ '{dir}/{name}.n', 'rb' ] ]
         if [ !cf ] return false
         fseek[ cf, 0, SEEK_END ]
-        k : i64 [ i64[ ftell[ cf ] ] / 8 ]
+        k : i64 [ ftell[ cf ] / 8 ]
         rewind[ cf ]
         counts = vec i64 [ k ]
         fread[ @counts[ 0 ], 8, k, cf ]
@@ -103,7 +103,7 @@ class HyDraws
         for [ i: i64 0, i < n, i += 1 ]
             got[ i ] = f64[ i ]
         for [ i: i64 n - 1, i > 0, i -= 1 ]
-            j : i64 [ i64[ u01[] * f64[ i + 1 ] ] ]
+            j : i64 [ u01[] * f64[ i + 1 ] ]
             t : f64 got[ i ]
             got[ i ] = got[ j ]
             got[ j ] = t
@@ -308,7 +308,7 @@ func hy_cubic_taps [ s: i64, out: i64 ] -> HyCubicTaps
     scale : f64 [ f64[ s ] / f64[ out ] ]
     for [ o: i64 0, o < out, o += 1 ]
         real : f64 [ scale * (f64[ o ] + 0.5) - 0.5 ]
-        lo : i64 [ i64[ floor[ real ] ] ]
+        lo : i64 [ floor[ real ] ]
         w : vec f64 hy_cubic[ real - f64[ lo ] ]
         for [ c: i64 0, c < 4, c += 1 ]
             t.at[ o * 4 + c ] = min[ max[ lo - 1 + c, 0 ], s - 1 ]
@@ -499,7 +499,7 @@ func hy_bytes [ dir: string, name: string ] -> vec u8
     fp : @FILE [ fopen[ '{dir}/{name}', 'rb' ] ]
     if [ !fp ] return vec u8 []
     fseek[ fp, 0, SEEK_END ]
-    n : i64 [ i64[ ftell[ fp ] ] ]
+    n : i64 [ ftell[ fp ] ]
     rewind[ fp ]
     v : vec u8 [ n ]
     fread[ @v[ 0 ], 1, n, fp ]
@@ -524,9 +524,9 @@ func hy_taps [ inn: i64, out: i64 ] -> HyTaps
     t.wts = vec i64 [ out * t.most ]
     for [ o: i64 0, o < out, o += 1 ]
         center : f64 [ (f64[ o ] + 0.5) * scale ]
-        lo : i64 [ i64[ center - support + 0.5 ] ]
+        lo : i64 [ center - support + 0.5 ]
         if [ lo < 0 ] lo = 0
-        hi : i64 [ i64[ center + support + 0.5 ] ]
+        hi : i64 [ center + support + 0.5 ]
         if [ hi > inn ] hi = inn
         n : i64 [ hi - lo ]
         k : vec f64 [ n ]
@@ -587,15 +587,15 @@ func hy_decode [ png: path, marks: path ] -> HyFace
     im : Image [ uri: png ]
     tx : string marks.load[ typeid[ string ], null ]
     if [ !im || im.width <= 0 || !tx ] return f
-    w : i64 [ i64[ im.width ] ]
-    h : i64 [ i64[ im.height ] ]
-    ps : i64 [ i64[ im.pixel_size ] ]
+    w : i64 [ im.width ]
+    h : i64 [ im.height ]
+    ps : i64 [ im.pixel_size ]
     src : @u8 im.vdata[]
     grey : vec u8 [ w * h ]
     for [ i: i64 0, i < w * h, i += 1 ]
-        r : i64 [ i64[ src[ i * ps ] ] ]
-        g : i64 [ i64[ src[ i * ps + 1 ] ] ]
-        b : i64 [ i64[ src[ i * ps + 2 ] ] ]
+        r : i64 [ src[ i * ps ] ]
+        g : i64 [ src[ i * ps + 1 ] ]
+        b : i64 [ src[ i * ps + 2 ] ]
         grey[ i ] = (r * 19595 + g * 38470 + b * 7471 + 32768) >> 16
     f.frame = hy_resize[ grey, w, h, HY_FRAME ]
     xs : vec f64 []
@@ -654,16 +654,16 @@ func hy_grey [ src: path ] -> HyGrey
     if [ !im || im.width <= 0 ] return g
     g.w = im.width
     g.h = im.height
-    ps : i64 [ i64[ im.pixel_size ] ]
+    ps : i64 [ im.pixel_size ]
     px : @u8 im.vdata[]
     g.bytes = vec u8 [ g.w * g.h ]
     for [ i: i64 0, i < g.w * g.h, i += 1 ]
         if [ ps < 3 ]
             g.bytes[ i ] = px[ i * ps ]
             continue
-        r : i64 [ i64[ px[ i * ps ] ] ]
-        gr : i64 [ i64[ px[ i * ps + 1 ] ] ]
-        b : i64 [ i64[ px[ i * ps + 2 ] ] ]
+        r : i64 [ px[ i * ps ] ]
+        gr : i64 [ px[ i * ps + 1 ] ]
+        b : i64 [ px[ i * ps + 2 ] ]
         g.bytes[ i ] = (r * 19595 + gr * 38470 + b * 7471 + 32768) >> 16
     g.valid = true
     return g
@@ -780,7 +780,7 @@ func hy_bins [ pose: vec f32, n: i64 ] -> HyBins
     out : HyBins [ train: vec HyGroup [], test: vec HyGroup [] ]
     e0 : vec f64 hy_edges[ pose, n, 0 ]
     e1 : vec f64 hy_edges[ pose, n, 1 ]
-    cut : i64 [ i64[ f64[ n ] * (1.0 - HY_HELD) ] ]
+    cut : i64 [ f64[ n ] * (1.0 - HY_HELD) ]
     cell : vec i64 [ n ]
     for [ i: i64 0, i < n, i += 1 ]
         cell[ i ] = hy_bin_of[ pose[ i * 2 ], e0 ] * HY_BINS
@@ -824,7 +824,7 @@ func hy_one_pass [ groups: vec HyGroup, views: i64, size: i64,
         tot += g.share
     one : vec i64 []
     for [ g: HyGroup ] in groups
-        k : i64 [ i64[ f64[ size ] * g.share / tot ] ]
+        k : i64 [ f64[ size ] * g.share / tot ]
         pick : vec f64 dr.ints[ k, 0, g.idx.count ]
         for [ p: f64 ] in pick
             one.push[ g.idx[ i64[ p ] ] ]
@@ -910,7 +910,7 @@ class HyZip
         zs.avail_in = packed[ k ]
         zs.next_out = @out[ 0 ]
         zs.avail_out = out.count
-        size : i32 [ i32[ sizeof[ z_stream ] ] ]
+        size : i32 [ sizeof[ z_stream ] ]
         inflateInit2_[ @zs, -15, ZLIB_VERSION, size ]
         inflate[ @zs, Z_FINISH ]
         inflateEnd[ @zs ]
@@ -931,9 +931,9 @@ func hy_grey_jpeg [ bytes: vec u8 ] -> HyGrey
     px : @u8 im.vdata[]
     g.bytes = vec u8 [ g.w * g.h ]
     for [ i: i64 0, i < g.w * g.h, i += 1 ]
-        r : i64 [ i64[ px[ i * 4 ] ] ]
-        gr : i64 [ i64[ px[ i * 4 + 1 ] ] ]
-        b : i64 [ i64[ px[ i * 4 + 2 ] ] ]
+        r : i64 [ px[ i * 4 ] ]
+        gr : i64 [ px[ i * 4 + 1 ] ]
+        b : i64 [ px[ i * 4 + 2 ] ]
         g.bytes[ i ] = (r * 19595 + gr * 38470 + b * 7471 + 32768) >> 16
     g.valid = true
     return g

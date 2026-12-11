@@ -51,12 +51,12 @@ ModelViewProject GroundCompose
     func fragment [] -> GLSL none {
         // the ground, premultiplied (clear where none: the sky and
         // sea are behind this layer); the clouds go over both
-        // (a seabed's pixel, under alpha 0.04, holds its colour for
+        // (a seabed's pixel, under alpha 0.45, holds its colour for
         // the sea seen through: none of the ground here)
         ivec2 gz = textureSize(ground, 0);
         vec4  g  = texelFetch(ground, clamp(ivec2(v_uv * vec2(gz)),
                               ivec2(0), gz - 1), 0);
-        if (g.a < 0.04) g = vec4(0.0);
+        if (g.a < 0.45) g = vec4(0.0);
         // the cloud texels round this pixel under a tent two texels
         // wide (it evens out the march's still noise), each kept only
         // where it lies before this pixel's own ground
@@ -64,7 +64,7 @@ ModelViewProject GroundCompose
         float bd = 0.03 * gw + 40.0;
         // a plant's soft edge lets the clouds behind it through; the
         // sea (clear, its depth drawn) hides them as land does
-        float open = (g.a < 0.02) ? 0.0 : 1.0 - g.a;
+        float open = (g.a < 0.45) ? 0.0 : 1.0 - g.a;
         vec2  cs = vec2(textureSize(clouds, 0));
         vec2  f  = v_uv * cs - 0.5;
         vec2  b  = floor(f);
