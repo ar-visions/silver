@@ -150,6 +150,10 @@ func orbiter.mic_frame []
         record_mark[ mark_at, mark_end - mark_at, dt, mf ]
     mark_at  = -1
     mark_end = -1
+    # the Dictate page's take: into its field
+    if [ dict_on ]
+        dict_take_in[ dt ]
+        return
     if [ !dt || dt.count == 0 ] return
     # an exchange's mic: the words are typed into its field, to
     # review and send with enter

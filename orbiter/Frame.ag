@@ -298,6 +298,9 @@ func orbiter.galaxy_element [] -> element
 # coming
 func orbiter.tick [ w: Window ]
     session_follow[]
+    # the changes are read for the selected window's file
+    ged : Editor pane_at[ active_pane ]
+    nav.git_for = (ged && ged.src) ? ged.src.directory[] : null
     nav.pump[ w ]
     nav_app_sync[]
     if [ orbit_cap_on ] dictation_gpu[ Canvas w.screen ]
@@ -527,6 +530,9 @@ func orbiter.tick [ w: Window ]
     reveal_tick[]
     # a dock menu's row, pressed last frame
     if [ dock_act ] dock_pop_do[]
+    if [ task_act ] task_pop_do[]
+    qf_frame[]
+    if [ desk_act ] desk_pop_do[]
     # a desktop card's menu row, pressed last frame
     if [ card_act ] card_pop_do[]
     # the agents' sessions renamed by their terminals' titles
@@ -998,7 +1004,7 @@ func orbiter.render [] -> Elements
         'main'   : Splitter [ hide: menu_covers[],
             area: (hide_ui || use_mobile)
             ? Region [ 'l0 t{top}px r0 b0' ]
-            : Region [ 'l2.39 t{top}px r0 b0' ],
+            : Region [ 'l0 t{top}px r0 b{task_h[]}px' ],
                               inner: main_els[],
             deflt: 360.0, min_size: 200.0, near_seam: true,
             snap_close: true, shut_locked: true, gap: 0.0 ],
@@ -1042,9 +1048,11 @@ func orbiter.render [] -> Elements
         # the task bar over the menus: one run to the window's foot
         # meets it, and shows no gap as it slides away
         # the main menu up: it is the whole window, the dock under it
+        # the task bar along the foot: a button a window, then the
+        # system's cells at its right end
         'dock'   : (use_mobile) ? null
-            : Dock [ elements: dock_els[], hide: hide_ui || sys_up[],
-            area: Region [ 'l0 t{top}px w2.39 b0' ] ],
+            : TaskFoot [ elements: task_els[], hide: hide_ui,
+            area: Region [ 'l0 b{task_h[]}px r0 b0' ] ],
         # the navigator app over everything under the bar
         'navapp' : (nav_app) ? NavOverlay [
             area: Region [ 'l0 t{top}px r0 b0' ] ] : null,
@@ -1065,6 +1073,25 @@ func orbiter.render [] -> Elements
                 card_pop_y, bounds.w, bounds.h, card_pop_items[] ],
             pick: lambda card_pop_pick[ a ],
             quit: lambda card_pop_quit[ a ] ] : null,
+        # the desktop's own menu, where it was pressed
+        'desk_pop' : (desk_pop && desk_pop.count > 0 && bounds)
+            ? PopMenu [ items: desk_pop_items[],
+                area: pop_region[ desk_pop_x, desk_pop_y, bounds.w,
+                    bounds.h, desk_pop_items[] ],
+                pick: lambda desk_pop_pick[ a ],
+                quit: lambda desk_pop_quit[ a ] ] : null,
+        # quick find, over the task bar's left end
+        'quickfind' : (qf_on && bounds) ? PopMenu [
+            items: qf_items[], area: Region [ 'l0 t{bounds.h - task_h[] - pop_height[ qf_items[] ] - 4.0}px w420px h{pop_height[ qf_items[] ]}px' ],
+            pick: lambda qf_pick[ a ], enter: lambda qf_enter[ a ],
+            quit: lambda qf_quit[ a ] ] : null,
+        'task_pop' : (task_pop && bounds) ? PopMenu [
+            # above the task bar: the press's release never lands on it
+            items: task_pop_items[], area: pop_region[ task_pop_x,
+                bounds.h - task_h[] - pop_height[ task_pop_items[] ]
+                - 26.0, bounds.w, bounds.h, task_pop_items[] ],
+            pick: lambda task_pop_pick[ a ],
+            quit: lambda task_pop_quit[ a ] ] : null,
         'dock_pop' : (dock_pop && bounds) ? PopMenu [
             items: dock_pop_items[], area: pop_region[ dock_pop_x,
                 dock_pop_y, bounds.w, bounds.h, dock_pop_items[] ],

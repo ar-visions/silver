@@ -82,6 +82,7 @@ import NodeList
 import Platform
 import Git
 import SystemBar
+import Themes
 import Login
 
 # the editor under a pane's split. 'text' is the editor/instruments
@@ -444,6 +445,8 @@ element orbiter : trinity # implements compiler
     # the folder and text last sent to the navigator app, and which
     intern nav_sent_root : string
     intern nav_sent_find : string
+    # the list or grid last sent (-1 none yet)
+    intern nav_sent_grid : i32 [ -1 ]
     intern nav_sent_iid  : i32 [ -1 ]
     public show_avatar : bool [ true ]
     public avatar_expanded : bool
@@ -583,6 +586,10 @@ element orbiter : trinity # implements compiler
     public [ StatePersist ] desk_widgets : vec string
     # the bar's panel toggle put them away (still running)
     public [ StatePersist ] desk_hide : bool
+    # the desktop's apps put away by its toggle (widgets stay)
+    public [ StatePersist ] desk_bare : bool
+    # the ui's theme by name ('' or Default: the styles as written)
+    public [ StatePersist ] ui_theme : string
     # each widget's hosted instance, by its line
     intern desk_views : map AppView [string]
     # each widget view's front frame, as its widget last drew it
@@ -662,6 +669,15 @@ element orbiter : trinity # implements compiler
     # the app menu's page slid over its rows ('' none, 'props'), and
     # the slide eased 0 (the rows) to 1 (the page)
     mutable menu_page      : string
+    # the Dictate page: up, the words, the agent, what goes with
+    # them, sent once the take is read
+    mutable dict_on    : bool
+    mutable dict_words : string [ '' ]
+    mutable dict_agent : string
+    mutable dict_shot  : bool [ true ]
+    mutable dict_state : bool [ true ]
+    mutable dict_send  : bool
+    mutable dict_av    : AppView
     mutable menu_slide     : f32
     # the main menu kept open under a menu opened over it
     mutable sys_under      : bool
@@ -862,6 +878,9 @@ element orbiter : trinity # implements compiler
     # panes put out of view by their task button: kept whole (editor,
     # app, place), only not drawn; across a reload too
     persist pane_hid : vec bool
+    # a window the user split beside another (a dragged tab): it
+    # comes back into its split; any other comes back alone
+    persist pane_split : vec bool
     # the window a launch hid under each one (-1 none)
     intern pane_under : vec i32
     # each pane's fade: 0 shown, 1 gone (eased to its hide); and its
@@ -892,6 +911,15 @@ element orbiter : trinity # implements compiler
     # the press, past 8 px it is that tab's drag (-1 none)
     intern tab_held   : i32 [ -1 ]
     intern tab_x0     : f32
+    # a task bar pin pressed: past 6 px it is carried to a new place
+    intern task_held  : string
+    intern task_moved : bool
+    # where a carried pin would go among the pins (-1 none)
+    intern task_slot  : i32 [ -1 ]
+    # the task bar's groups as shown, easing to their places
+    intern task_ek    : vec string
+    intern task_ex    : vec f32
+    intern task_easing : bool
     intern tab_y0     : f32
     # the window a carried tab is over (drop_kind's 5), -1 none
     intern drop_win   : i32 [ -1 ]
@@ -931,6 +959,30 @@ element orbiter : trinity # implements compiler
     intern dock_fresh     : bool
     # its row pressed, done on the next frame (never inside the press)
     intern dock_act       : string
+    # a task bar button's menu: the button, where it was pressed,
+    # the row pressed (done on the next frame)
+    intern task_pop       : TaskWin
+    intern task_pop_x     : f32
+    intern task_pop_y     : f32
+    intern task_act       : string
+    # quick find, at the task bar's left end: up, its words, its
+    # field to focus once mounted
+    intern qf_on          : bool
+    intern qf_text        : string
+    intern qf_focus       : bool
+    # the desktop's own menu (a right press on it): '' none, 'main'
+    # or 'theme'; where it was pressed; its row, done next frame
+    intern desk_pop       : string
+    intern desk_pop_x     : f32
+    intern desk_pop_y     : f32
+    intern desk_act       : string
+    # the press that opened it: not one that shuts it
+    intern desk_pop_new   : bool
+    # the app menu's foot icon pressed: its facts shown beside it;
+    # the folder they were read for, and them (name, value pairs)
+    intern menu_info      : bool
+    intern menu_info_of   : string
+    intern menu_info_rows : vec string
     # a desktop card's own menu (an agent's session or model): the
     # card, where it was pressed, the row pressed
     intern card_pop       : AppEntry
@@ -1622,6 +1674,16 @@ element orbiter : trinity # implements compiler
 
     public func fold_page_go []
 
+    func back_entry [ label: string ] -> TrayEntry
+    func dict_begin []
+    func dict_listen []
+    func dict_stop []
+    func dict_cancel []
+    func dict_take_in [ dt: string ]
+    public func dict_pick [ id: string ]
+    func dict_page_els [] -> Elements
+    func shot_save [ av: AppView ] -> path
+    func dict_go []
     public func menu_page_back []
 
     public func app_info_open [ ae: AppEntry ]
@@ -2292,6 +2354,8 @@ element orbiter : trinity # implements compiler
     func dock_pop_items [] -> vec PopItem
     func dock_pop_pick [ act: string :: o: orbiter ] -> none
     func dock_pop_quit [ :: o: orbiter ] -> none
+    func task_pop_pick [ act: string :: o: orbiter ] -> none
+    func task_pop_quit [ :: o: orbiter ] -> none
     func dock_pop_do []
 
     public func card_pop_open [ ae: AppEntry, pi: i32 ]
@@ -2381,9 +2445,6 @@ element orbiter : trinity # implements compiler
     func menu_group_els [ t: Elements, x0: f32, uu: f32, pi: i32,
                           pre: string ] -> f32
 
-    func group_tabs [ t: Elements, pre: string, mp: i32, x0: f32,
-                      uu: f32, before: bool ] -> f32
-
     func close_box [ box: element ]
 
     func app_name_of [ pi: i32 ] -> string
@@ -2394,6 +2455,58 @@ element orbiter : trinity # implements compiler
 
     func pane_close_el [ t: Elements, pi: i32, xr: f32 ] -> f32
 
+    func ed_src_of [ pi: i32 ] -> string
+    func nav_here [] -> bool
+    func task_h [] -> f32
+    func task_els [] -> Elements
+    func home_els [ t: Elements ] -> f32
+    func task_key [ pi: i32 ] -> string
+    func task_lit [ ky: string ] -> bool
+    func task_titles [ t: Elements, ky: string, x0: f32,
+                       skip: i32, lift: bool, app: TaskWin ]
+    func task_eased [ ky: string, x: f32 ] -> f32
+    func task_group_w [ ky: string ] -> f32
+    func task_title_w [ pi: i32 ] -> f32
+    func task_av [ pi: i32 ] -> AppView
+    func task_label [ pi: i32 ] -> string
+    func task_text_w [ nm: string ] -> f32
+    func task_group_els [ t: Elements, ky: string, pi: i32,
+                          n: i32, x: f32, lift: bool ]
+    func task_icon_press [ ti: TaskWin ]
+    func pin_at [ ae: AppEntry, x: f32 ]
+    func pane_new [] -> i32
+    func menu_icon_el [ pi: i32, h: f32 ] -> element
+    func app_facts [ dir: path ] -> vec string
+    func desk_pop_items [] -> vec PopItem
+    func desk_pop_pick [ act: string :: o: orbiter ] -> none
+    func desk_pop_quit [ :: o: orbiter ] -> none
+    func desk_pop_do []
+    func theme_set [ nm: string ]
+    func qf_items [] -> vec PopItem
+    func qf_do [ act: string ]
+    func qf_bottom_up [ rows: vec PopItem ] -> vec PopItem
+    func qf_pick [ act: string :: o: orbiter ] -> none
+    func qf_enter [ words: string :: o: orbiter ] -> none
+    func qf_quit [ :: o: orbiter ] -> none
+    func qf_frame []
+    func pane_of_file [ p: path ] -> i32
+    func editor_dir [] -> path
+    func in_split [ pi: i32 ] -> bool
+    func split_mark [ pi: i32 ]
+    func task_pop_items [] -> vec PopItem
+    func task_pop_do []
+    func task_close [ pi: i32 ]
+    func pin_key_at [ key: string, x: f32 ]
+    func task_release []
+    func menu_tabs [ t: Elements, x0: f32 ] -> f32
+    func task_win_press [ pi: i32 ]
+    func task_cell_press [ ky: string ]
+    func is_nav_av [ av: AppView ] -> bool
+    func commit_page_els [] -> Elements
+    func commit_page_go []
+    func commit_file_flip [ i: i32 ]
+    func av_code [ av: AppView ] -> path
+    func code_flip [ pi: i32 ]
     func pane_outline_el [ t: Elements, pi: i32, x: f32,
                            pre: string ] -> f32
 
@@ -2992,6 +3105,7 @@ expect func t_scene_exports_refresh [] -> bool
     return before == with_note && before != after
 
 import Chrome
+import Dictate
 import Panes
 import AppPane
 import CodeApp

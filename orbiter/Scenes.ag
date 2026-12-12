@@ -60,7 +60,8 @@ func orbiter.solid_paint []
         solid_stops = vec f32 [] [ 0.0, 0.0627, 0.0627, 0.0784, 1.0 ]
         solid_kind  = 0
     if [ solid_stops.count < 10 ] solid_kind = 0
-    ux.st.set_theme[ null ]
+    # the theme chosen, whatever the ground
+    ux.st.set_theme[ theme_map[ ui_theme ] ]
     # one colour is the ground; a gradient goes over black
     ux.solid_color = rgba [ r: 0.0, g: 0.0, b: 0.0, a: 1.0 ]
     if [ solid_kind == 0 ]
@@ -187,10 +188,9 @@ func orbiter.scene_element [] -> element
         scene_kept[ nm ] = e
         scene_props_restore[ e, nm ]
         log 'scene: built {nm}'
-    # the scene retints the ui; null theme restores the authored
-    # values
+    # the theme is the user's, not the scene's
     if [ ux && ux.st ]
-        ux.st.set_theme[ e.theme*[] ]
+        ux.st.set_theme[ theme_map[ ui_theme ] ]
         # the solid stage fills the scene's OWN backdrop color, so
         # the flat background is the mounted scene's color, not a
         # fixed hex

@@ -126,16 +126,16 @@ def console_entry(b):
     return None
 
 # four consoles as the user opens them: the card's launch, then the
-# dock entry's menu, New instance (the row after its instances)
+# app menu's New Instance
 def four_then_close(b):
     b.send('app launch console', 6)
     check('first console', b.state(), 1)
     for k in range(1, 4):
-        ent = console_entry(b)
-        if not ent or not b.press(ent, 1, 1.0):
-            print('FAIL no console entry in the dock'); fails.append('dock')
+        # the app menu's New Instance (the row after Show Code)
+        if not b.press('menu_0', 0, 1.0) or not b.press('entry_3', 0, 0.2):
+            print('FAIL no New Instance in the app menu')
+            fails.append('menu')
             return
-        b.press(f'row{k}', 0, 0.2)
         # through its start: every window kept at every look
         for t in range(12):
             check(f'console {k + 1} starting, look {t}', b.state(), k,

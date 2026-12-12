@@ -869,8 +869,9 @@ Control AppsGrid
     func render [] -> Elements
         orb : cast orbiter [ (ux) ? ux.app_object : null ]
         if [ !orb || !bounds ] return Elements []
-        # the icons go or come back with an agent's pane
-        off : bool [ !menu && orb.desk_agent_on[] ]
+        # the icons go or come back with an agent's pane, or the
+        # desktop's toggle (its widgets stay)
+        off : bool [ !menu && (orb.desk_agent_on[] || orb.desk_bare) ]
         if [ off != cards_off ]
             cards_off = off
             pristine = false
@@ -1541,6 +1542,13 @@ Control AppsGrid
                 iorb.card_pop_grid = a
                 iorb.card_pop_drawer = !re_.opens && !re_.agent_run
                     && !re_.agent_pick && drawer_of[ iorb, re_ ]
+            # the desktop itself: its own menu
+            el [ ri < 0 && iorb && !menu ]
+                iorb.desk_pop   = 'main'
+                iorb.desk_pop_new = true
+                iorb.desk_pop_x = ux.last_move.x
+                iorb.desk_pop_y = ux.last_move.y
+                iorb.force_update[]
             press_i = -1
             return
         press_i  = card_at[ ev.mouse.pos.x, ev.mouse.pos.y ]
@@ -1697,7 +1705,8 @@ Control AppsGrid
     func draw_band [ cv: Canvas, y: f32, h: f32, bw: f32 ]
         cv.save[]
         # the orbiter menu's drawer: purple, half through
-        cv.fill_color[ rgba [ (orb_on) ? '#4a248c40' : '#0008' ] ]
+        cv.fill_color[ (orb_on && ux && ux.st)
+            ? ux.st.theme_color[ '#4a248c40' ] : rgba [ '#0008' ] ]
         cv.rect_to[ 0.0, y, bw, h ]
         cv.paint[]
         for [ side: i32 0, side < 2, side += 1 ]
@@ -1726,7 +1735,8 @@ Control AppsGrid
             : 'fonts/BarlowCondensed-Regular.ttf' ]
         cv.set_font[ shared_font[ cv, ff, fp ] ]
         cv.font_size[ f32[ fp ] ]
-        cv.fill_color[ rgba [ (use_mobile) ? '#ffffffff' : '#b4aacb' ] ]
+        cv.fill_color[ (use_mobile) ? rgba [ '#ffffffff' ]
+            : w.st.theme_color[ '#b4aacb' ] ]
         cv.draw_text[ t, rect [ x: x, y: y, w: 400.0 * un,
                                 h: 24.0 * un ],
             vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.clip,
@@ -1759,7 +1769,7 @@ Control AppsGrid
             gather[ orb ]
             hov = -1
             sel = -1
-        if [ !menu && orb.desk_agent_on[] ]
+        if [ cards_off ]
             rx = vec f32 []
             ry = vec f32 []
             head_ys = vec f32 []
@@ -2011,7 +2021,8 @@ Control AppsGrid
         # the pointer or with its drawer open
         if [ orb_on ]
             lit : bool [ (i == hov && orb.cfg_any[ ae ]) || i == band_of ]
-            cv.colorize[ (lit) ? 275.0 : 225.0, 0.85, 1.1 ]
+            tn : f32 theme_turn[ orb.ui_theme ]
+            cv.colorize[ ((lit) ? 275.0 : 225.0) + tn, 0.6, 1.1 ]
         ic.paint[ cv, round[ tx + (tile - isz) * 0.5 ],
                   round[ cy + (tile - isz) * 0.5 ], isz ]
         cv.restore[]
@@ -2220,7 +2231,12 @@ Control AppsGrid
             sva : bool [ dorb && dae && dorb.is_service[ dae ] ]
             dp : Canvas dash_picture[ cv, tile - 1.5, cr, sva ]
             ds : f32 [ ceil[ tile - 1.5 ] + 4.0 ]
+            # the theme turns its hue (a service keeps its own)
+            dt : f32 [ (dorb && !sva)
+                ? theme_turn[ dorb.ui_theme ] : 0.0 ]
+            if [ dt != 0.0 ] cv.color_filter[ dt, 1.0, 1.0 ]
             cv.draw_canvas[ dp, x + 0.75 - 2.0, y + 0.75 - 2.0, ds, ds ]
+            if [ dt != 0.0 ] cv.color_filter[ 0.0, 1.0, 1.0 ]
 
     # the dashed outline as a picture, 2 px of room round it, made
     # again only for a new size

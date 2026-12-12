@@ -51,6 +51,10 @@ element PopMenu
     public pick  : lambda none [ string ]
     public enter : lambda none [ string ]
     public quit  : lambda none [ ]
+    # the row the arrows chose from its text box (-1 none); the
+    # count of rows it was chosen among
+    mutable chosen   : i32 [ -1 ]
+    mutable chosen_n : i32
 
     style : CSS {
         layers.ground:
@@ -76,6 +80,10 @@ element PopMenu
         if [ !items ] return e
         y : f32 [ 0.0 ]
         n : i32 [ items.count ]
+        # new rows (the words changed): no row chosen
+        if [ n != chosen_n ]
+            chosen_n = n
+            chosen = -1
         for [ i: i32 0, i < n, i += 1 ]
             it : PopItem items[ i ]
             h : f32 pop_item_h[ it ]
@@ -86,7 +94,7 @@ element PopMenu
                 icon: ic, label: it.label, act: it.act, on: it.on,
                 danger: it.danger, still: st, edged: i > 0,
                 first_row: i == 0, last_row: i == n - 1,
-                lone: n == 1, hint: it.field ]
+                lone: n == 1, hint: it.field, lit: i == chosen ]
             if [ it.field ]
                 e[ 'field' ] = PopEntry [
                     area: Region [ 'l50px t{y + 8.0}px r8px h30px' ],
@@ -99,6 +107,26 @@ element PopMenu
         fe : element [ (elements) ? elements[ 'field' ] : null ]
         if [ fe && fe.edit ] return fe.edit
         return ''
+
+    # the arrows from its text box: the next row with an act
+    public func step [ dir: i32 ]
+        if [ !items || items.count == 0 ] return
+        i : i32 [ chosen ]
+        for [ k: i32 0, k < items.count, k += 1 ]
+            i += dir
+            if [ i < 0 ] i = items.count - 1
+            if [ i >= items.count ] i = 0
+            it : PopItem items[ i ]
+            if [ !it.field && !it.note && it.act && it.act.count > 0 ]
+                chosen = i
+                if [ ux ] ux.restyle = true
+                return
+
+    # Enter: the chosen row, else the words
+    public func enter_key []
+        if [ chosen >= 0 && chosen < items.count ]
+            picked[ items[ chosen ].act ]
+        el [ enter ] enter[ text[] ]
 
     # a row pressed
     public func picked [ act: string ]
@@ -125,6 +153,8 @@ Button PopRow
     public lone      : bool
     # it holds the text box
     public hint      : bool
+    # chosen by the arrows from the text box
+    public lit       : bool
     icon_fit : 0.6
 
     style : CSS {
@@ -159,6 +189,9 @@ Button PopRow
         :on
             layers.body:
                 fill_color: #4d3dbcaa
+        :lit
+            layers.body:
+                fill_color: #4d3dbc88
         :danger
             layers.iconl:
                 image_color: #ff9a9a
@@ -201,16 +234,22 @@ func pop_menu_of [ e: element ] -> PopMenu
 
 # a menu's text box: Enter hands its words over, Escape the quit
 TextInput PopEntry
+    # the navigator's search look: a faint tint, an inner glow, the
+    # pointer's light on its edge
     style : CSS {
         layers.body:
-            fill_color: #0000
+            fill_color: #0004
             radius: 6
+            box_shadow: inset 0 0 13px #8af2
             stroke_width: 1.0
-            stroke_color: #ffffff14
+            stroke_color: #fff1
+            near_border: true
+            near_inset: 1.0
+            near_inset_color: #c890ffaa
         :focused
             layers.body:
-                fill_color: #ffffff08
-                stroke_color: #ffffff14
+                fill_color: #0006
+                stroke_color: #fff2
     }
 
     func on_key [ ev: Event ]
@@ -221,6 +260,11 @@ TextInput PopEntry
             if [ m.quit ] m.quit[]
             ev.stop[]
             return
+        # down and up: the rows under it
+        if [ ev.key.unicode == 264 || ev.key.unicode == 265 ]
+            m.step[ (ev.key.unicode == 264) ? 1 : -1 ]
+            ev.stop[]
+            return
         if [ ev.key.unicode != 257 ] return
-        if [ m.enter ] m.enter[ m.text[] ]
+        m.enter_key[]
         ev.stop[]

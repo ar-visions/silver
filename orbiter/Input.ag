@@ -339,6 +339,40 @@ func orbiter.on_press [ ev: Event ]
     if [ dock_pop && !pop_holds[ ev.target ] ]
         dock_pop = null
         force_update[]
+    if [ task_pop && !pop_holds[ ev.target ] ]
+        task_pop = null
+        force_update[]
+    # quick find: its button opens or shuts it, a press away shuts it
+    # the Dictate page's mic: on, or off (its words fill the box)
+    if [ ev.target.id == 'dict_mic' ]
+        if [ orbit_cap_on ] dict_stop[]
+        el dict_listen[]
+        ev.no_default = true
+        return
+    if [ ev.target.id == 'qf_btn' ]
+        qf_on    = !qf_on
+        qf_text  = ''
+        qf_focus = qf_on
+        ev.no_default = true
+        force_update[]
+        return
+    if [ desk_pop_new ] desk_pop_new = false
+    el [ desk_pop && desk_pop.count > 0 && !pop_holds[ ev.target ] ]
+        desk_pop = ''
+        force_update[]
+    if [ qf_on && !pop_holds[ ev.target ] ]
+        qf_on = false
+        force_update[]
+    # a right press on a task button: its menu, not a click
+    if [ ev.mouse.button == 1 && ev.target inherits TaskWin
+         && ev.target.id && (ev.target.id.starts_with[ 'ti_' ]
+                             || ev.target.id.starts_with[ 'tw_' ]) ]
+        task_pop   = cast TaskWin [ ev.target ]
+        task_pop_x = ux.last_move.x
+        task_pop_y = ux.last_move.y
+        ev.no_default = true
+        force_update[]
+        return
     if [ card_pop && card_pop_new ] card_pop_new = false
     el [ card_pop && !pop_holds[ ev.target ] ]
         card_pop = null
@@ -838,6 +872,28 @@ func orbiter.on_press [ ev: Event ]
         scene_menu[]
         ev.no_default = true
         return
+    # the task bar: a window's button, a system cell
+    if [ ev.target.id.starts_with[ 'ti_' ]
+         && ev.target inherits TaskWin ]
+        ti : TaskWin cast TaskWin [ ev.target ]
+        # a pin: held, a click at the release or carried to a place
+        if [ ti.pin && ti.pin.count > 0 && ux ]
+            task_held  = ti.pin
+            task_moved = false
+            tab_x0     = ux.mouse.x
+            ux.set_capture[ a ]
+        el task_icon_press[ ti ]
+        ev.no_default = true
+        return
+    if [ ev.target.id.starts_with[ 'tw_' ] ]
+        task_win_press[ ev.target.id.mid[ 3,
+            ev.target.id.count - 3 ].integer_value[] ]
+        ev.no_default = true
+        return
+    if [ ev.target.id.starts_with[ 'tc_' ] ]
+        task_cell_press[ ev.target.id.mid[ 3, ev.target.id.count - 3 ] ]
+        ev.no_default = true
+        return
     if [ sys_pick[ ev.target.id ] ]
         ev.no_default = true
         return
@@ -882,11 +938,7 @@ func orbiter.on_press [ ev: Event ]
         pm8 : string (ed8 && rv8) ? ed8.page_module[ rv8.app_address ]
             : ''
         if [ pm8.count > 0 ]
-            hp : i32 [ active_pane ]
-            editor_slots += -1
-            pane_console += ''
-            hp = editor_slots.count - 1
-            active_pane = hp
+            hp : i32 pane_new[]
             save_session[]
             page_pane = hp
             page_mod  = pm8
@@ -1035,15 +1087,6 @@ func orbiter.on_press [ ev: Event ]
         ev.no_default = true
         return
     # the navigator's two views
-    if [ ev.target.id == 'nav_list' || ev.target.id == 'nav_icons' ]
-        nav_icons = ev.target.id == 'nav_icons'
-        # the rows are built for a view: build them again for this
-        nav.icons = nav_thumbs[]
-        if [ nav_showing ] nav.build_rows[]
-        if [ ux ] ux.restyle = true
-        force_update[]
-        ev.no_default = true
-        return
     # the console's toolbar
     if [ ev.target.id == 'con_asm' ]
         con_asm = !con_asm
@@ -1072,11 +1115,44 @@ func orbiter.on_press [ ev: Event ]
         if [ ux ] dirty_consoles[ ux.root ]
         ev.no_default = true
         return
+    # the app menu's foot icon: its facts beside it, or away
+    if [ ev.target inherits MenuAppIcon ]
+        menu_info = !menu_info
+        if [ ux ] ux.restyle = true
+        ev.no_default = true
+        return
+    # a theme in the orbiter menu: the one in use now
+    if [ ev.target inherits ThemeRow ]
+        tr_ : ThemeRow cast ThemeRow [ ev.target ]
+        theme_set[ '{tr_.label}' ]
+        ev.no_default = true
+        return
+    # the desktop's toggle: its apps, shown or hidden
+    if [ ev.target.id == 'desk_toggle' ]
+        desk_bare = !desk_bare
+        save_session[]
+        if [ ux ] ux.restyle = true
+        ev.no_default = true
+        return
     # the desktop's bar: its widgets, shown or hidden
     if [ ev.target.id == 'desk_side' ]
         desk_hide = !desk_hide
         save_session[]
         if [ ux ] ux.restyle = true
+        ev.no_default = true
+        return
+    if [ ev.target.id == 'nav_list' || ev.target.id == 'nav_icons' ]
+        nav_icons = ev.target.id == 'nav_icons'
+        # the rows are built for a view: build them again for this
+        nav.icons = nav_thumbs[]
+        if [ nav_showing ] nav.build_rows[]
+        # the navigator app shown: the same, over its socket
+        av : AppView pane_av[ active_pane ]
+        if [ av && av.slot >= 0 && nav_in_pane[ active_pane ] ]
+            gv : string [ (nav_icons) ? 'true' : 'false' ]
+            agent_sock_send[ av.sock_name[].chars, 'set grid {gv}\n' ]
+        if [ ux ] ux.restyle = true
+        force_update[]
         ev.no_default = true
         return
     if [ ev.target.id == 'new_instance' ]
@@ -1783,6 +1859,10 @@ func orbiter.on_key [ ev: Event ]
     # interrupts the agent)
     con : bool [ ev.target && ev.target inherits Console ]
     if [ drawer_open && ev.key.state && !con ]
+        if [ ks == 256 && menu_page == 'dictate' ]
+            dict_cancel[]
+            if [ ux ] ux.restyle = true
+            return
         if [ ks == 256 ]
             if [ menu_filter.count > 0 ] filter_done[ 'filter' ]
             el drawer_shut[]
@@ -2269,10 +2349,10 @@ func orbiter.drop_kind [ m: vec2f, pi: i32 ] -> i32
     sp : element panes_el[]
     if [ !sp || !sp.bounds ] return 0
     r : rect world_rect[ sp ]
-    if [ !hide_ui && !use_mobile && m.x < dock_w[] && m.y >= r.y ]
-        return 4
     inx : bool [ m.x >= r.x && m.x < r.x + r.w ]
     iny : bool [ m.y >= r.y && m.y < r.y + r.h ]
+    # a desktop card let go on the task bar: pinned there
+    if [ pi < 0 && task_h[] > 0.0 && m.y >= r.y + r.h ] return 4
     # back on the bar: full, from a split or free
     if [ inx && m.y < r.y
          && (docked_beside[ pi ] || pane_floats[ pi ]) ]
@@ -2301,12 +2381,12 @@ func orbiter.drop_kind [ m: vec2f, pi: i32 ] -> i32
                  && pane_hit[ q, m ] ]
                 hit = q
                 break
-    if [ hit < 0 ] return 0
-    if [ grp_of[ hit ] >= 0 && grp_of[ hit ] == grp_of[ pi ] ]
-        return -1
+    # an empty docked pane takes it; another window, nothing (no
+    # groups: every app is its own window)
+    if [ hit < 0 || pane_floats[ hit ] || !pane_empty[ hit ] ]
+        return 0
     drop_win = hit
-    if [ !pane_floats[ hit ] && pane_empty[ hit ] ] return 6
-    return 5
+    return 6
 
 # where the carried tab would land, in the window (w 0: nowhere
 # to show): the share of the panes a side drop takes, the dock,
@@ -2318,8 +2398,8 @@ func orbiter.drop_hint [ m: vec2f, pi: i32 ] -> rect
     if [ k == 8 ] return world_rect[ panes_el[] ]
     top : f32 [ (system_on[]) ? bar_units[] * unit_px[] : 0.0 ]
     if [ k == 4 && ux && ux.root && ux.root.bounds ]
-        return rect [ x: 0.0, y: top, w: dock_w[],
-                      h: ux.root.bounds.h - top ]
+        return rect [ x: 0.0, y: ux.root.bounds.h - task_h[],
+                      w: ux.root.bounds.w, h: task_h[] ]
     if [ (k < 1 || k > 3) && k != 7 ] return rect []
     r : rect world_rect[ panes_el[] ]
     # its share: one more beside the layout's top split that way
@@ -2351,6 +2431,9 @@ func orbiter.on_release [ ev: Event ]
         tab_held = -1
         if [ ux ] ux.release_capture[ a ]
         if [ tab_drag == q ] tab_drop[ q ]
+        return
+    if [ task_held ]
+        task_release[]
         return
     if [ drag_pin && drag_pin.count > 0 ]
         pin_release[]
@@ -2405,10 +2488,21 @@ func orbiter.on_frame [ w: Window ]
     open_pending[]
     sense_tick[]
     tab_hold_frame[]
+    # a held task bar pin: past 6 px carried, following the pointer
+    if [ task_held && ux ]
+        if [ !task_moved && max[ ux.mouse.x - tab_x0,
+                                 tab_x0 - ux.mouse.x ] > 6.0 ]
+            task_moved = true
+        if [ task_moved ] ux.restyle = true
     carry_frame[]
     nav_wait_frame[]
     if [ file_drag || card_drag ] w.will_animate = true
     if [ tab_drag >= 0 ] w.will_animate = true
+    if [ task_held ] w.will_animate = true
+    # the task bar's groups still easing to their places
+    if [ task_easing ]
+        w.will_animate = true
+        w.restyle = true
     fold_refresh[ w ]
     fold_page_seed[]
     # a store's dialog up: what it needs is there, its folder

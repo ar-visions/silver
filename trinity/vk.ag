@@ -1730,8 +1730,9 @@ class vk_context
     # same .spv output file and one of them ends up with a null
     # vk_vert/vk_frag. one cached instance per type sidesteps the race
     # entirely.
-    intern quad_s:      Au
-    intern reduce_s:    Au
+    # held here: a reload frees the models that used them, never these
+    intern quad_s:      UVQuad
+    intern reduce_s:    UVReduce
     intern shaders:     vec shader
     intern shader_cache: store
     # font cache keyed by "name@size". each entry is born at its size
@@ -2251,7 +2252,7 @@ class vk_context
 
     func quad_shader [ ] -> UVQuad
         if [ quad_s ]
-            return UVQuad[quad_s]
+            return quad_s
         q: UVQuad [ vk: a, name: 'uv-quad' ]
         q.model = mat4f.identity[]
         eye:    vec3f [ 0.0, 0.0, 2.0 ]
@@ -2264,7 +2265,7 @@ class vk_context
 
     func reduce_shader [ ] -> UVReduce
         if [ reduce_s ]
-            return UVReduce[reduce_s]
+            return reduce_s
         q: UVReduce [ vk: a, name: 'uv-reduce' ]
         q.model  = mat4f.identity[]
         eye:    vec3f [ 0.0, 0.0, 2.0 ]

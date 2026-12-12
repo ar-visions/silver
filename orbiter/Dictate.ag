@@ -1,0 +1,183 @@
+extend orbiter
+
+# the app menu's Dictate: words said (the mic fills the box) or
+# typed, with the app's source, screenshot and state, to the agent
+# chosen; a page over the menu, Esc drops it all
+
+# the page up, the mic off until pressed
+func orbiter.dict_begin []
+    dict_av   = pane_av[ active_pane ]
+    dict_send = false
+    dict_words = ''
+    if [ !dict_agent || dict_agent.count == 0 ]
+        dict_agent = agent_last
+    if [ (!dict_agent || dict_agent.count == 0) && agents
+         && agents.count > 0 ]
+        dict_agent = agents[ 0 ].name
+    menu_page = 'dictate'
+    dict_on   = true
+    if [ ux ] ux.restyle = true
+
+# the mic on for the page
+func orbiter.dict_listen []
+    if [ orbit_cap_on ] return
+    dict_slot = -1
+    rc : dictation_start[]
+    if [ rc == 0 ] orbit_cap_on = true
+    el log 'orbiter: dictate: no microphone ({rc})'
+    if [ ux ] ux.restyle = true
+
+# the mic off: the take is read, then lands in the field
+func orbiter.dict_stop []
+    if [ !orbit_cap_on ] return
+    dictation_stop[]
+    orbit_cap_on   = false
+    orbit_flushing = true
+    if [ ux ] ux.restyle = true
+
+# Esc or Back: the take dropped, the page gone
+func orbiter.dict_cancel []
+    if [ orbit_cap_on ] dictation_cancel[]
+    orbit_cap_on   = false
+    orbit_flushing = false
+    dict_on   = false
+    dict_send = false
+    menu_page_back[]
+
+# a take's words, after what is in the field
+func orbiter.dict_take_in [ dt: string ]
+    fe : element find_el[ a, 'dict_text' ]
+    had : string [ (fe && fe.edit) ? fe.edit : dict_words ]
+    if [ dt && dt.count > 0 ]
+        dict_words = (had.trim[].count > 0) ? '{had.trim[]} {dt}' : dt
+        if [ fe ]
+            fe.edit       = dict_words
+            fe.sel_col    = dict_words.count
+            fe.anchor_col = dict_words.count
+    if [ dict_send ] dict_go[]
+    if [ ux ] ux.restyle = true
+
+# a row of the page pressed
+func orbiter.dict_pick [ id: string ]
+    if [ id == 'back' ]
+        dict_cancel[]
+        return
+    if [ id == 'dshot' ] dict_shot = !dict_shot
+    el [ id == 'dstate' ] dict_state = !dict_state
+    el [ id.starts_with[ 'dag_' ] ]
+        dict_agent = id.mid[ 4, id.count - 4 ]
+    el [ id == 'pgo' ]
+        # still listening: sent once the take is read
+        if [ orbit_cap_on || orbit_flushing ]
+            dict_send = true
+            dict_stop[]
+        el dict_go[]
+    if [ ux ] ux.restyle = true
+
+# the page: the words, the agent, what goes with them
+func orbiter.dict_page_els [] -> Elements
+    t : Elements []
+    bk : TrayEntry back_entry[ 'Dictate' ]
+    mb : MenuBuild []
+    mb.row[ 'back', bk, -1, 0 ]
+    mb.finish[]
+    t['head'] = PanelRows [ elements: mb.out,
+        area: Region { l0 t0.3 r0 h1.35 } ]
+    # the box, the mic beside it: lit while it hears; what is said
+    # goes into the box
+    t['dict_text'] = DictBox [ area: Region { l0.6 t1.85 r2.2 h3.9 } ]
+    t['dict_mic'] = BarButton [ icon: 'mic', icon_fit: 0.55,
+        selected: orbit_cap_on, use_spacing: false,
+        area: Region { r0.6 t1.85 w1.4 h1.2 } ]
+    rb : MenuBuild []
+    if [ agents ]
+        for [ ag: Agent ] in agents
+            ae : TrayEntry own_entry[ ag.name, 'orb.dag', 1 ]
+            ae.check = (ag.name == dict_agent) ? 1 : 0
+            rb.row[ 'dag_{ag.name}', ae, -1, 0 ]
+        rb.rule[]
+    se : TrayEntry own_entry[ 'Screenshot', 'orb.dshot', 1 ]
+    se.check = (dict_shot) ? 1 : 0
+    rb.row[ 'dshot', se, -1, 0 ]
+    ze : TrayEntry own_entry[ 'App state', 'orb.dstate', 1 ]
+    ze.check = (dict_state) ? 1 : 0
+    rb.row[ 'dstate', ze, -1, 0 ]
+    rb.finish[]
+    t['drows'] = PanelRows [ elements: rb.out,
+        area: Region { l0 t6.1 r0 b1.9 } ]
+    go : TrayEntry own_entry[ (dict_send) ? 'Sending…' : 'Send',
+                              'orb.pgo', 1 ]
+    gb : MenuBuild []
+    gb.row[ 'pgo', go, -1, 0 ]
+    gb.finish[]
+    t['go'] = PanelRows [ elements: gb.out,
+        area: Region { r0 b0.3 w6.4 h1.35 } ]
+    return t
+
+# the app's frame to a file
+func orbiter.shot_save [ av: AppView ] -> path
+    if [ !av ] return null
+    tx : Texture av.front[]
+    if [ !tx ] return null
+    whole : Image [ tx ]
+    if [ !whole ] return null
+    im : Image whole.crop[ 0, 0, av.aw, av.ah ]
+    if [ !im ] return null
+    dir : path '{path.path_cache[ 'orbiter' ]}/shots'
+    dir.make_dir[]
+    p : path '{dir}/{instance_name[ av ]}-{epoch_millis[]}.png'
+    im.png[ p ]
+    return p
+
+# sent: a new conversation with the chosen agent
+func orbiter.dict_go []
+    dict_send = false
+    if [ !ux ] return
+    fe : element find_el[ a, 'dict_text' ]
+    words : string [ (fe && fe.edit) ? fe.edit.trim[]
+                     : dict_words.trim[] ]
+    if [ words.count == 0 ] return
+    av : AppView dict_av
+    refs : string ''
+    src : path [ (av && av.src) ? av.src : null ]
+    if [ src ] refs = 'File: {src}'
+    if [ dict_shot && av ]
+        sp : path shot_save[ av ]
+        if [ sp ] refs = '{refs}\nScreenshot: {sp}'
+    if [ dict_state && av && av.props && av.props.count > 0 ]
+        dir : path '{path.path_cache[ 'orbiter' ]}/state'
+        dir.make_dir[]
+        zp : path '{dir}/{instance_name[ av ]}-{epoch_millis[]}.agi'
+        zf : handle [ fopen[ '{zp}'.chars, "w" ] ]
+        if [ zf ]
+            fputs[ av.props.chars, zf ]
+            fclose[ zf ]
+            refs = '{refs}\nApp state: {zp}'
+    refs = refs.trim[]
+    if [ (!ux.sessions || ux.sessions.count == 0) && src ]
+        ux.exchange_open[ src, 0, true ]
+    ux.agent_pick = dict_agent
+    ux.model_pick = ''
+    if [ agents ]
+        for [ ag: Agent ] in agents
+            if [ ag.name == dict_agent && ag.models
+                 && ag.models.count > 0 ]
+                ux.model_pick = ag.models[ 0 ]
+    msg : string (refs.count > 0) ? '{words}\n\n{refs}' : words
+    ux.session_begin[ words ]
+    agent_new[]
+    if [ !agent_post_as[ a, ux.agent_pick, ux.model_pick, msg,
+                         'now' ] ]
+        ux.session_unbegin[]
+        log 'orbiter: dictate: could not be sent'
+        return
+    agent_last    = dict_agent
+    ux.shot_text  = words
+    ux.user_note[ words ]
+    on_agent[ 'status sent {words}' ]
+    dict_on = false
+    menu_page_back[]
+    drawer_shut[]
+    ux.agent_view = true
+    ux.agent_min  = true
+    ux.restyle    = true

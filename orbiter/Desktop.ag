@@ -70,22 +70,10 @@ element HomeView
                 px : f32 [ round[ bounds.w - ps * 0.92 ] ]
                 pl.area = Region [ 'l{px}px t{py}px w{ps}px h{ps}px' ]
                 t['plat'] = pl
+            # the apps (the toggle puts them away) and the widgets,
+            # the grid's children
             t['apps'] = AppsGrid [ pane: pane, scroll_fade: 24.0,
                 area: Region { l0 t0 r0 b0 } ]
-            # a build (orbiter's own, the window's app compiling)
-            # takes the clock's place while it runs
-            bn : string orb.bar_build[]
-            bp : i32 [ orb.bar_build_f * 100.0 ]
-            # no share told yet (or none): its name alone
-            bw : string [ (bp >= 0 && bp <= 100)
-                ? 'building {bn}  {bp}%' : 'building {bn}' ]
-            rs_ : i64 [ orb.rec_sec ]
-            sz : string [ (rs_ % 60 < 10) ? '0' : '' ]
-            rw : string [ (orb.sys_rec_by && orb.sys_rec_by.count > 0)
-                ? 'recording {rs_ / 60}:{sz}{rs_ % 60}' : '' ]
-            t['desk_clock'] = DeskClock [ label: (rw.count > 0) ? rw
-                : (bn.count > 0) ? bw : clock_text[],
-                area: Region { r0.6 b1.4 w14 h1 } ]
             if [ orb.desk_agent_on[] && bounds ]
                 un : f32 ux_unit[ ux ]
                 pad : f32 [ round[ 24.0 * un ] ]
@@ -1859,18 +1847,16 @@ func orbiter.carry_drop [ ae: AppEntry, f: path ] -> bool
     if [ !ux ] return false
     k : i32 drop_kind[ ux.last_move, -1 ]
     if [ k == 4 && ae ]
-        pin_dock[ ae ]
+        pin_at[ ae, ux.last_move.x ]
         return true
     if [ k == 6 ]
         carry_open[ drop_win, ae, f ]
         return true
-    if [ (k < 1 || k > 3) && k != 7 && k != 8 && !(k == 5 && ae) ]
-        return false
+    if [ (k < 1 || k > 3) && k != 7 && k != 8 ] return false
     editor_slots += -1
     pane_console += ''
     nw : i32 [ editor_slots.count - 1 ]
-    if [ k == 5 ] grp_join[ nw, drop_win ]
-    el [ k == 8 ] dock_full[ nw ]
+    if [ k == 8 ] dock_full[ nw ]
     el dock_edge[ nw, k ]
     carry_ae   = ae
     carry_file = f
@@ -2465,6 +2451,69 @@ func orbiter.orb_mode [] -> bool
     # a menu over it (the devices) keeps it: it is still under
     return drawer_open && (menu_kind == 'system' || sys_under)
 
+# the desktop's menu: its apps shown or hidden, the scene's and
+# the theme's settings; the themes, the one in use lit
+func orbiter.desk_pop_items [] -> vec PopItem
+    out : vec PopItem []
+    if [ desk_pop == 'theme' ]
+        cur : string [ (ui_theme && ui_theme.count > 0) ? ui_theme
+                                                       : 'Default' ]
+        for [ nm: string ] in theme_names[]
+            out.push[ PopItem [ icon: 'material/palette', label: nm,
+                                act: 't:{nm}', on: nm == cur ] ]
+        return out
+    out.push[ PopItem [ icon: 'apps_grid',
+        label: (desk_bare) ? 'Show Applications' : 'Hide Applications',
+        act: 'apps' ] ]
+    out.push[ PopItem [ icon: 'saturn', label: 'Scene Settings',
+                        act: 'scenes' ] ]
+    out.push[ PopItem [ icon: 'material/palette',
+                        label: 'Theme Settings', act: 'theme' ] ]
+    # a reload ready: applied from here too
+    if [ au_live_get_pending[] == 1 ]
+        out.push[ PopItem [ icon: 'recycle', label: 'Reload',
+                            act: 'reload' ] ]
+    return out
+
+func orbiter.desk_pop_pick [ act: string :: o: orbiter ] -> none
+    o.desk_act = '{act}'
+    o.force_update[]
+
+func orbiter.desk_pop_quit [ :: o: orbiter ] -> none
+    o.desk_pop = ''
+    o.force_update[]
+
+# the row pressed, the next frame
+func orbiter.desk_pop_do []
+    act : string desk_act
+    desk_act = null
+    desk_pop = ''
+    force_update[]
+    if [ !act ] return
+    if [ act == 'apps' ]
+        desk_bare = !desk_bare
+        save_session[]
+    el [ act == 'scenes' ]
+        if [ !sys_up[] ] desk_menu_open[]
+        sys_view = 'scenes'
+    el [ act == 'reload' ] request_swap[]
+    el [ act == 'theme' ]
+        # its themes, where the menu was
+        desk_pop = 'theme'
+    el [ act.starts_with[ 't:' ] ]
+        theme_set[ act.mid[ 2, act.count - 2 ] ]
+        # stays up to try another, until a press away
+        desk_pop = 'theme'
+    if [ ux ] ux.restyle = true
+
+# the ui's theme, kept; every style takes it now
+func orbiter.theme_set [ nm: string ]
+    ui_theme = (nm == 'Default') ? '' : nm
+    if [ ux && ux.st ]
+        ux.st.set_theme[ theme_map[ ui_theme ] ]
+        ux.restyle = true
+    save_session[]
+
 func orbiter.desk_menu_open []
     drawer_toggle[ 'system', drawer_open && menu_kind == 'system' ]
 
@@ -2946,9 +2995,7 @@ func orbiter.apps_pick [ pi: i32, ae: AppEntry ]
     # docked view of its own, made now, the pick its next frame
     # (a new pane has no editor until it is drawn)
     if [ pi < 0 ]
-        editor_slots += -1
-        pane_console += ''
-        active_pane = editor_slots.count - 1
+        pane_new[]
         desk_pick   = ae
         force_update[]
         return

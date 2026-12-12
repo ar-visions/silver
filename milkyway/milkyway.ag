@@ -109,31 +109,6 @@ Backdrop MilkyWay
     public func on_unload [ ]
         if [ ux && ux.element_targets ] ux.element_targets.rm[ id ]
 
-    # deep space: near-black panes, starlight blues
-    public func theme [ ] -> map string [string]
-        return map string [string] [
-            '#140a2acc':  '#0a0a1288',   # editor pane background
-            '#140a2a80':  '#418a',       # console pane background
-            '#14121c80':  '#44118880',   # instance panel background
-            '#ff6a2e55':  '#8a8aa455',   # search highlight fill
-            '#220022aa':  '#1e0e28aa',   # run console base fill
-            '#22002280':  '#1e0e2880',   # commit tab fill, half alpha
-            '#614':       '#524a',       # TButtons / nav rest fill
-            '#413':       '#524e',       # TButtons hover fill
-            '#826':       '#635e',       # TButtons lit / nav selected
-            '#625a':      '#5248',       # bottom status bar fill
-            '#66225539':  '#5522442d',   # active pane title, 1/3 alpha
-            '#8af2':      '#99a2',       # status bar inner glow 
-            '#425':       '#8164',       # editor selection color
-            '#ede3':      '#a388',       # editor selection border
-            '#44225588':  '#8a8aaa11',   # editor line highlight
-            '#ff3a6a22':  '#8a8ad422',   # commit tab fill
-            '#ff3a6a44':  '#8a8ad444',   # commit tab hover fill
-            '#3a1c8a40':  '#56608a40',   # selected title tint
-            '#1d0f3f':    '#32182c',       # title bar, dock ground (flat)
-            '#ff5a8a80':  '#8a9ade80',   # commit tab border
-            '#ff7aa480':  '#a8b6ff80'    # commit tab hover border
-        ]
 
 
     func load_bg [ arg: object :: t: MilkyWay ]

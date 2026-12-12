@@ -353,7 +353,7 @@ Layer CommitLayer
         # content right of the column; everything below rides one scroll
         x0  : f32 [ bounds.x + 14.0 * u + sw_ ]
         cw : f32 [ bounds.w - 14.0 * u - sw_ - cb.rail_w ]
-        cv.set_crop[ wtx + x0, wty + bounds.y,
+        cv.set_crop[ wtx + x0, wty + bounds.y + cb.crumb_h,
                      wtx + bounds.x + bounds.w,
                      wty + bounds.y + bounds.h ]
         # picking a path for a launch field: files only, no git tabs or
@@ -374,7 +374,7 @@ Layer CommitLayer
         cb.cw_st   = mtm.w
         cb.band_st = band_
         # content tops at +4 so the first tab row meets the chips
-        yb : f32 [ bounds.y + 4.0 * u - cb.scroll.y ]
+        yb : f32 [ bounds.y + cb.crumb_h + 4.0 * u - cb.scroll.y ]
         # tabs: 144px pills on a 150 stride
         rep_ : string [ (nav.git_snap) ? nav.git_snap.repo : '' ]
         shown : i32 [ trs * cap ]
@@ -1081,8 +1081,8 @@ Layer CommitLayer
         cv.set_opacity[ op_ ]
         cb.list_st = nls
         # 16px of air after the last row (the create buttons)
-        cb.content_h = f32[
-            band_ ] * lh + (ry_ - ly) + 16.0 * u + ((band_ > 0) ? 8.0 * u : 0.0)
+        cb.content_h = cb.crumb_h + f32[ band_ ] * lh + (ry_ - ly)
+            + 16.0 * u + ((band_ > 0) ? 8.0 * u : 0.0)
         cv.clear_crop[ ]
         # the canvas's own lettering for whatever draws after
         cv.set_font[ null ]
@@ -1136,6 +1136,8 @@ element CommitView
     # metrics stamped by the draw so hits match pixels exactly
     mutable band_st : i32 [ 0 ]
     mutable list_st : i32 [ 0 ]
+    # the folder's path, a row over the git band (0: none shown)
+    mutable crumb_h : f32 [ 0.0 ]
     # each list row's place, from the list's top: plain entries flow
     # into columns of 300px or more; cards and the rest as before
     mutable lay_x   : vec f32
@@ -1545,9 +1547,12 @@ element CommitView
         # the file's views are the system bar's
         rail_w = 0.0
         e : Elements []
+        # the path is the window's title bar's (orbiter's)
+        crumb_h = 0.0
         if [ side_w > 0.0 ]
             # the column: presses and the wheel are the view's
             e[ 'side' ] = NavSide [ no_scroll: true, ghost: true,
+                topmost: true, no_cache: false,
                 scroll_fade: 24.0,
                 area: Region [ 'l0 t0 w{6.0 * u + side_w}px b0' ] ]
         if [ ctx_on && bounds ]
@@ -1842,7 +1847,7 @@ element CommitView
         # move_event already delivers scroll-adjusted local coords
         # (find_target sets local + scroll), so do NOT add scroll again
         # — that double-counts
-        ry_ : f32 [ ry - 4.0 * u ]
+        ry_ : f32 [ ry - crumb_h - 4.0 * u ]
         if [ ry_ < 0.0 ] return -1
         if [ ry_ < f32[ band ] * (36.0 * u) ]
             return i32[ ry_ / (36.0 * u) ]
@@ -2078,6 +2083,21 @@ element CommitView
     # for the release
     func on_press [ ev: Event ]
         ev.no_default = true
+        # list or grid
+        if [ ev.origin && ev.origin inherits NavView ]
+            nw : cast NavView [ ev.origin ]
+            if [ nav && nav.icons != nw.grid ]
+                nav.icons = nw.grid
+                nav.host.view_icons*[ nw.grid ]
+                nav.build_rows[]
+                pristine = false
+                if [ ux ] ux.restyle = true
+            return
+        # a piece of the path: its folder
+        if [ ev.origin && ev.origin inherits NavCrumb ]
+            nc : cast NavCrumb [ ev.origin ]
+            if [ nav && nc.dir ] nav.nav_go[ path nc.dir ]
+            return
         # a press in the menu is its own (its text box's too); one
         # beside it puts it away
         if [ ctx_on && pop_holds[ ev.origin ] ] return
@@ -2399,7 +2419,7 @@ element CommitView
         u : f32 ux_unit[ ux ]
         if [ !bounds ] return
         top : f32 [
-            4.0 * u + f32[ band_st ] * (36.0 * u)
+            crumb_h + 4.0 * u + f32[ band_st ] * (36.0 * u)
             + ((band_st > 0) ? 8.0 * u : 0.0) + lay_y[ dr ] ]
         bot : f32 [ top + lay_h[ dr ] ]
         goal : f32 [ scroll_goal ]
@@ -2494,3 +2514,50 @@ element CommitView
             return
         ev.no_default = true
         pristine = false
+
+# a folder of the navigator's path, over its git band: a press
+# goes there; the last, the folder shown, is white
+Button NavCrumb
+    public dir : string
+    last : bool
+    style : CSS {
+        layers.body:
+            fill_color: #0000
+            stroke_width: 1
+            stroke_color: #ffffff01
+            near_border: true
+            near_reach: 0.5
+            near_inset: 4.0
+            near_inset_color: #c890ffff
+        layers.face:
+            label_color: #b8b4c8
+            label_size: 17
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            label_align: 0.5 0.5
+        :hovered
+            layers.body:
+                fill_color: #ffffff18
+        :last
+            layers.face:
+                label_color: #ffffff
+    }
+
+# the list's look, at the path row's right: rows or a grid
+NavCrumb NavView
+    public grid : bool
+    style : CSS {
+        :selected
+            layers.body:
+                fill_color: #4d3dbcaa
+    }
+
+# the folded front of the path: …
+element NavCrumbSep
+    user_events : false
+    style : CSS {
+        layers.face:
+            label_color: #6c6880
+            label_size: 17
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            label_align: 0.5 0.5
+    }

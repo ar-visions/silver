@@ -6,11 +6,29 @@ extend orbiter
 NavHost OrbNavHost
     public orb : orbiter
 
+    # a file open already: its window; else the empty window it was
+    # picked in, else a window of its own (never over another)
     func open_file [ p: path ]
-        orb.open_in_pane[ p, orb.active_pane ]
+        q : i32 orb.pane_of_file[ p ]
+        if [ q >= 0 ]
+            orb.unhide[ q ]
+            orb.dock_choose[ q ]
+            orb.set_active[ q ]
+            return
+        if [ orb.pane_empty[ orb.active_pane ] ]
+            orb.open_in_pane[ p, orb.active_pane ]
+            return
+        nw : i32 orb.pane_new[]
+        orb.launch_tab = nw
+        orb.nav_wait   = 'open {p}'
+        orb.force_update[]
 
     func open_file_tab [ p: path ] -> bool
         return orb.open_new_tab[ p ]
+
+    # the list's grid or rows: kept with the session
+    func view_icons [ on: bool ]
+        orb.nav_icons = on
 
     func open_line [ p: path, line: i32 ]
         orb.open_at_line[ p, orb.active_pane, line ]
@@ -346,7 +364,7 @@ func orbiter.nav_driven [] -> AppView
     if [ nav_app && nav_view ] return nav_view
     ed : Editor pane_at[ active_pane ]
     rv : AppView (pane_live[ active_pane ]) ? pane_av[ active_pane ] : null
-    if [ rv && !rv.ended && !rv.held && rv.app_mod == 'navigator' ]
+    if [ rv && !rv.ended && !rv.held && is_nav_av[ rv ] ]
         return rv
     return null
 
@@ -399,6 +417,20 @@ func orbiter.nav_app_sync []
         nav_sent_iid  = av.iid
         nav_sent_root = null
         nav_sent_find = null
+        nav_sent_grid = -1
+    # the app's own folder (it went there itself): ours follows, so
+    # the bar's path and its drawers start from it
+    at : string [ (av.app_title) ? av.app_title : '' ]
+    if [ at.starts_with[ '/' ]
+         && (!nav_sent_root || at != nav_sent_root) ]
+        nav_sent_root = at
+        nav.nav_root = path at
+    # the list or grid: the bar's (kept with the session)
+    gr : i32 [ (nav_icons) ? 1 : 0 ]
+    if [ gr != nav_sent_grid ]
+        nav_sent_grid = gr
+        gv : string [ (nav_icons) ? 'true' : 'false' ]
+        agent_sock_send[ av.sock_name[].chars, 'set grid {gv}\n' ]
     root : string (nav.nav_root) ? '{nav.nav_root.absolute[]}' : ''
     if [ root.count > 0 && (!nav_sent_root || root != nav_sent_root) ]
         nav_sent_root = root
@@ -429,10 +461,7 @@ func orbiter.nav_app_line [ line: string ]
     if [ opens && !nav_app && nav_in_pane[ active_pane ] ]
         tp : i32 nav_target[]
         if [ tp < 0 ]
-            editor_slots += -1
-            pane_console += ''
-            nw : i32 [ editor_slots.count - 1 ]
-            dock_edge[ nw, 2 ]
+            nw : i32 pane_new[]
             launch_tab = nw
             nav_wait   = line
             force_update[]
@@ -460,18 +489,33 @@ func orbiter.nav_app_line [ line: string ]
 func orbiter.nav_in_pane [ pi: i32 ] -> bool
     if [ pi < 0 || !pane_live[ pi ] ] return false
     rv : AppView pane_av[ pi ]
-    return rv && !rv.ended && rv.app_mod == 'navigator'
+    return rv && !rv.ended && is_nav_av[ rv ]
 
-# where a pane's navigator opens: an empty docked window, else one
-# showing code; -1 none
+# the navigator app: by its module, else by its source (a kept
+# instance may not have its module's name yet)
+func orbiter.is_nav_av [ av: AppView ] -> bool
+    if [ !av ] return false
+    if [ av.app_mod == 'navigator' ] return true
+    return av.src && av.src.stem[] == 'navigator'
+
+# the window editing p, -1 none
+func orbiter.pane_of_file [ p: path ] -> i32
+    if [ !p ] return -1
+    ps : string '{p.absolute[]}'
+    for [ q: i32 0, q < editor_slots.count, q += 1 ]
+        ed : Editor pane_at[ q ]
+        if [ ed && ed.src && '{ed.src.absolute[]}' == ps ] return q
+    return -1
+
+# the code editor's folder: its icon is every code window's
+func orbiter.editor_dir [] -> path
+    return path '{path.path_startup[]}/editor'
+
+# where a pane's navigator opens: an empty docked window; -1 none
 func orbiter.nav_target [] -> i32
     for [ q: i32 0, q < editor_slots.count, q += 1 ]
         if [ q != active_pane && pane_empty[ q ] && !pane_floats[ q ]
              && !pane_out[ q ] && !pane_hidden[ q ] ]
-            return q
-    for [ q: i32 0, q < editor_slots.count, q += 1 ]
-        if [ q != active_pane && !pane_floats[ q ] && !pane_out[ q ]
-             && !pane_hidden[ q ] && pane_at[ q ] && !pane_live[ q ] ]
             return q
     return -1
 
@@ -803,15 +847,27 @@ func orbiter.nav_thumbs [] -> bool
 func orbiter.bar_find_el [ t: Elements, xr: f32 ] -> f32
     if [ use_mobile ] return xr
     w : f32 [ 1.33 * unit_px[] ]
+    fw : f32 [ 12.0 * unit_px[] ]
+    # a navigator: its search is the field at its foot, always up
+    if [ nav_here[] ] return xr
     t['bar_find_btn'] = bar_icon[ 'magnify', 0.45, bar_find, false,
         xr - w, w ]
     if [ !bar_find ] return xr - w
-    fw : f32 [ 12.0 * unit_px[] ]
     t['bar_find'] = BarFind [ topmost: true,
         area: Region [ 'l{xr - w - fw}px t0 w{fw}px b0' ] ]
     return xr - w - fw
 
+# the selected window shows a navigator (its own, or the app)
+func orbiter.nav_here [] -> bool
+    return nav_driven[] || pane_browsing[ active_pane ]
+
 func orbiter.bar_find_toggle []
+    # a navigator: its field below takes the keys
+    if [ nav_here[] ]
+        te : element title_at[ active_pane ]
+        if [ te ] te.set_focus[]
+        if [ ux ] ux.restyle = true
+        return
     if [ bar_find ]
         bar_find_end[]
         return

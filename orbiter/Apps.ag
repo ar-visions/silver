@@ -1761,9 +1761,7 @@ func orbiter.open_in_pane [ p: path, pi: i32 ]
 
 # shift on a nav list file: it opens in a new editor tab
 func orbiter.open_new_tab [ p: path ] -> bool
-    editor_slots += -1
-    pane_console += ''
-    active_pane = editor_slots.count - 1
+    pane_new[]
     open_in_pane[ p, active_pane ]
     save_session[]
     if [ ux ] ux.restyle = true
@@ -3016,9 +3014,7 @@ func orbiter.build_word [ nm: string ] -> string
 # (the asker keeps its pane), opened once that pane is mounted
 func orbiter.open_beside [ url: string ]
     if [ !url || url.count == 0 ] return
-    editor_slots += -1
-    pane_console += ''
-    active_pane = editor_slots.count - 1
+    pane_new[]
     save_session[]
     open_soon = url
     force_update[]

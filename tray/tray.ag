@@ -62,6 +62,10 @@ class TrayEntry
     public side_check  : bool
     # its shortcut as a person reads it (Ctrl+S), '' none
     public keys        : string
+    # a file's changed lines at the row's right: added, removed
+    public diff        : bool
+    public adds        : i32
+    public dels        : i32
 
 # a module's own menus on orbiter's bar (export menus ['Class']):
 # its entries flat (a menu each at depth 0), a pick by its action
@@ -859,6 +863,7 @@ class MenuBuild
                         checked: e.check == 1,
                         icon_file: menu_icon_file[ e.icon ],
                         keys: (sw > 0.0) ? '' : e.keys,
+                        diff: e.diff, adds: e.adds, dels: e.dels,
                         single: n == 1, sided: sw > 0.0,
                         sided_single: sw > 0.0 && n == 1, area: Region [
                         (sw > 0.0) ? 'l1px t{rh * f32[ i ]} r{sw} h{rh}'
@@ -911,6 +916,10 @@ class MenuBuild
             out[ 'foot' ] = element [ area: Region [
                 'l0 t{y - shown}+ w1px h1px' ] ]
 
+
+    # the foot of all of it, in units
+    func height [] -> f32
+        return y
 
     # the lit row kept in view: the scroll eases to it
     func keep_lit [ rows: element ]
@@ -1635,6 +1644,11 @@ Button TrayRow
     public checked : bool
     # its shortcut, dim at the row's right end
     public keys : string
+    # a file's changed lines at the right end: +added green,
+    # -removed red
+    public diff : bool
+    public adds : i32
+    public dels : i32
     mutable icon_svg : SVGModel
 
     # text cut at its start to fit: '…' and as much of its end as fits
@@ -1672,6 +1686,30 @@ Button TrayRow
             kc.paint[]
             kc.restore[]
             kc.set_font[ was ]
+        if [ diff ]
+            gc : Canvas w.screen
+            was_ : CanvasFont gc.font
+            gc.save[]
+            gf : 'fonts/BarlowCondensed-Regular.ttf'
+            gc.set_font[ shared_font[ gc, gf, label_px[ gc, 16.0 ] ] ]
+            dt : string '-{dels}'
+            at : string '+{adds}'
+            dw : f32 gc.measure_text[ dt ].w
+            xr : f32 [ bounds.w - 12.0 * u ]
+            gc.fill_color[ rgba [ '#ff7a7a' ] ]
+            gc.draw_text[ dt, rect [ x: xr - dw, y: 0.0, w: dw,
+                h: bounds.h ], vec2f [ 1.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                Overflow.visible, null, true ]
+            gc.paint[]
+            aw : f32 gc.measure_text[ at ].w
+            ax : f32 [ xr - dw - 8.0 * u - aw ]
+            gc.fill_color[ rgba [ '#7ad67a' ] ]
+            gc.draw_text[ at, rect [ x: ax, y: 0.0, w: aw, h: bounds.h ],
+                vec2f [ 1.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                Overflow.visible, null, true ]
+            gc.paint[]
+            gc.restore[]
+            gc.set_font[ was_ ]
         if [ checked ]
             dc : Canvas w.screen
             dc.save[]

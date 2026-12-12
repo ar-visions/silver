@@ -357,8 +357,6 @@ element DesignView
     mutable pointer_y : f32
     mutable undo   : vec CageEdit
     mutable dirty  : bool
-    # when the held edits were last kept in the shadow
-    mutable kept_at : i64
     # a property's undo, for the app to set (it owns the rows)
     public undo_row : PropRow
     public undo_was : string
@@ -1120,16 +1118,6 @@ element DesignView
             if [ sp.exists[] && same_bytes[ sp, base ] ] sp.remove[]
         edits.touched = now
 
-    # the held edits kept, a second apart at most, so a quit (or a
-    # crash) loses none of them
-    func keep_design []
-        if [ !design || !edits ] return
-        if [ !edits.queued[] && edits.touched.count == 0 ] return
-        t : i64 [ epoch_micros[] ]
-        if [ t - kept_at < 1000000 ] return
-        kept_at = t
-        flush_shadow[]
-
     # every change held in memory written: cages, places, values
     func save_all []
         if [ !edits || !design ] return
@@ -1622,13 +1610,19 @@ element aeon : trinity
     # the project folder; the last one opened when none is given
     default [ Launch, Live ] project : string
     intern [ StatePersist ] last_project : string
-    # a drawing's unsaved text kept across a quit (or a crash): on,
-    # and where it saves to ('' a drawing never saved)
-    intern [ StatePersist ] recover_on : bool
-    intern [ StatePersist ] recover_to : string
-    # the last text kept, and when
-    mutable recover_was : string
-    mutable recover_at  : i64
+    # changes not yet saved: the host's menu marks its Save
+    public [ Live ] modified : bool
+
+    # the host's Save: as ctrl/cmd + s
+    action func save []
+        if [ doc ]
+            if [ doc.untitled ]
+                if [ ux ] ux.nav_save_as[ 'untitled.svg' ]
+            el [ doc.save[] ]
+                log 'aeon: saved {doc.file}'
+            return
+        v : DesignView view[]
+        if [ v ] v.save_all[]
     mutable design : Design
     mutable sel    : Selection
     # each choice in order, and where back and forward stand
@@ -1651,11 +1645,6 @@ element aeon : trinity
     func init []
         root : path.path_startup[]
         load-persistent[ a ]
-        # a drawing left unsaved: opened again where it was
-        back : recovered_project[]
-        if [ back.count > 0 && (!project || project.count == 0
-             || project.compare[ back ] == 0) ]
-            project = back
         if [ !project || project.count == 0 ]
             if [ last_project ]
                 was : path [ last_project ]
@@ -1681,7 +1670,6 @@ element aeon : trinity
         edits = Edits []
         if [ project.ends_with[ '.svg' ] ]
             doc = SvgDoc [ file: path [ project ] ]
-            recover_into[ doc ]
             scene = SceneEdit [ sel: sel, edits: edits, doc: doc ]
             return
         dir : path [ project ]
@@ -1765,62 +1753,6 @@ element aeon : trinity
                 return true
         return false
 
-    # the project a kept text belongs to ('' none): its file, or
-    # the working copy of a drawing never saved
-    func recovered_project [] -> string
-        if [ !recover_on ] return ''
-        kept : path '{aeon_cache[]}/recover.svg'
-        if [ !kept.exists[] ] return ''
-        if [ recover_to && recover_to.count > 0 ]
-            to : path [ recover_to ]
-            if [ to.exists[] ] return recover_to
-        return '{aeon_cache[]}/untitled.svg'
-
-    # a drawing just opened takes the text kept for it, unsaved
-    func recover_into [ d: SvgDoc ]
-        if [ !recover_on ] return
-        mine : string [ (recover_to && recover_to.count > 0)
-                        ? recover_to : '{aeon_cache[]}/untitled.svg' ]
-        have : '{d.file}'
-        if [ have.compare[ mine ] != 0 ] return
-        kept : path '{aeon_cache[]}/recover.svg'
-        if [ !kept.exists[] ] return
-        txt : string kept.load[ typeid[ string ], null ]
-        d.take_text[ txt ]
-        if [ !recover_to || recover_to.count == 0 ] d.untitled = true
-        recover_was = txt
-        log 'aeon: unsaved changes kept from before'
-
-    # the drawing's unsaved text kept, a second apart at most, so
-    # a quit (or a crash) loses none of it; a save lets it go
-    func keep_recovery []
-        if [ !doc ] return
-        if [ !doc.unsaved[] && !doc.untitled ]
-            if [ recover_on ]
-                recover_on = false
-                recover_was = null
-                kept : path '{aeon_cache[]}/recover.svg'
-                if [ kept.exists[] ] kept.remove[]
-                save-persistent[ a ]
-            return
-        now : i64 [ epoch_micros[] ]
-        if [ now - recover_at < 1000000 ] return
-        recover_at = now
-        txt : doc.compose[]
-        if [ recover_was && txt.compare[ recover_was ] == 0 ] return
-        keep_file : '{aeon_cache[]}/recover.svg'
-        f : handle [ fopen[ keep_file.chars, "w" ] ]
-        if [ !f ] return
-        fputs[ txt.chars, f ]
-        fclose[ f ]
-        recover_was = txt
-        to : string [ (doc.untitled) ? '' : '{doc.file}' ]
-        if [ !recover_on || !recover_to
-             || recover_to.compare[ to ] != 0 ]
-            recover_on = true
-            recover_to = to
-            save-persistent[ a ]
-
     # anything not in the files: a drawing's changes, a design's
     # held or kept edits
     func unsaved [] -> bool
@@ -1839,11 +1771,6 @@ element aeon : trinity
     # files; a drawing never saved goes back to an empty page
     func revert []
         if [ doc ]
-            recover_on  = false
-            recover_was = null
-            kept : path '{aeon_cache[]}/recover.svg'
-            if [ kept.exists[] ] kept.remove[]
-            save-persistent[ a ]
             if [ doc.untitled ]
                 new_drawing[]
                 log 'aeon: reverted to an empty page'
@@ -2004,10 +1931,7 @@ element aeon : trinity
              && project.compare[ opened_as ] != 0 ]
             open_project[ project ]
         remember[]
-        keep_recovery[]
-        # a design's held edits kept in the shadow
-        held_in : view[]
-        if [ held_in ] held_in.keep_design[]
+        modified = unsaved[]
         # the bar's title (or the host pane's): the folder or file
         if [ !titled && ux ]
             titled = true
@@ -2083,8 +2007,8 @@ func design_dirs [ d: Design ] -> vec string
     if [ d.model ] out.push[ '{d.model}' ]
     return out
 
-# a design opened: copies kept from before are its unsaved state,
-# and what this session's edits start from
+# a design opened: its files as they are; a save writes through
+# the shadow, so nothing held from before is kept
 func open_shadow [ design: Design, edits: Edits ]
     set_shadow_root[ shadow_dir[] ]
     if [ !design || !edits ] return
@@ -2095,24 +2019,7 @@ func open_shadow [ design: Design, edits: Edits ]
     root : shadow_dir[]
     for [ d: string ] in design_dirs[ design ]
         held : path '{root}{d}'
-        for [ f: path ] in held.ls[ null, true ]
-            fs : string '{f}'
-            n : i32 [ root.count ]
-            orig : fs.mid[ n, fs.count - n ]
-            # the file saved after this copy was held: the copy is
-            # stale, not unsaved edits (it would hide the file)
-            real : path orig
-            if [ real.exists[] && real.modified_time[]
-                 > f.modified_time[] ]
-                log 'aeon: {orig} changed since its held copy: dropped'
-                f.remove[]
-                continue
-            to : path '{shadow_base[]}{orig}'
-            up : to.parent_dir[]
-            up.make_dir[]
-            f.cp[ to, false, false ]
-            edits.kept = true
-    if [ edits.kept ] log 'aeon: unsaved edits kept from before'
+        if [ held.exists[] ] held.remove_dir[]
 
 # two files holding the same bytes
 func same_bytes [ a: path, b: path ] -> bool

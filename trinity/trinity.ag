@@ -10937,7 +10937,13 @@ Control Button
     func sync_icon []
         if [ icon_fit > 0.0 ] iconl.image_fit = icon_fit
         iconl.image_scale = icon_scale
-        if [ !icon || icon.count == 0 ] return
+        # no icon now: the last one goes
+        if [ !icon || icon.count == 0 ]
+            if [ icon_cur ]
+                icon_cur = null
+                iconl.image_svg = null
+                pristine = false
+            return
         if [ icon_cur && icon_cur.compare[ icon ] == 0 ] return
         icon_cur = icon
         iconl.image_svg = SVGModel [ 'images/{icon}.svg' ]

@@ -422,11 +422,12 @@ class WrDoc
         redo_b = vec i32 []
         redo_c = vec i32 []
 
-    # after an edit: read again, mark unsaved
+    # after an edit: read again; unsaved only when the text differs
+    # (a kind pressed that it already has changes nothing)
     func changed []
         b : WrBlock block[]
         if [ b ] read_block[ b ]
-        dirty = true
+        dirty = !saved || text[] != saved
         gen  += 1
 
     func restore [ tx: string, at: i32, c: i32 ]
@@ -1857,6 +1858,8 @@ element WriterPage
 element WriterBar
     public doc : WrDoc
     public wide : f32
+    # the hovered button's name, shown where the file's name is
+    mutable tip : string
     style : CSS {
         layers.body:
             fill_color: #0e0b1a
@@ -1942,7 +1945,40 @@ element WriterBar
             area: Region [ 'r{rx}px t{sy}px w{sw}px h{h}px' ] ]
         return t
 
-    # the file's name and its words, right of the buttons
+    # a button's name by its id
+    func tip_of [ id: string ] -> string
+        names : map string [string] [
+            'w_p': 'Paragraph', 'w_h1': 'Heading 1',
+            'w_h2': 'Heading 2', 'w_h3': 'Heading 3',
+            'w_bold': 'Bold', 'w_ital': 'Italic',
+            'w_strike': 'Strikethrough', 'w_code': 'Code',
+            'w_link': 'Link', 'w_ul': 'Bulleted list',
+            'w_ol': 'Numbered list', 'w_task': 'Task list',
+            'w_quote': 'Quote', 'w_fence': 'Code block',
+            'w_rule': 'Divider', 'w_table': 'Table', 'w_save': 'Save' ]
+        return (names.contains[ id ]) ? names[ id ] : ''
+
+    # the button under the pointer: its name in the bar
+    public func tick [ w: Window ]
+        t : string [ '' ]
+        hv : element w.hovered
+        if [ hv && hv.parent == a && hv inherits TButtons
+             && hv.bounds ]
+            tb : TButtons hv
+            n : i32 [ (tb.buttons) ? tb.buttons.count : 0 ]
+            if [ n > 0 ]
+                o : vec2f w.win_origin[ hv ]
+                sg : f32 [ hv.bounds.w / f32[ n ] ]
+                i : i32 [ (w.mouse.x - o.x) / sg ]
+                if [ i >= 0 && i < n ] t = tip_of[ tb.buttons[ i ] ]
+        cur : string (tip) ? tip : ''
+        if [ cur == t ] return
+        tip = t
+        pristine = false
+        w.restyle = true
+
+    # the file's name and its words, right of the buttons; the
+    # hovered button's name in their place
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !doc || !bounds ]
             return
@@ -1951,6 +1987,7 @@ element WriterBar
         nm : string 'untitled'
         if [ doc.file ] nm = doc.file.filename[]
         info : string '{nm}   {doc.words[]} words'
+        if [ tip && tip.count > 0 ] info = tip
         bf : string 'fonts/BarlowCondensed-Regular.ttf'
         cv.set_font[ shared_font[ cv, bf, label_px[ cv, 17.0 ] ] ]
         cv.fill_color[ '#9a94c4' ]
@@ -1975,6 +2012,13 @@ element writer : trinity
     mutable doc      : WrDoc
     mutable opened   : bool
     mutable click_us : i64
+    # changes not yet saved: the host's menu marks its Save
+    public [ Live ] modified : bool
+
+    # the host's Save
+    action func save []
+        pg : WriterPage page[]
+        if [ pg ] pg.act[ 'w_save' ]
 
     func render [] -> Elements
         t : Elements []
@@ -2011,11 +2055,11 @@ element writer : trinity
     public func on_frame [ w: Window ]
         pg : WriterPage page[]
         if [ pg && !w.focus ] pg.set_focus[]
-        # the window's name shows what is unsaved
+        if [ doc ] modified = doc.dirty
+        # the window's name: the file's
         if [ doc ]
             nm : string 'writer'
             if [ doc.file ] nm = doc.file.filename[]
-            if [ doc.dirty ] nm = '{nm} •'
             set_title[ nm ]
 
     # save as: the place the navigator gave

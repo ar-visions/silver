@@ -258,6 +258,8 @@ class GitSnap
 class NavHost
     # a file opens where the host shows files
     func open_file [ p: path ] return
+    # the list shown as a grid (true) or rows: kept by the host
+    func view_icons [ on: bool ] return
     # in a new tab; false when the host has none
     func open_file_tab [ p: path ] -> bool [ false ]
     func open_line [ p: path, line: i32 ] return
@@ -370,6 +372,9 @@ class Navigator
     public git_dirty : bool
     # the repo the scan reads, set before its thread starts
     public git_want  : string
+    # the folder whose repo the changes are read for (the edited
+    # file's, set by the host); null: the folder in view
+    public git_for   : path
     # the reference each repository's changes are read against, by
     # its root: HEAD until a commit is picked
     public git_refs  : map string [string]
@@ -498,6 +503,10 @@ class Navigator
         # scan reruns on its own thread, at most once a second
         now : i64 [ Au.epoch_millis[] ]
         if [ git_dirty && !git_busy && now - git_last >= 1000 ]
+            git_summarize[]
+        # the host's file moved to another repo: read it
+        if [ git_for && !git_busy && !pick_on && (!git_snap
+             || git_snap.base.compare[ git_sel_key[] ] != 0) ]
             git_summarize[]
 
     # the threads end before the code goes (a quit or a reload)
@@ -1035,7 +1044,7 @@ class Navigator
 
     # the browsed folder's home repo — arbitrary per location
     func repo_root [] -> path
-        base : path [ (nav_root) ? nav_root : project ]
+        base : path git_base[]
         rl : git_capture[ base, 'rev-parse --show-toplevel', false ]
         if [ rl.count == 0 ] return null
         return path rl[0]
@@ -1046,14 +1055,14 @@ class Navigator
         c : i32 [ (w - 24.0 * su) / (150.0 * su) ]
         return (c < 1) ? 1 : c
 
-    # reveal belongs to the asking view: never app state
+    # the changed files are the host's menu entries now: no band
     func commit_tab_rows [ w: f32, reveal: bool ] -> i32
-        if [ !git_snap || !git_snap.files || git_snap.files.count == 0 ]
-            return 0
-        c : i32 [ commit_cap[ w ] ]
-        r : i32 [ (git_snap.files.count + c - 1) / c ]
-        if [ !reveal && r > 3 ] r = 3
-        return r
+        return 0
+
+    # where the changes are read: the host's file, else the view's
+    func git_base [] -> path
+        if [ git_for ] return git_for
+        return (nav_root) ? nav_root : project
 
     # the files that differ from a reference in the browsed repo, paths
     # relative to its root: the tracked differences, then what is
@@ -1062,7 +1071,7 @@ class Navigator
     # what the changed-files scan covers: the repo of the folder in
     # view; a change of this string is the only thing that rescans
     func git_sel_key [] -> string
-        base : path [ (nav_root) ? nav_root : project ]
+        base : path git_base[]
         k : string '{base}'
         if [ !repo_tops ] repo_tops = map string [string] []
         if [ !repo_tops.contains[ k ] ]
@@ -2385,6 +2394,11 @@ NavHost NavApp
             if [ list.ux ] list.ux.will_animate = true
     func saved []
         if [ app ] app.saved[]
+    # the grid or rows chosen: kept with the app's state
+    func view_icons [ on: bool ]
+        if [ !app ] return
+        app.grid = on
+        app.saved[]
 
 # the navigator alone: the list over the whole window, the typed
 # text in a field at its top. started by orbiter from the bar, its
@@ -2405,14 +2419,28 @@ element navigator : trinity
     public  [ StatePersist ] repo_users   : vec string
     public  [ StatePersist ] docked_repos : vec string
     public  [ StatePersist ] self_user    : string
+    # the list as a grid of cards, else rows: as last chosen
+    public  [ Live, StatePersist ] grid   : bool
     intern  nav  : Navigator
     intern  host : NavApp
     # the host's find and folder as last taken
     intern  find_seen   : string
     intern  folder_seen : string
+    # its back and forward as last told to the host (-1 not yet)
+    intern  hist_told   : i32 [ -1 ]
+    # its folder as last told to the host
+    intern  root_told   : string
 
     # hosted, the window starts clear: orbiter's frost shows through
     public func screen_ground [] -> bool
+        return true
+
+    # the host's arrows: the folders it has been in
+    public func navigate [ dir: i32 ] -> bool
+        n : Navigator model[]
+        if [ !n || !n.nav_can[ dir ] ] return false
+        n.nav_step[ dir ]
+        if [ host ] host.changed[]
         return true
 
     func init []
@@ -2431,7 +2459,8 @@ element navigator : trinity
         nav = Navigator [ host: host, ux: ux, storage: 'navigator',
             project: rt, pins: pins, favorites: favorites,
             repo_users: repo_users,
-            docked_repos: docked_repos, self_user: self_user ]
+            docked_repos: docked_repos, self_user: self_user,
+            icons: grid ]
         host.nav = nav
         nav.start[]
         nav.build_rows[]
@@ -2451,11 +2480,31 @@ element navigator : trinity
         host.list   = (elements) ? elements[ 'list' ] : null
         host.opener = opener
         n.pump[ w ]
+        # its folder: the host's title bar shows it as its path
+        rs : string (n.nav_root) ? '{n.nav_root.absolute[]}' : ''
+        if [ rs.count > 0 && (!root_told || rs != root_told) ]
+            root_told = rs
+            set_title[ rs ]
+        # back and forward: told to the host when they change
+        ht : i32 [ ((n.nav_can[ -1 ]) ? 1 : 0)
+                   | ((n.nav_can[ 1 ]) ? 2 : 0) ]
+        if [ ht != hist_told ]
+            hist_told = ht
+            nav_state[ (ht & 1) != 0, (ht & 2) != 0 ]
+        # the host's list or grid (its bar's toggles)
+        if [ n.icons != grid ]
+            n.icons = grid
+            n.build_rows[]
+            saved[]
+            host.changed[]
         # the host's folder and text: its bar is the navigation
         fo : string (folder) ? folder : ''
         if [ fo.count > 0 && (!folder_seen || fo != folder_seen) ]
             folder_seen = fo
-            n.nav_root  = path fo
+            # a file given: its folder is the one shown
+            fp : path fo
+            n.nav_root  = (fp.exists[] && !fp.is_dir[])
+                ? fp.parent_dir[] : fp
             host.research[]
         fi : string (find) ? find : ''
         if [ !find_seen || fi != find_seen ]

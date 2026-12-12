@@ -66,7 +66,7 @@ BlurGround CodeBlur
         pi : i32 ev.pane_index
         if [ !nav && orb && pi >= 0 && orb.pane_live[ pi ] ]
             av : AppView orb.pane_av[ pi ]
-            nav = av && !av.ended && av.app_mod == 'navigator'
+            nav = av && !av.ended && orb.is_nav_av[ av ]
         if [ !nav && (ev.is_console || ev.is_empty) ] return
         stage = (nav) ? BlurStage.frost : BlurStage.blur
         round = (ev.free) ? 8.0 : 0.0
@@ -827,6 +827,8 @@ element EditorView
         url_ : bool [ orb[].url_entry_on
             && pane_index == orb[].active_pane ]
         if [ url_ ] inapp = false
+        # a navigator app: its search field at the foot, always up
+        if [ orb[].nav_in_pane[ pane_index ] ] inapp = false
         # every offset under the title is its height: none when hidden
         th_ : f32 [ (inapp) ? 0.0 : title_px[] ]
         # a free window's strip across its top, and a docked one's
@@ -850,8 +852,12 @@ element EditorView
         # the code's own bar at its foot (the console, the debugger):
         # only while the code is edited, never over its app
         # a file opened in its app (a rom from the shelf) is used,
-        # not edited: no debug bar
-        vw_ : bool [ orb[].pane_av[ pane_index ] && orb[].pane_av[ pane_index ].viewer ]
+        # not edited: no debug bar; the app's own source has one
+        pv_ : AppView orb[].pane_av[ pane_index ]
+        own_ : path (pv_) ? orb[].av_code[ pv_ ] : null
+        mine_ : bool [ own_ && to_ && to_.src
+            && '{own_.absolute[]}' == '{to_.src.absolute[]}' ]
+        vw_ : bool [ pv_ && pv_.viewer && !mine_ ]
         # the bar is a silver source's (or a program module's file):
         # a picture or any other file has nothing to run
         code_ : bool [ to_ && to_.src && (to_.src.ext[] == 'ag'
@@ -2078,6 +2084,15 @@ func orbiter.pane_below [ pi: i32 ] -> bool
     if [ !pv || !pv.bounds ] return false
     return split_rect[ pv ].y > 1.0
 
+# a window an app or file opens: the whole area, the others down
+# to the task bar; never a split (only a drag splits); its index
+func orbiter.pane_new [] -> i32
+    editor_slots += -1
+    pane_console += ''
+    dock_full[ editor_slots.count - 1 ]
+    active_pane = editor_slots.count - 1
+    return active_pane
+
 # a pane added: not a file yet, it opens on the nav list, where
 # the location gets picked (its title takes focus)
 func orbiter.pane_add []
@@ -2246,6 +2261,7 @@ func orbiter.split_side [ pi: i32, right: bool ] -> bool
         sq.push[ q ]
     if [ !right ] sq.push[ n ]
     seq_set[ sq ]
+    split_mark[ pi ]
     active_pane = pi
     save_session[]
     force_update[]
@@ -2488,7 +2504,7 @@ func orbiter.pane_views [] -> Elements
             # has under it
             gv : AppView (pane_live[ i ]) ? pane_av[ i ] : null
             t['ground{i}'] = WinGround [ topmost: true, hide: out,
-                frosted: gv && !gv.ended && gv.app_mod == 'navigator',
+                frosted: gv && !gv.ended && is_nav_av[ gv ],
                 animated: fo > 0.0,
                 opacity: seen * (1.0 - fo) * (1.0 - fo),
                 blur_px: fo * (2.0 - fo) * 36.0,
@@ -2656,8 +2672,10 @@ func orbiter.tab_drop [ pi: i32 ]
     k : i32 drop_kind[ ux.last_move, pi ]
     if [ (k >= 1 && k <= 3) || k == 7 ] dock_edge[ pi, k ]
     el [ k == 4 ] tab_dock[ pi ]
-    el [ k == 5 ] grp_join[ pi, drop_win ]
-    el [ k == 6 ] take_empty[ pi, drop_win ]
+    el [ k == 6 ]
+        # marked first: closing the empty one renumbers the rest
+        split_mark[ pi ]
+        take_empty[ pi, drop_win ]
     el [ k == 8 ] dock_full[ pi ]
     el [ k == 0 && grp_of[ pi ] >= 0 ] grp_leave[ pi, true ]
     if [ ux ] ux.restyle = true
@@ -2811,6 +2829,9 @@ func orbiter.pane_entry [ act: string ] -> bool
         || act.starts_with[ 'orb.inst:' ]
         || act == 'orb.prule'
         || act == 'orb.paneroot' || act.starts_with[ 'orb.pview:' ]
+        || act == 'orb.pnav' || act == 'orb.commit'
+        || act == 'orb.ghead'
+        || act.starts_with[ 'orb.gfile:' ]
         || act == 'orb.build' || act == 'orb.clean'
         || act == 'orb.con'
 
@@ -2851,8 +2872,6 @@ func orbiter.pane_menu []
     # program's window: for its app
     if [ f < 0 ]
         nm : string bar_title[]
-        dt : i32 [ nm.rindex_of[ '.' ] ]
-        if [ dt > 0 ] nm = nm.mid[ 0, dt ]
         if [ wa ] nm = win_app_name[ wa ]
         if [ nm.count == 0 ] nm = 'Pane'
         menu_items.push[ own_entry[ nm, 'orb.paneroot', 0 ] ]
@@ -2870,6 +2889,28 @@ func orbiter.pane_menu []
             at = (q > f + 1 && menu_items[ q - 1 ].rule) ? q - 1 : q
             break
     add : vec TrayEntry []
+    # its file's path: the navigator there, then each folder up
+    # to silver's (a drawer of its own, as a path piece's)
+    cf : string pane_code_file[ active_pane ]
+    if [ cf.count > 0 && !wa && !pane_browsing[ active_pane ] ]
+        add.push[ own_entry[ 'Navigate', 'orb.pnav', 1 ] ]
+        add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
+            action: 'orb.prule' ] ]
+        # its repo's changed files (each opens here), then Commit,
+        # whose page slides over the menu
+        gs : GitSnap nav.git_snap
+        if [ gs && gs.files && gs.files.count > 0 ]
+            # their heading: the files a level in under it
+            add.push[ own_entry[ 'Files Changed', 'orb.ghead', 1 ] ]
+            for [ f: string ] in gs.files
+                fp : path f
+                ge : TrayEntry own_entry[ fp.filename[],
+                    'orb.gfile:{f}', 2 ]
+                ge.check = ('{ed_src_of[ active_pane ]}' == f) ? 1 : 0
+                add.push[ ge ]
+            add.push[ own_entry[ 'Commit…', 'orb.commit', 1 ] ]
+            add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
+                action: 'orb.prule' ] ]
     # the window's console up or down
     if [ !use_mobile && pane_inst[ active_pane ] && !wa ]
         ce : TrayEntry own_entry[ 'Console', 'orb.con', 1 ]
@@ -3552,6 +3593,7 @@ func orbiter.close_pane [ pi: i32 ]
     free_drop[ pi ]
     pane_lists_drop[ pi ]
     if [ pane_hid && pi < pane_hid.count ] pane_hid.remove[ pi ]
+    if [ pane_split && pi < pane_split.count ] pane_split.remove[ pi ]
     if [ pane_grp && pi < pane_grp.count ] pane_grp.remove[ pi ]
     # the layout keeps the rest, renumbered
     lt : PaneNode tree[]
@@ -3942,12 +3984,31 @@ func orbiter.take_empty [ pi: i32, hit: i32 ]
     dock_settle[ (hit < pi) ? pi - 1 : pi, 0 ]
 
 # back in view as it was, and selected
+# split by the user (a tab dragged to an edge)
+func orbiter.in_split [ pi: i32 ] -> bool
+    return pane_split && pi >= 0 && pi < pane_split.count
+        && pane_split[ pi ]
+
+func orbiter.split_mark [ pi: i32 ]
+    if [ pi < 0 ] return
+    if [ !pane_split ] pane_split = vec bool []
+    while [ pane_split.count < editor_slots.count ]
+        pane_split.push[ false ]
+    if [ pi < pane_split.count ] pane_split[ pi ] = true
+
 func orbiter.unhide [ pi: i32 ]
     if [ !pane_hidden[ pi ] ] return
     # a group's member comes back in the group's place
     if [ grp_of[ pi ] >= 0 ]
         grp_show[ pi ]
         return
+    # docked and in no split of the user's: the whole area, the
+    # others down to the task bar (never a split made for it)
+    if [ !pane_floats[ pi ] && !in_split[ pi ] ]
+        for [ q: i32 0, q < editor_slots.count, q += 1 ]
+            if [ q != pi && !pane_floats[ q ] && !pane_hidden[ q ]
+                 && !pane_empty[ q ] ]
+                minimize[ q ]
     pane_hid[ pi ] = false
     raise_pane[ pi ]
     force_update[]
@@ -4057,26 +4118,6 @@ func orbiter.hide_window [ w: u64 ]
         if [ ux ] ux.restyle = true
         return
 
-# a group's other members beside the shown one's name, each its
-# own app name, in one order whichever is shown (those before it
-# left of its name, the rest right): a press shows it, a drag
-# takes it out
-func orbiter.group_tabs [ t: Elements, pre: string, mp: i32, x0: f32,
-                  uu: f32, before: bool ] -> f32
-    x : f32 x0
-    g : i32 grp_of[ mp ]
-    if [ g < 0 ] return x
-    for [ q: i32 ] in grp_members[ g ]
-        if [ q == mp || (q < mp) != before ] continue
-        gl : string pane_label[ q ]
-        gw : f32 [ min[ (f32[ gl.count ] * 9.5 + 22.0) * uu,
-                        360.0 * uu ] ]
-        t['{pre}gtab_{q}'] = MenuTop [ label: gl, at: -3,
-            pane: q, member: q, tab_on: true, other: true,
-            area: Region [ 'l{x}px t0 w{gw}px b0' ] ]
-        x += gw
-    return x
-
 # a close box let go over: its id says what it closes
 func orbiter.close_box [ box: element ]
     id : string box.id
@@ -4178,6 +4219,120 @@ func orbiter.pane_close_el [ t: Elements, pi: i32, xr: f32 ] -> f32
     t['ppanel_{pi}'] = bar_icon[ 'panel', 0.575, av.panel_on,
         false, xr - xc - cw, cw ]
     return xr - xc - cw
+
+# the file a window edits ('' none)
+func orbiter.ed_src_of [ pi: i32 ] -> string
+    ed : Editor pane_at[ pi ]
+    return (ed && ed.src) ? '{ed.src.absolute[]}' : ''
+
+# the commit page: back, the message, each changed file to take or
+# leave, the go (named for what it does there), what came of it
+func orbiter.commit_page_els [] -> Elements
+    t : Elements []
+    bk : TrayEntry back_entry[ 'Back' ]
+    mb : MenuBuild []
+    mb.row[ 'back', bk, -1, 0 ]
+    mb.finish[]
+    t['head'] = PanelRows [ elements: mb.out,
+        area: Region { l0 t0.3 r0 h1.35 } ]
+    gs : GitSnap nav.git_snap
+    ct : Contrib nav.contrib_of[]
+    st : RepoState (ct) ? ct.state : null
+    md : i32 [ (st) ? st.mode[] : 1 ]
+    gw : string [ (md == 2) ? 'Propose'
+        : ((md == 3) ? 'Update proposal' : 'Commit & push') ]
+    if [ ct && ct.busy ] gw = 'Sending…'
+    # at the foot: the message, the commit beside it (b in the
+    # second slot: the top's place from the bottom)
+    bw : f32 [ 6.4 ]
+    t['pc_msg'] = PageField [ label: 'message',
+        area: Region [ 'l0.6 b1.55 r{bw + 0.2} h1.2' ] ]
+    go : TrayEntry own_entry[ gw, 'orb.pgo', 1 ]
+    go.enabled = nav.commit_chosen[] > 0 && !(ct && ct.busy)
+    gb : MenuBuild []
+    gb.row[ 'pgo', go, -1, 0 ]
+    gb.finish[]
+    t['go'] = PanelRows [ elements: gb.out,
+        area: Region [ 'r0 b1.65 w{bw} h1.35' ] ]
+    # what the last send said, over the foot
+    foot : f32 [ 1.9 ]
+    nt : string [ (st && st.error && st.error.count > 0) ? st.error
+        : ((st && st.note) ? st.note : '') ]
+    if [ nt.count > 0 ]
+        t['pnote'] = PageNote [ label: nt,
+            wrong: st.error && st.error.count > 0,
+            area: Region [ 'l0.7 b{foot + 2.9} r0.7 h2.8' ] ]
+        foot += 3.0
+    # the files: a toggle row each (lit: the commit takes it), its
+    # changed lines at the right; they scroll between head and foot
+    if [ gs && gs.files ]
+        fr : element find_el[ a, 'pc_files' ]
+        fb : MenuBuild []
+        fb.view[ fr ]
+        for [ i: i32 0, i < gs.files.count, i += 1 ]
+            f : string gs.files[ i ]
+            fp : path f
+            fe : TrayEntry own_entry[ fp.filename[], 'orb.cfile', 1 ]
+            fe.check = (nav.commit_skips[ f ]) ? 0 : 1
+            c : FileChg (gs.chg) ? gs.chg[ f ] : null
+            if [ c ]
+                fe.diff = true
+                fe.adds = c.adds
+                fe.dels = c.dels
+            fb.row[ 'cf_{i}', fe, i, 0 ]
+        fb.finish[]
+        t['pc_files'] = PanelRows [ elements: fb.out,
+            area: Region [ 'l0 t1.8 r0 b{foot}' ] ]
+    return t
+
+# a file on the commit page pressed: in the commit or left out
+func orbiter.commit_file_flip [ i: i32 ]
+    gs : GitSnap nav.git_snap
+    if [ !gs || !gs.files || i < 0 || i >= gs.files.count ] return
+    nav.commit_skip_flip[ gs.files[ i ] ]
+    if [ ux ] ux.restyle = true
+
+# the commit page's go: its message, the files lit
+func orbiter.commit_page_go []
+    fe : element find_el[ a, 'pc_msg' ]
+    msg : string [ (fe && fe.edit) ? fe.edit.trim[] : '' ]
+    if [ msg.count == 0 ] return
+    ct : Contrib nav.contrib_of[]
+    gs : GitSnap nav.git_snap
+    if [ !ct || !ct.state || ct.busy || !gs || !gs.files ] return
+    pre : string '{ct.repo}/'
+    fs : vec string []
+    for [ f: string ] in gs.files
+        if [ f.starts_with[ pre ] && !nav.commit_skips[ f ] ]
+            fs.push[ f.mid[ pre.count, f.count - pre.count ] ]
+    if [ fs.count == 0 ] return
+    ct.start_send[ msg, fs, !ux.shift ]
+    if [ ux ] ux.restyle = true
+
+# an app's own source: its module's .ag, else where it came from
+func orbiter.av_code [ av: AppView ] -> path
+    own : path [ (av.src && av.src.ext[] == 'ag') ? av.src
+        : av.origin ]
+    return (own && own.exists[]) ? own : null
+
+# the window flips: its app's code in it (the app runs on behind
+# it), or the app again
+func orbiter.code_flip [ pi: i32 ]
+    if [ pi < 0 || pi >= editor_slots.count ] return
+    av : AppView pane_av[ pi ]
+    active_pane = pi
+    # no app here: a module's source runs, as the menu's Run does
+    if [ !av || av.ended ]
+        ed : Editor pane_at[ pi ]
+        if [ ed && ed.src && is_app_src[ ed.src ] ] pending_run = pi
+        force_update[]
+        return
+    if [ pane_live[ pi ] ]
+        own : path av_code[ av ]
+        if [ own ] bind_pane[ own, pi ]
+        pane_show_code[ pi ]
+    el pane_front[ pi, true ]
+    force_update[]
 
 # the app's outline: its toggle at x, lit open (the title after
 # it); the x after

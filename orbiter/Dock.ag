@@ -297,6 +297,10 @@ func orbiter.dock_edge [ pi: i32, side: i32 ]
     if [ side == 1 || side == 7 ] t.kids.insert[ lf, 0 ]
     el t.kids.push[ lf ]
     tree_set[ t ]
+    # it and the windows in view beside it: a split of the user's
+    for [ q: i32 0, q < editor_slots.count, q += 1 ]
+        if [ q == pi || (!pane_floats[ q ] && !pane_hidden[ q ]) ]
+            split_mark[ q ]
     dock_settle[ pi, side ]
 
 # out of its group, docked if free, in view
@@ -317,7 +321,7 @@ func orbiter.dock_settle [ dp: i32, side: i32 ]
     force_update[]
 
 # the window let go on the bar: the whole area. empty panes close;
-# the other docked windows join its group, behind it
+# the other docked windows go down to their task bar buttons
 func orbiter.dock_full [ pi: i32 ]
     dock_in[ pi ]
     dp : i32 [ pi ]
@@ -330,8 +334,7 @@ func orbiter.dock_full [ pi: i32 ]
     for [ q: i32 0, q < editor_slots.count, q += 1 ]
         if [ q == dp || pane_floats[ q ] || pane_out[ q ] ]
             continue
-        grp_join[ q, dp ]
-    grp_show[ dp ]
+        minimize[ q ]
     dock_settle[ dp, 8 ]
 
 # apps are toggles: one in view goes out of it (still running),
@@ -469,10 +472,10 @@ func orbiter.dock_icon_click [ di: DockIcon ]
     # active pane shows it over what it holds (no split)
     if [ !shift_down && di.module ]
         tp : i32 [ (fr) ? -1 : launch_pane[ md_ ] ]
-        # the selected window shows another running app: a window
-        # of its own, never a tab in its group (groups are made by
-        # hand); the launch once its editor is there
-        if [ tp < 0 && launch_tab < 0 && pane_app_on[ active_pane ] ]
+        # the selected window shows anything (code, an app): a
+        # window of its own, never a tab in its group (groups are
+        # made by hand); the launch once its editor is there
+        if [ tp < 0 && launch_tab < 0 && !pane_empty[ active_pane ] ]
             nt : i32 full_pane[]
             active_pane = nt
             launch_tab  = nt
@@ -784,9 +787,74 @@ func orbiter.pin_dock [ ae: AppEntry ]
     pin_off = null
     force_update[]
 
+# a card let go on the task bar: pinned before the first pin
+# icon right of x (moved there when pinned already)
+func orbiter.pin_at [ ae: AppEntry, x: f32 ]
+    if [ !ae || !ae.module || !ae.file ] return
+    pin_key_at[ '{ae.file}', x ]
+
+# a pin put before the first other pin icon right of x
+func orbiter.pin_key_at [ key: string, x: f32 ]
+    if [ !pins ] pins = vec string []
+    for [ i: i32 0, i < pins.count, i += 1 ]
+        if [ pins[ i ] == key ]
+            pins.remove[ i ]
+            break
+    at : i32 [ pins.count ]
+    tb : element find_el[ a, 'dock' ]
+    if [ tb && tb.elements ]
+        for [ te: element, tk: string ] in tb.elements
+            if [ !tk.starts_with[ 'ti_' ] || !te.bounds ] continue
+            ti : TaskWin cast TaskWin [ te ]
+            if [ !ti.pin || ti.pin.count == 0 || ti.pin == key ]
+                continue
+            if [ ti.win_pos.x + te.bounds.w * 0.5 <= x ] continue
+            for [ j: i32 0, j < pins.count, j += 1 ]
+                if [ pins[ j ] == ti.pin && j < at ] at = j
+    pins.insert[ key, at ]
+    nav.pins = pins
+    save_session[]
+    pin_off = null
+    force_update[]
+
+# a held pin let go: moved, it takes its new place; else a click
+func orbiter.task_release []
+    key : '{task_held}'
+    task_held = null
+    if [ ux ] ux.release_capture[ a ]
+    if [ task_moved ]
+        task_moved = false
+        # the place it was shown open at, among the other pins
+        if [ pins && task_slot >= 0 ]
+            for [ i: i32 0, i < pins.count, i += 1 ]
+                if [ pins[ i ] == key ]
+                    pins.remove[ i ]
+                    break
+            at : i32 [ 0 ]
+            k : i32 [ 0 ]
+            while [ at < pins.count && k < task_slot ]
+                if [ dock_pin[ pins[ at ] ] ] k += 1
+                at += 1
+            pins.insert[ key, at ]
+            nav.pins = pins
+            save_session[]
+        task_slot = -1
+        force_update[]
+        return
+    tb : element find_el[ a, 'dock' ]
+    if [ tb && tb.elements ]
+        for [ te: element, tk: string ] in tb.elements
+            if [ !tk.starts_with[ 'ti_' ] ] continue
+            ti : TaskWin cast TaskWin [ te ]
+            if [ ti.pin == key ]
+                task_icon_press[ ti ]
+                return
+
 # a bar chip's name: the window's or the app's own title, else
 # its argument, else the instance's name
 func orbiter.task_title [ av: AppView ] -> string
+    # the navigator's title is its folder: the bar's pieces show it
+    if [ is_nav_av[ av ] ] return 'navigator'
     wv : u64 window_of[ av ]
     if [ wv != 0 ]
         wt : string[ wlc_window_title[ wv ] ]
@@ -1033,7 +1101,7 @@ func orbiter.show_own [ iid: i32 ]
         set_active[ q ]
         if [ ux ] ux.restyle = true
         return
-    if [ pane_app_on[ active_pane ] ]
+    if [ !pane_empty[ active_pane ] ]
         nt : i32 full_pane[]
         active_pane = nt
         launch_tab  = nt
@@ -1126,3 +1194,538 @@ func orbiter.dock_pop_quit [ :: o: orbiter ] -> none
     o.dock_pop = null
     o.dock_find = ''
     o.force_update[]
+
+# the task bar's height in px (none on a phone)
+func orbiter.task_h [] -> f32
+    if [ use_mobile || hide_ui ] return 0.0
+    return round[ 1.6 * unit_px[] ]
+
+# the task bar: a button each open window; with the orbiter
+# menu up, its tabs instead
+func orbiter.task_els [] -> Elements
+    t : Elements []
+    h : f32 task_h[]
+    # at its right end: the time (a build or a take while they run)
+    bn : string bar_build[]
+    bp : i32 [ bar_build_f * 100.0 ]
+    bw : string [ (bp >= 0 && bp <= 100)
+        ? 'building {bn}  {bp}%' : 'building {bn}' ]
+    rs_ : i64 [ rec_sec ]
+    sz : string [ (rs_ % 60 < 10) ? '0' : '' ]
+    rw : string [ (sys_rec_by && sys_rec_by.count > 0)
+        ? 'recording {rs_ / 60}:{sz}{rs_ % 60}' : '' ]
+    ck : string clock_text[]
+    cm : string [ (rw.count > 0) ? rw : ((bn.count > 0) ? bw : ck) ]
+    t['task_clock'] = DeskClock [ label: cm, main: cm,
+        alt: (cm == ck) ? '' : ck,
+        area: Region [ 'r0+ t0 w{round[ h * 5.0 ]}px b0' ] ]
+    # the orbiter menu up: its tabs, no quick find (settings are
+    # not searched)
+    if [ sys_up[] ]
+        menu_tabs[ t, 0.0 ]
+        return t
+    # at its left end: quick find
+    t['qf_btn'] = BarButton [ icon: 'magnify', icon_fit: 0.42,
+        selected: qf_on, use_spacing: false,
+        area: Region [ 'l0 t0 w{h}px b0' ] ]
+    uu : f32 ux_unit[ ux ]
+    xr : f32 [ (ux && ux.root && ux.root.bounds)
+        ? ux.root.bounds.w : 0.0 ]
+    # the groups: the pins in the dock's order, then the other apps
+    # and files open, in the windows' order
+    keys : vec string []
+    pane : vec i32 []
+    if [ pins ]
+        for [ ps: string ] in pins
+            if [ !dock_pin[ ps ] ] continue
+            keys.push[ ps ]
+            pane.push[ -1 ]
+    np : i32 [ keys.count ]
+    for [ pi: i32 0, pi < editor_slots.count, pi += 1 ]
+        if [ pane_empty[ pi ] ] continue
+        ky : string task_key[ pi ]
+        if [ vec_has[ keys, ky ] ] continue
+        keys.push[ ky ]
+        pane.push[ pi ]
+    # a carried pin: out of the row, the others close up and open
+    # its place where the pointer is among the pins
+    held : i32 [ -1 ]
+    if [ task_moved && task_held ]
+        held = keys.index_of[ task_held ]
+    slot : i32 [ -1 ]
+    if [ held >= 0 && held < np ]
+        cx : f32 [ ux.mouse.x ]
+        x : f32 [ h ]
+        slot = 0
+        for [ i: i32 0, i < np, i += 1 ]
+            if [ i == held ] continue
+            gw : f32 task_group_w[ keys[ i ] ]
+            if [ x + gw * 0.5 < cx ] slot += 1
+            x += gw
+    task_slot = slot
+    # each group's place: its goal, eased toward from where it was
+    x : f32 [ h ]
+    k : i32 [ 0 ]
+    moving : bool [ false ]
+    for [ i: i32 0, i < keys.count, i += 1 ]
+        if [ i == held ] continue
+        if [ k == slot ] x += task_group_w[ keys[ held ] ]
+        gx : f32 task_eased[ keys[ i ], x ]
+        if [ max[ gx - x, x - gx ] > 0.5 ] moving = true
+        task_group_els[ t, keys[ i ], pane[ i ], i, gx, false ]
+        x += task_group_w[ keys[ i ] ]
+        k += 1
+    if [ held >= 0 ]
+        hx : f32 [ ux.mouse.x - h * 0.5 ]
+        task_eased[ keys[ held ], hx ]
+        task_group_els[ t, keys[ held ], pane[ held ], held, hx, true ]
+    task_easing = moving
+    return t
+
+# quick find: its words, then the windows, apps and files they
+# name (the navigator's index), then the whole navigator
+func orbiter.qf_items [] -> vec PopItem
+    out : vec PopItem []
+    q : string [ (qf_text) ? qf_text.lcase[] : '' ]
+    nw : i32 [ 0 ]
+    for [ pi: i32 0, pi < editor_slots.count && nw < 5, pi += 1 ]
+        if [ pane_empty[ pi ] ] continue
+        lb : string task_label[ pi ]
+        if [ q.count > 0 && lb.lcase[].index_of[ q ] < 0 ] continue
+        out.push[ PopItem [ icon: 'app', label: lb, act: 'w:{pi}' ] ]
+        nw += 1
+    if [ q.count == 0 ] return qf_bottom_up[ out ]
+    na : i32 [ 0 ]
+    for [ ae: AppEntry ] in app_entries[]
+        if [ na >= 5 ] break
+        if [ !ae.name || ae.name.lcase[].index_of[ q ] < 0 ] continue
+        out.push[ PopItem [ icon: 'play', label: ae.name,
+                            act: 'a:{ae.name}' ] ]
+        na += 1
+    if [ nav ]
+        nf : i32 [ 0 ]
+        for [ f: string ] in nav.index_search[ qf_text ]
+            if [ nf >= 8 ] break
+            fp : path f
+            out.push[ PopItem [ icon: 'files', label: fp.filename[],
+                                act: 'f:{f}' ] ]
+            nf += 1
+    out.push[ PopItem [ icon: 'magnify', label: 'Show all in navigator',
+                        act: 'all' ] ]
+    return qf_bottom_up[ out ]
+
+# the rows bottom up, the field last: it stays put as they change,
+# the best match just over it
+func orbiter.qf_bottom_up [ rows: vec PopItem ] -> vec PopItem
+    out : vec PopItem []
+    for [ i: i32 rows.count - 1, i >= 0, i -= 1 ]
+        out.push[ rows[ i ] ]
+    out.push[ PopItem [ field: true,
+                        label: 'find apps, files, windows' ] ]
+    return out
+
+# a row of it chosen
+func orbiter.qf_do [ act: string ]
+    qf_on = false
+    force_update[]
+    if [ !act || act.count < 1 ] return
+    if [ act == 'all' ]
+        if [ !nav_app || !nav_view ] nav_app_toggle[]
+        nav.find_text = qf_text
+        if [ ux ] ux.restyle = true
+        return
+    v : string act.mid[ 2, act.count - 2 ]
+    if [ act.starts_with[ 'w:' ] ]
+        pi : i32 [ v.integer_value[] ]
+        if [ pi < 0 || pi >= editor_slots.count ] return
+        if [ pane_hidden[ pi ] ] unhide[ pi ]
+        dock_choose[ pi ]
+        set_active[ pi ]
+    el [ act.starts_with[ 'a:' ] ]
+        for [ ae: AppEntry ] in app_entries[]
+            if [ ae.name == v ]
+                apps_pick[ -1, ae ]
+                break
+    el [ act.starts_with[ 'f:' ] && nav && nav.host ]
+        nav.host.open_file*[ path v ]
+    if [ ux ] ux.restyle = true
+
+func orbiter.qf_pick [ act: string :: o: orbiter ] -> none
+    o.qf_do[ act ]
+
+# Enter: the first row under the words
+func orbiter.qf_enter [ words: string :: o: orbiter ] -> none
+    # the row nearest the field: the best match
+    its : vec PopItem o.qf_items[]
+    for [ i: i32 its.count - 1, i >= 0, i -= 1 ]
+        it : PopItem its[ i ]
+        if [ it.act && it.act.count > 0 ]
+            o.qf_do[ it.act ]
+            return
+    o.qf_on = false
+    o.force_update[]
+
+func orbiter.qf_quit [ :: o: orbiter ] -> none
+    o.qf_on = false
+    o.force_update[]
+
+# each frame while it is up: the field focused once, its words read
+func orbiter.qf_frame []
+    if [ !qf_on || !ux ] return
+    pm : element find_el[ a, 'quickfind' ]
+    if [ !pm ] return
+    fe : element (pm.elements) ? pm.elements[ 'field' ] : null
+    if [ qf_focus && fe ]
+        qf_focus = false
+        ux.set_focus[ fe ]
+    tx : string [ (fe && fe.edit) ? '{fe.edit}' : '' ]
+    if [ !qf_text || tx != qf_text ]
+        qf_text = tx
+        force_update[]
+
+# a task button's menu: a window's show or minimize, close; an
+# app's new window, its place on the bar, and all its windows
+func orbiter.task_pop_items [] -> vec PopItem
+    out : vec PopItem []
+    tp : TaskWin task_pop
+    if [ !tp ] return out
+    ky : string [ (tp.pin && tp.pin.count > 0) ? tp.pin
+        : ((tp.pane >= 0) ? task_key[ tp.pane ] : '') ]
+    # its own window first; then its app's, the same on every one
+    if [ tp.pane >= 0 ]
+        if [ pane_hidden[ tp.pane ] || tp.pane != active_pane ]
+            out.push[ PopItem [ icon: 'app', label: 'Show',
+                                act: 'show' ] ]
+        el
+            out.push[ PopItem [ icon: 'minus', label: 'Minimize',
+                                act: 'min' ] ]
+    if [ tp.module && tp.file ]
+        out.push[ PopItem [ icon: 'add_instance', label: 'New window',
+                            act: 'new' ] ]
+    pinned : bool [ tp.pin && tp.pin.count > 0 ]
+    if [ pinned ]
+        out.push[ PopItem [ icon: 'minus',
+                            label: 'Remove from task bar',
+                            act: 'unpin' ] ]
+    el [ tp.module && tp.file ]
+        out.push[ PopItem [ icon: 'plus', label: 'Keep in task bar',
+                            act: 'pin' ] ]
+    n : i32 [ 0 ]
+    for [ pi: i32 0, pi < editor_slots.count, pi += 1 ]
+        if [ !pane_empty[ pi ] && task_key[ pi ] == ky ] n += 1
+    if [ n > 1 ]
+        out.push[ PopItem [ icon: 'minus', label: 'Minimize all',
+                            act: 'minall' ] ]
+        out.push[ PopItem [ icon: 'power', label: 'Close all',
+                            act: 'closeall', danger: true ] ]
+    if [ tp.pane >= 0 ]
+        out.push[ PopItem [ icon: 'power', label: 'Close',
+                            act: 'close', danger: true ] ]
+    return out
+
+# a row of it pressed: done on the next frame
+func orbiter.task_pop_pick [ act: string :: o: orbiter ] -> none
+    o.task_act = '{act}'
+    o.force_update[]
+
+func orbiter.task_pop_quit [ :: o: orbiter ] -> none
+    o.task_pop = null
+    o.force_update[]
+
+# a window closed as its close box does: its app ends with it
+func orbiter.task_close [ pi: i32 ]
+    if [ pi < 0 || pi >= editor_slots.count ] return
+    owned : bool [ pane_window[ pi ] != 0 ]
+    quit_app_in[ pi ]
+    if [ !owned ] close_pane[ pi ]
+
+# the pressed row's action, the menu put away
+func orbiter.task_pop_do []
+    act : string task_act
+    task_act = null
+    tp : TaskWin task_pop
+    task_pop = null
+    force_update[]
+    if [ !tp || !act ] return
+    ky : string [ (tp.pin && tp.pin.count > 0) ? tp.pin
+        : ((tp.pane >= 0) ? task_key[ tp.pane ] : '') ]
+    if [ act == 'show' ]
+        if [ pane_hidden[ tp.pane ] ] unhide[ tp.pane ]
+        dock_choose[ tp.pane ]
+        set_active[ tp.pane ]
+    el [ act == 'min' ] minimize[ tp.pane ]
+    el [ act == 'close' ] task_close[ tp.pane ]
+    el [ act == 'new' ]
+        dock_fresh = true
+        dock_icon_click[ DockIcon [ file: tp.file, module: tp.module,
+            program: tp.program, agi: tp.agi ] ]
+    el [ act == 'pin' || act == 'unpin' ]
+        if [ !pins ] pins = vec string []
+        key : '{tp.file}'
+        if [ act == 'unpin' ] key = '{tp.pin}'
+        at : i32 pins.index_of[ key ]
+        if [ act == 'unpin' && at >= 0 ] pins.remove[ at ]
+        if [ act == 'pin' && at < 0 ] pins.push[ key ]
+        nav.pins = pins
+        save_session[]
+    el [ act == 'minall' || act == 'closeall' ]
+        # from the end: a close renumbers the windows after it
+        for [ pi: i32 editor_slots.count - 1, pi >= 0, pi -= 1 ]
+            if [ pane_empty[ pi ] || task_key[ pi ] != ky ] continue
+            if [ act == 'minall' ] minimize[ pi ]
+            el task_close[ pi ]
+    if [ ux ] ux.restyle = true
+
+# a group's place shown: a step of filter_n toward x, kept by key
+func orbiter.task_eased [ ky: string, x: f32 ] -> f32
+    if [ !task_ek ] task_ek = vec string []
+    if [ !task_ex ] task_ex = vec f32 []
+    i : i32 task_ek.index_of[ ky ]
+    if [ i < 0 ]
+        task_ek.push[ ky ]
+        task_ex.push[ x ]
+        return x
+    v : f32 [ filter_n[ task_ex[ i ], x, 0.3, ux.frame_factor ] ]
+    if [ max[ v - x, x - v ] < 0.5 ] v = x
+    task_ex[ i ] = v
+    return v
+
+# a group's width: its icon and its windows' titles
+func orbiter.task_group_w [ ky: string ] -> f32
+    h : f32 task_h[]
+    w : f32 [ 0.0 ]
+    for [ pi: i32 0, pi < editor_slots.count, pi += 1 ]
+        if [ pane_empty[ pi ] || task_key[ pi ] != ky ] continue
+        w += task_title_w[ pi ]
+    return (w > 0.0) ? round[ h * 0.76 ] + w : h
+
+# a window's title button's width: 10 in, the name, 12 after it
+func orbiter.task_title_w [ pi: i32 ] -> f32
+    uu : f32 ux_unit[ ux ]
+    tw : f32 task_text_w[ task_label[ pi ] ]
+    return round[ min[ tw + 22.0 * uu, 220.0 * uu ] ]
+
+# a task bar label's width, measured in its font where the screen
+# is up
+func orbiter.task_text_w [ nm: string ] -> f32
+    uu : f32 ux_unit[ ux ]
+    cv : Canvas (ux) ? ux.screen : null
+    if [ !cv ] return f32[ nm.count ] * 8.0 * uu
+    fp : i32 [ round[ 17.0 * uu ] ]
+    cv.set_font[ shared_font[ cv,
+        'fonts/BarlowCondensed-Regular.ttf', fp ] ]
+    cv.font_size[ f32[ fp ] ]
+    tw : f32 [ cv.measure_text[ nm ].w ]
+    cv.set_font[ null ]
+    return tw
+
+# a group at x: its icon (a pin's, else its first window's app or
+# file), then its windows' titles; lift: carried, over the others
+func orbiter.task_group_els [ t: Elements, ky: string, pi: i32,
+                              n: i32, x: f32, lift: bool ]
+    h : f32 task_h[]
+    # its first window shares the icon's button
+    fp : i32 [ -1 ]
+    for [ q: i32 0, q < editor_slots.count && fp < 0, q += 1 ]
+        if [ !pane_empty[ q ] && task_key[ q ] == ky ] fp = q
+    on : bool [ fp >= 0 ]
+    # the icon's room, then the title as a title button has it
+    bw : f32 [ (on) ? round[ h * 0.76 ] + task_title_w[ fp ] : h ]
+    lb : string [ (on) ? task_label[ fp ] : '' ]
+    sel : bool [ on && fp == active_pane && !pane_hidden[ fp ] ]
+    # its windows: the last one's button closes the app's box
+    nw : i32 [ 0 ]
+    for [ q: i32 0, q < editor_slots.count, q += 1 ]
+        if [ !pane_empty[ q ] && task_key[ q ] == ky ] nw += 1
+    mn : bool [ on && pane_hidden[ fp ] ]
+    if [ pi < 0 ]
+        pp : path ky
+        pf : string pin_facts[ ky ]
+        ism : bool [ pf.index_of[ "m" ] >= 0 ]
+        prg : bool [ pf.index_of[ "x" ] >= 0 ]
+        t[ 'ti_{n}' ] = TaskWin [ label: lb, file: pp, module: ism,
+            program: prg, pin: ky, iid: -1, pane: fp,
+            agi: (ism) ? path '{install_root[]}/export/{install_name_of[ pp.filename[] ]}.agi' : null,
+            icon_file: (prg)
+                ? program_icon_named[ '', pp.filename[] ] : null,
+            selected: sel, minimized: mn, topmost: lift,
+            open: on, joined: on, edge_l: on, edge_r: nw == 1,
+            area: Region [ 'l{x}px t0 w{bw}px b0' ] ]
+    el
+        av : AppView task_av[ pi ]
+        ed : Editor pane_at[ pi ]
+        af : path (av) ? inst_reg[].app_dir[ av ] : null
+        # a window no instance made: its program's own icon
+        wv : u64 pane_window[ pi ]
+        wp : string window_program[ pi ]
+        # a file's window: the editor's icon
+        ced : bool [ !af && ed && ed.src ]
+        if [ ced ] af = editor_dir[]
+        ff : path [ (af) ? af
+            : path [ (wp.count > 0) ? wp : 'window' ] ]
+        wi : path [ (wv != 0 && !av && wp.count > 0)
+            ? program_icon_named[ string[ wlc_window_app[ wv ] ], wp ]
+            : null ]
+        t[ 'ti_{n}' ] = TaskWin [ label: lb, file: ff,
+            module: af != null, iid: (av) ? av.iid : -1, pane: fp,
+            agi: (af) ? path '{install_root[]}/export/{install_name_of[ af.filename[] ]}.agi' : null,
+            icon_file: (av && window_of[ av ] != 0 && !av.origin)
+                ? program_icon[ av ] : wi,
+            selected: sel, minimized: mn, topmost: lift,
+            open: true, joined: true, edge_l: true, edge_r: nw == 1,
+            area: Region [ 'l{x}px t0 w{bw}px b0' ] ]
+    tb : TaskWin cast TaskWin [ t[ 'ti_{n}' ] ]
+    task_titles[ t, ky, x + bw, fp, lift, tb ]
+
+# the app a window shows on the task bar: running and in front
+# (its window, or its app over its code); a file's window, none
+func orbiter.task_av [ pi: i32 ] -> AppView
+    av : AppView pane_instance[ pi ]
+    if [ !av || av.ended || av.held ] return null
+    if [ pane_window[ pi ] != 0 ] return av
+    if [ av.slot < 0 || !pane_live[ pi ] ] return null
+    return av
+
+# a window's name on the task bar: its app's title, else its file's
+func orbiter.task_label [ pi: i32 ] -> string
+    ed : Editor pane_at[ pi ]
+    if [ !task_av[ pi ] && ed && ed.src ] return ed.src.filename[]
+    return pane_label[ pi ]
+
+# what groups a window on the task bar: its app's folder (a pin's
+# path), a program's pin, else the file it shows
+func orbiter.task_key [ pi: i32 ] -> string
+    # a program's window too: the instance that made it (steam's)
+    av : AppView task_av[ pi ]
+    af : path (av) ? inst_reg[].app_dir[ av ] : null
+    if [ af && nav.is_pinned[ af ] ] return '{af}'
+    if [ av && window_of[ av ] != 0 && !av.origin ]
+        pk : string pin_key_of[ av ]
+        if [ pk.count > 0 ] return pk
+    if [ af ] return '{af}'
+    # a file's window: the editor's, one group for them all
+    ed : Editor pane_at[ pi ]
+    return (ed && ed.src) ? '{editor_dir[]}' : 'w{pi}'
+
+# a group's icon lit while one of its windows is chosen
+func orbiter.task_lit [ ky: string ] -> bool
+    if [ active_pane < 0 || pane_empty[ active_pane ]
+         || pane_hidden[ active_pane ] ] return false
+    return task_key[ active_pane ] == ky
+
+# the titles of a group's windows from x, but skip's (the icon's)
+func orbiter.task_titles [ t: Elements, ky: string, x0: f32,
+                           skip: i32, lift: bool, app: TaskWin ]
+    x : f32 [ x0 ]
+    for [ pi: i32 0, pi < editor_slots.count, pi += 1 ]
+        if [ pi == skip || pane_empty[ pi ] || task_key[ pi ] != ky ]
+            continue
+        w : f32 task_title_w[ pi ]
+        # the app's last window: the right edge of its box
+        lt : bool [ true ]
+        for [ q: i32 pi + 1, q < editor_slots.count, q += 1 ]
+            if [ q != skip && !pane_empty[ q ] && task_key[ q ] == ky ]
+                lt = false
+        # its app's, for its menu (its icon is the first button's)
+        t[ 'tw_{pi}' ] = TaskWin [ label: task_label[ pi ],
+            file: app.file, module: app.module, program: app.program,
+            agi: app.agi, pin: app.pin, iid: app.iid,
+            pane: pi, selected: pi == active_pane && !pane_hidden[ pi ],
+            minimized: pane_hidden[ pi ], topmost: lift, open: true,
+            edge_r: lt,
+            # 2 px over the one before: the top and bottom lines meet
+            area: Region [ 'l{x - 2.0}px t0 w{w + 2.0}px b0' ] ]
+        x += w
+
+# a task bar icon: a pin as the dock's, a running app shown or
+# hidden, a file's window as its title
+func orbiter.task_icon_press [ ti: TaskWin ]
+    # with its first window: that window, as its title would
+    if [ ti.pane >= 0 ] task_win_press[ ti.pane ]
+    el [ ti.pin && ti.pin.count > 0 ]
+        dock_icon_click[ DockIcon [ file: ti.file, module: ti.module,
+            program: ti.program, agi: ti.agi ] ]
+    el [ ti.iid >= 0 ] dock_run_click[ ti.iid ]
+    el [ ti.pane >= 0 ] task_win_press[ ti.pane ]
+    if [ ux ] ux.restyle = true
+
+# the top bar's left end: orbiter's button, its width
+func orbiter.home_els [ t: Elements ] -> f32
+    ow : f32 [ round[ bar_units[] * unit_px[] * 2.25 ] ]
+    t['bar_orbiter'] = BarHome [
+        buttons: vec string [] [ 'bar_orbiter' ],
+        icon_ids: vec string [] [ 'orbiter4' ], manual: true,
+        sel_mask: (sys_up[]) ? 1 : 0,
+        # lit: the blue of the menu's icons
+        rest_fill: rgba [ '#0000' ],
+        lit_fill: (ux && ux.st) ? ux.st.theme_color[ '#2f4fd0cc' ]
+            : rgba [ '#2f4fd0cc' ],
+        seg_radius: 0.0, use_spacing: false, icon_scale: 0.605,
+        area: Region [ 'l0 t0 w{ow}px b0' ] ]
+    return ow
+
+# the orbiter menu up: its tabs on the task bar from x
+func orbiter.menu_tabs [ t: Elements, x0: f32 ] -> f32
+    x : f32 [ x0 ]
+    h : f32 task_h[]
+    uu : f32 ux_unit[ ux ]
+    xr : f32 [ (ux && ux.root && ux.root.bounds)
+        ? ux.root.bounds.w : 0.0 ]
+    # the menu's tabs: the apps (the desktop's grid), then each
+    # view; the shown one lit
+    ids : vec string [] [ 'sv_apps' ]
+    for [ k: string ] in sys_strip_ids[]
+        ids.push[ k ]
+    net : Wifi wifi_shared[]
+    for [ ky: string ] in ids
+        pn : string [ (ky.starts_with[ 'sv_' ])
+            ? ky.mid[ 3, ky.count - 3 ] : '' ]
+        ic : string [ (pn == 'apps') ? 'apps_grid'
+            : ((pn == 'scenes') ? 'saturn'
+            : ((pn == 'themes') ? 'material/palette'
+            : ((pn == 'wifi') ? net.mark[]
+            : ((pn == 'bluetooth') ? bt_shared[].mark[]
+            : ((pn == 'sound') ? 'volume_up'
+            : ((ky == 'reload_ready') ? 'recycle'
+            : ((pn.count > 0) ? pn : 'power'))))))) ]
+        cap : string pn.mid[ 0, 1 ].ucase[]
+        nm : string [ (pn == 'wifi') ? 'Wi-Fi'
+            : ((pn.count > 0) ? '{cap}{pn.mid[ 1, pn.count - 1 ]}'
+            : ((ky == 'reload_ready') ? 'Reload' : 'Power')) ]
+        on : bool [ (pn == 'apps') ? sys_view.count == 0
+            : (pn.count > 0 && sys_view == pn) ]
+        # 3 in, the icon and its gap (39), the name, 15 after it
+        w : f32 [ round[ (39.0 + 15.0) * uu + task_text_w[ nm ] ] ]
+        if [ x + w > xr ] break
+        t[ 'tc_{ky}' ] = TaskCell [ icon_id: ic, label: nm,
+            selected: on, area: Region [ 'l{x}px t0 w{w}px b0' ] ]
+        x += w
+    return x
+
+# a window's button: in view and chosen, it goes down; else it
+# comes up and is chosen
+func orbiter.task_win_press [ pi: i32 ]
+    if [ pi < 0 || pi >= editor_slots.count ] return
+    if [ pi == active_pane && !pane_hidden[ pi ] ]
+        minimize[ pi ]
+    el
+        if [ pane_hidden[ pi ] ] unhide[ pi ]
+        dock_choose[ pi ]
+        set_active[ pi ]
+    if [ ux ] ux.restyle = true
+    force_update[]
+
+# a menu tab: its view shows (the apps: the desktop's grid)
+func orbiter.task_cell_press [ ky: string ]
+    if [ !ky.starts_with[ 'sv_' ] ]
+        sys_pick[ ky ]
+        return
+    vw : string ky.mid[ 3, ky.count - 3 ]
+    nv : string [ (vw == 'apps') ? '' : vw ]
+    # the tab already shown: the whole panel shuts
+    if [ sys_view == nv ]
+        drawer_shut[]
+        if [ ux ] ux.restyle = true
+        return
+    sys_view = nv
+    if [ ux ] ux.restyle = true

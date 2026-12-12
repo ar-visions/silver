@@ -179,17 +179,135 @@ Button BarClock
                 fill_color: #4d3dbcaa
     }
 
-# the time painted on the desktop, its lower right
+# a theme in the orbiter menu's Themes: its name, its colours
+# at its right; lit while in use
+Button ThemeRow
+    public swatch : vec string
+    style : CSS {
+        layers.body:
+            fill_color: #0000
+            stroke_width: 0 0 1 0
+            stroke_color: #ffffff10
+            box_shadow: inset 0 0 10px #c890ff08
+            near_inset: 6.0
+            near_inset_color: #d298ffff
+        layers.face:
+            label_size: 18
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            label_color: #e8e8ee
+            label_align: 0.0 0.5
+            label_offset: 14 0
+        :hovered
+            layers.body:
+                fill_color: #ffffff10
+        :selected
+            layers.body:
+                fill_color: #4d3dbcaa
+    }
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds || !swatch ]
+            return
+        cv : Canvas w.screen
+        sz : f32 [ round[ bounds.h * 0.46 ] ]
+        gap : f32 [ round[ sz * 0.25 ] ]
+        x : f32 [ bounds.w - 14.0 - f32[ swatch.count ] * (sz + gap) ]
+        y : f32 [ round[ (bounds.h - sz) * 0.5 ] ]
+        for [ c: string ] in swatch
+            cv.fill_color[ rgba [ c ] ]
+            cv.rounded[ 4.0, 4.0, 4.0, 4.0 ]
+            cv.rect_to[ x, y, sz, sz ]
+            cv.paint[]
+            x += sz + gap
+        cv.rounded[ 0.0, 0.0, 0.0, 0.0 ]
+
+# an app menu's foot: its app's icon, full size, centred
+element MenuAppIcon
+    public file      : path
+    public module    : bool
+    public agi       : path
+    public icon_file : path
+    # pressed: it eases to the side, its facts (name, value) beside it
+    public info      : bool
+    public rows      : vec string
+    mutable app_icon : AppIcon
+    mutable side     : f32
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds || !file ]
+            return
+        ai : AppIcon app_icon
+        if [ !ai || '{ai.file}' != '{file}'
+             || '{ai.icon_file}' != '{icon_file}' ]
+            app_icon = AppIcon [ file: file, module: module, agi: agi,
+                icon_file: icon_file ]
+        goal : f32 [ (info) ? 1.0 : 0.0 ]
+        side = filter_n[ side, goal, 0.25, w.frame_factor ]
+        if [ max[ side - goal, goal - side ] < 0.01 ] side = goal
+        el
+            needs_frame = true
+            w.will_animate = true
+        cv : Canvas w.screen
+        # centred, or at the left at 60% when its facts show
+        big : f32 [ min[ bounds.w, bounds.h ] * 0.84 ]
+        sz : f32 [ round[ big * (1.0 - 0.4 * side) ] ]
+        cx : f32 [ (bounds.w - sz) * 0.5 ]
+        lx : f32 [ round[ bounds.w * 0.06 ] ]
+        app_icon.paint[ cv, round[ cx + (lx - cx) * side ],
+                        round[ (bounds.h - sz) * 0.5 ], sz ]
+        if [ side <= 0.0 || !rows || rows.count < 2 ] return
+        # the facts: a dim name over its value, a pair a row
+        un : f32 ux_unit[ w ]
+        tx : f32 [ lx + big * 0.6 + round[ 14.0 * un ] ]
+        tw : f32 [ bounds.w - tx - round[ 10.0 * un ] ]
+        n : i32 [ rows.count / 2 ]
+        rh : f32 [ round[ 40.0 * un ] ]
+        y : f32 [ round[ (bounds.h - rh * f32[ n ]) * 0.5 ] ]
+        ff : string 'fonts/BarlowCondensed-Regular.ttf'
+        fs : i32 [ round[ 13.0 * un ] ]
+        fv : i32 [ round[ 17.0 * un ] ]
+        cv.save[]
+        cv.set_opacity[ side ]
+        for [ i: i32 0, i < n, i += 1 ]
+            cv.set_font[ shared_font[ cv, ff, fs ] ]
+            cv.fill_color[ rgba [ '#ffffff77' ] ]
+            cv.draw_text[ rows[ i * 2 ], rect [ x: tx, y: y, w: tw,
+                h: round[ 16.0 * un ] ], vec2f [ 0.0, 0.5 ],
+                vec2f [ 0.0, 0.0 ], Overflow.ellipsis, null, true ]
+            cv.set_font[ shared_font[ cv, ff, fv ] ]
+            cv.fill_color[ rgba [ '#e8e8ee' ] ]
+            vy : f32 [ y + round[ 16.0 * un ] ]
+            cv.draw_text[ rows[ i * 2 + 1 ], rect [ x: tx, y: vy,
+                w: tw, h: round[ 20.0 * un ] ], vec2f [ 0.0, 0.5 ],
+                vec2f [ 0.0, 0.0 ], Overflow.ellipsis, null, true ]
+            y += rh
+        cv.set_font[ null ]
+        cv.restore[]
+
+# the time at the task bar's right end
 Button DeskClock
     style : CSS {
         layers.body:
             fill_color: #0000
         layers.face:
             label_color: #e8e8ee
-            label_size: 22
+            label_size: 17
             label_font: 'fonts/BarlowCondensed-Regular.ttf'
-            label_align: 1.0 1.0
+            label_align: 1.0 0.5
+            label_offset: -12 0
     }
+    # what it shows, and the time shown in its place while hovered
+    # (a build's or a take's line has it under)
+    public main : string
+    public alt  : string
+
+    public func tick [ w: Window ]
+        m : string [ (main) ? main : '' ]
+        want : string [ (hovered && alt && alt.count > 0) ? alt : m ]
+        cur : string [ (label) ? label : '' ]
+        if [ cur == want ] return
+        label    = want
+        pristine = false
 
 # the mobile network at the bar's right end: four rising bars, lit
 # by the signal, and the carrier's name; a press opens the phone
@@ -633,6 +751,10 @@ element MenuPanel
     public filter : string
     # the entry the arrow keys chose (-1 none)
     public lit    : i32 [ -1 ]
+    # after the rows, at the panel's foot when there is room, else
+    # scrolled to under them; its height in px
+    public foot   : element
+    public foot_h : f32
     # the filter the rows last showed: a new one starts them at
     # their top, at once
     mutable seen_filter : string
@@ -679,6 +801,13 @@ element MenuPanel
         mb.finish[]
         mb.keep_lit[ rw ]
         rows : Elements mb.out
+        if [ foot && foot_h > 0.0 && !fl && rw && rw.bounds
+             && rw.fc > 0.0 ]
+            u  : f32 [ rw.fc ]
+            fh : f32 [ foot_h / u ]
+            room : f32 [ rw.bounds.h / u - mb.height[] - fh ]
+            foot.area = Region [ 'l0 t{max[ room, 0.3 ]}+ r0 h{fh}' ]
+            rows[ 'app_icon' ] = foot
         t[ 'rows' ] = PanelRows [ elements: rows,
             area: Region [ (fl) ? 'l0 t0.3 r0 b2.2' : 'l0 t0.3 r0 b0' ] ]
         if [ fl ]
@@ -726,9 +855,13 @@ Layer DrawerGround
         # paints it under the ui), not a blur of what is under it
         if [ dr inherits SystemDrawer ]
             gi : Texture w.ground_image[]
+            # the theme turns its hue as it does the selection's
+            tn : f32 [ (orb) ? theme_turn[ orb.ui_theme ] : 0.0 ]
             if [ gi ]
+                if [ tn != 0.0 ] cv.color_filter[ tn, 1.0, 1.0 ]
                 cv.draw_image[ gi, rect [ x: -ox, y: -oy,
                     w: w.root.bounds.w, h: w.root.bounds.h ] ]
+                cv.color_filter[ 0.0, 1.0, 1.0 ]
             el
                 cv.fill_color[ w.solid_color ]
                 cv.rect_to[ bounds.x, bounds.y, bounds.w, bounds.h ]
@@ -756,7 +889,7 @@ Layer DrawerGround
             if [ b ]
                 cv.draw_image[ b.color[], rect [ x: -ox, y: -oy,
                     w: w.root.bounds.w, h: w.root.bounds.h ] ]
-            cv.fill_color[ '#140a2a99' ]
+            cv.fill_color[ w.st.theme_color[ '#140a2a99' ] ]
             cv.rect_to[ bounds.x, bounds.y, bounds.w, bounds.h ]
             cv.paint[]
         # a faint line down each side (painted here: style layers on
@@ -839,6 +972,10 @@ element MenuPage
     public info  : bool
     # a folder's page of fields: its go row sends them
     public form  : bool
+    # the commit page: its go row sends the commit
+    public commit : bool
+    # the Dictate page: its rows are its own
+    public dictate : bool
 
     # the panel's rows edge to edge: a line over them (its own last
     # rule is the line under them)
@@ -860,8 +997,13 @@ element MenuPage
         if [ !e || !orb || !(e inherits TrayRow) ] return
         row : cast TrayRow [ e ]
         if [ info ] orb.app_info_pick[ row.entry ]
+        el [ dictate ] orb.dict_pick[ row.id ]
         el [ form && row.id == 'pgo' ]
             orb.fold_page_go[]
+        el [ commit && row.id == 'pgo' ]
+            orb.commit_page_go[]
+        el [ commit && row.id.starts_with[ 'cf_' ] ]
+            orb.commit_file_flip[ row.entry ]
         el orb.menu_page_back[]
 
 # the exchange's ground: the menus' slideout, the window's width
@@ -998,3 +1140,202 @@ element SysStrip
         ids : vec string o.sys_strip_ids[]
         i : i32 [ (tap_x + shift) / o.strip_cell[] ]
         if [ i >= 0 && i < ids.count ] o.sys_pick[ ids[ i ] ]
+
+# the task bar along the window's foot: its ground and the line
+# over it
+element TaskFoot
+    style : CSS {
+        layers.ground:
+            fill_color: #140a2aee
+        layers.line:
+            area: l0 t0 r0 h1px
+            fill_color: #ffffff14
+    }
+
+# a window's button on the task bar: its name; lit while chosen,
+# dim while minimized
+BarButton TaskWin
+    public minimized : bool
+    # an app with windows open: its border, lit by the pointer
+    public open      : bool
+    # its icon and its first window's title in one button
+    public joined    : bool
+    # an app's box: its left edge on its first button, its right on
+    # its last; pipes between
+    public edge_l    : bool
+    public edge_r    : bool
+    # an app's icon alone: its file, module and pin; its windows'
+    # titles are the buttons after it
+    public file      : path
+    public module    : bool
+    public program   : bool
+    public agi       : path
+    public icon_file : path
+    public pin       : string
+    public iid       : i32
+    public pane      : i32
+    mutable app_icon : AppIcon
+    style : CSS {
+        # the pointer's light inside the button, no edge
+        layers.body:
+            stroke_width: 0
+            box_shadow: inset 0 0 10px #c890ff10
+            near_inset: 6.0
+            near_inset_color: #d298ffff
+        layers.face:
+            label_size: 17
+            label_align: 0.0 0.5
+            label_offset: 10 0
+        :open
+            layers.body:
+                stroke_width: 1 0 1 0
+                # opaque: two buttons' line ends overlap with no seam
+                stroke_color: #453e57
+                near_border: true
+        :edge_l
+            layers.body:
+                stroke_width: 1 0 1 1
+        :edge_r
+            layers.body:
+                stroke_width: 1 1 1 0
+        :edge_l&edge_r
+            layers.body:
+                stroke_width: 1
+        :joined
+            layers.face:
+                label_offset: 50 0
+        :minimized
+            layers.face:
+                label_color: #e8e8ee80
+    }
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        # within an app's box, a pipe at its right short of the top
+        # and bottom: the break before its next window
+        if [ open && !edge_r ]
+            gap : f32 [ round[ bounds.h * 0.26 ] ]
+            w.screen.fill_color[ rgba [ '#ffffff2a' ] ]
+            w.screen.rect_to[ bounds.w - 1.0, gap, 1.0,
+                              bounds.h - gap * 2.0 ]
+            w.screen.paint[]
+        # a later window's title carries its app's file: no icon
+        if [ !file || (open && !joined) ] return
+        ai : AppIcon app_icon
+        if [ !ai || '{ai.file}' != '{file}'
+             || '{ai.icon_file}' != '{icon_file}' ]
+            app_icon = AppIcon [ file: file, module: module, agi: agi,
+                icon_file: icon_file ]
+        # at its left, beside its title; alone, centred
+        isz : f32 [ round[ bounds.h * 0.6 ] ]
+        ix : f32 [ (label && label.count > 0) ? round[ bounds.h * 0.16 ]
+            : round[ (bounds.w - isz) * 0.5 ] ]
+        app_icon.paint[ w.screen, ix, round[ (bounds.h - isz) * 0.5 ],
+                        isz ]
+
+# a menu tab on the task bar: its icon, then its title; lit while
+# its view shows
+BarButton TaskCell
+    public icon_id : string
+    mutable svg    : SVGModel
+    mutable svg_id : string
+    style : CSS {
+        layers.face:
+            label_align: 0.0 0.5
+            label_offset: 39 0
+    }
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : Canvas w.screen
+        if [ !svg || svg_id != icon_id ]
+            svg_id = icon_id
+            ip : path 'images/material/{icon_id}.svg'
+            if [ !ip.exists[] ] ip = path 'images/{icon_id}.svg'
+            svg = (ip.exists[]) ? SVGModel [ ip ] : null
+        if [ !svg ] return
+        isz : f32 [ round[ bounds.h * 0.42 ] ]
+        cv.fill_color[ rgba [ '#ffffff' ] ]
+        cv.draw_svg[ svg, round[ bounds.h * 0.2 ] + 3.0,
+                     round[ (bounds.h - isz) * 0.5 ], isz, isz ]
+
+# the Dictate page's text: four lines, wrapping; Enter a new line,
+# ctrl / cmd + Enter sends; Esc is the page's (drops it all)
+element DictBox
+    focusable : true
+    style : CSS {
+        layers.body:
+            fill_color: #ffffff0a
+            radius: 8
+            stroke_width: 1
+            stroke_color: #ffffff18
+            near_border: true
+            near_inset: 2.0
+            near_inset_color: #c890ffaa
+        :focused
+            layers.body:
+                fill_color: #4d3dbc33
+                stroke_color: #806bff
+    }
+
+    func put [ s: string ]
+        t : string [ (edit) ? edit : '' ]
+        edit     = t + s
+        sel_col  = edit.count
+        anchor_col = sel_col
+        pristine = false
+
+    public func on_char [ ev: Event ]
+        if [ !ev.key.text ] return
+        put[ ev.key.text ]
+        ev.no_default = true
+
+    public func on_key [ ev: Event ]
+        if [ !ev.key.state ] return
+        k : i32 [ ev.key.unicode ]
+        mod : bool [ ev.key.ctrl || ev.key.meta ]
+        t : string [ (edit) ? edit : '' ]
+        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        if [ k == 257 || k == 335 ]
+            if [ mod && orb ] orb.dict_pick[ 'pgo' ]
+            el put[ "\n" ]
+        el [ k == 259 ]
+            if [ t.count > 0 ]
+                edit     = t.mid[ 0, t.count - 1 ]
+                sel_col  = edit.count
+                anchor_col = sel_col
+                pristine = false
+        el [ mod && k == 86 && ux ]
+            put[ ux.get_clipboard[] ]
+        el [ mod && k == 65 ]
+            sel_col    = t.count
+            anchor_col = 0
+        el return
+        ev.no_default = true
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : Canvas w.screen
+        un : f32 ux_unit[ w ]
+        pd : f32 [ round[ 12.0 * un ] ]
+        t : string [ (edit) ? edit : '' ]
+        bf : string 'fonts/BarlowCondensed-Regular.ttf'
+        cv.set_font[ shared_font[ cv, bf, label_px[ cv, 18.0 ] ] ]
+        cv.fill_color[ (t.count > 0) ? '#ffffff' : '#ffffff60' ]
+        # a caret at the end while it has the keys
+        shown : string [ (t.count > 0) ? t : 'what to say' ]
+        if [ focused && t.count > 0 ] shown = '{t}▏'
+        # each line its own wrapped run, under the last
+        lh : f32 cv.get_line_height[]
+        tw : f32 [ bounds.w - pd * 2.0 ]
+        y  : f32 [ pd * 0.6 ]
+        for [ ln: string ] in shown.split[ "\n" ]
+            n : f32 [ ceil[ cv.measure_text[ ln ].w / tw ] ]
+            if [ n < 1.0 ] n = 1.0
+            if [ y + lh > bounds.h ] break
+            cv.draw_text[ ln, rect [ x: pd, y: y, w: tw, h: lh * n ],
+                vec2f [ 0.0, 0.0 ], vec2f [ 0.0, 0.0 ], Overflow.wrap,
+                null, true ]
+            y += lh * n
+        cv.set_font[ null ]
+        cv.paint[]

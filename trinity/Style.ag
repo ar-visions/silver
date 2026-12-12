@@ -274,13 +274,11 @@ class Style
         if [ !theme || !v ] return v
         s : string [ v inherits string ]
         if [ !s ] return v
-        r : string theme[ s ]
-        return (r) ? Au[ r ] : v
+        return Au[ theme_text[ s, theme ] ]
 
     # canvas-drawn colors resolve through the same theme as style values
     func theme_color [ s: string ] -> rgba
-        r : string (theme) ? theme[ s ] : null
-        return rgba [ (r) ? r : s ]
+        return rgba [ (theme) ? theme_text[ s, theme ] : s ]
 
     # parsed values cache on the entry; a theme swap must clear them.
     # do NOT drop: elements hold these same objects as member values
@@ -2036,3 +2034,42 @@ expect func t_use_mobile [] -> bool
     off_st : Au off.get_property[ 'use_mobile' ]
     on_st  : Au on.get_property[ 'use_mobile' ]
     return !off_st.cast_bool[] && on_st.cast_bool[]
+
+# a hex digit's code
+func hex_code [ c: i32 ] -> bool
+    return (c >= 48 && c <= 57) || (c >= 97 && c <= 102)
+        || (c >= 65 && c <= 70)
+
+# a value's colours through a theme, by rgb, alpha kept
+func theme_text [ s: string, t: map string [string] ] -> string
+    if [ !t || !s || s.index_of[ "#" ] < 0 ] return s
+    out : string [ '' ]
+    i : i32 [ 0 ]
+    n : i32 [ s.count ]
+    while [ i < n ]
+        at : i32 [ s.mid[ i, n - i ].index_of[ "#" ] ]
+        if [ at < 0 ]
+            out = out + s.mid[ i, n - i ]
+            break
+        out = out + s.mid[ i, at ]
+        i += at
+        j : i32 [ i + 1 ]
+        while [ j < n && hex_code[ i32[ s.chars[ j ] ] ] ] j += 1
+        hl : i32 [ j - i - 1 ]
+        tok : string s.mid[ i + 1, hl ]
+        rgb : string [ '' ]
+        al : string [ '' ]
+        if [ hl == 3 || hl == 4 ]
+            for [ k: i32 0, k < hl, k += 1 ]
+                c : string tok.mid[ k, 1 ]
+                if [ k < 3 ] rgb = '{rgb}{c}{c}'
+                el al = '{c}{c}'
+        el [ hl == 6 || hl == 8 ]
+            rgb = tok.mid[ 0, 6 ]
+            al = tok.mid[ 6, hl - 6 ]
+        key : string rgb.lcase[]
+        if [ rgb.count == 6 && t.contains[ key ] ]
+            out = '{out}#{t[ key ]}{al}'
+        el out = '{out}#{tok}'
+        i = j
+    return out

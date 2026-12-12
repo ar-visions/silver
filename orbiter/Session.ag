@@ -402,19 +402,10 @@ func orbiter.write_fonts_conf [] -> string
 # png beside our cache and onto the clipboard
 func orbiter.copy_shot [ av: AppView ]
     if [ !ux || !av ] return
-    tx : Texture av.front[]
-    if [ !tx ]
+    p : path shot_save[ av ]
+    if [ !p ]
         log 'screenshot: {instance_name[ av ]} has no frame yet'
         return
-    whole : Image [ tx ]
-    if [ !whole ] return
-    # the frame is the texture's top left
-    im : Image whole.crop[ 0, 0, av.aw, av.ah ]
-    if [ !im ] return
-    dir : path '{path.path_cache[ 'orbiter' ]}/shots'
-    dir.make_dir[]
-    p : path '{dir}/{instance_name[ av ]}-{epoch_millis[]}.png'
-    im.png[ p ]
     ok : bool ux.copy_picture[ p ]
     log 'screenshot: {p} on the clipboard {ok}'
 

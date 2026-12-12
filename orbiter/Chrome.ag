@@ -854,7 +854,7 @@ func orbiter.sys_room [] -> f32
 # the main menu is a master switch: the whole window under the bar,
 # never one pane's part
 func orbiter.sys_area [ top: f32 ] -> string
-    return 'l0 t{top}px r0 b0'
+    return 'l0 t{top}px r0 b{task_h[]}px'
 
 # the main menu's left edge: the window's
 func orbiter.sys_x [] -> f32
@@ -1040,23 +1040,95 @@ func orbiter.drawer_els [] -> Elements
             : 10.91 * unit_px[] ]
         ox : f32 [ round[ menu_slide * dw ] ]
         se : Elements []
+        # the app it is the menu of, full size after the rows
+        mp : i32 [ (drawer_pane >= 0) ? drawer_pane : active_pane ]
+        ih : f32 [ round[ dw * 0.62 ] ]
+        mi : element menu_icon_el[ mp, ih ]
         se['menu_panel'] = MenuPanel [ items: menu_items,
             top: menu_top, filter: menu_filter, lit: menu_lit,
+            foot: mi, foot_h: (mi) ? ih : 0.0,
             area: Region [ 'l{-ox}px t0 w{dw}px b0' ] ]
         if [ menu_slide > 0.0 ]
             se['menu_page'] = MenuPage [ form: menu_page == 'fold',
+                commit: menu_page == 'commit',
+                dictate: menu_page == 'dictate',
                 elements: menu_page_els[],
                 area: Region [ 'l{dw - ox}px t0 w{dw}px b0' ] ]
         t['menu_slide'] = MenuSlide [ elements: se,
             area: Region { l0 t0 r0 b0 } ]
     return t
 
+# an app's folder in words: where, its size, its version (its
+# module's last tag), who last changed it
+func orbiter.app_facts [ dir: path ] -> vec string
+    out : vec string []
+    rt : string '{path.path_startup[]}/'
+    ds : string '{dir}'
+    out.push[ 'location' ]
+    if [ ds.starts_with[ rt ] ]
+        ds = ds.mid[ rt.count, ds.count - rt.count ]
+    out.push[ ds ]
+    out.push[ 'size' ]
+    out.push[ bytes_text[ folder_bytes[ dir ] ] ]
+    nm : string dir.filename[]
+    mt : string 'describe --tags --abbrev=0 --match "{nm}-*"'
+    tg : vec string git_capture[ dir, mt, false ]
+    vs : string [ (tg.count > 0) ? tg[ 0 ].trim[] : '' ]
+    pf : string '{dir.filename[]}-'
+    if [ vs.starts_with[ pf ] ]
+        vs = vs.mid[ pf.count, vs.count - pf.count ]
+    if [ vs.count > 0 ]
+        out.push[ 'version' ]
+        out.push[ vs ]
+    au : vec string git_capture[ dir, 'log -1 --format=%an -- .',
+                                 false ]
+    if [ au.count > 0 && au[ 0 ].trim[].count > 0 ]
+        out.push[ 'author' ]
+        out.push[ au[ 0 ].trim[] ]
+    return out
+
+# the window's app as an app menu's foot: its icon (the editor's for
+# a file, a program's own), h px tall; null when nothing runs there
+func orbiter.menu_icon_el [ pi: i32, h: f32 ] -> element
+    if [ pi < 0 || pi >= editor_slots.count || pane_empty[ pi ] ]
+        return null
+    av : AppView task_av[ pi ]
+    ed : Editor pane_at[ pi ]
+    af : path (av) ? inst_reg[].app_dir[ av ] : null
+    if [ !af && ed && ed.src ] af = editor_dir[]
+    wv : u64 pane_window[ pi ]
+    wp : string window_program[ pi ]
+    ic : path [ (av && window_of[ av ] != 0 && !av.origin)
+        ? program_icon[ av ]
+        : ((wv != 0 && !av && wp.count > 0)
+            ? program_icon_named[ string[ wlc_window_app[ wv ] ], wp ]
+            : null) ]
+    if [ !af && !ic ] return null
+    # its facts, read once a folder (a git log, its size)
+    if [ menu_info && af && '{af}' != menu_info_of ]
+        menu_info_of   = '{af}'
+        menu_info_rows = app_facts[ af ]
+    return MenuAppIcon [ file: (af) ? af : path [ wp ],
+        info: menu_info, rows: (af) ? menu_info_rows : null,
+        module: af != null,
+        agi: (af) ? path '{install_root[]}/export/{install_name_of[ af.filename[] ]}.agi' : null,
+        icon_file: ic, area: Region [ 'l0 b{h}px r0 b0' ] ]
+
 # the properties page: a back row at the top, then the instance's
 # property panel (the side panel's, its edits the same)
+# a page's back row: its name, the arrow in the icon column
+func orbiter.back_entry [ label: string ] -> TrayEntry
+    e : TrayEntry own_entry[ label, 'orb.pback', 1 ]
+    lf : path [ 'images/left.svg' ]
+    e.icon = '{lf.absolute[]}'
+    return e
+
 func orbiter.menu_page_els [] -> Elements
     if [ menu_page == 'fold' && fold_page ] return fold_page_els[]
+    if [ menu_page == 'commit' ] return commit_page_els[]
+    if [ menu_page == 'dictate' ] return dict_page_els[]
     t : Elements []
-    bk : TrayEntry own_entry[ '‹  Properties', 'orb.pback', 1 ]
+    bk : TrayEntry back_entry[ 'Properties' ]
     mb : MenuBuild []
     mb.row[ 'back', bk, -1, 0 ]
     mb.finish[]
@@ -1095,8 +1167,7 @@ func orbiter.menu_page_els [] -> Elements
 # its module asked for, and the entry's go row
 func orbiter.fold_page_els [] -> Elements
     t : Elements []
-    bk : TrayEntry own_entry[ '‹  {fold_page.label}', 'orb.pback',
-                              1 ]
+    bk : TrayEntry back_entry[ fold_page.label ]
     mb : MenuBuild []
     mb.row[ 'back', bk, -1, 0 ]
     mb.finish[]
@@ -1494,8 +1565,18 @@ func orbiter.menu_pick [ i: i32 ]
         return
     # the properties page slides over the rows; the menu stays
     pa : string [ (pe.action) ? pe.action : '' ]
+    if [ pa == 'orb.dictate' ]
+        dict_begin[]
+        return
     if [ pa == 'orb.props' ]
         menu_page = 'props'
+        if [ ux ] ux.restyle = true
+        return
+    # the commit page slides over the rows: its repo's state read
+    if [ pa == 'orb.commit' ]
+        menu_page = 'commit'
+        ct : Contrib nav.contrib_of[]
+        if [ ct ] ct.start_read[]
         if [ ux ] ux.restyle = true
         return
     if [ pe.action && pe.action.starts_with[ 'orb.' ] ]
@@ -1539,7 +1620,8 @@ func orbiter.drawer_keeps [ t: element ] -> bool
          || t.id == 'bar_orbiter' || t.id == 'sys_close'
          || t inherits NavRows || t inherits NavigationView
          || t inherits NavField
-         || t inherits BarCrumb || t inherits TrayMark ]
+         || t inherits BarCrumb || t inherits TrayMark
+         || t inherits TaskCell ]
         return true
     for [ e: element* t, e, e = e.parent ]
         if [ e inherits MenuDrawer ] return true
@@ -1750,8 +1832,15 @@ func orbiter.bar_title_of [ pi: i32 ] -> string
         ht : string home_title[ hn ]
         hm : string home_model_of[ hn ]
         return (hm.count > 0) ? '{ht}  {hm}' : ht
+    # a program's window: its own title
+    wv : u64 [ (pi >= 0 && pi < editor_slots.count)
+        ? pane_window[ pi ] : 0 ]
+    if [ wv != 0 ]
+        wt : string[ wlc_window_title[ wv ] ]
+        if [ wt.count > 0 ] return wt
     ed : Editor pane_at[ pi ]
-    rv : AppView pane_av[ pi ]
+    # its code in front: the file's name, not the app's title
+    rv : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
     if [ rv && !rv.ended && window_of[ rv ] == 0 ]
         # the app's own title (a site's name); its address once
         # pressed
@@ -1978,7 +2067,7 @@ func orbiter.sys_strip_els [ shift: f32 ] -> Elements
 
 # the strip's cells in order, by id
 func orbiter.sys_strip_ids [] -> vec string
-    ids : vec string [] [ 'sv_scenes', 'sv_widgets' ]
+    ids : vec string [] [ 'sv_scenes', 'sv_themes', 'sv_widgets' ]
     # Wi-Fi, Bluetooth, the mouse and power only on orbiter-os
     os : bool [ system_os || use_mobile ]
     if [ os ]
@@ -2029,7 +2118,8 @@ func orbiter.drawer_area [ top: f32 ] -> string
     wm : bool win_menu[]
     pv : element (wm) ? pane_view[ drawer_pane ] : null
     if [ !wm || !pv || !pv.bounds ]
-        return 'l{drawer_x[]}px t{dy}px w10.91 b0'
+        # down to the task bar, never under it
+        return 'l{drawer_x[]}px t{dy}px w10.91 b{task_h[]}px'
     ph : f32 [ max[ pv.bounds.h - (dy - win_y[ drawer_pane ]),
                     0.0 ] ]
     # no wider than the window
@@ -2280,21 +2370,6 @@ func orbiter.title_nav [ p: path, grp: vec path, has_diff: bool, win: Window,
                     sel_mask: (ex == cx_) ? 1 : 0,
                     area: Region { r0.15+ t0.15 w1.6 h1.0 } ]
 
-    # the navigator's search: list or icons, at its right end
-    if [ nv_ && !fb_on && !use_mobile ]
-        nvb : vec string [] [ 'nav_list', 'nav_icons' ]
-        els['nav_view'] = AltTab [ buttons: nvb,
-            icon_ids: vec string [] [ 'view_list', 'grid_view' ],
-            manual: true, seg_radius: 0.0, use_spacing: false,
-            rest_fill: rgba [ '#0000' ], icon_scale: 0.45,
-            sel_mask: (nav_icons) ? 2 : 1,
-            # a free window's round corner (its title's 8 px), unless
-            # Open holds that end
-            corners: vec4f [ 0.0, 0.0,
-                (pane_floats[ pane_ix ] && !po_) ? 8.0 : 0.0, 0.0 ],
-            # each the console toggle's width (1.33 units)
-            area: Region [ 'r0+ t0 w2.66 b0' ] ]
-
     if [ rv ]
         vel : Elements rv.title_elements*[]
         if [ vel ]
@@ -2407,11 +2482,35 @@ func orbiter.own_menu [ av: AppView, shown: bool ] -> vec TrayEntry
         : module_spec[ (am && am.count > 0) ? am : av.src.stem[] ] ]
     if [ sp && sp.count > 0 ] Au.parse_agi[ null, sp.chars, lp ]
     m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
+    # Open and Save, as the app offers them: a file argument, a save
+    # action, its modified state (each app's own, by these names)
+    opens : bool [ false ]
+    saves : bool [ false ]
+    dirty : bool [ false ]
+    if [ lp.props ]
+        for [ q: Prop ] in lp.props
+            if [ q.access == 'default' && q.type != 'func' ]
+                opens = true
+            if [ q.type == 'func' && q.ident == 'save' ] saves = true
+            if [ q.ident == 'modified' && q.value == 'true' ]
+                dirty = true
+    if [ opens ] m.push[ own_entry[ 'Open…', 'orb.open', 1 ] ]
+    if [ saves ]
+        se : TrayEntry own_entry[ 'Save', 'orb.call:save', 1 ]
+        if [ dirty ] se.keys = 'modified'
+        se.check = (dirty) ? 1 : 0
+        m.push[ se ]
+    if [ opens || saves ]
+        m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
     # its code in this window (the app runs on behind it), or the
     # app again; another of it in a window of its own
+    # its code in this window (the app runs on behind it), or the
+    # app again
     m.push[ own_entry[ (shown) ? 'Show Code' : 'Show App', 'orb.view',
                        1 ] ]
     m.push[ own_entry[ 'New Instance', 'orb.inst_new', 1 ] ]
+    # said (or typed) to an agent about it
+    m.push[ own_entry[ 'Dictate', 'orb.dictate', 1 ] ]
     m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
     m.push[ own_entry[ 'Properties', 'orb.props', 1 ] ]
     m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
@@ -2427,7 +2526,7 @@ func orbiter.own_menu [ av: AppView, shown: bool ] -> vec TrayEntry
     mine : vec TrayEntry []
     if [ lp.props ]
         for [ q: Prop ] in lp.props
-            if [ q.type == 'func'
+            if [ q.type == 'func' && q.ident != 'save'
                  && (!q.params || q.params.count == 0) ]
                 mine.push[ own_entry[ menu_words[ q.ident ],
                     'orb.call:{q.ident}', 1 ] ]
@@ -2525,6 +2624,16 @@ func orbiter.own_pick [ e: TrayEntry ]
     if [ e.action.starts_with[ 'orb.pview:' ] && ed ]
         pane_view_press[ ed, e.action.mid[ 10, e.action.count - 10 ] ]
         return
+    # a changed file of its repo, in this window
+    if [ e.action.starts_with[ 'orb.gfile:' ] ]
+        open_in_pane[ path e.action.mid[ 10, e.action.count - 10 ],
+                      active_pane ]
+        return
+    # the navigator at the file's folder
+    if [ e.action == 'orb.pnav' && ed && ed.src ]
+        nav.nav_root = ed.src.directory[]
+        focus_finder[]
+        return
     # in the pane, as at startup: an app never run has no instance
     if [ e.action == 'orb.run' ]
         if [ ed ] pending_run = ed.pane_index
@@ -2583,15 +2692,11 @@ func orbiter.own_pick [ e: TrayEntry ]
         force_update[]
         return
     if [ e.action == 'orb.view' ]
-        if [ pane_live[ active_pane ] ]
-            # its code asked for, its source in this window: edit
-            # mode from now, the app running on behind it
-            own : path [ (av.src && av.src.ext[] == 'ag') ? av.src
-                : av.origin ]
-            if [ own && own.exists[] ] bind_pane[ own, active_pane ]
-            pane_show_code[ active_pane ]
-        el pane_front[ active_pane, true ]
+        code_flip[ active_pane ]
         force_update[]
+    el [ e.action == 'orb.open' ]
+        # the navigator at its file, the pick goes to the app
+        if [ ed ] pick_default[ ed, av, av.module_name[], '' ]
     el [ e.action == 'orb.shot' ]
         copy_shot[ av ]
     el [ e.action.starts_with[ 'orb.call:' ] ]
@@ -2707,7 +2812,7 @@ func orbiter.system_els [] -> Elements
     # the active window's menu bar: its top menus, after it
     # after the dock by the task bar's group gap (0.24 units)
     # past the orbiter icon, which sits over the dock
-    x0 : f32 [ (use_mobile) ? 0.0 : dock_w[] ]
+    x0 : f32 [ 0.0 ]
     x : f32 [ x0 ]
     uu : f32 ux_unit[ ux ]
     # the selected window's menu alone, from the left edge of its
@@ -2716,17 +2821,9 @@ func orbiter.system_els [] -> Elements
     pv : element (pi >= 0 && !switcher) ? pane_view[ pi ] : null
     if [ pv && !pane_floats[ pi ] ]
         x0 = pane_left[ pi ]
-    # over the dock, its width: orbiter's icon, the orbiter menu
-    if [ !use_mobile ]
-        t['bar_orbiter'] = BarHome [
-            buttons: vec string [] [ 'bar_orbiter' ],
-            icon_ids: vec string [] [ 'orbiter4' ], manual: true,
-            sel_mask: (sys_up[]) ? 1 : 0,
-            # lit: the blue of the menu's icons
-            rest_fill: rgba [ '#0000' ], lit_fill: rgba [ '#2f4fd0cc' ],
-            seg_radius: 0.0,
-            use_spacing: false, icon_scale: 0.605,
-            area: Region [ 'l0 t0 w{dock_w[]}px b0' ] ]
+    # orbiter's button at the left end; every menu after it
+    hw : f32 [ (use_mobile) ? 0.0 : home_els[ t ] ]
+    x0 = max[ x0, hw ]
     x = menu_group_els[ t, x0, uu, pi, '' ]
     # the right end, short of the bar's own: the window's close
     # and its arrows, or the navigator's views
@@ -2741,7 +2838,7 @@ func orbiter.system_els [] -> Elements
             if [ q == pi || pane_floats[ q ] || pane_out[ q ]
                  || pane_below[ q ] ]
                 continue
-            qx : f32 pane_left[ q ]
+            qx : f32 max[ pane_left[ q ], hw ]
             if [ qx > x0 ] re = min[ re, qx ]
             qe : f32 menu_group_els[ t, qx, uu, q, 'd{q}_' ]
             # the rest of its part of the bar: its title, a click
@@ -2766,6 +2863,9 @@ func orbiter.system_els [] -> Elements
         dw : f32 [ 1.33 * unit_px[] ]
         t['desk_side'] = bar_icon[ 'right_panel', 0.605, !desk_hide,
             false, re - dw, dw ]
+        # left of it: the desktop's apps, shown or hidden
+        t['desk_toggle'] = bar_icon[ 'apps_grid', 0.605, !desk_bare,
+            false, re - 2.0 * dw, dw ]
     # the docked window's own part: as a free window's strip
     navc : bool [ (pv && pane_browsing[ pi ]) || nav_on_bar[ pi ] ]
     if [ !up && (navc || (pv && bounds && !pane_empty[ pi ])) ]
@@ -2899,8 +2999,6 @@ func orbiter.menu_group_els [ t: Elements, x0: f32, uu: f32, pi: i32,
             lit : bool [ (drawer_open && menu_kind == 'menu'
                          && menu_top == i && mp == active_pane)
                          || bar_hl == '{pre}menu_{i}' ]
-            # its group's members before it, in their own order
-            if [ lead ] x = group_tabs[ t, pre, mp, x, uu, true ]
             # the app's name is the pane's tab, lit yellow: one
             # button (its code and instances are in its menu)
             t['{pre}menu_{i}'] = MenuTop [ label: label, at: i,
@@ -2908,7 +3006,6 @@ func orbiter.menu_group_els [ t: Elements, x0: f32, uu: f32, pi: i32,
                 progress: (lead) ? pane_build[ mp ] : -2.0,
                 area: Region [ 'l{x}px t0 w{mw}px b0' ] ]
             x += mw
-            if [ lead ] x = group_tabs[ t, pre, mp, x, uu, false ]
             lead = false
     # no menu read for it (a window not selected, nothing running):
     # its name, always
@@ -2920,13 +3017,11 @@ func orbiter.menu_group_els [ t: Elements, x0: f32, uu: f32, pi: i32,
         if [ nm.count > 0 ]
             nw : f32 [ min[ (f32[ nm.count ] * 9.5 + 22.0) * uu,
                             360.0 * uu ] ]
-            x = group_tabs[ t, pre, mp, x, uu, true ]
             t['{pre}menu_0'] = MenuTop [ label: nm, at: 0,
                 pane: mp, selected: false, tab_on: true,
                 progress: pane_build[ mp ],
                 area: Region [ 'l{x}px t0 w{nw}px b0' ] ]
             x += nw
-            x = group_tabs[ t, pre, mp, x, uu, false ]
     return x
 
 # the load mark at the right: browse for what the app loads, for
@@ -2950,8 +3045,11 @@ func orbiter.win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
             t['finder_close'] = PaneBox [
                 area: Region [ 'l{vx - ch}px t0 w{ch}px b0' ] ]
             vx -= lw
-        # back and forward over the folders it has been in
-        if [ !use_mobile ]
+        # back and forward over the folders it has been in: the
+        # app's own (its pane's arrows), else the pane navigator's
+        if [ !use_mobile && nav_in_pane[ pi ] ]
+            vx = nav_arrows_el[ t, pi, vx ]
+        el [ !use_mobile ]
             aw : f32 [ 2.39 * unit_px[] ]
             dm : i32 [ ((nav.nav_can[ -1 ]) ? 0 : 1)
                        | ((nav.nav_can[ 1 ]) ? 0 : 2) ]
@@ -2962,18 +3060,31 @@ func orbiter.win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
             vx -= aw
     el
         vx = nav_arrows_el[ t, pi, pane_close_el[ t, pi, vx ] ]
+    # a navigator: list or grid, left of its search
+    if [ navc && !use_mobile ]
+        vw : f32 [ 1.33 * unit_px[] ]
+        t['nav_icons'] = bar_icon[ 'grid_view', 0.45, nav_icons, false,
+            vx - vw, vw ]
+        t['nav_list'] = bar_icon[ 'view_list', 0.45, !nav_icons, false,
+            vx - 2.0 * vw, vw ]
+        vx -= 2.0 * vw
     # the magnifier: on the window whose navigator or app searches
     if [ (navc || pane_searches[ pi ])
          && (pi == active_pane || (bar && nav_app && nav_view)) ]
         vx = bar_find_el[ t, vx ]
+    # its path is the navigator's own: the app's folder (its title),
+    # else the pane navigator's
     if [ navc ]
-        ce : f32 crumbs_el[ t,
-            (nav.nav_root) ? '{nav.nav_root.absolute[]}' : '', pre,
-            -1, false, x + 8.0 * uu, vx - 8.0 * uu, uu ]
-        # past the path, the window's title still: pulled, it frees
-        if [ bar && !use_mobile && !pane_empty[ pi ] && vx > ce ]
+        av : AppView (nav_in_pane[ pi ]) ? pane_av[ pi ] : null
+        ft : bool [ av && av.app_title
+            && av.app_title.starts_with[ '/' ] ]
+        rt : string [ (ft) ? av.app_title
+            : ((nav.nav_root) ? '{nav.nav_root.absolute[]}' : '') ]
+        if [ !use_mobile && rt.count > 0 ]
+            x = crumbs_el[ t, rt, pre, pi, false, x, vx, ux_unit[ ux ] ]
+        if [ bar && !use_mobile && !pane_empty[ pi ] && vx > x ]
             t['bar_grab'] = BarGrab [ pane: pi,
-                area: Region [ 'l{ce}px t0 w{vx - ce}px b0' ] ]
+                area: Region [ 'l{x}px t0 w{vx - x}px b0' ] ]
         return x
     x = pane_outline_el[ t, pi, x, pre ]
     # a URL app's address: up to the arrows; a press edits, under
@@ -2990,12 +3101,6 @@ func orbiter.win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
             t['bar_load_{pi}'] = bar_icon[ 'eject', 0.5, false, false,
                 vx - lw, lw ]
             vx -= lw
-    # code in it (an app's own, a debugger's stop, any file): its
-    # file's path as pieces
-    el [ pane_code_file[ pi ].count > 0 && vx - x > 10.0 * uu ]
-        ed : Editor pane_at[ pi ]
-        x = crumbs_el[ t, '{ed.src.absolute[]}', pre, pi, true,
-                       x, vx, uu ]
     # the bar is its docked window's title: pulled down, the
     # window comes free
     if [ bar && vx > x ]
@@ -3149,6 +3254,21 @@ func orbiter.side_view [ tab: string, body: string ] -> Elements
                 area: Region [ 'l8px b{pk}px r8px h{pk}px' ] ]
         t['scene_body'] = element [
             area: Region [ body ], elements: grid ]
+    el [ tab == 'themes' ]
+        # a row a theme, its colours beside its name, the one in
+        # use lit
+        rows : Elements []
+        rh : f32 [ round[ 1.4 * unit_px[] ] ]
+        cur : string [ (ui_theme && ui_theme.count > 0) ? ui_theme
+                                                       : 'Default' ]
+        y : f32 [ 0.0 ]
+        for [ nm: string ] in theme_names[]
+            rows[ 'theme_{nm}' ] = ThemeRow [ label: nm,
+                swatch: theme_swatch[ nm ], selected: nm == cur,
+                area: Region [ 'l0 t{y}px r0 h{rh}px' ] ]
+            y += rh
+        t['theme_list'] = element [ area: Region [ body ],
+            elements: rows ]
     el [ tab == 'widgets' ]
         t['menu_widget_catalog'] = WidgetCatalog [
             scroll_fade: 24.0, area: Region [ body ] ]
@@ -3191,7 +3311,7 @@ func orbiter.system_menu_els [] -> Elements
     foot : string [ (kb) ? '41%' : '{dw}px' ]
     # a desktop's toolbar is the left column (the dock's place), a
     # phone's the foot
-    cl : f32 [ (use_mobile) ? 0.0 : dw ]
+    cl : f32 [ 0.0 ]
     cb : f32 [ (use_mobile) ? dw : 0.0 ]
     lt : f32 light_row[ t, '{cl / un + 0.6}' ]
     if [ sys_view.count > 0 ]
@@ -3213,9 +3333,10 @@ func orbiter.system_menu_els [] -> Elements
     if [ kb ]
         t['sys_keys'] = FlickKeys [
             area: Region { l0 b41% r0 b0 } ]
-    el
-        t['sys_strip'] = SysStrip [ area: Region [ (use_mobile)
-            ? 'l0 b{dw}px r0 h{dw}px' : 'l0 t0 w{dw}px b0' ] ]
+    # a desktop's cells are the task bar's
+    el [ use_mobile ]
+        t['sys_strip'] = SysStrip [
+            area: Region [ 'l0 b{dw}px r0 h{dw}px' ] ]
     return t
 
 func orbiter.bytes_text [ n: i64 ] -> string
