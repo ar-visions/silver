@@ -544,6 +544,10 @@ func orbiter.pick_av [] -> AppView
 func orbiter.picking [] -> bool
     return pick_field && pick_field.count > 0
 
+# a dialog (a pick: open, save, a take's file) up in window pi
+func orbiter.pane_dialog [ pi: i32 ] -> bool
+    return pi >= 0 && picking[] && pane_browsing[ pi ]
+
 func orbiter.project_root [] -> path
     if [ !startup_path ] startup_path = path.path_startup[]
     return path '{startup_path}'
@@ -596,7 +600,23 @@ func orbiter.pick_deliver [ p0: path ] -> bool
     if [ stats ] log 'PICK deliver {p0}'
     if [ !pick_field || pick_field.count == 0 ] return false
     if [ pick_field == 'portal' ] return portal_deliver[ p0 ]
+    # a file chosen in a save: its name into the box (shown red),
+    # written over only from there
+    if [ (pick_field == 'rec' || pick_field == 'save'
+          || pick_field == 'psave') && p0
+         && p0.exists[] && !p0.is_dir[] ]
+        pv : element pane_view[ pick_pane ]
+        if [ pv && pv inherits EditorView ]
+            nv : EditorView pv
+            nv.newfile_text = p0.filename[]
+            # a mounted field keeps its own text: given it too
+            te : element title_at[ pick_pane ]
+            if [ te ] te.edit = nv.newfile_text
+            if [ ux ] ux.restyle = true
+        return true
     if [ pick_field == 'rec' ] return rec_deliver[ p0 ]
+    if [ pick_field == 'save' ] return save_deliver[ p0 ]
+    if [ pick_field == 'psave' ] return psave_deliver[ p0 ]
     # an app asked for a file: a folder is gone into, a file
     # shared into its view and handed to it
     if [ pick_field == 'app_pick' ]
@@ -638,6 +658,7 @@ func orbiter.pick_deliver [ p0: path ] -> bool
             ra.arg_text = share_into[ ra, p ]
             agent_sock_send[ ra.sock_name[].chars,
                              'set {pa_.ident} {ra.arg_text}\n' ]
+            recent_note[ p ]
         el [ ra && !ra.ended && !ra.held ]
             log 'load: {ra.app_mod} has no live argument to set'
         el [ pick_editor ]
@@ -810,7 +831,10 @@ func orbiter.nav_arrows_el [ t: Elements, pi: i32, xr: f32 ] -> f32
 func orbiter.nav_mask [ pi: i32 ] -> i32
     edp : Editor pane_at[ pi ]
     ndm : i32 [ 0 ]
-    if [ pane_live[ pi ] && pane_av[ pi ] ]
+    if [ pane_browsing[ pi ] ]
+        if [ !nav.nav_can[ -1 ] ] ndm |= 1
+        if [ !nav.nav_can[ 1 ] ]  ndm |= 2
+    el [ pane_live[ pi ] && pane_av[ pi ] ]
         if [ !pane_av[ pi ].nav_back_on ] ndm |= 1
         if [ !pane_av[ pi ].nav_fwd_on ]  ndm |= 2
     el [ edp && edp.view_key[].count > 0 ]

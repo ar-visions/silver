@@ -1040,7 +1040,11 @@ func orbiter.render [] -> Elements
             ? WinMenuArea [ area: Region [ drawer_area[ top ] ],
                 elements: Elements [ 'drawer' : WinDrawer [
                     open: drawer_open,
-                    elements: drawer_els[] ] ] ] : null,
+                    elements: drawer_els[] ],
+                    # the window's edge glow again, over its menu
+                    'edge' : WinEdge [ selected: true,
+                        hide: !drawer_open,
+                        area: Region [ drawer_edge[ top ] ] ] ] ] : null,
         'xdrawer' : (drawer_on[] && menu_kind == 'exchange')
             # its ground once, not live: the exchange blurs its own
             ? ExchangeDrawer [ open: drawer_open,

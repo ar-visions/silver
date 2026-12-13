@@ -2246,7 +2246,18 @@ static void view_hold(const char* app, int fd, int status_fd, pid_t init,
     // the host's name for its socket, and its runtime folder
     char to[4600];
     ssize_t n = readlink(sock, to, sizeof(to) - 1);
-    if (n > 0) { to[n] = 0; if (strstr(to, "silver-view/")) unlink(sock); }
+    // a new instance in this slot may own the link already: keep it
+    // while an app answers on it
+    if (n > 0) {
+        to[n] = 0;
+        int cs = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        struct sockaddr_un su = { .sun_family = AF_UNIX };
+        snprintf(su.sun_path, sizeof(su.sun_path), "%s", sock);
+        int live = cs >= 0 &&
+            connect(cs, (struct sockaddr*)&su, sizeof(su)) == 0;
+        if (cs >= 0) close(cs);
+        if (!live && strstr(to, "silver-view/")) unlink(sock);
+    }
     (void)run;
     if (WIFSIGNALED(st)) {
         signal(WTERMSIG(st), SIG_DFL);
@@ -2933,6 +2944,15 @@ int main(int argc, char** argv) {
     }
 
     time_t last_mtime = file_mtime(product);
+    // export reload ['tested']: an outside build is taken only once
+    // the module's tested mark is newer (silver --test touches it, a
+    // release's own tests do; an agent touches it when done)
+    int tested_gate = view_says(name, "reload", "tested")
+                   || view_says(name, "reload", "trust");
+    char tested_f[4300];
+    snprintf(tested_f, sizeof(tested_f), "%s/install/tmp/%s.tested",
+             SILVER_ROOT, name);
+    time_t tested_m = file_mtime(tested_f);
     int host_pending = 0;   // defer mode: a source change is staged, awaiting the app's go
     pid_t compile_pid = 0;  // async recompile in flight — the app keeps running while it builds
     int apply_compile = 0;  // the in-flight compile was user-requested (defer apply)
@@ -3119,6 +3139,11 @@ int main(int argc, char** argv) {
         // force bypasses reload_off: it only arises from a good build the user
         // asked for (defer apply) — reload_off gates only self-initiated swaps
         time_t cur = file_mtime(product);
+        // the gate: a new tested mark lets the waiting build in; a mark
+        // with no new build only moves on
+        time_t tm_now = (tested_gate) ? file_mtime(tested_f) : 0;
+        int tested_ok = !tested_gate || (tm_now && tm_now != tested_m);
+        if (tested_gate && tested_ok && cur == last_mtime) tested_m = tm_now;
         // defer mode: an outside build (the language service, an agent)
         // only stages the swap; the app's apply takes it, fresh as it is
         if (defer && !force && !compile_pid && cur && cur != last_mtime
@@ -3132,8 +3157,9 @@ int main(int argc, char** argv) {
         }
         // mtime 0: the linker has the product unlinked, not a build
         if (force || (!reload_off && !defer && !compile_pid && cur && cur != last_mtime
-                      && reload_job.state == 0)) {   // one load at a time
+                      && reload_job.state == 0 && tested_ok)) {   // one load at a time
             last_mtime = cur;
+            if (tested_gate) tested_m = tm_now;
             // a library under it rebuilt since launch: the app reloads
             // over the copy already loaded; that one's new code waits
             const char* moved = host_libs_changed();

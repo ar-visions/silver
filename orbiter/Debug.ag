@@ -119,6 +119,9 @@ func orbiter.rec_start [ av: AppView, file: path ]
     rec_sec  = 0
     if [ av ]
         rec_iid = av.iid
+        # the take's folder into the app's view, writable: from its
+        # view it reaches only silver's folder and its own home
+        share_rw[ av, (file) ? file.parent_dir[] : dir ]
         sk : string av.sock_name[]
         mic : string [ (record_mic) ? 'true' : 'false' ]
         agent_sock_send[ sk.chars, 'set rec_qp {rec_qp_name[]}\n' ]
@@ -135,7 +138,8 @@ func orbiter.rec_stop []
         av : AppView instance_by[ rec_iid ]
         if [ av && !av.ended && av.slot >= 0 ]
             agent_sock_send[ av.sock_name[].chars, 'record stop\n' ]
-    rec_iid = -2
+    rec_iid  = -2
+    rec_pane = -1
 
 # the take's clock in the record tab, a second at a time; an app
 # that ended took its take with it
@@ -269,8 +273,8 @@ func orbiter.rec_deliver [ p0: path ] -> bool
         nav.nav_root = p0
         run_search[]
         return true
-    # an existing file is never written over
-    if [ !p0 || p0.exists[] ] return true
+    # a taken name (shown red) is recorded over
+    if [ !p0 ] return true
     fs : string '{p0}'
     ex : string p0.ext[]
     if [ !ex || ex.count == 0 ] fs = '{fs}.mp4'

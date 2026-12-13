@@ -50,6 +50,28 @@ mymodule/
 
 One module = one `.ag` file = one build unit = one shared library or executable.
 
+- Any folder in the module (`data/`, `images/`) ships to the install's
+  share and a relative path resolves there (linked in debug, copied in
+  release). At run time the working folder is that share.
+- A `.c`, `.cc` or `.rs` companion named for the module implements
+  what the `.ag` declares: a func with no body is the companion's.
+- More `.ag` files in the folder are the same module: each starts
+  `extend <module>` and is imported by name (`import More`). The
+  module may name itself there; any other name is an error.
+- `export` lines write the module's registry (`export/<module>.agi`),
+  read by orbiter and other tools:
+
+```
+export 1.0.0                         # its version
+export FEATURES_MODE: 'test'         # set in the environment at init
+export extensions [ '.feat' ]        # files it opens
+export landscape: true               # a flag
+export formats [ '.fa': FileType.ascii, '.fb' ]   # values by kind
+```
+
+- An app's public members are its command line: `--depth 4 --fast`
+  set `depth` and `fast`; a `default` member takes the bare argument.
+
 ---
 
 ## Declarations
@@ -73,6 +95,22 @@ s: '{minutes}'               # right: interpolation is a string
 s: string [ '{minutes}' ]    # error: string is redundant
 n: f32 [ count ]             # right: count is i64, n is f32
 ```
+
+The same holds for every cast and operation: what is written
+happens. A cast to the type a value already has, or to the type
+its declaration converts it to anyway, is a build error ("cast to
+'i32' changes nothing"), primitives included. The reader can
+trust that each conversion they see is a real one:
+
+```
+c: i32 [ w / (150.0 * u) ]          # right: the declaration converts
+c: i32 [ i32[ w / (150.0 * u) ] ]   # error: the cast changes nothing
+```
+
+A literal's cast is allowed (`f32[ 1 ]`). `silver --fix_casts
+<module>` takes every such cast out of the module's sources (and
+its imports') in place of the error: `T[ x ]` becomes `x`, `T[ a +
+b ]` becomes `(a + b)`; it rewrites source and installs nothing.
 
 A name is letters of any script, `_` and digits (not first):
 Chinese, Japanese, Cyrillic, accented Latin. Punctuation, symbols
@@ -103,6 +141,10 @@ class 帐户
 ### Allocation
 `new T [ count ]` — heap-allocates contiguous typed memory. `local T [ count ]` — stack-allocates.
 
+### Order
+Enums, aliases and forward references resolve in passes: a type may
+be used before the line that declares it.
+
 ---
 
 ## Functions
@@ -115,6 +157,14 @@ func name [ arg1: Type, arg2: Type ] -> ReturnType
 - No `-> Type` means `-> none`
 - At expression level 0, zero-arg calls omit brackets: `ensure_seeded`
 - In expressions, brackets are required: `result: add[ 1, 2 ]`
+
+- An argument may be a type alone, C style: `func f [ i32 ] -> i32`
+- `no-op` is an empty statement
+- Names are letters of any script, read in Unicode's NFC: `é` as one
+  character or as `e` and an accent is the same name
+- The nearest declaration wins: a local may take the name of a module
+  func, a C import, a type, an import alias or a member (its own
+  class's or a base's; `a.name` still reaches the member)
 
 ### Access
 - `public func` — exported
@@ -129,6 +179,38 @@ func name [ arg1: Type, arg2: Type ] -> ReturnType
 expect func test_math [] -> bool
     return add[ 1, 2 ] == 3
 ```
+
+`silver --test <module>` runs every expect in the order written; a
+failure fails the build. A test declared in a class runs on a new
+default instance of it. `expect cond` alone is an assertion.
+
+When every expect passes, the module is marked tested:
+`install/tmp/<module>.tested` is touched (a `--release` build's own
+test run marks it too). A module whose export says `reload
+['tested']` is live reloaded by a rebuild only once that mark is
+newer: a build that is not tested waits, running code stays as it
+is, and the reload comes when the mark does.
+
+```
+export reload ['tested']      # rebuilds reload only once tested
+export reload ['trust']       # a good build marks it; reload after
+```
+
+With `trust` the build is the whole transaction: a good build marks
+the module tested itself, and the running app reloads after it.
+
+Orbiter is gated this way: it is the platform everything runs in,
+so a half-done change never reloads under the user. There the mark
+is part of the agent's work rather than a step the user takes: an
+agent changing orbiter touches `install/tmp/orbiter.tested` when its
+change is done and checked, and that is what reloads it.
+
+### Export Functions
+`export func` runs at the module's build, for one-off work whose
+result is kept (a baked map, a written table). Each runs once per
+source: after it runs, a stamp of its file's hash is written, and a
+later build (a `--clean` one too) skips it until that file changes.
+`--export` runs them all again.
 
 ---
 
@@ -161,6 +243,9 @@ scalar ms  : i64
 The type name becomes a numeric suffix: `200px`, `16ms`. Type-safe — `px` and `em` are different types. Casts between scalars compile to single arithmetic instructions.
 
 Integer scalars reject float literals: `14.4ms` is a compile error when `ms : i64`.
+
+A scalar prints as its value with its unit as a suffix (`'{d}'` is
+`200ms`) unless it declares its own string cast.
 
 ---
 
@@ -195,11 +280,96 @@ Counter DoubleCounter
         count += 1
 ```
 
+### Abstract Methods and Overrides
+A method with no body is abstract: a subclass supplies it. An
+override may return a C typedef of the base's return type. A class
+may carry its own meta type: `class MetaHolder < string >`.
+
+### Methods Written Apart
+A method is declared in its class and its body may be written in
+another file of the module, as `func Class.method`; its header may
+run over several lines, as in the class. That file is imported
+after the class:
+
+```
+class Board
+    func place [ x: i32, y: i32,
+                 piece: string ] -> bool
+
+# Moves.ag (extend mymodule)
+func Board.place [ x: i32, y: i32,
+                   piece: string ] -> bool
+    ...
+```
+
+### Redeclared Members
+A subclass setting a base member's value keeps the base's type: a
+number redeclared with a literal is the base's `f32`, not the
+`f64` the literal reads as.
+
+```
+class Faded
+    public fade : f32
+Faded Fader
+    fade : 24.0        # still f32
+```
+
 ### Member Access
-- `public` — accessible from outside
+- `public` — readable outside, written inside
+- `mutable` — writable from outside too
 - `intern` — module-internal
+- `static` — one per type, shared by every instance
 - `context` — read-only, injected by type matching
 - `expect` — required at construction
+- `action func` — a method a host or an agent may call, found by
+  its access (orbiter's menus list a hosted app's actions)
+- `attrib` — a static object built when the module loads,
+  declaration-time data a reader finds by its trait (trinity reads
+  shader bindings so)
+
+```
+class Counter
+    public  count  : i64
+    mutable label  : string
+    intern  hidden : i64
+    static  made   : i64
+    action func bump []
+        count += 1
+```
+
+At module level, `persist x : T [ v ]` is a static with a start
+value that a live reload carries over to the new code (the old
+value is kept, never re-initialized). Its type must come from a
+module the reload does not replace.
+
+### Member Meta
+Classes in brackets before a member are its meta, readable at run
+time through the member's descriptor (`meta.m`, the second in
+`meta.member_b`):
+
+```
+class MemberMeta
+
+class Host
+    public [ MemberMeta ] value : i32
+    public [ MemberMeta ] func marked [] -> none
+        no-op
+```
+
+### Change Blocks
+Statements indented under a member run after each store to it from
+outside its `init` (a method's store counts):
+
+```
+class Watched
+    public stores : i32
+    public v : i32
+        stores += 1
+```
+
+### Dynamic Dispatch
+Calls are direct by default. `*` asks for the object's own
+override: `shape.describe*[]`.
 
 ### Public Type Exposure Rule
 Public members and public function arguments cannot expose C-imported opaque types. Use `intern` for members that reference C types without typesize.
@@ -218,7 +388,10 @@ struct vec3f
     operator + [ b: vec3f ] -> vec3f [ x: x + b.x, y: y + b.y, z: z + b.z ]
 ```
 
-Same-size structs are convertible: `(my_vec4f) to rgbaf` is a bitcast.
+A struct is passed, returned and read out of arrays, vectors,
+pointers and members by its value; a small one comes back in C's
+registers, a large one by pointer. Same-size structs convert by
+construction: `rgbaf [ v ]` (see Construction).
 
 ---
 
@@ -232,6 +405,10 @@ enum Color : u8
 ```
 
 Bare member names work in switch cases. Enums convert to integers and floats.
+
+An enum may hold floats (`enum Ease : f32`); a value with none counts
+on from the last. Meta types follow the storage type, and a value is
+found from its name at run time.
 
 ---
 
@@ -261,6 +438,16 @@ Single expression = condition only (while loop):
 for [ running ]
     process
 ```
+
+### for in
+
+```
+for [ x: i64 ] in v                  # each value
+for [ x: i64, i: i64 ] in v          # with its index
+```
+
+A null vec iterates zero times; a map from a call is walked as a
+local one is.
 
 ### while
 
@@ -295,8 +482,14 @@ result: (x > 0) ? x : -x
 ```
 
 ### Cast
+`T[ x ]` converts: a real conversion by the target type (its
+construct or the value's cast), never a reinterpretation of the
+same bits. A declaration converts too, so its value needs no cast
+of its own (see Declarations):
+
 ```
-y: (expr) to Type
+y: f32 [ count ]          # the declaration converts
+z: f32[ a ] * k           # a cast inside an expression
 ```
 
 ### Null Guard
@@ -319,6 +512,25 @@ b: x && y            # returns y if x is truthy
 value: ptr ?? fallback
 ```
 
+### Ranges and Matches
+```
+x == (1, 3, 5, 7)      # true when any one matches
+x != (2, 4, 6)         # true when none match
+x == (2 ... 10)        # inclusive range
+x != (6 ..< 9)         # end-exclusive range
+c: (a <=> b)           # spaceship: -1, 0 or 1 (i32)
+nn: not false          # `not` is `!`
+```
+
+### Types at Run Time
+`typeid[ T ]` (or of a value) is its type's descriptor (`Au_t`);
+`x inherits T` walks the ancestry:
+
+```
+ok: bool [ typeid[ s ] == typeid[ string ] ]
+ok: bool [ d inherits Counter ]
+```
+
 ---
 
 ## Strings
@@ -328,6 +540,22 @@ Single quotes interpolate, double quotes are literals:
 ```
 log 'hello {name}, value is {x}'
 ```
+
+A value formats C style by a postfix: `x.2f`, `n.02x`, `n.05d`,
+`s.4s`, in `{}` or anywhere, and the chain goes on from the string
+(`x.2f.count`).
+
+A double-quoted string is a C string: it never interpolates (its
+braces are text). A string compares by content, a parameter too.
+Every C escape gives its code; quotes nest inside an interpolation.
+
+A single-quoted literal of one character (`'a'`, `'{'`) is a
+character, as in C; a one-character string is double-quoted
+(`"a"`) or written where a string is expected
+(`x : string [ "^" ]`).
+
+`#` starts a line comment; `##` alone on a line opens a block
+comment that the next `##` line closes.
 
 A `{ }` block given to a string type (`string`, `command`, `path`)
 interpolates the same way; `{{` and `}}` are a literal brace. A
@@ -341,6 +569,34 @@ env : string { ${{HOME}}/bin }    # ${HOME}/bin
 
 Other types built from a block (`CSS`, `Region`) keep its text
 as written.
+
+A block keeps its lines and their indents, less the indent all its
+lines share. It starts with the newline after its `{`: `.trim[]`
+when that is not wanted.
+
+```
+s : string {
+    a
+      b
+    c
+}                       # '\na\n  b\nc'
+```
+
+A quote glued to a name inside a block starts a string when what
+follows it is not a letter (`awk -F': *'` is `-F` then the string
+`': *'`); before a letter it stays an apostrophe (`Euclid's`). An
+apostrophe right after an interpolation is text: `'{name}'s'`.
+
+A list in a string is its values; a list of bytes is its text; a
+struct is its fields:
+
+```
+v : vec f32 [] [ 1.5, 2.25 ]
+b : vec u8 [] [ 104, 105 ]
+log '{v} {b}'           # [ 1.5, 2.25 ] hi
+p : vec InterpPt [] [ InterpPt [ x: 1.0, y: 2.0 ] ]
+log '{p}'               # [ [ x: 1.0, y: 2.0 ] ]
+```
 
 ---
 
@@ -357,6 +613,31 @@ keys is made with buckets for them.
 
 ```
 heads : map string [ string, hsize: 1048576 ] []
+```
+
+### vec
+- `vec T` alone is a null slot; `vec T []` makes an empty growable
+  one; `vec T [ n ]` is one allocation with room for n inline
+  (growing past it moves them, values kept); `vec T [] [ a, b ]`
+  seeds it with values; `vec T [ v ]` copies another vec,
+  converting elements (by value, the source's cast or the target's
+  construct)
+- a vec takes one index per dimension when shaped
+- `find`, `index_of`, `remove`, `insert`, `reverse`, `pop`, `shift`
+  (the front), `unshift`, `concat`, `clear`, `count`
+- an element is its value as a condition, in a ternary or with
+  `&&` / `||`; an empty object slot is false
+- handed to C, a vec passes its element memory
+
+A map key may be an expression in braces: `[ {k}: v ]`.
+
+`v += x` appends to a vec; a number is taken as the vec's element
+type (an `f64` literal or a ternary into a `vec f32`):
+
+```
+v : vec f32 []
+v += 2.5
+v += (on) ? 1.0 : 0.0
 ```
 
 ### Type Parameters
@@ -506,6 +787,26 @@ Silver clones the repository, detects the build system, and builds:
 - `-lfoo` — link flag
 - `>> shell command` — post-build shell command (interpolated)
 
+### More import forms
+```
+import <ctype.h, limits.h>              # several headers, one line
+import <cpp.hpp>                        # .hpp: a C++ unit
+import <feat.h>                         # a header with its own config
+    -DFEAT_BASE
+    { (apple) ?? -DFEAT_OS }            # a flag only where defined
+    +FEAT_LEVEL=3
+import bzip2:bzip2/66c46b8 <bzlib.h> from gitlab   # another remote
+import random with RandomExtra as rnd   # an extension, then an alias
+import https://example.com/file.txt     # one file, fetched once
+    > cp {import_file} {install}/share/me/data/file.txt
+```
+
+An extension adds classes and functions to the module it extends and
+sees that module's interns. C++ templates a module uses are
+instantiated on demand. C macros come in as values and calls (casts,
+suffixed numbers, joined strings, function-like macros); a C typedef
+of a fixed array fills from a list.
+
 ### Module parameters
 ```
 import mymod
@@ -523,6 +824,19 @@ Module-scope members become configuration inputs. Set by the importer, read-only
 expect condition, 'message {detail}'    # debug trap on failure
 check condition, 'message'              # verify assertion
 fault 'critical failure'                # unconditional abort
+```
+
+### try / catch / finally
+`throw` raises a message; `catch` takes it, `finally` always runs
+(it unwinds through setjmp):
+
+```
+try
+    raise_feature[ 'boom' ]
+catch [ message: string ]
+    caught = message
+finally
+    hits += 1
 ```
 
 ---
@@ -564,10 +878,32 @@ lambda on_event [ event: string :: source: string ] -> bool
 
 `::` separates call args from captured context.
 
+A lambda type names its return and args: `fn: lambda i64 [ i64 ]`.
+An inline lambda declares its args; everything else its body uses is
+copied into its context where it is made (a later change outside is
+not seen). Kept in a member, the member holds it, so a closure lives
+past the frame that made it.
+
+```
+f: lambda [ n: i64 ]
+    return n * 2 + base
+f2: lambda s.step_twice[ base ]       # a method bound with its context
+```
+
 `lambda tick[]` binds a plain function (no context): it is one
 static instance per function, never counted or freed, so a slot
 takes it, drops it and takes it again at no cost:
 `e.think = lambda tick[]`, `e.think[ e ]`, `e.think = null`.
+
+### async
+`async` fans work items out to threads: each item goes to its
+`work_fn` (a lambda, its captures in its context); `sync[ null ]`
+joins them:
+
+```
+t : async [ work_fn: lambda run_job[ h ], work: jobs ]
+t.sync[ null ]
+```
 
 ---
 
@@ -575,13 +911,20 @@ takes it, drops it and takes it again at no cost:
 
 ### Conditionals
 ```
-ifdef linux
+ifdef [ linux ]
     import wayland
-ifdef mac
-    import KhronosGroup:MoltenVK/main
+ifndef [ windows ]
+    import <unistd.h>
 ```
 
-Defines: `x86_64 arm64 mac linux windows`
+Predefined: `x86_64 arm64 apple linux windows`. They are bool values
+in code too: `return x86_64 || arm64`.
+
+That is the whole space: `ifdef` and `ifndef` test only these
+names, and they describe the build's target (its architecture and
+system), nothing else. A user passes no defines to silver, and C
+defines never reach `ifdef`, so no flag or header can steer which
+silver code is built; the target alone does.
 
 ### Build Targets
 | OS | Library | App |
@@ -606,6 +949,8 @@ make clean              # clean headers
 silver --watch foundry/myapp    # file watcher mode
 silver --clean foundry/myapp    # force rebuild all
 silver --release foundry/myapp  # release build with -O2
+silver --export --build myapp   # run its export funcs again
+silver --fix_casts myapp        # take out casts that change nothing
 ```
 
 ---

@@ -978,6 +978,10 @@ func orbiter.drawer_els [] -> Elements
     if [ menu_kind == 'tray' ]
         t['tray_panel'] = TrayPanel [ filter: menu_filter,
             lit: menu_lit, area: Region { l0 t0 r0 b0 } ]
+    el [ menu_kind == 'crumb' && crumb_docs ]
+        t['menu_panel'] = DocsPanel [ items: crumb_items, top: 0,
+            filter: menu_filter, lit: menu_lit,
+            area: Region { l0 t0 r0 b0 } ]
     el [ menu_kind == 'crumb' ]
         t['menu_panel'] = MenuPanel [ items: crumb_items, top: 0,
             filter: menu_filter, lit: menu_lit,
@@ -1474,6 +1478,17 @@ func orbiter.drawer_enter []
     return t
 
 func orbiter.menu_pick_side [ i: i32 ]
+    # a recent's close: out of the recents, the shade stays up
+    if [ menu_kind == 'crumb' && crumb_docs ]
+        if [ !crumb_items || i <= 0 || i >= crumb_items.count ] return
+        rp : string crumb_items[ i ].target
+        if [ recents ]
+            ri : i32 recents.index_of[ rp ]
+            if [ ri >= 0 ] recents.remove[ ri ]
+        crumb_items.remove[ i ]
+        session_dirty = true
+        if [ ux ] ux.restyle = true
+        return
     if [ !menu_items || i < 0 || i >= menu_items.count ] return
     pe : TrayEntry menu_items[ i ]
     if [ !pe.side_action ] return
@@ -1508,6 +1523,12 @@ func orbiter.menu_pick [ i: i32 ]
         if [ !crumb_items || i <= 0 || i >= crumb_items.count ]
             return
         ce : TrayEntry crumb_items[ i ]
+        # the documents' shade: the file opens in the window
+        if [ crumb_docs ]
+            drawer_shut[]
+            doc_pick[ path ce.target ]
+            if [ ux ] ux.restyle = true
+            return
         cp : path ce.target
         # the title's path: a folder opens its own drawer, a file
         # opens in the pane, Navigate opens the navigator there
@@ -1621,12 +1642,29 @@ func orbiter.drawer_keeps [ t: element ] -> bool
          || t inherits NavRows || t inherits NavigationView
          || t inherits NavField
          || t inherits BarCrumb || t inherits TrayMark
-         || t inherits TaskCell ]
+         || t inherits TaskCell
+         # a window sized (its grips, a split's seam), moved, freed or
+         # docked (its strip, the bar's grab): the menu stays
+         || t inherits FreeGrip || t inherits Splitter
+         || t inherits WinStrip || t inherits BarGrab ]
         return true
     for [ e: element* t, e, e = e.parent ]
         if [ e inherits MenuDrawer ] return true
         # the orbiter menu's desktop: its cards and their forms
         if [ e inherits AppsGrid && orb_mode[] ] return true
+    return false
+
+# a press away from an open menu: a window's menu (its app's, its
+# path's) goes only for a press inside that window; anything else
+# the user does (another window, the desktop, the bar) keeps it, so
+# a commit's message can wait while they look elsewhere
+func orbiter.menu_press_shuts [ t: element ] -> bool
+    if [ menu_kind != 'menu' && menu_kind != 'crumb' ] return true
+    wp : i32 [ (drawer_pane >= 0) ? drawer_pane : bar_pane[] ]
+    pv : element (wp >= 0) ? pane_view[ wp ] : null
+    if [ !pv ] return true
+    for [ e: element* t, e, e = e.parent ]
+        if [ e == pv ] return true
     return false
 
 # the orbiter menu's width, px: its bar name, and the system
@@ -1689,6 +1727,7 @@ func orbiter.crumb_open [ at: string, x: f32 ]
     # again on the same piece: it shuts (the file's and its
     # folder's pieces show one folder, yet are two)
     same_at : bool [ crumb_at && crumb_at == at ]
+    crumb_docs = false
     crumb_at = at
     # the file a pane shows: the drawer is its folder's
     dir : string at
@@ -2118,14 +2157,32 @@ func orbiter.drawer_area [ top: f32 ] -> string
     wm : bool win_menu[]
     pv : element (wm) ? pane_view[ drawer_pane ] : null
     if [ !wm || !pv || !pv.bounds ]
-        # down to the task bar, never under it
+        # down to the task bar, never under it (the documents' shade:
+        # the window's width)
+        dv : element pane_view[ active_pane ]
+        if [ menu_kind == 'crumb' && crumb_docs && dv && dv.bounds ]
+            sh : f32 doc_shade_h[ dv.bounds.w, dv.bounds.h ]
+            return 'l{drawer_x[]}px t{dy}px w{dv.bounds.w}px h{sh}px'
         return 'l{drawer_x[]}px t{dy}px w10.91 b{task_h[]}px'
     ph : f32 [ max[ pv.bounds.h - (dy - win_y[ drawer_pane ]),
                     0.0 ] ]
     # no wider than the window
     rm : f32 [ pv.bounds.w ]
     dw : f32 [ max[ min[ 10.91 * unit_px[], rm ], 0.0 ] ]
+    # the documents' shade: the window's whole width, as tall as
+    # its columns need (half the window at most)
+    if [ menu_kind == 'crumb' && crumb_docs ]
+        dw = rm
+        ph = min[ ph, doc_shade_h[ dw, pv.bounds.h ] ]
     return 'l{drawer_x[]}px t{dy}px w{dw}px h{ph}px'
+
+# the window's whole rect from its menu's area (that area clips it)
+func orbiter.drawer_edge [ top: f32 ] -> string
+    pv : element (win_menu[]) ? pane_view[ drawer_pane ] : null
+    if [ !pv || !pv.bounds ] return 'l0 t0 w0 h0'
+    ex : f32 [ win_left[ drawer_pane ] - drawer_x[] ]
+    ey : f32 [ win_y[ drawer_pane ] - drawer_y[ top ] ]
+    return 'l{ex}px t{ey}px w{pv.bounds.w}px h{pv.bounds.h}px'
 
 # a free window's menu opens under its strip, else under the bar
 func orbiter.drawer_y [ top: f32 ] -> f32
@@ -2494,12 +2551,19 @@ func orbiter.own_menu [ av: AppView, shown: bool ] -> vec TrayEntry
             if [ q.type == 'func' && q.ident == 'save' ] saves = true
             if [ q.ident == 'modified' && q.value == 'true' ]
                 dirty = true
-    if [ opens ] m.push[ own_entry[ 'Open…', 'orb.open', 1 ] ]
+    if [ opens ]
+        oe : TrayEntry own_entry[ 'Open…', 'orb.open', 1 ]
+        oe.hotkey = 'Ctrl+O'
+        m.push[ oe ]
     if [ saves ]
         se : TrayEntry own_entry[ 'Save', 'orb.call:save', 1 ]
+        se.hotkey = 'Ctrl+S'
         if [ dirty ] se.keys = 'modified'
         se.check = (dirty) ? 1 : 0
         m.push[ se ]
+        # the save dialog whatever its file (the rows' right ends
+        # are for their keys)
+        m.push[ own_entry[ 'Save As…', 'orb.save_as', 1 ] ]
     if [ opens || saves ]
         m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
     # its code in this window (the app runs on behind it), or the
@@ -2511,9 +2575,30 @@ func orbiter.own_menu [ av: AppView, shown: bool ] -> vec TrayEntry
     m.push[ own_entry[ 'New Instance', 'orb.inst_new', 1 ] ]
     # said (or typed) to an agent about it
     m.push[ own_entry[ 'Dictate', 'orb.dictate', 1 ] ]
+    # not running: it starts; running: one row, Reload applies a
+    # build waiting, Auto, lit, has each build applied as it lands
+    live : bool [ !av.ended && !av.held && av.slot >= 0 ]
+    if [ !live ] m.push[ own_entry[ 'Run', 'orb.run', 1 ] ]
+    el
+        re : TrayEntry own_entry[ 'Reload', 'orb.reload', 1 ]
+        re.side = 'Auto'
+        re.side_action = 'orb.reload_auto'
+        re.side_check = !av.manual_reload
+        m.push[ re ]
+        # a take of this window: with or without the user's mic
+        if [ rec_iid != -2 && rec_pane >= 0
+             && pane_av[ rec_pane ] == av ]
+            m.push[ own_entry[ 'Stop Recording', 'orb.rec_stop', 1 ] ]
+        el [ rec_iid == -2 ]
+            m.push[ own_entry[ 'Record…', 'orb.rec', 1 ] ]
+            m.push[ own_entry[ 'Record with Mic…', 'orb.rec_mic', 1 ] ]
+        qe : TrayEntry own_entry[ 'Quit', 'orb.quit', 1 ]
+        qe.hotkey = 'Ctrl+Q'
+        m.push[ qe ]
     m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
-    m.push[ own_entry[ 'Properties', 'orb.props', 1 ] ]
-    m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
+    # its properties: mostly trinity's own; off for now
+    # m.push[ own_entry[ 'Properties', 'orb.props', 1 ] ]
+    # m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
     # the app's own views (its orbiter bar's chips)
     if [ av.app_views && av.app_views.count > 0 ]
         m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
@@ -2534,19 +2619,6 @@ func orbiter.own_menu [ av: AppView, shown: bool ] -> vec TrayEntry
         m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
         for [ e: TrayEntry ] in mine
             m.push[ e ]
-    # not running: it starts
-    live : bool [ !av.ended && !av.held && av.slot >= 0 ]
-    m.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
-    if [ !live ] m.push[ own_entry[ 'Run', 'orb.run', 1 ] ]
-    el
-        # one row: Reload applies a build waiting; Auto, lit, has
-        # each build applied as it lands
-        re : TrayEntry own_entry[ 'Reload', 'orb.reload', 1 ]
-        re.side = 'Auto'
-        re.side_action = 'orb.reload_auto'
-        re.side_check = !av.manual_reload
-        m.push[ re ]
-        m.push[ own_entry[ 'Quit', 'orb.quit', 1 ] ]
     return m
 
 func orbiter.prop_live [ q: Prop ] -> bool
@@ -2630,9 +2702,17 @@ func orbiter.own_pick [ e: TrayEntry ]
                       active_pane ]
         return
     # the navigator at the file's folder
-    if [ e.action == 'orb.pnav' && ed && ed.src ]
+    if [ e.action == 'orb.psave' && ed ]
+        ed.save_current[]
+        ed.pristine = false
+        return
+    if [ (e.action == 'orb.pnav' || e.action == 'orb.popen')
+         && ed && ed.src ]
         nav.nav_root = ed.src.directory[]
         focus_finder[]
+        return
+    if [ e.action == 'orb.psaveas' && ed ]
+        psave_ask[ ed ]
         return
     # in the pane, as at startup: an app never run has no instance
     if [ e.action == 'orb.run' ]
@@ -2695,10 +2775,24 @@ func orbiter.own_pick [ e: TrayEntry ]
         code_flip[ active_pane ]
         force_update[]
     el [ e.action == 'orb.open' ]
-        # the navigator at its file, the pick goes to the app
-        if [ ed ] pick_default[ ed, av, av.module_name[], '' ]
+        # the navigator at its file, the pick goes to the app (its
+        # window may show the app alone: no editor)
+        # a running app takes the pick live (set on it); a launch
+        # waiting on its argument is a different pick (no app yet)
+        lw_ : AppView (av.ended || av.slot < 0) ? av : null
+        pick_default[ ed, lw_, av.module_name[], app_file[ av ] ]
+    el [ e.action == 'orb.save_as' ]
+        save_ask[ av ]
     el [ e.action == 'orb.shot' ]
         copy_shot[ av ]
+    el [ e.action == 'orb.rec' || e.action == 'orb.rec_mic' ]
+        rec_window[ active_pane, e.action == 'orb.rec_mic' ]
+    el [ e.action == 'orb.rec_stop' ]
+        rec_stop[]
+        record_rect = ''
+        apps_gen += 1
+    el [ e.action == 'orb.call:save' && app_file[ av ].count == 0 ]
+        save_ask[ av ]
     el [ e.action.starts_with[ 'orb.call:' ] ]
         nm : string e.action.mid[ 9, e.action.count - 9 ]
         agent_sock_send[ av.sock_name[].chars, 'call {nm}\n' ]
@@ -2867,7 +2961,8 @@ func orbiter.system_els [] -> Elements
         t['desk_toggle'] = bar_icon[ 'apps_grid', 0.605, !desk_bare,
             false, re - 2.0 * dw, dw ]
     # the docked window's own part: as a free window's strip
-    navc : bool [ (pv && pane_browsing[ pi ]) || nav_on_bar[ pi ] ]
+    navc : bool [ ((pv && pane_browsing[ pi ]) || nav_on_bar[ pi ])
+        && !pane_dialog[ pi ] ]
     if [ !up && (navc || (pv && bounds && !pane_empty[ pi ])) ]
         x = win_title_els[ t, pi, x, re, '', navc ]
     if [ grab_pane >= 0 && !t.contains[ 'bar_grab' ] ]
@@ -2887,7 +2982,10 @@ func orbiter.system_els [] -> Elements
             label: mo.network[], off: mo.state < 8,
             area: Region [ 'l{bounds.w - sw}px t0 w{sw}px b0' ] ]
     # last: drawn over every menu on the bar
-    if [ rec_iid != -2 ]
+    # a screen's take: along the system bar; a window's: on that
+    # window (its strip, or the bar when it is docked there)
+    if [ rec_iid != -2 && (rec_pane < 0 || (rec_pane == pi
+         && !pane_floats[ rec_pane ] && !pane_below[ rec_pane ])) ]
         t['rec_bar'] = RecBar [ area: Region { l0 b2px r0 b0 } ]
     return t
 
@@ -2982,9 +3080,11 @@ func orbiter.menu_group_els [ t: Elements, x0: f32, uu: f32, pi: i32,
     items : vec TrayEntry menus_of[ mp ]
     # a window's own menus (File ...) are all plain
     lead : bool [ !sys && pane_window[ mp ] == 0 ]
-    # the first menu reads as its title: the window's or the
-    # app's own (a site's name), not File
-    named : string [ (sys) ? '' : tab_title[ mp ] ]
+    # the first menu is the app's name, always (never its window's
+    # or document's title: those are tabs); a program's window's
+    # first (File) reads as the program
+    named : string [ (sys || pane_window[ mp ] == 0) ? ''
+        : window_program[ mp ] ]
     if [ items ]
         for [ i: i32 0, i < items.count, i += 1 ]
             e : TrayEntry items[ i ]
@@ -3011,9 +3111,11 @@ func orbiter.menu_group_els [ t: Elements, x0: f32, uu: f32, pi: i32,
     # its name, always
     if [ (!items || items.count == 0) && !sys ]
         pv : element pane_view[ mp ]
+        an : string app_name_of[ mp ]
         nm : string [ (named.count > 0) ? named
+            : ((an.count > 0) ? an
             : ((pv && pv inherits EditorView)
-               ? (cast EditorView [ pv ]).title_text[] : '') ]
+               ? (cast EditorView [ pv ]).title_text[] : '')) ]
         if [ nm.count > 0 ]
             nw : f32 [ min[ (f32[ nm.count ] * 9.5 + 22.0) * uu,
                             360.0 * uu ] ]
@@ -3038,7 +3140,9 @@ func orbiter.win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
     vx : f32 [ re ]
     # a navigator's close: its window's, or the finder's own
     if [ navc ]
-        own : bool [ !pane_empty[ pi ] && !(nav_app && nav_view) ]
+        # a dialog's close is its own (it cancels), never the window's
+        own : bool [ !pane_empty[ pi ] && !(nav_app && nav_view)
+            && !pane_dialog[ pi ] ]
         if [ own ] vx = pane_close_el[ t, pi, vx ]
         el [ !use_mobile ]
             ch : f32 [ bar_units[] * unit_px[] ]
@@ -3095,18 +3199,73 @@ func orbiter.win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
                 area: Region [ 'l{x}px t0 w{vx - x}px b0' ] ]
         bar_title_el[ t, bar_title[], x, vx ]
         return x
-    # an app's load mark left of the arrows
-    if [ pane_app_on[ pi ] ]
-        if [ pane_loads[ pi ] && vx - lw > x ]
-            t['bar_load_{pi}'] = bar_icon[ 'eject', 0.5, false, false,
-                vx - lw, lw ]
-            vx -= lw
     # the bar is its docked window's title: pulled down, the
     # window comes free
     if [ bar && vx > x ]
         t['bar_grab'] = BarGrab [ pane: pi,
             area: Region [ 'l{x}px t0 w{vx - x}px b0' ] ]
+    # its document (a file, a page, a window's title) in the middle:
+    # the menu's first name is the app's, always
+    dn : string doc_title[ pi ]
+    # an app that opens files, with none yet: 'new file', bold, its
+    # shade a press away all the same
+    fa : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
+    fresh : bool [ dn.count == 0 && fa && !fa.ended
+        && live_arg_of[ fa ] != null && app_file[ fa ].count == 0 ]
+    if [ fresh ] dn = 'new file'
+    if [ dn.count > 0 && vx > x ]
+        t['{pre}doc_{pi}'] = BarDoc [ doc: dn, pane: pi, fresh: fresh,
+            selected: drawer_open && menu_kind == 'crumb' && crumb_docs
+                && (drawer_pane == pi || drawer_pane < 0),
+            area: Region [ 'l{x}px t0 w{vx - x}px b0' ] ]
     return x
+
+# a dialog's toolbar: its title, its folder's path, then back,
+# forward and its close at the right; w its width
+func orbiter.dialog_head_els [ pi: i32, w: f32 ] -> Elements
+    t : Elements []
+    uu : f32 ux_unit[ ux ]
+    vx : f32 [ w ]
+    ch : f32 [ bar_units[] * unit_px[] ]
+    if [ !use_mobile ]
+        t['finder_close'] = PaneBox [
+            area: Region [ 'l{vx - ch}px t0 w{ch}px b0' ] ]
+        vx -= ch
+        aw : f32 [ 2.39 * unit_px[] ]
+        dm : i32 [ ((nav.nav_can[ -1 ]) ? 0 : 1)
+                   | ((nav.nav_can[ 1 ]) ? 0 : 2) ]
+        t['finder_back'] = bar_icon[ 'left', 0.30, false,
+            (dm & 1) != 0, vx - aw, aw * 0.5 ]
+        t['finder_fwd'] = bar_icon[ 'right', 0.30, false,
+            (dm & 2) != 0, vx - aw * 0.5, aw * 0.5 ]
+        vx -= aw
+    wd : string dialog_word[]
+    ww : f32 [ (f32[ wd.count ] * 9.5 + 34.0) * uu ]
+    t['dlg_word'] = DialogWord [ label: wd,
+        area: Region [ 'l0 t0 w{ww}px b0' ] ]
+    rt : string [ (nav.nav_root) ? '{nav.nav_root.absolute[]}' : '' ]
+    if [ !use_mobile && rt.count > 0 ]
+        crumbs_el[ t, rt, 'dh_', pi, false, ww, vx, uu ]
+    return t
+
+# what the dialog up is for, as its title says it
+func orbiter.dialog_word [] -> string
+    if [ pick_field == 'save' || pick_field == 'psave' ]
+        return 'Save as'
+    if [ pick_field == 'rec' ] return 'Save recording'
+    if [ pick_field == 'portal' ] return 'Save'
+    if [ pick_dir ] return 'Open folder'
+    return 'Open Resource'
+
+# a window's document as the bar's middle shows it ('' none): its
+# title unless that is only the app's name
+func orbiter.doc_title [ pi: i32 ] -> string
+    cf : string pane_code_file[ pi ]
+    tt : string [ (cf.count > 0 && !pane_live[ pi ])
+        ? (path cf).filename[] : tab_title[ pi ] ]
+    an : string app_name_of[ pi ]
+    if [ tt == an ] return ''
+    return tt
 
 # a bar button with an icon in place of a name
 func orbiter.bar_icon [ icon: string, fit: f32, lit: bool, off: bool,
@@ -3383,3 +3542,287 @@ func orbiter.vec_has [ v: vec string, x: string ] -> bool
 func orbiter.num_text [ v: f32 ] -> string
     if [ v == f32[ i32[ v ] ] ] return '{i32[ v ]}'
     return '{v}'
+
+# the file an app shows: its default argument's value, else ''
+# the app offers its own Save (an action named save)
+func orbiter.app_saves [ av: AppView ] -> bool
+    if [ !av ] return false
+    am : string av.app_mod
+    sp : string [ (av.props && av.props.count > 0) ? av.props
+        : module_spec[ (am && am.count > 0) ? am : av.src.stem[] ] ]
+    if [ !sp || sp.count == 0 ] return false
+    lp : LaunchProps []
+    Au.parse_agi[ null, sp.chars, lp ]
+    if [ !lp.props ] return false
+    for [ q: Prop ] in lp.props
+        if [ q.type == 'func' && q.ident == 'save' ] return true
+    return false
+
+func orbiter.app_file [ av: AppView ] -> string
+    if [ !av || !av.props || av.props.count == 0 ] return ''
+    lp : LaunchProps []
+    Au.parse_agi[ null, av.props.chars, lp ]
+    if [ !lp.props ] return ''
+    for [ q: Prop ] in lp.props
+        if [ q.access == 'default' && q.type != 'func' && q.value ]
+            return q.value
+    return ''
+
+# the save dialog for an app with no file yet: its answer is the
+# file the app saves to
+func orbiter.save_ask [ av: AppView ]
+    ex : vec string opens_exts[ av.app_mod ]
+    ext : string (ex && ex.count > 0) ? ex[ 0 ] : '.txt'
+    drawer_shut[]
+    save_for    = av
+    pick_field  = 'save'
+    pick_dir    = false
+    pick_editor = pane_at[ active_pane ]
+    pick_launch = null
+    pick_exts   = vec string []
+    pick_cache  = null
+    # a file already: the dialog at its folder, its name to edit
+    af : string app_file[ av ]
+    nm : string 'untitled{ext}'
+    if [ af.count > 0 ]
+        cur : path af
+        nm = cur.filename[]
+        if [ cur.parent_dir[].exists[] ] nav.nav_root = cur.parent_dir[]
+    # the dialog's back and forward start with it
+    nav.nav_hist = null
+    focus_finder[]
+    run_search[]
+    pv : element pane_view[ active_pane ]
+    if [ pv && pv inherits EditorView ]
+        ev : EditorView pv
+        ev.newfile_enter[ null ]
+        ev.newfile_text = nm
+        pending_finder = active_pane
+
+# the save dialog's answer: a folder is gone into; a new file is
+# made, given to the app writable, and the app saves to it
+func orbiter.save_deliver [ p0: path ] -> bool
+    if [ p0 && p0.is_dir[] ]
+        nav.nav_root = p0
+        run_search[]
+        return true
+    if [ !p0 ] return true
+    av : AppView save_for
+    pick_field = null
+    save_for   = null
+    exit_finder[]
+    exit_find_mode[]
+    if [ ux ] ux.restyle = true
+    if [ !av || av.ended ] return true
+    # a taken name (shown red) is written over: the app saves there
+    e_ : string ''
+    if [ !p0.exists[] ] p0.save[ e_, null ]
+    fs : string '{p0.absolute[]}'
+    share_rw[ av, p0 ]
+    agent_sock_send[ av.sock_name[].chars, 'call save_to {fs}\n' ]
+    return true
+
+# the documents' shade of window pi: its repository's changed
+# files (gold), then the files opened before (silver, each closed
+# out of it), one list; typing finds in it at once
+func orbiter.doc_shade [ pi: i32 ]
+    if [ drawer_open && menu_kind == 'crumb' && crumb_docs ]
+        drawer_shut[]
+        return
+    crumb_items = vec TrayEntry []
+    crumb_items.push[ TrayEntry [ label: 'Documents', depth: 0,
+        enabled: true, check: -1 ] ]
+    shown : map bool [string] []
+    # the window's app: the code (and the editor) list the repo's
+    # changes; another app the files other apps make that it opens
+    # (a player the captures), and only those of its kinds
+    pa : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
+    code : bool [ !pa || pa.ended || pa.app_mod == 'editor' ]
+    ex : vec string []
+    if [ !code ] ex = app_exts[ pa.app_mod ]
+    gs : GitSnap (code) ? nav.git_snap : null
+    if [ !code && app_list ]
+        for [ ae: AppEntry ] in app_list
+            if [ !ae.contains || ae.contains.count == 0 ] continue
+            for [ cf: path ] in contained[ ae ]
+                cs : string '{cf}'
+                if [ shown.contains[ cs ]
+                     || ex.index_of[ '.{cf.ext[]}' ] < 0 ] continue
+                crumb_items.push[ TrayEntry [ label: cf.filename[],
+                    depth: 1, enabled: true, check: -1, target: cs ] ]
+                shown[ cs ] = true
+    if [ gs && gs.files ]
+        for [ f: string ] in gs.files
+            fp : path f
+            fc : FileChg (gs.chg && gs.chg.contains[ f ]) ? gs.chg[ f ]
+                : null
+            ge : TrayEntry [ label: fp.filename[], depth: 1,
+                enabled: true, check: -1, target: f, diff: true,
+                adds: (fc) ? fc.adds : 0, dels: (fc) ? fc.dels : 0 ]
+            crumb_items.push[ ge ]
+            shown[ f ] = true
+    if [ recents ]
+        for [ r: string ] in recents
+            if [ shown.contains[ r ] ] continue
+            rp : path r
+            if [ !rp.exists[] ] continue
+            if [ !code && ex.index_of[ '.{rp.ext[]}' ] < 0 ] continue
+            re : TrayEntry [ label: rp.filename[], depth: 1,
+                enabled: true, check: -1, target: r, side: '×',
+                side_action: 'orb.dclose' ]
+            crumb_items.push[ re ]
+            shown[ r ] = true
+    drawer_pane = (pane_floats[ pi ] || pane_below[ pi ]) ? pi : -1
+    active_pane = pi
+    crumb_docs  = true
+    crumb_code  = true
+    crumb_at    = ''
+    drawer_toggle[ 'crumb', false ]
+
+# the shade's height for a window w by h: its columns' rows (and
+# the filter's box while typing), never over half the window
+func orbiter.doc_shade_h [ w: f32, h: f32 ] -> f32
+    u : f32 ux_unit[ ux ]
+    n : i32 [ 0 ]
+    if [ crumb_items ]
+        for [ i: i32 1, i < crumb_items.count, i += 1 ]
+            if [ entry_matches[ crumb_items[ i ], menu_filter ] ] n += 1
+    cols : i32 doc_cols[ w, u ]
+    rows : i32 [ max[ (n + cols - 1) / cols, 1 ] ]
+    fl : bool [ menu_filter && menu_filter.count > 0 ]
+    hu : f32 [ 0.6 + f32[ rows ] * doc_pitch + ((fl) ? 2.2 : 0.0) ]
+    return min[ round[ hu * unit_px[] ], round[ h * 0.5 ] ]
+
+# the file kinds an app opens ('.mp4' ...), from its export record
+func orbiter.app_exts [ mod: string ] -> vec string
+    out : vec string []
+    if [ !mod || mod.count == 0 ] return out
+    rp : path '{install_root[]}/export/{install_name_of[ mod ]}.agi'
+    if [ !rp.exists[] ] return out
+    tx : string rp.load[ typeid[ string ], null ]
+    k : string 'extensions: '
+    at : i32 tx.index_of[ k ]
+    if [ at < 0 ] return out
+    ln : string tx.mid[ at + k.count, tx.count - at - k.count ]
+    nl : i32 ln.index_of[ '\n' ]
+    if [ nl >= 0 ] ln = ln.mid[ 0, nl ]
+    ps : vec string ln.split[ "'" ]
+    for [ i: i32 1, i < ps.count, i += 2 ]
+        out.push[ ps[ i ] ]
+    return out
+
+# a document chosen: in its window's app (set on it) when that app
+# takes a file live, else the window's code
+func orbiter.doc_pick [ p: path ]
+    if [ !p ] return
+    pi : i32 active_pane
+    av : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
+    pa : Prop (av && !av.ended) ? live_arg_of[ av ] : null
+    if [ pa ]
+        av.arg_text = share_into[ av, p ]
+        agent_sock_send[ av.sock_name[].chars,
+                         'set {pa.ident} {av.arg_text}\n' ]
+        recent_note[ p ]
+        return
+    open_in_pane[ p, pi ]
+
+# a file opened in a window: first in the recents (once, 40 kept)
+func orbiter.recent_note [ p: path ]
+    if [ !p ] return
+    s : string '{p.absolute[]}'
+    if [ s.count == 0 ] return
+    if [ !recents ] recents = vec string []
+    at : i32 recents.index_of[ s ]
+    if [ at >= 0 ] recents.remove[ at ]
+    recents.insert[ s, 0 ]
+    while [ recents.count > 40 ] recents.pop[]
+    session_dirty = true
+
+# where captures are kept: the capture app's own folder, so every
+# shot and take shows in its drawer
+func orbiter.capture_dir [] -> path
+    return path '{install_root[]}/home/screenshots/.local/state/screenshots'
+
+# a window's take, as the capture app's: the screen's part where it
+# stands, into the captures, with or without the user's mic; the
+# menu off the screen first
+func orbiter.rec_window [ pi: i32, mic: bool ]
+    if [ rec_iid != -2 || pi < 0 ] return
+    pv : element pane_view[ pi ]
+    if [ !pv || !pv.bounds ] return
+    r : rect world_rect[ pv ]
+    now : i64 [ time[ null ] ]
+    tm : struct tm
+    localtime_r[ @now, @tm ]
+    b : local i8 [ 64 ]
+    fmt : '%Y-%m-%d %H.%M.%S'
+    strftime[ @b[0], 64, fmt.chars, @tm ]
+    cd : path capture_dir[]
+    cd.make_dir[]
+    drawer_shut[]
+    record_mic   = mic
+    rec_pane     = pi
+    sys_rec_by   = ''
+    sys_rec_rel  = ''
+    sys_rec_file = '{cd}/{string [ @b[0] ]}.mp4'
+    sys_rec_rect = '{r.x} {r.y} {r.w} {r.h}'
+    # the menu's slide out (260 ms) is not in the take
+    sys_rec_at   = epoch_millis[] + 320
+    if [ ux ] ux.restyle = true
+
+# a file or folder given to a running app's view, writable, at its
+# own path there
+func orbiter.share_rw [ av: AppView, p: path ]
+    if [ !av || av.slot < 0 || !p ] return
+    fs : string '{p.absolute[]}'
+    pid : i32 [ host_app_pid[ av.slot ] ]
+    sv : string [ getenv[ 'SILVER' ] ]
+    dbg : string (av.debug_build) ? '-dbg' : ''
+    host : string '{sv}/install/build/{av.app_mod}{dbg}'
+    cmd : command [ '{host} --view-share {pid} {av.app_mod} "{fs}" rw' ]
+    if [ cmd.exec[ false ] != 0 ]
+        log 'share: {fs} did not reach {av.app_mod}'
+
+# the code's Save As: the save dialog at its file's folder, its
+# name to edit; the answer is where the text is written
+func orbiter.psave_ask [ ed: Editor ]
+    drawer_shut[]
+    pick_field  = 'psave'
+    pick_dir    = false
+    pick_editor = ed
+    pick_launch = null
+    pick_exts   = vec string []
+    pick_cache  = null
+    nm : string 'untitled.txt'
+    if [ ed.src ]
+        nm = ed.src.filename[]
+        if [ ed.src.parent_dir[].exists[] ]
+            nav.nav_root = ed.src.parent_dir[]
+    nav.nav_hist = null
+    focus_finder[]
+    run_search[]
+    pv : element pane_view[ active_pane ]
+    if [ pv && pv inherits EditorView ]
+        ev : EditorView pv
+        ev.newfile_enter[ null ]
+        ev.newfile_text = nm
+        pending_finder = active_pane
+
+# its answer: a folder is gone into; else the text is written
+# there and the window edits that file
+func orbiter.psave_deliver [ p0: path ] -> bool
+    if [ p0 && p0.is_dir[] ]
+        nav.nav_root = p0
+        run_search[]
+        return true
+    if [ !p0 ] return true
+    ed : Editor pick_editor
+    pick_field = null
+    exit_finder[]
+    exit_find_mode[]
+    if [ ux ] ux.restyle = true
+    if [ !ed ] return true
+    ed.src = p0
+    ed.save_current[]
+    ed.pristine = false
+    return true

@@ -313,6 +313,10 @@ func orbiter.pane_app_up [ pi: i32 ] -> bool
 # back (-1) or forward (1): a hosted app walks its own history, the
 # code its files and views
 func orbiter.pane_nav_walk [ pi: i32, dir: i32 ]
+    # the navigator up in it: its own folders, not the code's places
+    if [ pane_browsing[ pi ] ]
+        nav.nav_step[ dir ]
+        return
     av : AppView pane_av[ pi ]
     if [ pane_live[ pi ] && av && av.slot >= 0 ]
         host_post2[ av.slot, 1, i32[ HM.nav ], dir, 0, 0 ]

@@ -10637,6 +10637,17 @@ static void emit_expect_exit(aether a) {
         LLVMBuildUnreachable(B);
     }
     LLVMPositionBuilderAtEnd(B, bb_good);
+    // every test passed: the module is marked tested (a gated app's
+    // reload waits on this mark)
+    {
+        LLVMTypeRef  i8p_t = LLVMPointerTypeInContext(a->module_ctx, 0);
+        LLVMTypeRef  tm_ty = LLVMFunctionType(
+            LLVMVoidTypeInContext(a->module_ctx), &i8p_t, 1, 0);
+        LLVMValueRef tm_fn = LLVMGetNamedFunction(a->module_ref, "au_tested_mark");
+        if (!tm_fn) tm_fn = LLVMAddFunction(a->module_ref, "au_tested_mark", tm_ty);
+        LLVMValueRef mn = LLVMBuildGlobalStringPtr(B, a->autype->ident, "");
+        LLVMBuildCall2(B, tm_ty, tm_fn, &mn, 1, "");
+    }
     if (skipped)
         snprintf(buf, sizeof(buf), "[%s] expect: %d/%d passed (%d%%), %d skipped",
             a->autype->ident, ran, total, total ? (ran * 100) / total : 100, skipped);

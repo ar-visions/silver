@@ -13,6 +13,10 @@
 # orbiter failed geometry; it kept going off on a tangent.
 # orbiter won't gossip; it only passes things in orbit.
 export 1.0.0
+# a rebuild reloads the running orbiter only once it is marked tested
+# (install/tmp/orbiter.tested: silver --test, a release, or the agent
+# touching it when its change is done)
+export reload ['tested']
 export views ['git': FileType.ascii, 'b16': FileType.agnostic]
 # 32352
 
@@ -179,6 +183,9 @@ element orbiter : trinity # implements compiler
     intern [ StatePersist ] home_saved : vec string
     # the services the user last left on, by module
     intern [ StatePersist ] services_on : vec string
+    # the files opened in windows, newest first: the documents shade's
+    # recent tabs (each may be closed out of it)
+    intern [ StatePersist ] recents : vec string
     # the startup programs turned off (on until then)
     intern [ StatePersist ] startup_off : vec string
     # the device the menu's apps and services are for: a
@@ -475,6 +482,8 @@ element orbiter : trinity # implements compiler
     mutable pick_dir     : bool
     # a program's open or save request the navigator answers
     mutable portal_ask   : PortalAsk
+    # the app a save dialog names a file for
+    mutable save_for     : AppView
     # a hosted window held the keyboard last frame
     mutable wl_keyed     : bool
     # module -> owner-module, asked of git once
@@ -541,6 +550,9 @@ element orbiter : trinity # implements compiler
     intern crumb_dir     : string
     # the pieces are the title's file (its drawers list files too)
     intern crumb_code    : bool
+    # the path's drawer is the window's documents (the bar's middle):
+    # its changed files and its recent ones
+    intern crumb_docs    : bool
     # the piece whose drawer is open, by its path: lit as a menu's
     intern crumb_at      : string
     # where a drawer opened from a bar's piece (a menu's name, a
@@ -836,6 +848,8 @@ element orbiter : trinity # implements compiler
     mutable inst_debug_next : bool
     # what the display panel records next: -1 orbiter, else an iid
     mutable rec_want      : i32 [ -1 ]
+    # the window a menu's take records (its size and place held)
+    mutable rec_pane      : i32 [ -1 ]
     # the folder the last take was saved in: the next one starts there
     mutable rec_dir       : path
     # an app over everything, started by its chord (screenshots):
@@ -1974,6 +1988,8 @@ element orbiter : trinity # implements compiler
     func scene_loaded [] -> string
 
     public func picking [] -> bool
+    public func pane_dialog [ pi: i32 ] -> bool
+    public func dialog_cancel []
 
     public func scene_choose [ nm: string ]
 
@@ -2833,6 +2849,12 @@ element orbiter : trinity # implements compiler
 
     func rec_deliver [ p0: path ] -> bool
 
+    func app_file [ av: AppView ] -> string
+
+    func save_ask [ av: AppView ]
+
+    func save_deliver [ p0: path ] -> bool
+
     func rec_qp_name [] -> string
 
     func rec_setting_set [ name: string, v: string ] -> bool
@@ -2982,6 +3004,23 @@ element orbiter : trinity # implements compiler
     func win_menu [] -> bool
 
     func drawer_area [ top: f32 ] -> string
+    func drawer_edge [ top: f32 ] -> string
+    func menu_press_shuts [ t: element ] -> bool
+    func psave_ask [ ed: Editor ]
+    func doc_title [ pi: i32 ] -> string
+    func dialog_head_els [ pi: i32, w: f32 ] -> Elements
+    func dialog_word [] -> string
+    func pane_recording [ i: i32 ] -> bool
+    func app_saves [ av: AppView ] -> bool
+    func share_rw [ av: AppView, p: path ]
+    func capture_dir [] -> path
+    func rec_window [ pi: i32, mic: bool ]
+    func doc_shade [ pi: i32 ]
+    func doc_shade_h [ w: f32, h: f32 ] -> f32
+    func app_exts [ mod: string ] -> vec string
+    func doc_pick [ p: path ]
+    func recent_note [ p: path ]
+    func psave_deliver [ p0: path ] -> bool
 
     func drawer_y [ top: f32 ] -> f32
 

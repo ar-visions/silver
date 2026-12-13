@@ -81,6 +81,13 @@ class FileIcons
     # one model per (icon, size): draw_svg caches a single raster per
     # model
     func icon [ fname: string, sz: i32 ] -> SVGModel
+        nm : string name_of[ fname ]
+        if [ !nm ] return null
+        return named[ nm, sz ]
+
+    # the icon's name for a file (its file name's own, else its
+    # extension's, else 'file'); null before the table loads
+    func name_of [ fname: string ] -> string
         if [ !mi_loaded ] load[]
         if [ !mi_exts ] return null
         nm : string
@@ -98,7 +105,7 @@ class FileIcons
                         nm = mi_exts[ ex ]
                         break
         if [ !nm ] nm = string [ 'file' ]
-        return named[ nm, sz ]
+        return nm
 
     # direct icon by svg stem — tool rows name their icon
     func named [ nm: string, sz: i32 ] -> SVGModel

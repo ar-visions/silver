@@ -138,6 +138,14 @@ report and move past (Nov 19: a free window had fallen to 20 fps).
 
 ---
 
+## Rule #4d — orbiter reloads when marked tested
+
+orbiter's export says `reload ['tested']`: a rebuild reloads the
+running orbiter only once install/tmp/orbiter.tested is newer. When
+a change to orbiter is done and checked, touch that file (`touch
+install/tmp/orbiter.tested`); `silver --test` and a release mark it
+themselves. Never touch it for a change still in progress.
+
 ## Rule #5 — AGENTS.md is the only memory
 
 `AGENTS.md` is the only project memory file. When the user asks to make a memory, write it here. Do not search for or choose another memory location. The user decides what belongs in memory.

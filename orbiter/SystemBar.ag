@@ -805,7 +805,10 @@ element MenuPanel
              && rw.fc > 0.0 ]
             u  : f32 [ rw.fc ]
             fh : f32 [ foot_h / u ]
-            room : f32 [ rw.bounds.h / u - mb.height[] - fh ]
+            # less panel_fit's 12 px past the foot: room for it, no
+            # scroll unless the rows need one
+            room : f32 [ rw.bounds.h / u - mb.height[] - fh
+                - 12.0 / u ]
             foot.area = Region [ 'l0 t{max[ room, 0.3 ]}+ r0 h{fh}' ]
             rows[ 'app_icon' ] = foot
         t[ 'rows' ] = PanelRows [ elements: rows,
@@ -830,6 +833,132 @@ element MenuPanel
 
 # the drawer's ground: what is under it, blurred (the screen as drawn
 # so far, copied and blurred once a frame), with the panel's tint
+# the documents' shade: its entries in columns top to bottom, as
+# the navigator lists, a column each 195 units the width holds;
+# typing finds in it, a press is the row's (or its close's)
+MenuPanel DocsPanel
+    # a faint light along its foot: where the shade ends
+    style : CSS {
+        layers.foot:
+            fill_color: #ffffff26
+            area: l0 b0 r0 h1px
+    }
+
+    public func render [] -> Elements
+        t : Elements []
+        if [ !items || !bounds || !ux ] return t
+        u : f32 ux_unit[ ux ]
+        fl : bool [ filter && filter.count > 0 ]
+        idx : vec i32 []
+        for [ i: i32 1, i < items.count, i += 1 ]
+            e : TrayEntry items[ i ]
+            if [ !e.rule && entry_matches[ e, filter ] ] idx.push[ i ]
+        if [ idx.count == 0 ]
+            t[ 'none' ] = TrayNote [
+                label: (fl) ? 'Nothing named so' : 'No documents',
+                area: Region { l0.7 t0.6 r0.7 h1 } ]
+        cols : i32 doc_cols[ bounds.w, u ]
+        rows : i32 [ (idx.count + cols - 1) / cols ]
+        if [ rows < 1 ] rows = 1
+        pad : f32 [ round[ 10.0 * u ] ]
+        # the right keeps the scroll thumb's room as well
+        pr : f32 [ pad + round[ 14.0 * u ] ]
+        cw : f32 [ (bounds.w - pad - pr) / f32[ cols ] ]
+        sw : f32 [ round[ 30.0 * u ] ]
+        rs : Elements []
+        # made row by row, each one flowed after the last (only a
+        # flowed child scrolls): a row's first tab down a pitch, the
+        # rest of it back up to that same top
+        gap : f32 [ doc_pitch - 1.05 ]
+        for [ r: i32 0, r < rows, r += 1 ]
+            for [ c: i32 0, c < cols, c += 1 ]
+                k : i32 [ c * rows + r ]
+                if [ k >= idx.count ] continue
+                at : i32 idx[ k ]
+                e : TrayEntry items[ at ]
+                x : f32 [ round[ pad + f32[ c ] * cw ] ]
+                ty : 't{gap}+'
+                if [ c > 0 ] ty = 't-1.05+'
+                el [ r == 0 ] ty = 't0.3+'
+                sd : bool [ e.side && e.side.count > 0 ]
+                rw : f32 [ round[ cw - 4.0 * u ] - ((sd) ? sw : 0.0) ]
+                rs[ 'd{at}' ] = DocTab [ label: e.label, entry: at,
+                    icon_file: doc_icon[ e.label ],
+                    chosen: at == lit, diff: e.diff, adds: e.adds,
+                    dels: e.dels, single: !sd, sided: sd,
+                    sided_single: sd,
+                    area: Region [ 'l{x}px {ty} w{rw}px h1.05' ] ]
+                if [ sd ]
+                    rs[ 'd{at}_side' ] = TraySide [ label: e.side,
+                        entry: at, single: true, area: Region [
+                        'l{x + rw}px t-1.05+ w{sw}px h1.05' ] ]
+        t[ 'rows' ] = PanelRows [ elements: rs,
+            area: Region [ (fl) ? 'l0 t0 r0 b2.2' : 'l0 t0 r0 b0' ] ]
+        if [ fl ]
+            t[ 'filter' ] = MenuFilter [ edit: filter,
+                area: Region { l0.7 b1.8 r0.7 h1.2 } ]
+        return t
+
+# a document's tab in the shade: its file's icon in the strip, its
+# name faded out before its counts (or the tab's end)
+TrayRow DocTab
+    style : CSS {
+        # a faint outline at rest; the pointer's light makes it more
+        layers.body:
+            stroke_width: 1
+            stroke_color: #ffffff14
+        layers.face:
+            label_color: #0000
+    }
+
+    public func draw [ w: Window ]
+        super.draw[ w ]
+        if [ w.draw_stage != CanvasType.screen || !bounds || !label ]
+            return
+        u : f32 ux_unit[ w ]
+        cv : Canvas w.screen
+        was : CanvasFont cv.font
+        cv.save[]
+        gf : 'fonts/BarlowCondensed-Regular.ttf'
+        # where the name must be gone: its counts' left, or the end
+        xe : f32 [ bounds.w - 12.0 * u ]
+        if [ diff ]
+            cv.set_font[ shared_font[ cv, gf, label_px[ cv, 16.0 ] ] ]
+            cw_ : f32 [ cv.measure_text[ '-{dels}' ].w
+                + cv.measure_text[ '+{adds}' ].w ]
+            xe = xe - cw_ - 8.0 * u - 6.0 * u
+        cv.set_font[ shared_font[ cv, gf, label_px[ cv, 19.0 ] ] ]
+        fd : f32 [ 24.0 * u ]
+        x : f32 [ 40.0 * u ]
+        n : i32 [ label.count ]
+        for [ i: i32 0, i < n && x < xe, i += 1 ]
+            ch : string label.mid[ i, 1 ]
+            cw : f32 cv.measure_text[ ch ].w
+            k : f32 [ clamp[ (xe - x - cw) / fd, 0.0, 1.0 ] ]
+            cv.fill_color[ rgba [ r: 0.894, g: 0.894, b: 0.918, a: k ] ]
+            cv.draw_text[ ch, rect [ x: x, y: 0.0, w: cw + 2.0,
+                h: bounds.h ], vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                Overflow.clip, null, true ]
+            x += cw
+        cv.restore[]
+        cv.set_font[ was ]
+
+# the icon file for a document, by the navigator's table
+func doc_icon [ name: string ] -> string
+    fi : FileIcons []
+    nm : string fi.name_of[ name ]
+    if [ !nm ] return ''
+    ip : path 'images/material/{nm}.svg'
+    return (ip.exists[]) ? '{ip}' : ''
+
+# the shade's rows: their height and the gap under each, in units
+doc_pitch : f32 [ 1.25 ]
+
+# the shade's columns at width w: one a 195 units, at least one
+func doc_cols [ w: f32, u: f32 ] -> i32
+    c : i32 [ w / (195.0 * u) ]
+    return (c < 1) ? 1 : c
+
 Layer DrawerGround
     func draw [ cv: Canvas ]
         if [ !parent ] return
@@ -1330,12 +1459,23 @@ element DictBox
         tw : f32 [ bounds.w - pd * 2.0 ]
         y  : f32 [ pd * 0.6 ]
         for [ ln: string ] in shown.split[ "\n" ]
-            n : f32 [ ceil[ cv.measure_text[ ln ].w / tw ] ]
-            if [ n < 1.0 ] n = 1.0
             if [ y + lh > bounds.h ] break
-            cv.draw_text[ ln, rect [ x: pd, y: y, w: tw, h: lh * n ],
-                vec2f [ 0.0, 0.0 ], vec2f [ 0.0, 0.0 ], Overflow.wrap,
-                null, true ]
-            y += lh * n
+            r : rect cv.draw_text[ ln, rect [ x: pd, y: y, w: tw,
+                h: bounds.h - y ], vec2f [ 0.0, 0.0 ],
+                vec2f [ 0.0, 0.0 ], Overflow.wrap, null, false ]
+            y += max[ r.h, lh ]
         cv.set_font[ null ]
         cv.paint[]
+
+# the Dictate page's mic: rounded and edged as the box beside it,
+# lit while it hears
+BarButton DictMic
+    style : CSS {
+        layers.body:
+            fill_color: #ffffff0a
+            radius: 8
+            stroke_width: 1
+            stroke_color: #ffffff18
+            near_inset: 2.0
+            near_inset_color: #c890ffaa
+    }

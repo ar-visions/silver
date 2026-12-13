@@ -117,6 +117,19 @@ element editor : trinity
     # the file shown
     default [ Launch, Live ] file : string
     intern host : EditorHost
+    # edits not yet saved: the host's menu marks its Save
+    public [ Live ] modified : bool
+
+    # the host's Save: as ctrl/cmd + s
+    action func save []
+        if [ host && host.ed ] host.ed.save_current[]
+
+    # the file the host's save dialog named: the text goes there
+    action func save_to [ to: string ]
+        if [ !host || !host.ed || !to || to.count == 0 ] return
+        host.ed.src = path to
+        host.ed.save_current[]
+        file = to
 
     func init []
         host = EditorHost []
@@ -149,3 +162,4 @@ element editor : trinity
     func on_frame [ w: Window ]
         if [ host && elements ]
             host.ed = cast Editor [ elements[ 'edit' ] ]
+        if [ host && host.ed ] modified = host.ed.unsaved[]

@@ -418,7 +418,8 @@ func orbiter.on_press [ ev: Event ]
         return
     if [ drawer_open && menu_kind != 'exchange'
          && !drawer_keeps[ ev.target ]
-         && epoch_micros[] - menu_open_us > 100000 ]
+         && epoch_micros[] - menu_open_us > 100000
+         && menu_press_shuts[ ev.target ] ]
         drawer_shut[]
     # a press in a free window brings it up and selects it
     fpi : i32 pane_index_of[ ev.target ]
@@ -1511,6 +1512,12 @@ func orbiter.on_press [ ev: Event ]
         if [ ev.target ] ev.target.ux.restyle = true
         return
 
+    # the name box's answer: Cancel or OK
+    if [ ev.target.id == 'newfile_cancel'
+         || ev.target.id == 'newfile_ok' ]
+        close_box[ ev.target ]
+        ev.no_default = true
+        return
     if [ ev.target.id == 'find_replace' ]
         replace_on = !replace_on
         ev.no_default = true
@@ -1968,6 +1975,15 @@ func orbiter.on_key [ ev: Event ]
                     if [ ux ] ux.restyle = true
             ev.no_default = true
             return
+        # 'O' with an app shown: its Open (the navigator, its pick
+        # to the app), as its menu's row
+        oa : AppView pane_av[ active_pane ]
+        if [ kc == 79 && !ev.key.shift && pane_live[ active_pane ]
+             && oa && !oa.ended ]
+            if [ ev.key.state == 1 ]
+                own_pick[ own_entry[ 'Open…', 'orb.open', 1 ] ]
+            ev.no_default = true
+            return
         if [ kc == 71 || kc == 79 ]    # 'G' / 'O' — focus the title
             focus_finder[]
             ev.no_default = true
@@ -2172,6 +2188,7 @@ func orbiter.on_key [ ev: Event ]
                 kv.newfile_commit[]
             el [ k == 256 ]    # Key.Escape — no action
                 kv.newfile_exit[]
+                dialog_cancel[]
             ev.target.pristine = false
             if [ ev.target.ux ] ev.target.ux.restyle = true
             ev.no_default = true
@@ -2288,7 +2305,8 @@ func orbiter.on_key [ ev: Event ]
 # moved by the pointer, held where the pointer leaves the panes'
 # area; its title bar always shows
 func orbiter.move_free [ i: i32, dx: f32, dy: f32 ]
-    if [ !pane_floats[ i ] ] return
+    # its take is the screen's part where it stood: it stays
+    if [ !pane_floats[ i ] || pane_recording[ i ] ] return
     k : i32 [ i * 4 ]
     w : f32 [ pane_free[ k + 2 ] ]
     x : f32 [ pane_free[ k ] + dx - over_x ]

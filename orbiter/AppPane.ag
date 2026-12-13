@@ -271,6 +271,14 @@ element AppPane
         if [ !v || v.held || v.ended ] return
         o : orb[]
         if [ o && o.nav_driven[] == v && o.nav_type_key[ ev ] ] return
+        # ctrl / cmd + s with no file yet: the save dialog, as the
+        # menu's Save (the app cannot open one)
+        if [ o && (ev.key.ctrl || ev.key.meta) && !ev.key.shift
+             && ev.key.unicode == 83 && o.app_saves[ v ]
+             && o.app_file[ v ].count == 0 ]
+            if [ ev.key.state == 1 ] o.save_ask[ v ]
+            ev.no_default = true
+            return
         v.on_key[ ev ]
 
     public func types_plain [] -> bool

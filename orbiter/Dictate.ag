@@ -77,7 +77,7 @@ func orbiter.dict_pick [ id: string ]
 # the page: the words, the agent, what goes with them
 func orbiter.dict_page_els [] -> Elements
     t : Elements []
-    bk : TrayEntry back_entry[ 'Dictate' ]
+    bk : TrayEntry back_entry[ 'Back' ]
     mb : MenuBuild []
     mb.row[ 'back', bk, -1, 0 ]
     mb.finish[]
@@ -85,10 +85,10 @@ func orbiter.dict_page_els [] -> Elements
         area: Region { l0 t0.3 r0 h1.35 } ]
     # the box, the mic beside it: lit while it hears; what is said
     # goes into the box
-    t['dict_text'] = DictBox [ area: Region { l0.6 t1.85 r2.2 h3.9 } ]
-    t['dict_mic'] = BarButton [ icon: 'mic', icon_fit: 0.55,
+    t['dict_text'] = DictBox [ area: Region { l0.7 t1.85 r2.3 h3.9 } ]
+    t['dict_mic'] = DictMic [ icon: 'mic', icon_fit: 0.55,
         selected: orbit_cap_on, use_spacing: false,
-        area: Region { r0.6 t1.85 w1.4 h1.2 } ]
+        area: Region { r0.7 t1.85 w1.4 h1.2 } ]
     rb : MenuBuild []
     if [ agents ]
         for [ ag: Agent ] in agents
@@ -102,16 +102,14 @@ func orbiter.dict_page_els [] -> Elements
     ze : TrayEntry own_entry[ 'App state', 'orb.dstate', 1 ]
     ze.check = (dict_state) ? 1 : 0
     rb.row[ 'dstate', ze, -1, 0 ]
-    rb.finish[]
-    t['drows'] = PanelRows [ elements: rb.out,
-        area: Region { l0 t6.1 r0 b1.9 } ]
+    # Send under them, in reach however short the menu is
+    rb.rule[]
     go : TrayEntry own_entry[ (dict_send) ? 'Sending…' : 'Send',
                               'orb.pgo', 1 ]
-    gb : MenuBuild []
-    gb.row[ 'pgo', go, -1, 0 ]
-    gb.finish[]
-    t['go'] = PanelRows [ elements: gb.out,
-        area: Region { r0 b0.3 w6.4 h1.35 } ]
+    rb.row[ 'pgo', go, -1, 0 ]
+    rb.finish[]
+    t['drows'] = PanelRows [ elements: rb.out,
+        area: Region { l0 t6.1 r0 b0 } ]
     return t
 
 # the app's frame to a file

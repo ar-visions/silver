@@ -148,10 +148,16 @@ element EditorView
     func newfile_commit []
         orb : cast orbiter [ ux.app_object ]
         if [ !orb || !newfile_text || newfile_text.count == 0 ] return
-        if [ newfile_exists[] ] return    # red name: no action
+        # a name in red is taken: the red is the warning, no asking
         p_ : path '{orb.nav.nav_root}/{newfile_text}'
+        # a folder's name: into it, the box kept for the file's name
+        if [ !newfile_dir && p_.is_dir[] ]
+            newfile_text = ''
+            orb.nav.nav_root = p_
+            orb.run_search[]
+            return
         if [ newfile_dir ]
-            p_.make_dir[]
+            if [ !p_.exists[] ] p_.make_dir[]
             newfile_exit[]
             orb.nav.nav_root = p_
             orb.run_search[]
@@ -161,13 +167,24 @@ element EditorView
             newfile_exit[]
             orb.rec_deliver[ p_ ]
             return
+        # an app's file: named here, the app saves to it
+        if [ orb.pick_field == 'save' ]
+            newfile_exit[]
+            orb.save_deliver[ p_ ]
+            return
+        # the code's file saved under this name
+        if [ orb.pick_field == 'psave' ]
+            newfile_exit[]
+            orb.psave_deliver[ p_ ]
+            return
         # a program's save: the name goes back to it, nothing made
         if [ orb.pick_field == 'portal' ]
             newfile_exit[]
             orb.portal_deliver[ p_ ]
             return
+        # a file there already: opened as it is, never emptied
         e_ : string ''
-        p_.save[ e_, null ]
+        if [ !p_.exists[] ] p_.save[ e_, null ]
         newfile_exit[]
         orb.exit_finder[]
         orb.open_file[ p_ ]
@@ -273,15 +290,9 @@ element EditorView
         rv : AppView (orb[].pane_live[ pane_index ]) ? orb[].pane_av[ pane_index ] : null
         if [ o && rv && !rv.ended && !rv.held ]
             return o.task_title[ rv ]
-        # a module: its name; its argument is a button beside it
-        m : path (e && o) ? o.module_src_of[ e ] : null
-        if [ m ] return m.stem[]
+        # the file as it is named (a module's source keeps its .ag:
+        # names are never shortened)
         p : file[]
-        # the first frame has no editor yet: the same module rule on
-        # the file (<name>/<name>.ag), or it read knes.ag for a frame
-        if [ p && p.ext[] == 'ag'
-             && p.stem[] == p.parent_dir[].filename[] ]
-            return p.stem[]
         return (p) ? p.filename[] : 'Open'
 
     # the pane's app failed, or its file does not compile
@@ -383,13 +394,27 @@ element EditorView
                 shown: rv.iid, room: sw, pad: pad,
                 area: Region [ '{sa} {sz}' ],
                 elements: st ]
+        # a dialog's name box: the bar is the dialog's alone, its
+        # answer at the bottom right (OK, Cancel before it)
         if [ newfile ]
-            # create mode has its own cancel: never two close buttons
-            t.rm[ 'histnav' ]
-        # a phone shows no close (x) anywhere
-        if [ newfile && !use_mobile ]
-            t['newfile_cancel'] = PaneBox [
-                area: Region [ 'r0+ t0 w1.66 b0' ] ]
+            t = Elements [ ]
+            # its lead: a page with a pencil, a name wanted
+            t['modicon'] = BarIcon [
+                buttons: vec string [] [ 'name_icon' ],
+                icon_ids: vec string [] [ 'file_name' ],
+                icon_scale: 0.5,
+                manual: true, seg_radius: 0.0, use_spacing: false,
+                rest_fill: rgba [ '#0000' ],
+                area: Region [ 'l-1px+ t0 w1.35 b0' ] ]
+            t['newfile_ask'] = StatusTab [
+                buttons: vec string [] [ 'newfile_cancel', 'newfile_ok' ],
+                labels: vec string [] [ 'Cancel', 'OK' ],
+                label_font: 'fonts/BarlowCondensed-Regular.ttf',
+                label_px: 17.0 * ux_unit[ ux ],
+                icons: false, manual: true, sel_mask: 2,
+                seg_radius: 0.0, use_spacing: false,
+                rest_fill: rgba [ '#0000' ],
+                area: Region [ 'r0+ t0 w6 b0' ] ]
         return t
  
     func text_els [] -> Elements
@@ -847,8 +872,19 @@ element EditorView
         # with the system bar the pane's bar is at its foot: find, the
         # navigator, a URL
         bot_ : bool orb[].system_on[]
-        cont_ : string [ (bot_) ? 'l0 t{sp_}px r0 b{th_}px'
-            : 'l0 t{th_ + sp_}px r0 b0' ]
+        # a dialog up in it: its own toolbar under the window's title
+        # (its title, path, back and forward, close); the title bar
+        # stays the window's
+        dh_ : f32 [ (orb[].pane_dialog[ pane_index ])
+            ? round[ title_px[] * 0.7 ] : 0.0 ]
+        if [ dh_ > 0.0 ]
+            dw_ : f32 [ (bounds) ? bounds.w : 0.0 ]
+            t['dlg_head'] = DialogHead [
+                elements: orb[].dialog_head_els[ pane_index, dw_ ],
+                area: Region [ 'l0 t{sp_}px r0 h{dh_}px' ] ]
+        top_ : f32 [ sp_ + dh_ ]
+        cont_ : string [ (bot_) ? 'l0 t{top_}px r0 b{th_}px'
+            : 'l0 t{th_ + top_}px r0 b0' ]
         # the code's own bar at its foot (the console, the debugger):
         # only while the code is edited, never over its app
         # a file opened in its app (a rom from the shelf) is used,
@@ -865,7 +901,7 @@ element EditorView
         if [ src_ && code_ && !vw_ && th_ == 0.0
              && !browse_active[] && !use_mobile ]
             fh_ : f32 round[ title_px[] * 0.7 ]
-            cont_ = 'l0 t{sp_}px r0 b{fh_}px'
+            cont_ = 'l0 t{top_}px r0 b{fh_}px'
             t['foot'] = PaneFoot [ free: fr_,
                 elements: foot_els[ to_, fh_,
                     (fr_) ? 8.0 : 0.0 ],
@@ -895,6 +931,7 @@ element EditorView
                 : ((url_ || bot_) ? ''
                     : title_text[])
                 conflict: newfile && newfile_exists[]
+                naming: newfile
                 no_scroll: true
                 hint: title_hint[]
                 elements: title_els[] ]
@@ -1325,6 +1362,8 @@ element EditorTitle
     public current  : bool
     # newfile mode: typed name collides with an existing file
     public conflict : bool
+    # a name being typed: its placeholder reads dim until typed in
+    public naming   : bool
     # painted after the name, never part of the editable label
     public hint     : string
     # the toggle sits at the left: the name moves past it
@@ -1367,6 +1406,9 @@ element EditorTitle
             near_border: true
             near_inset: 1.0
             near_inset_color: #c890ffaa
+            # named here: :free's round and cut go when it docks
+            radius: 0 0 0 0
+            clip: false
         layers.tface:
             label_color: #fff
             label_size: 17
@@ -1387,6 +1429,12 @@ element EditorTitle
         :wide
             layers.tface:
                 label_offset: 86.9 0.0
+        :naming
+            layers.tface:
+                label_color: #fff6
+        :naming&has_value
+            layers.tface:
+                label_color: #fff
         :conflict
             layers.tface:
                 label_color: #e05e5e
@@ -1550,6 +1598,29 @@ element WinShade
             fill_color: #0000
             radius: 8
             box_shadow: 0 8px 20px #000a
+    }
+
+# a dialog's own toolbar, under the window's title bar
+element DialogHead
+    style : CSS {
+        layers.hbar:
+            fill_color: #0004
+            box_shadow: inset 0 0 13px #8af2
+        layers.hline:
+            fill_color: #fff1
+            area: l0 b0 r0 h1px
+    }
+
+# its title, at its left
+element DialogWord
+    ghost : true
+    style : CSS {
+        layers.face:
+            label_color: #fffc
+            label_size: 17
+            label_font: 'fonts/BarlowCondensed-Bold.ttf'
+            label_align: 0.0 0.5
+            label_offset: 12.0 0.0
     }
 
 # a free window's edge: an inner glow over it, no line (nothing in
@@ -1722,16 +1793,90 @@ element BarGrab
         if [ held ] ux.release_capture[ a ]
         o : orb[]
         # a click on its blank space: the window selected, nothing
-        # opened
+        # opened (on the document's name: its shade)
         if [ held && !pulled && !split && o ]
             o.raise_pane[ pane ]
             if [ url ] o.bar_type_start[]
+            el [ a inherits BarDoc ] o.doc_shade[ pane ]
             if [ ux ] ux.restyle = true
         el [ pulled && o ]
             o.drop_free[ pane ]
         if [ o ] o.grab_pane = -1
         held   = false
         pulled = false
+
+# the bar's middle: the window's document, centred; a drag moves
+# the window as the bar's grab, a click opens its shade. hovered, a
+# down arrow beside it and the letters lit by the pointer
+BarGrab BarDoc
+    # the name (drawn here, letter by letter: no layer draws it)
+    public doc   : string
+    # no file yet ('new file'): its own look in the style
+    public fresh : bool
+    # its look: the face layer's font, size and colour, as styled
+    style : CSS {
+        layers.face:
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            label_size: 17
+            label_color: #ffffffb0
+        :fresh
+            layers.face:
+                label_font: 'fonts/BarlowCondensed-Bold.ttf'
+    }
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds || !doc ]
+            return
+        fl : Layer (layers) ? layers[ 'face' ] : null
+        if [ !fl ] return
+        cv : Canvas w.screen
+        u : f32 ux_unit[ w ]
+        was : CanvasFont cv.font
+        cv.save[]
+        cv.set_font[ shared_font[ cv, fl.label_font,
+            label_px[ cv, fl.label_size ] ] ]
+        lc : rgba fl.label_color
+        # the name stays centred; the arrow comes in beside it
+        label : string doc
+        tw : f32 cv.measure_text[ label ].w
+        x0 : f32 [ round[ (bounds.w - tw) * 0.5 ] ]
+        # each letter by its nearness to the pointer: brightest under
+        # it, the rest as at rest
+        wo : vec2f w.win_origin[ a ]
+        mx : f32 [ w.mouse.x - wo.x ]
+        my : f32 [ w.mouse.y - wo.y ]
+        inr : bool [ hovered && my >= 0.0 && my < bounds.h ]
+        # its letters follow the pointer: drawn again while over it
+        if [ hovered ]
+            pristine = false
+            w.will_animate = true
+        x : f32 [ x0 ]
+        n : i32 [ label.count ]
+        for [ i: i32 0, i < n, i += 1 ]
+            ch : string label.mid[ i, 1 ]
+            cw : f32 cv.measure_text[ ch ].w
+            al : f32 [ lc.a ]
+            if [ inr ]
+                d : f32 [ max[ x + cw * 0.5 - mx, mx - x - cw * 0.5 ] ]
+                k : f32 [ max[ 1.0 - d / (90.0 * u), 0.0 ] ]
+                al = lc.a + (1.0 - lc.a) * k * k
+            cv.fill_color[ rgba [ r: lc.r, g: lc.g, b: lc.b, a: al ] ]
+            cv.draw_text[ ch, rect [ x: x, y: 0.0, w: cw + 2.0,
+                h: bounds.h ], vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                Overflow.clip, null, true ]
+            x += cw
+        # the down arrow: its shade opens under it
+        if [ hovered ]
+            ax : f32 [ x + 6.0 * u ]
+            ay : f32 [ bounds.h * 0.5 ]
+            cv.fill_color[ rgba [ r: lc.r, g: lc.g, b: lc.b, a: 0.85 ] ]
+            cv.move_to[ ax, ay - 2.5 * u ]
+            cv.line_to[ ax + 8.0 * u, ay - 2.5 * u ]
+            cv.line_to[ ax + 4.0 * u, ay + 2.5 * u ]
+            cv.close_path[]
+            cv.paint[]
+        cv.restore[]
+        cv.set_font[ was ]
 
 # a free window's edge, just outside it: 1 right, 2 bottom, 4
 # left, 8 top; a corner is two together: a drag sizes it
@@ -2335,8 +2480,14 @@ func orbiter.pull_free [ i: i32, pv: element ]
     over_x = 0.0
     over_y = 0.0
     grab_on = false
-    if [ mobile_on[] || pane_floats[ i ] || !pv || !pv.bounds ]
+    if [ mobile_on[] || pane_floats[ i ] || !pv || !pv.bounds
+         || pane_recording[ i ] ]
         return
+    # its menu, opened from the bar, goes with it: under its strip
+    # once free, under the bar again when it docks
+    if [ drawer_open && (menu_kind == 'menu' || menu_kind == 'crumb')
+         && (drawer_pane == i || (drawer_pane < 0 && active_pane == i)) ]
+        drawer_pane = i
     # a half of a side-by-side split: a desktop takes its place,
     # the other half kept where it is; beside a desktop alone,
     # that desktop takes the whole width
@@ -2515,6 +2666,7 @@ func orbiter.pane_views [] -> Elements
                 blur_px: fo * (2.0 - fo) * 36.0, selected: ev.selected,
                 area: Region [ 'l{fx}px t{fy}px w{fw}px h{fh}px' ] ]
             if [ nav_fade <= 0.0 && !agents && !fixed_win[ i ]
+                 && !pane_recording[ i ]
                  && !pane_out[ i ] ]
                 grips_of[ t, i, fx, fy, fw, fh ]
             continue
@@ -2793,9 +2945,12 @@ func orbiter.strip_els [ pi: i32, w: f32 ] -> Elements
     # end to end: the window's mask rounds the corner buttons
     x : f32 menu_group_els[ t, 0.0, uu, pi, 's{pi}_' ]
     # a navigator (or a dialog up in it) shows its folder's path
-    navc : bool [ (pi == active_pane && nav_driven[] && !nav_app)
-                  || pane_browsing[ pi ] ]
+    navc : bool [ ((pi == active_pane && nav_driven[] && !nav_app)
+                  || pane_browsing[ pi ]) && !pane_dialog[ pi ] ]
     win_title_els[ t, pi, x, w, 's{pi}_', navc ]
+    # its own take: the record bar along its strip
+    if [ rec_iid != -2 && rec_pane == pi ]
+        t['rec_bar'] = RecBar [ area: Region { l0 b2px r0 b0 } ]
     return t
 
 # a pane on its Open page: no file, no app running in it
@@ -2830,6 +2985,8 @@ func orbiter.pane_entry [ act: string ] -> bool
         || act == 'orb.prule'
         || act == 'orb.paneroot' || act.starts_with[ 'orb.pview:' ]
         || act == 'orb.pnav' || act == 'orb.commit'
+        || act == 'orb.psave' || act == 'orb.popen'
+        || act == 'orb.psaveas'
         || act == 'orb.ghead'
         || act.starts_with[ 'orb.gfile:' ]
         || act == 'orb.build' || act == 'orb.clean'
@@ -2871,31 +3028,71 @@ func orbiter.pane_menu []
     # no app menu (a file in the editor): one named for it; a
     # program's window: for its app
     if [ f < 0 ]
-        nm : string bar_title[]
+        # a file in the code editor: the editor's own menu (its
+        # name, Open, Save, Save As), the file's name a tab
+        cf_ : string pane_code_file[ active_pane ]
+        nm : string [ (cf_.count > 0) ? 'editor' : bar_title[] ]
         if [ wa ] nm = win_app_name[ wa ]
         if [ nm.count == 0 ] nm = 'Pane'
         menu_items.push[ own_entry[ nm, 'orb.paneroot', 0 ] ]
         f = menu_items.count - 1
+        if [ cf_.count > 0 && !wa ]
+            po : TrayEntry own_entry[ 'Open…', 'orb.popen', 1 ]
+            po.hotkey = 'Ctrl+O'
+            menu_items.push[ po ]
+            ps : TrayEntry own_entry[ 'Save', 'orb.psave', 1 ]
+            ps.hotkey = 'Ctrl+S'
+            ped_ : Editor pane_at[ active_pane ]
+            if [ ped_ && ped_.unsaved[] ]
+                ps.check = 1
+                ps.keys  = 'modified'
+            menu_items.push[ ps ]
+            menu_items.push[ own_entry[ 'Save As…', 'orb.psaveas', 1 ] ]
+            menu_items.push[ TrayEntry [ rule: true, depth: 1,
+                check: -1, action: 'orb.prule' ] ]
     # no instances here: apps start from the dock, desktop and play;
     # a new one (the app's own menu) opens in a window of its own
     at : i32 [ f + 1 ]
     while [ at < menu_items.count && menu_items[ at ].depth > 0 ]
         at += 1
-    # quit stays the last: ours go before it (and its rule)
+    # quit stays the last, unless it sits in a group of its own
+    # rows (an app's menu: Show Code's group): ours go after all
     for [ q: i32 f + 1, q < at, q += 1 ]
         qe : TrayEntry menu_items[ q ]
+        if [ qe.action == 'orb.reload' ] break
         if [ qe.depth == 1 && !qe.rule
              && (qe.action == 'orb.quit' || qe.label == 'Quit') ]
             at = (q > f + 1 && menu_items[ q - 1 ].rule) ? q - 1 : q
             break
+    # the app saves its own file: no second Save
+    # and opens its own (its Open): no Navigate
+    has_save : bool [ false ]
+    has_open : bool [ false ]
+    for [ q: i32 f + 1, q < at, q += 1 ]
+        qa_ : string [ (menu_items[ q ].action)
+                       ? menu_items[ q ].action : '' ]
+        if [ qa_ == 'orb.call:save' || qa_ == 'orb.psave' ]
+            has_save = true
+        if [ qa_ == 'orb.open' || qa_ == 'orb.popen' ] has_open = true
     add : vec TrayEntry []
     # its file's path: the navigator there, then each folder up
     # to silver's (a drawer of its own, as a path piece's)
     cf : string pane_code_file[ active_pane ]
     if [ cf.count > 0 && !wa && !pane_browsing[ active_pane ] ]
-        add.push[ own_entry[ 'Navigate', 'orb.pnav', 1 ] ]
-        add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
-            action: 'orb.prule' ] ]
+        # its file written, marked while it has unsaved edits
+        ped : Editor pane_at[ active_pane ]
+        if [ !has_save ]
+            sv : TrayEntry own_entry[ 'Save', 'orb.psave', 1 ]
+            if [ ped && ped.unsaved[] ]
+                sv.check = 1
+                sv.keys  = 'modified'
+            add.push[ sv ]
+            add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
+                action: 'orb.prule' ] ]
+        if [ !has_open ]
+            add.push[ own_entry[ 'Navigate', 'orb.pnav', 1 ] ]
+            add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
+                action: 'orb.prule' ] ]
         # its repo's changed files (each opens here), then Commit,
         # whose page slides over the menu
         gs : GitSnap nav.git_snap
@@ -2912,10 +3109,21 @@ func orbiter.pane_menu []
             add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
                 action: 'orb.prule' ] ]
     # the window's console up or down
+    # (with Show Code's group when the app's menu has it)
     if [ !use_mobile && pane_inst[ active_pane ] && !wa ]
-        ce : TrayEntry own_entry[ 'Console', 'orb.con', 1 ]
+        ce : TrayEntry own_entry[ 'Show Console', 'orb.con', 1 ]
         ce.check = (con_up[ active_pane ]) ? 1 : 0
-        add.push[ ce ]
+        gi : i32 [ -1 ]
+        for [ q: i32 f + 1, q < at, q += 1 ]
+            qa : string [ (menu_items[ q ].action)
+                          ? menu_items[ q ].action : '' ]
+            if [ qa == 'orb.view' || qa == 'orb.inst_new'
+                 || qa == 'orb.dictate' ]
+                gi = q
+        if [ gi >= 0 ]
+            menu_items.insert[ ce, gi + 1 ]
+            at += 1
+        el add.push[ ce ]
     # a line before them, unless one is there already
     if [ add.count > 0
          || (at > f + 1 && !menu_items[ at - 1 ].rule) ]
@@ -2939,9 +3147,22 @@ func orbiter.pane_menu []
             add.push[ ve ]
         add.push[ TrayEntry [ rule: true, depth: 1, check: -1,
             action: 'orb.prule' ] ]
-    # its app's picture to the clipboard
+    # its app's picture to the clipboard, last in Show Code's
+    # group when the app's menu has it
     if [ pane_av[ active_pane ] ]
-        add.push[ own_entry[ 'Screenshot', 'orb.shot', 1 ] ]
+        sh : TrayEntry own_entry[ 'Screenshot', 'orb.shot', 1 ]
+        si : i32 [ -1 ]
+        for [ q: i32 f + 1, q < at, q += 1 ]
+            qs : string [ (menu_items[ q ].action)
+                          ? menu_items[ q ].action : '' ]
+            if [ qs == 'orb.view' || qs == 'orb.inst_new'
+                 || qs == 'orb.dictate' || qs == 'orb.con'
+                 || qs == 'orb.reload' || qs == 'orb.run' ]
+                si = q
+        if [ si >= 0 ]
+            menu_items.insert[ sh, si + 1 ]
+            at += 1
+        el add.push[ sh ]
     # an app built from its source here: again, or clean (not one
     # the apps view installs: featured/ wraps others' software)
     am : path app_module[]
@@ -3023,7 +3244,10 @@ func orbiter.pane_code_file [ pi: i32 ] -> string
     # started, as after a cancelled file pick: its source does)
     rv : AppView pane_av[ pi ]
     if [ pane_live[ pi ] && rv && !rv.ended && !rv.held ] return ''
-    fs : string '{ed.src.absolute[]}'
+    # its absolute path, else as given (realpath can refuse)
+    sp : path ed.src
+    fs : string '{sp.absolute[]}'
+    if [ fs.count == 0 ] fs = '{sp}'
     if [ !startup_path ] startup_path = path.path_startup[]
     rt : string '{startup_path}/'
     if [ fs.starts_with[ rt ] ]
@@ -3540,6 +3764,13 @@ func orbiter.take_closed [ id: string ] -> bool
     return true
 
 func orbiter.close_pane [ pi: i32 ]
+    # its take ends with it: the file finished, the window free to
+    # go (a window after it moves down a place)
+    if [ rec_pane == pi && rec_iid != -2 ]
+        rec_stop[]
+        record_rect = ''
+        apps_gen += 1
+    el [ rec_pane > pi ] rec_pane -= 1
     if [ agent_open && pi == editor_slots.count ]
         agent_open = false
         ae : element find_el[ a, 'pane{pi}' ]
@@ -3804,6 +4035,11 @@ func orbiter.fixed_win [ i: i32 ] -> bool
     wn : u64 pane_window[ i ]
     return wn != 0 && wlc_window_fixed_w[ wn ] > 0
 
+# its app being recorded: the take's size holds (no resize, no
+# maximize, no restore) until it stops
+func orbiter.pane_recording [ i: i32 ] -> bool
+    return rec_iid != -2 && i >= 0 && i == rec_pane
+
 # a free pane round a fixed window takes the window's size, as
 # it cannot be resized
 func orbiter.fit_fixed [ i: i32 ]
@@ -3885,6 +4121,11 @@ func orbiter.tree_els [ n: PaneNode, t: Elements, docked: Elements,
 # task button shows it again as it was
 func orbiter.minimize [ pi: i32 ]
     if [ pi < 0 || pi >= editor_slots.count ] return
+    # its menu goes with it (a menu of the window, from its strip
+    # or, docked, from the bar)
+    if [ drawer_open && (menu_kind == 'menu' || menu_kind == 'crumb')
+         && (drawer_pane == pi || (drawer_pane < 0 && bar_pane[] == pi)) ]
+        drawer_shut[]
     if [ !pane_hid ] pane_hid = vec bool []
     while [ pane_hid.count < editor_slots.count ] pane_hid.push[ false ]
     # its editor goes as it hides: the next one takes its app
@@ -4119,6 +4360,14 @@ func orbiter.hide_window [ w: u64 ]
         return
 
 # a close box let go over: its id says what it closes
+# a dialog's Cancel (or Escape) closes the dialog, not only its
+# name box
+func orbiter.dialog_cancel []
+    if [ !picking[] ] return
+    exit_finder[]
+    exit_find_mode[]
+    force_update[]
+
 func orbiter.close_box [ box: element ]
     id : string box.id
     if [ id.starts_with[ 'pmin_' ] ]
@@ -4168,12 +4417,14 @@ func orbiter.close_box [ box: element ]
             ed_run[ edx, false ]
         el
             set_pane_view[ edx, '' ]
-    el [ id == 'newfile_cancel' ]
+    el [ id == 'newfile_cancel' || id == 'newfile_ok' ]
         for [ e: element* box, e, e = e.parent ]
             if [ e inherits EditorView ]
                 nv : EditorView e
-                nv.newfile_exit[]
+                if [ id == 'newfile_ok' ] nv.newfile_commit[]
+                el nv.newfile_exit[]
                 break
+        if [ id == 'newfile_cancel' ] dialog_cancel[]
     el [ id == 'finder_close' ]
         if [ nav_app ] nav_app_hide[]
         # a pane's navigator app steps aside (it keeps running)

@@ -1410,6 +1410,34 @@ AU_EXPORT void silver_build_end(int rc) {
     progress_event("end %d", rc);
 }
 
+// export reload ['trust']: a good build of the module is its own
+// transaction; it marks the module tested and the running app reloads
+// after it (reload ['tested'] waits for silver --test instead)
+AU_EXPORT void silver_trust_mark(silver a) {
+    if (!a || !a->install || !a->name) return;
+    char rp[4300], buf[65536];
+    snprintf(rp, sizeof(rp), "%s/export/%s.agi", a->install->chars,
+             silver_install_name(a)->chars);
+    FILE* fh = fopen(rp, "r");
+    if (!fh) return;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fh);
+    fclose(fh);
+    buf[n] = 0;
+    char* l = strstr(buf, "\nreload:");
+    if (!l && strncmp(buf, "reload:", 7) == 0) l = buf - 1;
+    if (!l) return;
+    char* end = strchr(l + 1, '\n');
+    if (end) *end = 0;
+    if (!strstr(l, "trust")) return;
+    char tp[4300];
+    snprintf(tp, sizeof(tp), "%s/tmp/%s.tested", a->install->chars,
+             a->name->chars);
+    FILE* tf = fopen(tp, "w");
+    if (!tf) return;
+    fprintf(tf, "%ld\n", (long)time(NULL));
+    fclose(tf);
+}
+
 static void progress_draw(silver a, double frac) {
     if (frac < 0) frac = 0;
     if (frac > 1) frac = 1;
@@ -3455,7 +3483,7 @@ static void silver_run_tests(silver a) {
 // the ABI of what silver emits: bump it when object layouts, method
 // slots, calls or the runtime calls change. a fix that leaves the
 // emitted code as it was keeps it, and nothing rebuilds for it
-#define SILVER_ABI 2
+#define SILVER_ABI 3
 
 // the stamp a product is built under: the number above, and a hash
 // of Au's own headers (its object layout), so that never goes unseen
@@ -16413,6 +16441,11 @@ void silver_build_end(int rc);
 // an exit from inside the build (a fault) ends its events too
 static void silver_build_end_atexit(void) { silver_build_end(1); }
 
+// export reload ['trust']: the build itself is the transaction, so a
+// good build marks the module tested (<install>/tmp/<name>.tested)
+// and its running app reloads after it
+void silver_trust_mark(silver a);
+
 #ifndef _WIN32
 #include <signal.h>
 
@@ -16449,6 +16482,9 @@ int main(int argc, cstrs argv) {
     unsetenv("SILVER_ISOLATE_CHILD");
     unsetenv("SILVER_SUPERVISOR");
     unsetenv("SILVER_SHM_FD");
+    // nor that app's slot: its exports would take the slot's view
+    unsetenv("SILVER_APP_SLOT");
+    unsetenv("SILVER_APP_NAME");
 #endif
 #ifdef __APPLE__
     // exports and tests fork after Cocoa loads; objc kills the child
@@ -16480,6 +16516,7 @@ int main(int argc, cstrs argv) {
     // silver [flags] module [app-args]: the app's flags are its own
     au_argv_launcher(true);
     silver a = silver(argv);
+    if (a && !a->error) silver_trust_mark(a);
     silver_build_end((a && a->error) ? 1 : 0);
     // a successful live build execvp's the host and never returns here; if we DID
     // return, a->error tells us the build failed → exit non-zero so a caller (the

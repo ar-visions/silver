@@ -844,24 +844,25 @@ Layer CommitLayer
                         nav_hover_paint[ cv, cb, cx_ + 4.0 * u,
                             ry + 2.0 * u, cw_ - 8.0 * u, rh - 4.0 * u,
                             cb.nav_hover_fill, cb.nav_hover_edge, 0.0 ]
-                    isz : f32 [ round[ 32.0 * u ] ]
+                    # as large as the room over the name allows
+                    isz : f32 [ round[ 44.0 * u ] ]
                     mg_ : AppIcon (h.is_dir && h.is_module && h.file)
                         ? nav.nav_mod_icon[ h.file ] : null
                     if [ mg_ ]
                         mg_.paint[ cv, round[ cx_ + (cw_ - isz) * 0.5 ],
-                                   round[ ry + 10.0 * u ], isz ]
+                                   round[ ry + 8.0 * u ], isz ]
                     el [ ico ]
                         cv.fill_color[ rgba [ '#ffffff' ] ]
                         cv.stroke_color[ rgba [ '#ffffff' ] ]
                         ix_ : f32 [ round[ cx_ + (cw_ - isz) * 0.5 ] ]
-                        cv.draw_svg[ ico, ix_, round[ ry + 10.0 * u ],
+                        cv.draw_svg[ ico, ix_, round[ ry + 8.0 * u ],
                                      isz, isz ]
                     nav_font[ cv, 16 ]
                     cv.fill_color[
                         (h.is_dir) ? rgba['#6cb6ff'] : rgba['#fff'] ]
                     cv.draw_text[ nm,
-                        rect [ x: cx_ + 6.0 * u, y: ry + 48.0 * u,
-                               w: cw_ - 12.0 * u, h: 26.0 * u ],
+                        rect [ x: cx_ + 6.0 * u, y: ry + 54.0 * u,
+                               w: cw_ - 12.0 * u, h: 22.0 * u ],
                         vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ],
                         Overflow.ellipsis, null, true ]
                     nav_font[ cv, 21 ]

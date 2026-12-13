@@ -803,13 +803,18 @@ abstract live_app media_app
                 cr[ 3 ] = min[ cr[ 3 ], tx.height - cr[ 1 ] ] & ~1
                 if [ cr[ 2 ] < 16 || cr[ 3 ] < 16 ] cr[ 2 ] = 0
             fd : i32 [ Au.live_record_get[] ]
-            if [ record_mic ] wn.mic_start[]
             if [ !fd ]
                 fd = record_spawn[ rpath, fmt ]
+                # it could not be written: no take, the app goes on
+                if [ fd == -2 ]
+                    record = null
+                    if [ ap_ ] ap_.record = null
+                    return
                 if [ cr[ 2 ] > 0 ]
                     Au.live_record_set[ fd, cr[ 2 ], cr[ 3 ] ]
                 el
                     Au.live_record_set[ fd, tx.width, tx.height ]
+            if [ record_mic ] wn.mic_start[]
             recorder = Recorder [ vk: vk, w: w, fd: fd,
                                   fps: record_fps, qp: rqp, format: fmt,
                                   chroma444: full,
@@ -955,7 +960,9 @@ abstract live_app media_app
         mode  : i32 [ 0x1A4 ]  # 0644
         flags : i32 [ O_WRONLY | O_CREAT | O_TRUNC ]
         fd    : i32 [ open[ rpath.chars, flags, mode ] ]
-        expect fd >= 0, 'record: cannot open {rpath}: {strerror[ errno ]}'
+        if [ fd < 0 ]
+            log 'record: cannot open {rpath}: {strerror[ errno ]}'
+            return -2
         log 'record: {rpath} ({(fmt == "h264" || fmt == "h265") ? "the raw stream" : "video + aac"})'
         return fd
 
@@ -5592,11 +5599,13 @@ Display Window
              && capture_keys ]
             if [ !shot_ask || agent_min ] screenshot_begin[]
             return
-        # ctrl/cmd + o: the navigator (hosted, the host's own)
+        # ctrl/cmd + o: the app's first (its Open), else the
+        # navigator (hosted, the host's own)
         if [ ev.key.state && (ev.key.ctrl || ev.key.meta)
              && !ev.key.shift && ev.key.unicode == 79
              && host_slot[] <= 0 ]
-            nav_toggle[]
+            if [ app_object ] app_object.on_key*[ ev ]
+            if [ !ev.no_default ] nav_toggle[]
             return
         # the orbiter bar's dialog open: its keys, nobody else's
         if [ nav_open ]

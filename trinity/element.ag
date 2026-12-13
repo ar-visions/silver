@@ -645,6 +645,14 @@ ielement element
 
 
     intern func animate_within [ ]
+        # taller than before: scrolled past its new end, the end
+        # stays at the foot (and the thumb in its track)
+        if [ bounds && content_h > 0.0 ]
+            top : f32 max[ content_h - bounds.h, 0.0 ]
+            if [ scroll.y > top ]
+                scroll.y = top
+                pristine = false
+            if [ scroll_goal > top ] scroll_goal = top
         if [ fling != 0.0 ] fling_step[]
         if [ scroll_anim ]
             # the thumb held: 20% to the goal a frame, 80% kept

@@ -1683,6 +1683,10 @@ Control AppsGrid
             sel   = -1
             open  = (open == ae.name) ? '' : ae.name
             shown = null
+            # the filter found the group: opened, its whole contents
+            # show, the filter cleared
+            if [ orb.apps_filter.count > 0 ]
+                orb.filter_done[ 'apps_filter' ]
             return
         if [ here ]
             sel = -1

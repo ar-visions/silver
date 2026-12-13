@@ -1909,6 +1909,9 @@ class Navigator
     public func nav_can [ d: i32 ] -> bool
         if [ !nav_hist ] return false
         n_ : i32 [ nav_hist_ix + d ]
+        # a dialog's history is its folders alone: never the editor's
+        if [ pick_on && n_ >= 0 && n_ < nav_hist.count
+             && nav_hist[ n_ ].count == 0 ] return false
         return n_ >= 0 && n_ < nav_hist.count
 
     public func nav_step [ d: i32 ] -> bool

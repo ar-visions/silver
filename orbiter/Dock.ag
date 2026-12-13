@@ -237,7 +237,7 @@ DockIcon TitleIcon
 
 # back into the split, maximized
 func orbiter.dock_pane [ i: i32 ]
-    if [ !pane_floats[ i ] ] return
+    if [ !pane_floats[ i ] || pane_recording[ i ] ] return
     pane_free[ i * 4 + 2 ] = 0.0
     fo : i32 [ free_at[ i ] ]
     if [ fo >= 0 ] free_order.remove[ fo ]
@@ -283,6 +283,7 @@ func orbiter.dock_choose [ pi: i32 ]
 # right, 3 bottom, 7 top): out of its group, docked if free; a
 # desktop made beside it when it is alone
 func orbiter.dock_edge [ pi: i32, side: i32 ]
+    if [ pane_recording[ pi ] ] return
     dock_in[ pi ]
     if [ !docked_beside[ pi ] ]
         editor_slots += -1
@@ -323,6 +324,7 @@ func orbiter.dock_settle [ dp: i32, side: i32 ]
 # the window let go on the bar: the whole area. empty panes close;
 # the other docked windows go down to their task bar buttons
 func orbiter.dock_full [ pi: i32 ]
+    if [ pane_recording[ pi ] ] return
     dock_in[ pi ]
     dp : i32 [ pi ]
     for [ q: i32 editor_slots.count - 1, q >= 0, q -= 1 ]
@@ -863,7 +865,7 @@ func orbiter.task_title [ av: AppView ] -> string
     da : string default_arg_of[ av.module_args ]
     if [ da.count > 0 && program_of[ av ].count == 0 ]
         dp : path [ da ]
-        return dp.stem[]
+        return dp.filename[]
     return instance_name[ av ]
 
 # what a running app pins as: a program's path, else its module

@@ -9001,6 +9001,20 @@ AU_EXPORT void au_export_done(const char* key, const char* hash) {
     fclose(f);
 }
 
+// every expect of a module passed (silver --test, a release's own
+// test run): <install>/tmp/<module>.tested is touched; an app whose
+// export asks for it reloads only once this is newer
+AU_EXPORT void au_tested_mark(const char* module) {
+    path ins = path_install();
+    if (!ins || !module) return;
+    char fp[1400];
+    snprintf(fp, sizeof(fp), "%s/tmp/%s.tested", ins->chars, module);
+    FILE* f = fopen(fp, "w");
+    if (!f) return;
+    fprintf(f, "%ld\n", (long)time(NULL));
+    fclose(f);
+}
+
 AU_EXPORT path path_install() {
     path cwd = path_cwd();
     path up  = f(path, "%o/../..", cwd);

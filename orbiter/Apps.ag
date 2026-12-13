@@ -1689,6 +1689,7 @@ func orbiter.run_search []
         nav.pick_exts     = pick_exts
         nav.pick_cache    = pick_cache
         nav.pick_creates  = portal_saving[] || pick_field == 'rec'
+            || pick_field == 'save' || pick_field == 'psave'
         nav.icons         = nav_thumbs[]
         nav.browse_single = browse_single
         nav.grid_mode     = grid_mode
@@ -1733,6 +1734,7 @@ func orbiter.bind_pane [ p: path, pi: i32 ]
 
 func orbiter.open_in_pane [ p: path, pi: i32 ]
     if [ pick_deliver[ p ] ] return
+    recent_note[ p ]
     # a file in the pane: its window steps back (the dock has it)
     if [ pane_win && pi >= 0 && pi < pane_win.count ]
         pane_win[ pi ] = u64[ 0 ]
