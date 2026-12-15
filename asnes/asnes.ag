@@ -3912,7 +3912,6 @@ element asnes : trinity
 	# chr and pal are pictures, so those two also carry a view
 	public func paint_instrument [ cv: Canvas, nm: string, r: rect ] -> bool
 		if [ !nm || nm.count == 0 ] return false
-		if [ nm == 'memory' ] return false
 		return paint_view[ cv, r, nm ]
 
 	public func on_pad [ ev: Event ]

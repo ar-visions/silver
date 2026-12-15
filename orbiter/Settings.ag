@@ -150,8 +150,8 @@ func orbiter.mic_frame []
         record_mark[ mark_at, mark_end - mark_at, dt, mf ]
     mark_at  = -1
     mark_end = -1
-    # the Dictate page's take: into its field
-    if [ dict_on ]
+    # the Dictate page's take, or a window console's: into it
+    if [ dict_on || con_dictate >= 0 ]
         dict_take_in[ dt ]
         return
     if [ !dt || dt.count == 0 ] return
@@ -572,9 +572,6 @@ func orbiter.setting_set [ name: string, v: string ]
     el [ name == 'layout' ]        set_layout = v
     el [ name == 'time zone' ]     set_zone = v
     el [ name == 'agent mirrors' ] set_mirrors = v
-    el [ name == 'dock names' ]
-        set_dock_names = v
-        if [ ux && ux.root ] ux.dirty_tree[ ux.root ]
     el [ name == 'fixed width' || name == 'tool font' ]
         fam : string [ (v == 'Default') ? '' : v ]
         if [ name == 'fixed width' ] set_mono = fam

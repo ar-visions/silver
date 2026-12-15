@@ -41,11 +41,11 @@ func hs_job_line [ jn: string ] -> string
 func hs_slot [] -> i32
     return host_slot[]
 
-func hs_job_stop [ jn: string, opener: string ]
+func hs_job_stop [ jn: string ]
     slot : i32 hs_slot[]
-    if [ slot > 0 && opener && opener.count > 0 ]
-        ln : string 'app system hyperspace {slot} job stop {jn}\n'
-        agent_path_send[ opener.chars, ln.chars ]
+    # hosted: the host runs it, outside this app's view
+    if [ slot > 0 ]
+        ring_text[ slot, 0, i32[ HM.system ], 'job stop {jn}' ]
         return
     d : path hs_jobs_dir[]
     # its whole process group: setsid made the script's pid the
@@ -64,11 +64,10 @@ func hs_job_stop [ jn: string, opener: string ]
 
 # a job started: in orbiter, orbiter runs it (outside this app's
 # view: the face set and torch are the user's); alone, run here
-func hs_job_go [ jn: string, opener: string ]
+func hs_job_go [ jn: string ]
     slot : i32 hs_slot[]
-    if [ slot > 0 && opener && opener.count > 0 ]
-        ln : string 'app system hyperspace {slot} job {jn}\n'
-        agent_path_send[ opener.chars, ln.chars ]
+    if [ slot > 0 ]
+        ring_text[ slot, 0, i32[ HM.system ], 'job {jn}' ]
         return
     line : string hs_job_line[ jn ]
     if [ line.count == 0 ] return

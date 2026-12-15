@@ -372,6 +372,7 @@ element player : trinity
     # a video in place of the one playing; false when unreadable
     func open_file [ p: path ] -> bool
         txt : string '{p}'
+        log 'player: open {txt}'
         # an address: a path puts the start folder before it
         hs : i64 [ txt.index_of[ 'https:/' ] ]
         if [ hs < 0 ] hs = txt.index_of[ 'http:/' ]
@@ -1051,6 +1052,7 @@ element player : trinity
             tried  = '{file}'
             failed = null
             open_file[ file ]
+            if [ failed ] log 'player: {failed}'
         tube_pump[]
         if [ tube && !clip && !failed ]
             cv.fill_color[ rgba['#ffffff99'] ]

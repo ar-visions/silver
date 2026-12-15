@@ -37,7 +37,9 @@ func orbiter.save_session []
                 y: (e_) ? e_.sel_col : 0 ]
             panes.push[ pane_state [
                 file: open_files[slot], selection: sel_,
-                scroll: (e_) ? e_.scroll.y : 0.0 ] ]
+                scroll: (e_) ? e_.scroll.y : 0.0,
+                docs: doc_pinned[ i ],
+                docs_h: (doc_pinned[ i ]) ? doc_height[ i ] : 0.0 ] ]
     pane_states = panes
     # instances do not persist: a session starts with none
     inst_states = vec inst_state []
@@ -49,6 +51,8 @@ func orbiter.restore_session []
     # a fresh start: no window shows an app yet
     win_iid  = vec i32 []
     win_edit = vec bool []
+    win_docs = vec bool []
+    win_docs_h = vec f32 []
     if [ pane_states && pane_states.count > 0 ]
         editor_slots = vec i32 []
         pending_sel = vec vec2i []
@@ -59,6 +63,8 @@ func orbiter.restore_session []
                 editor_slots += file_slot[ ps_.file ]
                 pending_sel += ps_.selection
                 pending_scroll += ps_.scroll
+                win_docs += ps_.docs
+                win_docs_h += ps_.docs_h
         if [ editor_slots.count == 0 ] editor_slots += -1
         active_pane = 0
     # nothing saved yet: the first known file. a saved empty
@@ -190,7 +196,7 @@ func orbiter.sync_volume []
             : ((v.vol >= 0.0) ? v.vol : 1.0) ]
         if [ out_ == v.vol_sent ] continue
         v.vol_sent = out_
-        agent_sock_send[ v.sock_name[].chars, 'volume {out_}\n' ]
+        v.volume_to[ out_ ]
 
 # mdir = the debugged module's own source directory. a breakpoint
 # from another module resolves to an unrelated address here and
@@ -224,8 +230,25 @@ func orbiter.apply_break [ src_name: string, ln: i32, col: i32 ]
     # a stop in system code (glibc etc.) has no openable source
     if [ src && !src.exists[] ] src = null
     if [ src ]
-        open_in_pane[ src, 0 ]
-        ed : Editor pane_at[ 0 ]
+        t0 : i64 [ epoch_millis[] ]
+        # the window holding the stopped app shows the stop in its
+        # code; the app stays its own (a continue brings it back)
+        sv : AppView stopped_view[]
+        pi : i32 [ (sv) ? pane_showing[ sv ] : -1 ]
+        if [ pi >= 0 ]
+            bind_pane[ src, pi ]
+            sv.edited = true
+            win_size[]
+            if [ pi < win_edit.count ] win_edit[ pi ] = true
+            if [ ux ] ux.restyle = true
+        el
+            pi = (active_pane >= 0) ? active_pane : 0
+            open_in_pane[ src, pi ]
+        ed : Editor pane_at[ pi ]
+        stop_wait_src = null
+        if [ !ed ] stop_wait_src = '{src_name}'
+        stop_wait_ln  = ln
+        stop_wait_col = col
         if [ ed ]
             # the file is in already: land now; otherwise land once
             # it loads
@@ -237,12 +260,15 @@ func orbiter.apply_break [ src_name: string, ln: i32, col: i32 ]
             el
                 ed.stop_pending     = ln
                 ed.stop_pending_col = col
+        dt : i64 [ epoch_millis[] - t0 ]
+        if [ dt > 100 ] log 'stop: the window took {dt} ms to open {src}'
     dv : active_debugger[]
     # args and locals are disjoint in lldb; the func line needs the
     # args. locals go FIRST: base_var_at takes the first name that
     # matches, and
     # 'a' (self) is an argument that would otherwise shadow every
     # line
+    t1 : i64 [ epoch_millis[] ]
     if [ dv ]
         lc : dv.read_locals[]
         ag : dv.read_arguments[]
@@ -255,6 +281,8 @@ func orbiter.apply_break [ src_name: string, ln: i32, col: i32 ]
                 all.push[ v_ ]
         debug_vars = all
         refresh_frames[]
+    dv_ : i64 [ epoch_millis[] - t1 ]
+    if [ dv_ > 100 ] log 'stop: reading the stack took {dv_} ms'
     win : ux
     win.will_animate = true
 
@@ -444,16 +472,15 @@ func orbiter.apply_pane [ ed: Editor, is_search: bool, slot: i32 ]
 
 # the panel's change: set on the scene, kept for the scene
 # a live property's change goes to the running instance
-func orbiter.push_live [ lp: LaunchPanel, mod: string, only: element ]
-    if [ !mod || mod.count == 0 ] return
+func orbiter.push_live [ lp: LaunchPanel, av: AppView, only: element ]
     p : lp.live_prop[ only ]
     if [ !p ] return
     v : string lp.value_of[ p ]
     if [ !v ] return
     if [ lp.scene ]
         scene_prop_set[ p.ident, v ]
-    el
-        agent_sock_send[ mod.chars, 'set {p.ident} {v}\n' ]
+    el [ av ]
+        av.set_live[ p.ident, v ]
 
 func orbiter.rekeep_listing []
     if [ !nav_showing ] return
@@ -467,19 +494,7 @@ func orbiter.rekeep_listing []
 # an app sees silver's folder only: a file from elsewhere reaches
 # it through its view, shared read only by the navigator
 func orbiter.share_into [ av: AppView, p: path ] -> string
-    sv : string [ getenv[ 'SILVER' ] ]
-    fs : string '{p.absolute[]}'
-    if [ !sv || fs.starts_with[ '{sv}/' ] ] return fs
-    pid : i32 [ host_app_pid[ av.slot ] ]
-    mod : string av.app_mod
-    dbg : string (av.debug_build) ? '-dbg' : ''
-    host : string '{sv}/install/build/{mod}{dbg}'
-    cmd : command [ '{host} --view-share {pid} {mod} "{fs}"' ]
-    if [ cmd.exec[ false ] != 0 ]
-        log 'share: {fs} did not reach {mod}'
-        return fs
-    # the view shows it at its own path
-    return fs
+    return av.share[ p, false ]
 
 # a folder into the consoles' one view (its store runs there)
 func orbiter.share_console [ dir: string ]

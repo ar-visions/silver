@@ -1,8 +1,11 @@
 # editor: the code editor. orbiter shows it in its windows (its host
 # gives it the windows, apps and debugger); alone it is an app that
 # edits one file at a time, picked by the navigator
+# reload check: a comment alone, nothing else changed
 export 0.1.0
 export software ['developer']
+# its user's own, no view: it saves into silver's folder
+export as_user: true
 
 import vec
 import img
@@ -119,6 +122,20 @@ element editor : trinity
     intern host : EditorHost
     # edits not yet saved: the host's menu marks its Save
     public [ Live ] modified : bool
+    # the unsaved buffer, kept for a live reload: its file, its text
+    # and its caret ('line col'); the next instance puts it back
+    persist carry_file : string
+    # the file shown, crossing a reload: the next instance opens it
+    # (a file picked in the app is on no launch line)
+    persist shown_file : string
+    persist carry_text : string
+    persist carry_at   : string
+    # the history step the carry was last taken at
+    intern carry_hist : i32 [ -1 ]
+    # this instance has put the carry back (once an instance)
+    intern carried : bool
+    # this instance has taken the last one's file back
+    intern reopened : bool
 
     # the host's Save: as ctrl/cmd + s
     action func save []
@@ -162,4 +179,45 @@ element editor : trinity
     func on_frame [ w: Window ]
         if [ host && elements ]
             host.ed = cast Editor [ elements[ 'edit' ] ]
+        # a reload: the file the last instance showed comes back
+        if [ !reopened && (!file || file.count == 0)
+             && shown_file && shown_file.count > 0 ]
+            file = shown_file
+            reopened = true
+            if [ ux ] ux.restyle = true
+            return
+        reopened   = true
+        shown_file = (file) ? file : ''
+        e_ : Editor (host) ? host.ed : null
+        if [ !e_ ] return
+        # a new file (no file yet) is a buffer of its own too
+        fresh : bool [ !file || file.count == 0 ]
+        if [ fresh ] e_.scratch_buffer[]
+        if [ !fresh && !e_.loaded_src ] return
+        here : string [ (fresh) ? '' : file ]
+        # a reload's carried buffer, for this same file: back in; the
+        # carry stays, so a second reload right after keeps it too
+        if [ !carried ]
+            if [ carry_text && carry_file == here ]
+                ws : vec string carry_at.split[ ' ' ]
+                ln : i32 [
+                    (ws.count > 0) ? ws[ 0 ].integer_value[] : 0 ]
+                cl : i32 [
+                    (ws.count > 1) ? ws[ 1 ].integer_value[] : 0 ]
+                e_.restore_text[ carry_text, ln, cl ]
+            carry_hist = e_.hist_i
+            carried    = true
+        # another file's carry waits until this one has edits
+        if [ carry_text && carry_file != here
+             && e_.hist_i == carry_hist ]
+            modified = e_.unsaved[]
+            return
+        # kept current as it is edited (only while unsaved)
+        if [ !e_.unsaved[] ]
+            carry_text = null
+        el [ e_.hist_i != carry_hist ]
+            carry_hist = e_.hist_i
+            carry_file = here
+            carry_text = e_.text_now[]
+            carry_at   = '{e_.sel_line} {e_.sel_col}'
         if [ host && host.ed ] modified = host.ed.unsaved[]

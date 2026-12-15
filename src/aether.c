@@ -3226,6 +3226,14 @@ AU_EXPORT none aether_e_setenv(aether a, symbol key, symbol val) {
 static enode e_meta_a_node(aether a, Au meta_a) {
     if (!meta_a) return e_null(a, etypeid(Au_t));
     if (instanceof(meta_a, enode)) return (enode)meta_a;
+    // the runtime sees what an alias names (a vec of names holds
+    // vectors); the alias itself is the compiler's alone
+    Au_t mt = instanceof(meta_a, etype) ? ((etype)meta_a)->autype
+                                        : (Au_t)meta_a;
+    if (mt && mt->is_alias && !mt->is_pointer) {
+        Au_t real = au_arg_type((Au)mt);
+        if (real && real != mt) return e_typeid(a, etype_prep(a, real));
+    }
     if (instanceof(meta_a, etype)) return e_typeid(a, (etype)meta_a);
     return e_typeid(a, u(etype, (Au_t)meta_a));
 }

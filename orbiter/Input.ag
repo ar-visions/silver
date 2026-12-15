@@ -88,6 +88,8 @@ func orbiter.on_agent [ s: string ]
             if [ ux ] ux.restyle = true
         return
     if [ !s || s.count < 7 || s.mid[ 0, 7 ] != 'status ' ] return
+    # a window's console asked: the agent's steps show there too
+    con_agent_status[ s.mid[ 7, s.count - 7 ] ]
     # only an exchange orbiter opened (a capture sent, up or
     # minimized) takes the agent's statuses: the session's other
     # work, the user's terminal chat with it, is not orbiter's to
@@ -169,43 +171,31 @@ func orbiter.on_host [ mt: i32, wp: i32, lp: i32, xp: i32 ]
         host_live_set[ 0 ]
 
 func orbiter.on_overlay [ cv: Canvas ]
-    # a slider swallows its press: poll its changed flag instead
-    for [ lk: string ] in vec string [] [ 'launch_panel',
-                                          'menu_props' ]
-        lp0 : element find_el[ a, lk ]
-        if [ !lp0 || !lp0.elements ] continue
-            for [ ce: element, ck: string ] in lp0.elements
-                if [ ce inherits KeyField ]
-                    kf : KeyField ce
-                    if [ kf.changed ]
-                        kf.changed = false
-                        args_field  = ce
-                        args_editor = pane_of[ ce ]
-                        args_sync   = true
-                    continue
-                if [ ce inherits PadField ]
-                    pf0 : PadField ce
-                    if [ pf0.changed ]
-                        pf0.changed = false
-                        args_field  = ce
-                        args_editor = pane_of[ ce ]
-                        args_sync   = true
-                    continue
-                if [ ce inherits StepField ]
-                    sf : StepField ce
-                    if [ sf.changed ]
-                        sf.changed = false
-                        args_field  = ce
-                        args_editor = pane_of[ ce ]
-                        args_sync   = true
-                    continue
-                if [ !(ce inherits VolumeSlider) ] continue
-                vs0 : VolumeSlider ce
-                if [ vs0.changed ]
-                    vs0.changed = false
-                    args_field  = ce
-                    args_editor = pane_of[ ce ]
-                    args_sync   = true
+    # Sliders handle the press before it reaches the app.
+    if [ menu_slide > 0.0 ]
+        panel : find_el[ a, 'menu_props' ]
+        if [ panel && panel.elements ]
+            for [ field: element, name: string ] in panel.elements
+                if [ field inherits KeyField ]
+                    key : KeyField field
+                    if [ !key.changed ] continue
+                    key.changed = false
+                el [ field inherits PadField ]
+                    pad : PadField field
+                    if [ !pad.changed ] continue
+                    pad.changed = false
+                el [ field inherits StepField ]
+                    step : StepField field
+                    if [ !step.changed ] continue
+                    step.changed = false
+                el [ field inherits VolumeSlider ]
+                    slider : VolumeSlider field
+                    if [ !slider.changed ] continue
+                    slider.changed = false
+                el continue
+                args_field  = field
+                args_editor = pane_of[ field ]
+                args_sync   = true
     # run args are per source file, kept in the session state: the
     # field's edit is the one source, copied after the layer edited
     # it
@@ -228,8 +218,7 @@ func orbiter.on_overlay [ cv: Canvas ]
                 if [ !inf_ && aav ] aav.module_args = fs_.args
                 if [ !inf_ && args_editor.win_av[]
                      && !args_editor.win_av[].ended ]
-                    push_live[ lp_, args_editor.win_av[].sock_name[],
-                                   args_field ]
+                    push_live[ lp_, args_editor.win_av[], args_field ]
                 if [ ux ] ux.restyle = true
             el fs_.args = (args_field.edit) ? args_field.edit : ''
             fs_.args.hold[]
@@ -335,12 +324,35 @@ func orbiter.on_press [ ev: Event ]
     # a press off the agents' kinds puts them away
     if [ !ev.target ] return
     log 'on_press: target={ev.target.id}'
-    # a dock icon's menu shuts at a press anywhere but in it
-    if [ dock_pop && !pop_holds[ ev.target ] ]
-        dock_pop = null
-        force_update[]
     if [ task_pop && !pop_holds[ ev.target ] ]
         task_pop = null
+        force_update[]
+    # the console's agent menu: the press that opened it keeps it
+    if [ agent_pop && agent_pop_new ] agent_pop_new = false
+    el [ agent_pop && !pop_holds[ ev.target ] ]
+        agent_pop = null
+        force_update[]
+    if [ tab_pop && !pop_holds[ ev.target ] ]
+        tab_pop = null
+        force_update[]
+    # the console's menu: opened here, so the next press away shuts
+    # it (no opening press comes after)
+    if [ out_pop && !pop_holds[ ev.target ]
+         && !ev.target.id.starts_with[ 'pfoot_out' ] ]
+        out_pop = false
+        force_update[]
+    if [ ev.target.id.starts_with[ 'pfoot_out' ] ]
+        out_pop      = !out_pop
+        out_pop_pane = pane_index_of[ ev.target ]
+        out_pop_x    = (ux) ? ux.last_move.x : 0.0
+        out_pop_y    = (ux) ? ux.last_move.y : 0.0
+        force_update[]
+        ev.no_default = true
+        return
+    # the callstack's menu: the press that opened it keeps it
+    if [ stack_pop && stack_pop_new ] stack_pop_new = false
+    el [ stack_pop && !pop_holds[ ev.target ] ]
+        stack_pop = false
         force_update[]
     # quick find: its button opens or shuts it, a press away shuts it
     # the Dictate page's mic: on, or off (its words fill the box)
@@ -369,7 +381,6 @@ func orbiter.on_press [ ev: Event ]
                              || ev.target.id.starts_with[ 'tw_' ]) ]
         task_pop   = cast TaskWin [ ev.target ]
         task_pop_x = ux.last_move.x
-        task_pop_y = ux.last_move.y
         ev.no_default = true
         force_update[]
         return
@@ -718,13 +729,21 @@ func orbiter.on_press [ ev: Event ]
         ev.no_default = true
         return
     # the foot's mode: play runs a debug build, or a release one
-    if [ ev.target.id == 'pfoot_verbose' ]
-        run_verbose = !run_verbose
+    # an instrument chip in the app menu's page: that one on
+    if [ ev.target.id.starts_with[ 'ichip:' ] ]
+        mp : i32 [ (drawer_pane >= 0) ? drawer_pane : active_pane ]
+        iv : AppView pane_av[ mp ]
+        nm : string ev.target.id.mid[ 6, ev.target.id.count - 6 ]
+        if [ iv ] iv.instr_select[ nm ]
         if [ ux ] ux.restyle = true
         ev.no_default = true
         return
-    if [ ev.target.id == 'pfoot_mode' ]
-        run_release = !run_release
+    # the bar's console: under the code or app, or away
+    if [ ev.target.id == 'pfoot_band' ]
+        bp : i32 pane_index_of[ ev.target ]
+        # out of IDE mode: into it, with the console
+        if [ !ide_on[ bp ] ] console_show[ bp ]
+        el con_band = !con_band
         if [ ux ] ux.restyle = true
         ev.no_default = true
         return
@@ -733,10 +752,13 @@ func orbiter.on_press [ ev: Event ]
         fp : vec string ev.target.id.split[ ':' ]
         fq : i32 [ (fp.count == 2)
             ? i32[ fp[ 1 ].integer_value[] ] : active_pane ]
-        if [ fp[ 0 ] == 'pfoot_con' ] con_flip[ fq ]
-        pv : AppView (fp[ 0 ] == 'pfoot_pip') ? pane_av[ fq ] : null
-        if [ pv ]
-            set_display[ fq, pv, (pv.display == 0) ? 1 : 0 ]
+        # the agent side: hidden or shown in IDE mode; out of it,
+        # IDE mode with the side
+        if [ fp[ 0 ] == 'pfoot_con' ]
+            if [ ide_on[ fq ] ] side_off = !side_off
+            el
+                side_off = false
+                gear_press[ fq, false ]
             if [ ux ] ux.restyle = true
             ev.no_default = true
             return
@@ -748,14 +770,26 @@ func orbiter.on_press [ ev: Event ]
             run_line[ rl, fq ]
             sdv : AppView (sd) ? sd.win_av[] : null
             if [ sdv ]
-                sdv.prog_debug = !run_release
+                sdv.prog_debug = !release_for[ fq ]
                 sdv.origin = sd.src
         # shift held: a clean rebuild first (its card shows it all)
-        el [ sd ]
-            inst_debug_next = !run_release
+        # a source file: its module started from its editor
+        el [ sd && sd.src && sd.src.ext[] == 'ag' ]
+            inst_debug_next = !release_for[ fq ]
             ed_start[ sd, shift_down ]
             inst_debug_next = false
             pending_run = sd.pane_index
+        # else the window's own module (its folder, or no file): run
+        # as its icon runs it
+        el
+            ms : path pane_mod_src[ fq ]
+            mf : path [ (sd && sd.src) ? sd.src
+                : ((ms) ? ms.parent_dir[] : null) ]
+            if [ mf ]
+                tm : path '{mf}/{mf.filename[]}.ag'
+                if [ mf.is_dir[] && tm.exists[] ]
+                    dock_launch[ mf, false ]
+                el open_in_pane[ mf, active_pane ]
         if [ ux ] ux.restyle = true
         force_update[]
         ev.no_default = true
@@ -776,7 +810,11 @@ func orbiter.on_press [ ev: Event ]
                 con_flip[ (lq >= 0) ? lq : active_pane ]
             el
                 if [ ps[ 2 ] == 'continue' ] av.paused = false
+                own : path av_code[ av ]
                 instance_action[ ed, av, ps[ 2 ] ]
+                # stopped: its code in the window, not an empty edit
+                if [ ps[ 2 ] == 'stop' && own && lq >= 0 ]
+                    bind_pane[ own, lq ]
                 # a program going on: its window back in view
                 if [ ps[ 2 ] == 'continue' && av.prog_debug ]
                     show_instance[ av.iid,
@@ -1009,35 +1047,6 @@ func orbiter.on_press [ ev: Event ]
     if [ ev.target inherits CloseBox ]
         ev.no_default = true
         return
-    # another pane's group in the bar: that pane becomes active
-    if [ ev.target.id.starts_with[ 'pmenu_' ]
-         || ev.target.id.starts_with[ 'ptitle_' ] ]
-        u_ : i32 [ ev.target.id.index_of[ '_' ] ]
-        pp : i32 [ ev.target.id.mid[ u_ + 1,
-            ev.target.id.count - u_ - 1 ].integer_value[] ]
-        if [ pp >= 0 && pp < editor_slots.count ]
-            active_pane = pp
-        # one press does its job too: the globe opens the
-        # navigator, the name opens that pane's menu
-        if [ ev.target.id.starts_with[ 'ptitle_' ] ]
-            focus_finder[]
-        el
-            menu_sync[]
-            pane_menu[]
-            menu_top = -1
-            if [ menu_items ]
-                for [ i: i32 0, i < menu_items.count, i += 1 ]
-                    e_ : TrayEntry menu_items[ i ]
-                    if [ menu_top < 0 && e_.depth == 0 && !e_.rule ]
-                        menu_top = i
-            # opened by key: the selected window's strip, if it has
-            # one, from its left edge
-            drawer_pane = (pane_floats[ active_pane ]
-                || pane_below[ active_pane ]) ? active_pane : -1
-            if [ menu_top >= 0 ] drawer_toggle[ 'menu', false ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
     # a press anywhere else ends typing in the bar's title
     if [ bar_typing ] bar_typing_end[]
     if [ ev.target inherits MenuTop ]
@@ -1097,23 +1106,45 @@ func orbiter.on_press [ ev: Event ]
         if [ ux ] ux.restyle = true
         ev.no_default = true
         return
-    if [ ev.target.id == 'con_stack' ]
-        con_stack_on = !con_stack_on
-        if [ ux ] ux.restyle = true
+    # the new agent part's row: that agent and model, its session
+    # started and open
+    if [ ev.target.id.starts_with[ 'con_pick_' ] ]
+        pp : i32 pane_index_of[ ev.target ]
+        pk : string ev.target.id.mid[ 9, ev.target.id.count - 9 ]
+        nn : string app_session_new[ pp, pk ]
+        ide_pick = false
+        if [ nn.count > 0 ] con_agent_set[ pp, nn ]
+        el log 'orbiter: the agent did not start ({home_why})'
         ev.no_default = true
         return
-    if [ ev.target.id == 'con_dbg' ]
-        con_dbg = !con_dbg
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'con_clear' ]
-        cc : ConsoleSession (ed_sessions)
-            ? ed_sessions[ console_sid[ pane_index_of[ ev.target ] ] ]
-            : null
-        if [ cc ] cc.clear_log[]
-        if [ con_dbg ] dbg_lines = list string []
-        if [ ux ] dirty_consoles[ ux.root ]
+    # the console's agents: the app's log, an instance, a new one
+    if [ ev.target.id.starts_with[ 'con_ag_' ] ]
+        cp : i32 pane_index_of[ ev.target ]
+        w : string ev.target.id.mid[ 7, ev.target.id.count - 7 ]
+        # the agents header's agent: the popup of them all
+        if [ w == 'type' ]
+            agent_pop_open[ cp ]
+        el [ w == 'log' || w == 'head' ]
+            ide_pick = false
+        # the bar's x: that agent ends, the list again
+        el [ w == 'end' ]
+            app_session_end[ con_agent_of[ cp ] ]
+            ide_pick = false
+        el [ w == 'new' ]
+            ide_pick = !ide_pick
+        # a right press: its menu (show, end)
+        el [ ev.mouse.button == 1 ]
+            con_pick_pane = cp
+            tab_pop       = w
+            agent_pop_x   = ux.last_move.x
+            agent_pop_y   = ux.last_move.y
+            force_update[]
+        # ctrl / cmd or shift held: the session ends
+        el [ ux && (ux.cmd || ux.shift) ]
+            app_session_end[ w ]
+        el
+            ide_pick = false
+            con_agent_set[ cp, w ]
         ev.no_default = true
         return
     # the app menu's foot icon: its facts beside it, or away
@@ -1150,8 +1181,7 @@ func orbiter.on_press [ ev: Event ]
         # the navigator app shown: the same, over its socket
         av : AppView pane_av[ active_pane ]
         if [ av && av.slot >= 0 && nav_in_pane[ active_pane ] ]
-            gv : string [ (nav_icons) ? 'true' : 'false' ]
-            agent_sock_send[ av.sock_name[].chars, 'set grid {gv}\n' ]
+            av.set_live[ 'grid', (nav_icons) ? 'true' : 'false' ]
         if [ ux ] ux.restyle = true
         force_update[]
         ev.no_default = true
@@ -1163,68 +1193,6 @@ func orbiter.on_press [ ev: Event ]
         if [ ev.target ] ev.target.ux.restyle = true
         ev.no_default = true
         return
-    # a right press on an app's icon: its menu where it was pressed
-    if [ ev.mouse.button == 1 && ev.target inherits DockIcon ]
-        dpi : DockIcon cast DockIcon [ ev.target ]
-        pinned : bool [ dpi.id && dpi.id.starts_with[ 'dock_' ] ]
-        if [ pinned || (dpi.module && dpi.file && !dpi.program) ]
-            dock_pop   = dpi
-            dock_find  = ''
-            # beside the dock, level with the icon's top
-            dock_pop_x = dock_w[] + 26.0
-            dock_pop_y = dpi.win_pos.y - 14.0
-            force_update[]
-            ev.no_default = true
-            return
-    # a code window's: hidden or shown
-    if [ ev.target inherits DockIcon && ev.target.id
-         && ev.target.id.starts_with[ 'pane_' ] ]
-        pq : i32 [ ev.target.id.mid[ 5,
-            ev.target.id.count - 5 ].integer_value[] ]
-        if [ pq >= 0 && pq < editor_slots.count ]
-            ep : Editor pane_at[ pq ]
-            over : bool [ pane_av[ pq ] && !pane_av[ pq ].ended
-                          && pane_live[ pq ] ]
-            # its app's pick over it: the pick aside, not the pane
-            pk : bool [ pane_av[ pq ] && pane_browsing[ pq ]
-                        && pick_launch == pane_av[ pq ] ]
-            if [ pane_hidden[ pq ] ] unhide[ pq ]
-            el [ pk ]
-                pick_hide[]
-                ep.win_front[ false ]
-                ep.pristine = false
-                active_pane = pq
-            # the app over the edit steps aside: the edit in view
-            el [ over ]
-                ep.win_front[ false ]
-                ep.pristine = false
-                active_pane = pq
-            el dock_choose[ pq ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # a running app's: a click at the release, or a drag to pin it
-    if [ ev.target inherits DockIcon && ev.target.id
-         && ev.target.id.starts_with[ 'run_' ] ]
-        drag_iid   = i32[ ev.target.id.mid[ 4,
-            ev.target.id.count - 4 ].integer_value[] ]
-        drag_x0    = ux.mouse.x
-        drag_y0    = ux.mouse.y
-        drag_moved = false
-        drag_slot  = -1
-        ev.no_default = true
-        return
-    # a dock pin: a module runs as an app, else the path opens
-    if [ ev.target inherits DockIcon && ev.target.id
-         && ev.target.id.starts_with[ 'dock_' ] ]
-        drag_pin   = ev.target.id.mid[ 5, ev.target.id.count - 5 ]
-        drag_x0    = ux.mouse.x
-        drag_y0    = ux.mouse.y
-        drag_moved = false
-        drag_slot  = -1
-        ev.no_default = true
-        return
-    # pip shrinks the app into the editor; its instruments stay open
     # the agent view: a choice adds an instance, a title opens
     # its console (again folds it), end ends it
     # the desktop's tab: a new instance of that agent, shown
@@ -1360,7 +1328,7 @@ func orbiter.on_press [ ev: Event ]
         && ev.target.parent inherits LaunchPanel ]
         lpb : LaunchPanel ev.target.parent
         if [ lpb.scene ]
-            push_live[ lpb, 'scene', ev.target ]
+            push_live[ lpb, null, ev.target ]
             if [ ev.target ] ev.target.ux.restyle = true
             return
         edb : Editor pane_of[ ev.target ]
@@ -1373,7 +1341,7 @@ func orbiter.on_press [ ev: Event ]
             bav : AppView edb.win_av[]
             if [ !infb && bav ] bav.module_args = fsb.args
             if [ !infb && edb.win_av[] && !edb.win_av[].ended ]
-                push_live[ lpb, edb.win_av[].sock_name[], ev.target ]
+                push_live[ lpb, edb.win_av[], ev.target ]
             save_session[]
         if [ ev.target ] ev.target.ux.restyle = true
         return
@@ -1422,8 +1390,7 @@ func orbiter.on_press [ ev: Event ]
             if [
                 aed && aed.win_av[] && !aed.win_av[].ended
                 && !aed.win_av[].held ]
-                agent_sock_send[ aed.win_av[].sock_name[].chars,
-                                 'call {anm}\n' ]
+                aed.win_av[].act[ anm, '' ]
             ev.no_default     = true
             ev.no_propagation = true
             return
@@ -1578,50 +1545,6 @@ func orbiter.on_press [ ev: Event ]
         if [ ev.target ] ev.target.ux.restyle = true
         ev.no_default = true
         return
-    # the instance panel's section tabs: the lit one is open, a
-    # press on it folds it away. one row for all three, so this is
-    # the only toggle
-    if [
-        ev.target.id == 'properties'
-        || ev.target.id == 'instruments'
-        || ev.target.id == 'callstack'
-        || ev.target.id == 'record' ]
-        wp : bool [ props_open ]
-        wi : bool [ instr_open ]
-        ws : bool [ stack_open ]
-        wr : bool [ rec_open ]
-        props_open = (ev.target.id == 'properties') && !wp
-        instr_open = (ev.target.id == 'instruments') && !wi
-        stack_open = (ev.target.id == 'callstack') && !ws
-        rec_open   = (ev.target.id == 'record') && !wr
-        if [ ev.target ] ev.target.ux.restyle = true
-        ev.no_default = true
-        return
-    # the record tab: its source, then the button
-    if [ ev.target.id == 'rec_self' || ev.target.id == 'rec_app' ]
-        rec_pick = (ev.target.id == 'rec_app') ? 1 : 0
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'rec_go' ]
-        if [ rec_iid != -2 ]
-            rec_stop[]
-        el
-            ed_ : Editor pane_at[ active_pane ]
-            av_ : AppView pane_av[ active_pane ]
-            up_ : bool [ av_ && av_.slot >= 0 && !av_.ended
-                         && !av_.held ]
-            rec_start[ (rec_pick == 1 && up_) ? av_ : null, null ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # the callstack's one toggle: list frames with no known source,
-    # or not
-    if [ ev.target.id == 'show unknown source' ]
-        stack_unknown = !stack_unknown
-        if [ ev.target ] ev.target.ux.restyle = true
-        ev.no_default = true
-        return
     if [ ev.target.id == 'ctx_copy' ]
         request_context[]
         if [ ev.target ] ev.target.ux.restyle = true
@@ -1684,11 +1607,6 @@ func orbiter.on_char [ ev: Event ]
             login_note   = ''
             filter_focus = 'login_pass'
             if [ ux ] ux.restyle = true
-        return
-    # the dock's menu up: the words find in its drawer
-    if [ dock_pop && ev.key.text && ev.key.text.count > 0 ]
-        dock_find = '{(dock_find) ? dock_find : ''}{ev.key.text}'
-        force_update[]
         return
     # the bar's title being typed: its field has the text
     if [ bar_typing ] return
@@ -1771,9 +1689,6 @@ func orbiter.on_char [ ev: Event ]
 
 func orbiter.on_key [ ev: Event ]
     if [ power_key[ ev ] ]
-        ev.no_default = true
-        return
-    if [ dock_pop_key[ ev ] ]
         ev.no_default = true
         return
     # the shown app's own keyboard is up: its keys are that app's
@@ -2121,8 +2036,7 @@ func orbiter.on_key [ ev: Event ]
                 ra.app_mod ] : null
             if [ ka == 257 && pa_ && !ra.ended ]
                 ra.arg_text = (ev.target.edit) ? ev.target.edit : ''
-                agent_sock_send[ ra.sock_name[].chars,
-                                 'set {pa_.ident} {ra.arg_text}\n' ]
+                ra.set_live[ pa_.ident, ra.arg_text ]
             ev.target.edit = ''
             if [ ux ] ux.release_focus[ ev.target ]
             force_update[]
@@ -2450,25 +2364,7 @@ func orbiter.on_release [ ev: Event ]
         if [ ux ] ux.release_capture[ a ]
         if [ tab_drag == q ] tab_drop[ q ]
         return
-    if [ task_held ]
-        task_release[]
-        return
-    if [ drag_pin && drag_pin.count > 0 ]
-        pin_release[]
-        return
-    if [ drag_iid < 0 ] return
-    iid : i32 [ drag_iid ]
-    drag_iid = -1
-    if [ !drag_moved ]
-        dock_run_click[ iid ]
-        return
-    av : AppView instance_by[ iid ]
-    key : string [ (av) ? pin_key_of[ av ] : '' ]
-    if [ drag_slot >= 0 && key.count > 0 && !nav.is_pinned[ path key ] ]
-        pin_insert[ key, drag_slot ]
-    drag_slot  = -1
-    drag_moved = false
-    force_update[]
+    if [ task_held ] task_release[]
 
 # home holds what is built; a build under way or failed shows too
 func orbiter.on_home [ ae: AppEntry ] -> bool
@@ -2504,8 +2400,10 @@ func orbiter.on_frame [ w: Window ]
         w.arrange_on_hold = false
         if [ w.arrange_of ] w.arrange[ null, false ]
     open_pending[]
+    con_enter_tick[]
     sense_tick[]
     tab_hold_frame[]
+    con_drag_frame[]
     # a held task bar pin: past 6 px carried, following the pointer
     if [ task_held && ux ]
         if [ !task_moved && max[ ux.mouse.x - tab_x0,
@@ -2613,7 +2511,6 @@ func orbiter.on_frame [ w: Window ]
     if [ bk != bar_build_was ]
         bar_build_was = bk
         w.restyle = true
-    dock_drag_frame[]
     filter_focus_take[ w ]
     # the clock: a new minute redraws it
     now : clock_text[]

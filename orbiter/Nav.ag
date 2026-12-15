@@ -341,11 +341,13 @@ func orbiter.nav_app_toggle []
         sock : string (rt) ? '{string [ rt ]}/trinity-orbiter.sock'
             : ''
         av : AppView [ ]
+        # its words to the shell go through the shell's host
+        av.host = inst_reg[].host
         av.src = path '{root}/navigator/navigator.ag'
         # embedded: its frames come to us, its size is the window's
         av.viewer  = true
         av.display = 1
-        av.module_args = '--opener {sock} {project_root[]}'
+        av.module_args = '{project_root[]}'
         av.host_hz = (ux) ? ux.refresh_hz[] : 60
         av.start[]
         nav_view = av
@@ -429,18 +431,15 @@ func orbiter.nav_app_sync []
     gr : i32 [ (nav_icons) ? 1 : 0 ]
     if [ gr != nav_sent_grid ]
         nav_sent_grid = gr
-        gv : string [ (nav_icons) ? 'true' : 'false' ]
-        agent_sock_send[ av.sock_name[].chars, 'set grid {gv}\n' ]
+        av.set_live[ 'grid', (nav_icons) ? 'true' : 'false' ]
     root : string (nav.nav_root) ? '{nav.nav_root.absolute[]}' : ''
     if [ root.count > 0 && (!nav_sent_root || root != nav_sent_root) ]
         nav_sent_root = root
-        agent_sock_send[ av.sock_name[].chars,
-                         'set folder {root}\n' ]
+        av.set_live[ 'folder', root ]
     text : string (nav.find_text) ? nav.find_text : ''
     if [ !nav_sent_find || text != nav_sent_find ]
         nav_sent_find = text
-        agent_sock_send[ av.sock_name[].chars,
-                         'set find {text}\n' ]
+        av.set_live[ 'find', text ]
 
 # a line from the navigator app: what its row's press asks, done
 # as the pane's navigator would; then the app goes away
@@ -623,9 +622,7 @@ func orbiter.pick_deliver [ p0: path ] -> bool
         if [ !p0 || p0.is_dir[] ] return false
         ap : AppView pick_av[]
         if [ ap && !ap.ended ]
-            given : string share_into[ ap, p0 ]
-            agent_sock_send[ ap.sock_name[].chars,
-                             'pick {given}\n' ]
+            ap.give_file[ path share_into[ ap, p0 ] ]
         pick_field = null
         pick_exts  = null
         pick_cache = null
@@ -656,8 +653,7 @@ func orbiter.pick_deliver [ p0: path ] -> bool
         pa_ : Prop (ra) ? live_arg_of[ ra ] : null
         if [ ra && pa_ && !ra.ended ]
             ra.arg_text = share_into[ ra, p ]
-            agent_sock_send[ ra.sock_name[].chars,
-                             'set {pa_.ident} {ra.arg_text}\n' ]
+            ra.set_live[ pa_.ident, ra.arg_text ]
             recent_note[ p ]
         el [ ra && !ra.ended && !ra.held ]
             log 'load: {ra.app_mod} has no live argument to set'
@@ -905,7 +901,7 @@ func orbiter.bar_find_end []
     # closed: the app shows everything again
     if [ pane_searches[ active_pane ] ]
         av : AppView pane_av[ active_pane ]
-        agent_sock_send[ av.sock_name[].chars, 'search \n' ]
+        av.search_words[ '' ]
     fe : element find_el[ a, 'bar_find' ]
     if [ fe && fe.ux ] fe.ux.release_focus[ fe ]
     if [ ux ] ux.restyle = true
@@ -918,8 +914,7 @@ func orbiter.bar_find_changed [ tx: string ]
     if [ !nav_driven[] && !pane_browsing[ active_pane ]
          && pane_searches[ active_pane ] ]
         av : AppView pane_av[ active_pane ]
-        t : string (tx) ? tx : ''
-        agent_sock_send[ av.sock_name[].chars, 'search {t}\n' ]
+        av.search_words[ (tx) ? tx : '' ]
         return
     nav.find_text = (tx) ? tx : ''
     # the navigator app shown: it takes 'set find' (the pane's own

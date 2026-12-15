@@ -132,6 +132,9 @@ class ConsoleSession
     # the log line of each command the shell ran (its start mark):
     # marks on the scrollbar's track; a program's own Enter makes none
     public  cmd_lines   : vec i32
+    # its program waits for its view's first size (it starts at the
+    # width it is shown at: no redraw at a resize right after start)
+    public  start_sized : bool
 
     func init []
         scrollback  = list string []
@@ -146,7 +149,13 @@ class ConsoleSession
 
     func start []
         if [ pty_fd >= 0 ] return
-        pid = forkpty[ @pty_fd, null, null, null ]
+        # its terminal at its size from the first byte
+        ws : local u16 [ 4 ]
+        ws[0] = u16[ rows ]
+        ws[1] = u16[ cols ]
+        ws[2] = 0
+        ws[3] = 0
+        pid = forkpty[ @pty_fd, null, null, @ws[0] ]
         if [ pid == 0 ]
             # the folder the process is given, when the view has one
             if [ cwd && cwd.count > 0 ] chdir[ cwd.chars ]
@@ -905,7 +914,8 @@ class ConsoleSession
         nc : i32 [ (nc_in < 1) ? 1 : nc_in ]
         if [ nr > 2048 ] nr = 2048
         if [ nc > 2048 ] nc = 2048
-        if [ nr == rows && nc == cols ] return
+        if [ nr == rows && nc == cols && !(start_sized && pty_fd < 0) ]
+            return
         last_resize_us = epoch_micros[]
         # fewer rows: the top ones go to the scrollback until the
         # cursor's row fits (a shrink never drops the newest lines)
@@ -944,6 +954,9 @@ class ConsoleSession
         ws[3] = 0
         if [ pty_fd >= 0 ]
             ioctl[ pty_fd, TIOCSWINSZ, @ws[0] ]
+        el [ start_sized ]
+            start_sized = false
+            start[]
         user_scrolled = false
 
     # true when the app wrote something: the view repaints on that
@@ -1061,7 +1074,7 @@ func paint_term [ cv: Canvas, con_el: object, s: ConsoleSession,
 
         has_flt : bool [ flt && flt.count > 0 ]
 
-        if [ s.pty_fd < 0 ]
+        if [ s.pty_fd < 0 && !s.start_sized ]
             if [ !feed ] return 0.0
             n      : i32 [ feed.count ]
             max_s  : f32 [ maxf[ f32[n] * lh - bounds.h, 0.0 ] ]
@@ -1098,9 +1111,7 @@ func paint_term [ cv: Canvas, con_el: object, s: ConsoleSession,
             drows : i32 [ bounds.h / lh ]
             # a log keeps its lines whole: 2048 columns
             if [ s.nowrap && !s.in_alt ] dcols = 2048
-            if [ dcols >= 2 && drows >= 2
-                 && (dcols != s.cols || drows != s.rows) ]
-                s.resize[ drows, dcols ]
+            if [ dcols >= 2 && drows >= 2 ] s.resize[ drows, dcols ]
 
         fs : i32 [ (label_size > 0.0) ? i32[label_size] : 0 ]
         s.frame_id   += 1

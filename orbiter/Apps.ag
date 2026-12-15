@@ -230,6 +230,11 @@ func orbiter.attach_work [ arg: object :: o: orbiter ]
         log 'attach_appview: attach failed — {mod} pid={pid} continued undebugged'
         av.attaching = false
         av.note      = ''
+        # a pause asked for still pauses: by the host, no debugger
+        if [ av.pause_pending && av.slot >= 0 ]
+            host_app_pause[ av.slot ]
+            av.pause_pending = false
+        el av.paused = false
         return
     adir : string [ '' ]
     if [ av.src ]
@@ -262,6 +267,8 @@ func orbiter.attach_publish []
             el attach_pending.cont[]
     attach_pending = null
     attach_av      = null
+    # attached: its bar shows the debugger's buttons
+    force_update[]
 
 func orbiter.stop_debug [ mod: string ]
     if [ !mod || !debuggers ] return
@@ -321,6 +328,8 @@ func orbiter.adopt_live_slots []
         if [ mod.count == 0 || mod.compare[ 'orbiter' ] == 0 ]
             continue
         nv : AppView [ ]
+        # its words to the shell go through the shell's host
+        nv.host = inst_reg[].host
         nv.src      = path '{root}/{mod}/{mod}.ag'
         nv.app_mod  = mod
         nv.slot     = s
@@ -420,6 +429,8 @@ func orbiter.arg_new [ pn: Editor ]
     if [ !pn || !ms ] return
     rn : AppView pn.win_av[]
     nv : AppView [ ]
+    # its words to the shell go through the shell's host
+    nv.host = inst_reg[].host
     nv.src = ms
     nv.module_args = flags_of[
         (rn) ? rn.module_args : file_args[ ms ] ]
@@ -631,8 +642,7 @@ func orbiter.tell_display [ av: AppView ]
         return
     dn : vec string [] [ 'PIP', 'Embed', 'Window', 'Screen' ]
     av.disp_ms = epoch_millis[]
-    agent_sock_send[ av.sock_name[].chars,
-                     'set display {dn[ av.display ]}\n' ]
+    av.set_live[ 'display', dn[ av.display ] ]
 
 func orbiter.instance_action [ ed: Editor, av: AppView, act: string ]
     if [ !av ] return
@@ -3061,6 +3071,10 @@ InstHost OrbInstHost
     public func app_up [ v: AppView ] -> bool
         return !orb || orb.window_of[ v ] != 0
             || orb.minimized_iid[ v.iid ]
+    public func system_line [ av: AppView, words: string ]
+        if [ orb ] orb.system_line[ '{av.app_mod} {av.slot} {words}' ]
+    public func nav_line [ av: AppView, words: string ]
+        if [ orb ] orb.nav_app_line[ words ]
 
 # the registry, made with orbiter as its host the first time
 func orbiter.inst_reg [] -> Instances

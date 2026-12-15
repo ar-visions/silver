@@ -4,10 +4,11 @@
 # and the same module is the app the bar starts over the window
 export 0.1.0
 export software ['everyday']
-
+    
 import vec
 import img
 import trinity
+import devices
 import <stdio.h>
 import <stdlib.h>
 import <string.h>
@@ -2329,24 +2330,19 @@ func nav_app_for [ p: path ] -> string
 # `app nav` line (the one given, else a running orbiter's); alone,
 # the navigator opens it itself
 NavHost NavApp
-    public opener : string
     public nav    : Navigator
     # the app, whose own state keeps the saved lists
     public app    : navigator
     # the list, to repaint
     public list   : element
 
-    # true when an orbiter took it
+    # true when a host took it (its ring carries the pick)
     func post [ line: string ] -> bool
-        msg : string 'app nav {line}\n'
-        if [ opener && opener.count > 0 ]
-            agent_path_send[ opener.chars, msg.chars ]
-            return true
-        rt : string getenv[ 'XDG_RUNTIME_DIR' ]
-        if [ !rt ] rt = '/tmp'
-        os : string '{rt}/trinity-orbiter.sock'
-        if [ agent_path_send[ os.chars, msg.chars ] != 0 ] return true
-        return false
+        sl : i32 host_slot[]
+        log 'navigator: {line}{(sl > 0) ? "" : ": no host takes it"}'
+        if [ sl <= 0 ] return false
+        ring_text[ sl, 0, i32[ HM.navline ], line ]
+        return true
 
     # a program of its own, out of this one's session
     func launch [ ln: string ]
@@ -2413,8 +2409,6 @@ element navigator : trinity
     # the project folder; empty: where it was started. the host's
     # bar sets it (its path pieces), as it sets find
     default [ Launch, Live ] folder : string
-    # orbiter's socket path: a pick goes there as 'app nav ...'
-    public  [ Launch ] opener : string
     # the typed filter, set by the host from its own bar
     public  [ Live ] find : string
     public  [ StatePersist ] pins         : vec string
@@ -2456,7 +2450,7 @@ element navigator : trinity
     func model [] -> Navigator
         if [ nav ] return nav
         if [ !ux ] return null
-        host = NavApp [ opener: opener, app: a ]
+        host = NavApp [ app: a ]
         rt : path (folder && folder.count > 0) ? path folder
             : path.path_startup[]
         nav = Navigator [ host: host, ux: ux, storage: 'navigator',
@@ -2481,7 +2475,6 @@ element navigator : trinity
         n : Navigator model[]
         if [ !n ] return
         host.list   = (elements) ? elements[ 'list' ] : null
-        host.opener = opener
         n.pump[ w ]
         # its folder: the host's title bar shows it as its path
         rs : string (n.nav_root) ? '{n.nav_root.absolute[]}' : ''

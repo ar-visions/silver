@@ -513,8 +513,7 @@ func orbiter.plat_agent [] -> string
 # of the agents view and a new one of its agent
 func orbiter.agent_menu [ cur: string ] -> vec TrayEntry
     m : vec TrayEntry []
-    an : string [ (home_agent && home_agent.contains[ cur ])
-                  ? home_agent[ cur ] : cur ]
+    an : home_agent_of[ cur ]
     # its tab: the conversation's title (else the session's name)
     m.push[ own_entry[ home_title[ cur ], '', 0 ] ]
     if [ home_order ]

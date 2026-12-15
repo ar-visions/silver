@@ -269,12 +269,107 @@ enum HM
     place   : 33
     # ide -> app: a b = that monitor's size in pixels
     monitor : 34
+    # the kinds from here carry text: 12 bytes a message (a, b, c
+    # four bytes each, low byte first), a 0 byte ends it (ring_text)
+    # ide -> app: a live property: 'name', a tab, its value
+    set     : 35
+    # ide -> app: an action func: 'name', a tab, its words
+    call    : 36
+    # ide -> app: the host's search words
+    search  : 37
+    # ide -> app: a take into the folder named; '' ends it
+    record  : 38
+    # ide <-> app: the app's volume, a = hundredths (no text)
+    volume  : 39
+    # ide -> app: an answer wanted: a = the kind (props, stats,
+    # instruments, instr, aspect_lock, volume) (no text)
+    ask     : 40
+    # ide -> app: a = 1 a build waits for Reload, 0 applied as built
+    reload_mode : 41
+    # ide -> app: a file picked for it (its dialog's answer): the path
+    picked  : 42
+    # ide -> app: an instrument's name: its logging flipped
+    instr_log : 43
+    # ide -> app: an instrument's name: its entries wanted
+    instr_read : 44
+    # ide -> app: 'name', a tab, the width in pixels
+    instr_width : 45
+    # app -> ide: its Launch and Live props, as agi
+    props   : 46
+    # app -> ide: its stats line
+    stats   : 47
+    # app -> ide: its instruments' names, a space between
+    instruments : 48
+    # app -> ide: the instruments' state ('name:side:log' each)
+    instr   : 49
+    # app -> ide: an instrument's entries: its name, then a line each
+    instr_entries : 50
+    # app -> ide: a = 1 its aspect is locked, b c = the shape (no text)
+    aspect_lock : 51
+    # app -> ide: a line to the shell's system api (a capture, a
+    # reading, a job), its words
+    system  : 52
+    # app -> ide: a navigator's pick: its word and the rest
+    navline : 53
 
 ifdef [ apple ]
     # an IOSurface's global id is its cross-process name, as a dma-buf
     # fd is
     func IOSurfaceGetID  [ s: handle ] -> u32
     func IOSurfaceLookup [ csid: u32 ] -> handle
+
+# text on a ring: 12 bytes a message (a, b, c four bytes each, low
+# byte first); the message holding the end's 0 byte ends it
+func ring_text [ slot: i32, ring: i32, kind: i32, t: string ]
+    n : i32 [ (t) ? i32 t.count : 0 ]
+    for [ i: i32 0, i < n, i += 12 ]
+        w : local i32 [ 3 ]
+        for [ k: i32 0, k < 3, k += 1 ]
+            v : i32 [ 0 ]
+            for [ j: i32 3, j >= 0, j -= 1 ]
+                at : i32 [ i + k * 4 + j ]
+                bt : i32 [ (at < n) ? ((i32 t.chars[ at ]) & 255) : 0 ]
+                v = (v << 8) | bt
+            w[ k ] = v
+        host_post2[ slot, ring, kind, w[ 0 ], w[ 1 ], w[ 2 ] ]
+    if [ n % 12 == 0 ] host_post2[ slot, ring, kind, 0, 0, 0 ]
+
+# a text arriving on a ring, a message at a time; the whole once
+# its 0 byte came, else null
+class RingText
+    mutable buf : vec u8
+
+    func add [ x: i32, y: i32, z: i32 ] -> string
+        if [ !buf ] buf = vec u8 []
+        w : local i32 [ 3 ]
+        w[ 0 ] = x
+        w[ 1 ] = y
+        w[ 2 ] = z
+        for [ k: i32 0, k < 3, k += 1 ]
+            for [ j: i32 0, j < 4, j += 1 ]
+                bt : i32 [ (w[ k ] >> (j * 8)) & 255 ]
+                if [ bt == 0 ]
+                    tb : local i8 [ 8192 ]
+                    tn : i32 [ (buf.count < 8191) ? buf.count : 8191 ]
+                    for [ q: i32 0, q < tn, q += 1 ]
+                        tb[ q ] = i8[ buf[ q ] ]
+                    tb[ tn ] = 0
+                    out : string [ @tb[0] ]
+                    buf = vec u8 []
+                    return out
+                buf.push[ u8 bt ]
+        return null
+
+# the texts arriving on a ring, by kind
+class RingTexts
+    mutable by : map RingText [string]
+
+    func add [ kind: i32, x: i32, y: i32, z: i32 ] -> string
+        if [ !by ] by = map RingText [string] []
+        k : string '{kind}'
+        if [ !by.contains[ k ] ] by[ k ] = RingText []
+        rt : RingText by[ k ]
+        return rt.add[ x, y, z ]
 
 # the rules matched for an element, as one number
 func style_sig [ avail: map StyleEntries[string] ] -> i64
@@ -663,6 +758,8 @@ abstract live_app media_app
     intern  instr_pub   : map i32     [string]
     # the WIDTH the shell gives this instrument. the height is ours
     intern  instr_w     : map i32     [string]
+    # the shell's texts on the ring, as they arrive
+    intern  in_texts    : RingTexts
     # the entries as last logged: the same again is not written again
     intern  instr_last  : map string  [string]
     intern  instr_ms    : i64
@@ -834,7 +931,6 @@ abstract live_app media_app
                 recorder.crop_w = cr[ 2 ]
                 recorder.crop_h = cr[ 3 ]
             rec_live = recorder
-            au_live_handoff_hook[ @record_handoff ]
             # the sound continues where the last instance left it
             afed = Au.live_record_atime[]
             # the take is one size: the window holds it while recording
@@ -1046,6 +1142,20 @@ abstract live_app media_app
                     el [ ht == i32[ HM.monitor ] ]
                         bwn.monitor_w = host_pa[]
                         bwn.monitor_h = host_pb[]
+                    # the shell's words sent before this app was up:
+                    # kept, never drained away
+                    el [ ht == i32[ HM.ask ] ]
+                        app_answer[ host_pa[] ]
+                    el [ ht == i32[ HM.volume ] ]
+                        lv : f32 [ f32[ host_pa[] ] / 100.0 ]
+                        app_volume[ '{lv}' ]
+                    el [ ht == i32[ HM.reload_mode ] ]
+                        app_reload_mode[ host_pa[] ]
+                    el [ ht >= i32[ HM.set ] && ht <= i32[ HM.instr_width ] ]
+                        if [ !in_texts ] in_texts = RingTexts []
+                        tx : string in_texts.add[ ht, host_pa[], host_pb[],
+                            host_pc[] ]
+                        if [ tx ] app_text[ ht, tx ]
 
         ifdef [ unix ]
             if [ attach && isolate_app ]
@@ -1329,13 +1439,9 @@ abstract live_app media_app
             ao : element [ cast element [ wn.app_object ] ]
             ns : vec string []
             vl : (ao) ? ao.instruments*[] : null
-            mem : bool [ false ]
             if [ vl ]
                 for [ i: i32 0, i < vl.count, i += 1 ]
-                    name : '{vl[i]}'
-                    if [ name.compare[ 'memory' ] == 0 ] mem = true
-                    ns.push[ name ]
-            if [ !mem ] ns.push[ 'memory' ]
+                    ns.push[ '{vl[i]}' ]
             while [ ns.count > 8 ] ns.remove[ ns.count - 1 ]
             instr_slots = ns
             return instr_slots
@@ -1366,6 +1472,131 @@ abstract live_app media_app
             if [ ao ] props_of[ typeid[ ao ], ao, ps ]
             return Au.string_agi[ ps ]
 
+        # a live property set by the shell (or an agent): its name
+        # and value as text; the member's own type converts
+        func app_set [ name: string, value: string ] -> bool
+            wn : Window [ w ]
+            aa : cast element [ wn.app_object ]
+            member : Au_t [ (aa) ? find_member[ typeid[ aa ],
+                    name.chars, AU_MEMBER_VAR, 0, true ] : null ]
+            # a string with no value is cleared (record stops)
+            if [ member && (!value || value.count == 0)
+                 && member.src != typeid[ string ] ]
+                member = null
+            if [ !member ] return false
+            val : Au.convert[ member.src, (value) ? value : '' ]
+            if [ val ] aa.set_property[ name.chars, val ]
+            wn.title_refresh[]
+            return true
+
+        # an action func called by name with its words: 1 ran, -1
+        # missing arguments, 0 unknown
+        func app_call [ name: string, words: string ] -> i32
+            wn : Window [ w ]
+            aa : cast element [ wn.app_object ]
+            fm : Au_t [ (aa) ? find_member[ typeid[ aa ], name.chars,
+                AU_MEMBER_FUNC, 0, true ] : null ]
+            if [ !fm || fm.access_type != interface.action ] return 0
+            ws : string [ (words) ? words : '' ]
+            return Au_call_words[ aa, name.chars, ws.chars ]
+
+        # a take of this app into the folder (or file) named; ''
+        # ends it
+        func app_record [ t: string ]
+            wn : Window [ w ]
+            aa : cast element [ wn.app_object ]
+            if [ !aa ] return
+            if [ !t || t.count == 0 || t.compare[ 'stop' ] == 0 ]
+                aa.record = null
+            el aa.record = t
+
+        # the app's volume: set when a value is given; the level now
+        func app_volume [ v: string ] -> f32
+            wn : Window [ w ]
+            aa : cast element [ wn.app_object ]
+            member : Au_t [ (aa) ? find_member[ typeid[ aa ], 'volume',
+                AU_MEMBER_VAR, 0, true ] : null ]
+            if [ !member ] return 1.0
+            if [ v && v.count > 0 ]
+                val : Au.convert[ member.src, v ]
+                if [ val ] aa.set_property[ 'volume', val ]
+            return f32[ aa.member_object[ member ] ]
+
+        # a build applied as built (0) or held for Reload (1)
+        func app_reload_mode [ manual: i32 ]
+            au_live_set_defer[ (manual != 0) ? 1 : 0 ]
+
+        # an instrument's entries as one text: its name, a line each
+        func instr_entries_text [ nm: string ] -> string
+            lines : instr_read[ nm ]
+            out : string '{nm}'
+            if [ lines ]
+                for [ i: i32 0, i < lines.count, i += 1 ]
+                    out = '{out}\n{lines[i]}'
+            return out
+
+        # the shell asked (HM.ask): the answer goes back on the ring
+        func app_answer [ kind: i32 ]
+            wn : Window [ w ]
+            sl : i32 host_slot[]
+            if [ kind == i32[ HM.props ] ]
+                ring_text[ sl, 0, kind, props_spec[] ]
+            el [ kind == i32[ HM.stats ] ]
+                gl : string pass_line[ vk ]
+                ring_text[ sl, 0, kind, (stat_line && stat_line.count > 0)
+                    ? '{stat_line}{gl}' : gl ]
+            el [ kind == i32[ HM.instruments ] ]
+                aa : cast element [ wn.app_object ]
+                list : (aa) ? aa.instruments*[] : null
+                reply : ''
+                if [ list ]
+                    for [ i: i32 0, i < list.count, i += 1 ]
+                        reply = (i == 0) ? '{list[i]}' : '{reply} {list[i]}'
+                ring_text[ sl, 0, kind, reply ]
+            el [ kind == i32[ HM.instr ] ]
+                ring_text[ sl, 0, kind, instr_state[] ]
+            el [ kind == i32[ HM.aspect_lock ] ]
+                host_post[ 0, kind, (lock_aspect) ? 1 : 0, aspect_w,
+                    aspect_h ]
+            el [ kind == i32[ HM.volume ] ]
+                lv : f32 app_volume[ '' ]
+                host_post[ 0, kind, i32[ round[ lv * 100.0 ] ], 0, 0 ]
+
+        # a text from the shell on the ring, by its kind
+        func app_text [ kind: i32, t: string ]
+            wn : Window [ w ]
+            if [ kind == i32[ HM.set ] ]
+                tb : i32 [ t.index_of[ '\t' ] ]
+                nm : string [ (tb > 0) ? t.mid[ 0, tb ] : t ]
+                vl : string [ (tb > 0) ? t.mid[ tb + 1, t.count - tb - 1 ]
+                    : '' ]
+                app_set[ nm, vl ]
+            el [ kind == i32[ HM.call ] ]
+                tb : i32 [ t.index_of[ '\t' ] ]
+                nm : string [ (tb > 0) ? t.mid[ 0, tb ] : t ]
+                ws : string [ (tb > 0) ? t.mid[ tb + 1, t.count - tb - 1 ]
+                    : '' ]
+                app_call[ nm, ws ]
+            el [ kind == i32[ HM.search ] ]
+                wn.search[ t ]
+            el [ kind == i32[ HM.record ] ]
+                app_record[ t ]
+            el [ kind == i32[ HM.picked ] ]
+                ae : cast element [ wn.app_object ]
+                if [ ae ] ae.nav_open*[ path t ]
+            el [ kind == i32[ HM.instr_log ] ]
+                instr_log_toggle[ t ]
+                app_answer[ i32[ HM.instr ] ]
+            el [ kind == i32[ HM.instr_read ] ]
+                ring_text[ host_slot[], 0, i32[ HM.instr_entries ],
+                    instr_entries_text[ t ] ]
+            el [ kind == i32[ HM.instr_width ] ]
+                tb : i32 [ t.index_of[ '\t' ] ]
+                if [ tb > 0 ]
+                    if [ !instr_w ] instr_w = map i32 [string] []
+                    instr_w[ t.mid[ 0, tb ] ] = i32[
+                        t.mid[ tb + 1, t.count - tb - 1 ].integer_value[] ]
+
         func instr_state [] -> string
             rs : string [ '' ]
             sl : instr_list[]
@@ -1387,113 +1618,13 @@ abstract live_app media_app
             instr_logs[ nm ] = (instr_has[ instr_logs, nm ]) ? 0 : 1
 
         # the entries an instrument reads right now. the app answers for
-        # its own; we answer for the memory one every app gets free
+        # its own
         func instr_read [ nm: string ] -> vec string
             wn : Window [ w ]
             ao : element [ cast element [ wn.app_object ] ]
             ls : (ao) ? ao.read_instrument*[ nm ] : null
             if [ ls ] return ls
-            # nm is a PARAMETER: == against a literal is false here
-            if [ nm.compare[ 'memory' ] == 0 ] return mem_lines[]
             return null
-
-        func mem_lines [] -> vec string
-            ls : vec string []
-            if [ !mem_hist || mem_hist.count == 0 ] return ls
-            last : f32 [ mem_hist[ mem_hist.count - 1 ] ]
-            pk : f32 [ 0.0 ]
-            lo : f32 [ last ]
-            for [ i: i32 0, i < mem_hist.count, i += 1 ]
-                if [ mem_hist[i] > pk ] pk = mem_hist[i]
-                if [ mem_hist[i] < lo ] lo = mem_hist[i]
-            dl : f32 [ last - mem_hist[0] ]
-            rss  : i32 [ i32[ last ] / 1024 ]
-            peak : i32 [ i32[ pk ] / 1024 ]
-            low  : i32 [ i32[ lo ] / 1024 ]
-            ls.push[ 'rss      {rss} MB  ({i32[ last ]} KB)' ]
-            ls.push[ 'peak     {peak} MB' ]
-            ls.push[ 'low      {low} MB' ]
-            ls.push[ 'drift    {i32[ dl ]} KB over {mem_hist.count}' ]
-            virt  : i64 [ au_mem_virt[] ]
-            phys  : i64 [ au_mem_phys[] ]
-            vmb   : i64 [ virt / 1048576 ]
-            pmb   : i64 [ phys / 1048576 ]
-            ls.push[ 'virt     {vmb} MB' ]
-            ls.push[ 'phys     {pmb} MB' ]
-            return ls
-
-        # the free instrument every app gets: this process's resident
-        # set as a share of physical ram, one sample per publish
-        func paint_memory [ cv: Canvas, r: rect ]
-            if [ !mem_hist || mem_hist.count == 0 ] return
-            last : f32 [ mem_hist[ mem_hist.count - 1 ] ]
-            pk : f32 [ 0.0 ]
-            lo : f32 [ last ]
-            for [ i: i32 0, i < mem_hist.count, i += 1 ]
-                if [ mem_hist[i] > pk ] pk = mem_hist[i]
-                if [ mem_hist[i] < lo ] lo = mem_hist[i]
-            # scale to the BAND the samples occupy, not to zero —
-            # resident size barely moves, so a zero-based graph is a
-            # flat line
-            span : f32 [ pk - lo ]
-            if [ span < 64.0 ] span = 64.0
-            base : f32 [ lo - span * 0.25 ]
-            top  : f32 [ pk + span * 0.25 ]
-            rng  : f32 [ top - base ]
-            gx : f32 [ r.x + 6.0 ]
-            gy : f32 [ r.y + 30.0 ]
-            gw : f32 [ r.w - 12.0 ]
-            gh : f32 [ r.h - 38.0 ]
-            cv.stroke_width[ 0.0 ]
-            cv.fill_color[ rgba [ '#0d0b14' ] ]
-            cv.rect_to[ gx, gy, gw, gh ]
-            cv.paint[]
-            # a bar is at least ONE pixel. gw/180 is under a pixel in a
-            # narrow pane, and drawing bw-1.0 made it negative — that is
-            # why the graph was two stray lines
-            bw : f32 [ gw / 180.0 ]
-            if [ bw < 1.0 ] bw = 1.0
-            wp : f32 [ (bw > 2.0) ? bw - 1.0 : bw ]
-            cv.fill_color[ rgba [ '#7fb2ff' ] ]
-            py : f32 [ -1.0 ]
-            for [ i: i32 0, i < mem_hist.count, i += 1 ]
-                # newest at the RIGHT edge; anything older than the pane
-                # is simply off the left
-                bx : f32 [ gx + gw - f32[ mem_hist.count - i ] * bw ]
-                if [ bx < gx ]
-                    py = -1.0
-                    continue
-                bh : f32 [ gh * ((mem_hist[i] - base) / rng) ]
-                if [ bh < 1.0 ] bh = 1.0
-                yy : f32 [ gy + gh - bh ]
-                # the LINE only, nothing filled — and joined to the last
-                # sample, or a step leaves a gap between the two levels
-                if [ py >= 0.0 && py != yy ]
-                    low_y : f32 [ (py < yy) ? py : yy ]
-                    high_y : f32 [ (py < yy) ? yy : py ]
-                    cv.rect_to[ bx, low_y, 1.5, high_y - low_y + 1.5 ]
-                    cv.paint[]
-                cv.rect_to[ bx, yy, wp, 1.5 ]
-                cv.paint[]
-                py = yy
-            cv.font_size[ 11 ]
-            cv.fill_color[ rgba [ '#cfd6e4' ] ]
-            rss  : i32 [ i32[ last ] / 1024 ]
-            peak : i32 [ i32[ pk ] / 1024 ]
-            low  : i32 [ i32[ lo ] / 1024 ]
-            cv.draw_text[ '{rss} MB  peak {peak}  low {low}',
-                rect [ x: gx, y: r.y + 3.0, w: gw, h: 13.0 ],
-                vec2f [ 0.0, 0.5 ], vec2f [ 0.0,
-                        0.0 ], Overflow.clip, null, true ]
-            cv.paint[]
-            virt : i64 [ au_mem_virt[] ]
-            vmb  : i64 [ virt / 1048576 ]
-            cv.fill_color[ rgba [ '#8a83a0' ] ]
-            cv.draw_text[ 'virt {vmb}  n {mem_hist.count}',
-                rect [ x: gx, y: r.y + 16.0, w: gw, h: 13.0 ],
-                vec2f [ 0.0, 0.5 ], vec2f [ 0.0,
-                        0.0 ], Overflow.clip, null, true ]
-            cv.paint[]
 
         # instruments are inspectors, not the game: they sample at 8hz,
         # on their OWN surfaces, so nothing here touches the app's frame
@@ -1504,13 +1635,6 @@ abstract live_app media_app
             now : i64 [ epoch_millis[] ]
             if [ instr_ms != 0 && now - instr_ms < 125 ] return
             instr_ms = now
-            if [ !mem_hist ] mem_hist = vec f32 []
-            # KILOBYTES resident. the fraction-of-total-ram this used to
-            # sample is ~0.001 here, which draws as a flat line
-            bytes : i64 [ au_mem_rss[] ]
-            kb    : i64 [ bytes / 1024 ]
-            mem_hist.push[ f32[ kb ] ]
-            while [ mem_hist.count > 180 ] mem_hist.remove[ 0 ]
             wn : Window [ w ]
             ao : element [ cast element [ wn.app_object ] ]
             if [ !instr_view ] instr_view = map i32 [string] []
@@ -1551,7 +1675,7 @@ abstract live_app media_app
                     (instr_w.contains[ nm ]) ? instr_w[ nm ] : 150 ]
                 if [ iw < 16 ] iw = 16
                 ih : i32 [ (ao) ? ao.instrument_height*[ nm, iw ] : 0 ]
-                if [ ih <= 0 ] ih = (nm == 'memory') ? 120 : iw
+                if [ ih <= 0 ] ih = iw
                 if [ ih < 16 ] ih = 16
                 cvi : instr_cv[ nm ]
                 if [ !cvi ]
@@ -1566,9 +1690,6 @@ abstract live_app media_app
                 cvi.reset[ vec4f [ 0.04, 0.03, 0.06, 1.0 ] ]
                 drew : bool [ (ao) ? ao.paint_instrument*[ cvi, nm,
                         area ] : false ]
-                if [ !drew && nm == 'memory' ]
-                    paint_memory[ cvi, area ]
-                    drew = true
                 # no view is the normal case: the entries stand alone,
                 # and the shell must not be left pulling a surface we
                 # never fill
@@ -1670,6 +1791,20 @@ abstract live_app media_app
                     display_language = Language [ host_pa[] ]
                     wn.restyle = true
                     if [ wn.root ] wn.dirty_tree[ wn.root ]
+                el [ t == i32[ HM.ask ] ]
+                    app_answer[ host_pa[] ]
+                el [ t == i32[ HM.volume ] ]
+                    lv : f32 [ f32[ host_pa[] ] / 100.0 ]
+                    app_volume[ '{lv}' ]
+                el [ t == i32[ HM.reload_mode ] ]
+                    app_reload_mode[ host_pa[] ]
+                el [ t >= i32[ HM.set ] && t <= i32[ HM.instr_width ]
+                     && t != i32[ HM.volume ] && t != i32[ HM.ask ]
+                     && t != i32[ HM.reload_mode ] ]
+                    if [ !in_texts ] in_texts = RingTexts []
+                    tx : string in_texts.add[ t, host_pa[], host_pb[],
+                        host_pc[] ]
+                    if [ tx ] app_text[ t, tx ]
                 # the host's chip: a view of the app, or its source
                 el [ t == i32[ HM.view ] ]
                     vae : cast element [ wn.app_object ]
@@ -2016,15 +2151,9 @@ abstract live_app media_app
                 el [ cmd == 'instruments' ]
                     list : (aa) ? aa.instruments*[] : null
                     reply : ''
-                    mem : bool [ false ]
                     if [ list ]
                         for [ i: i32 0, i < list.count, i += 1 ]
-                            if [ '{list[i]}' == 'memory' ] mem = true
                             reply = (i == 0) ? '{list[i]}' : '{reply} {list[i]}'
-                    # every app gets the memory graph; listing the name
-                    # overrides ours
-                    if [ !mem ]
-                        reply = (reply.count == 0) ? 'memory' : '{reply} memory'
                     agent_sock_reply[ '{reply}\n' ]
                     continue
                 # probe <member>: run its change block by hand — 1 ran,
@@ -2077,11 +2206,7 @@ abstract live_app media_app
                 # record <folder or file>: a take of this app, as
                 # --record; record stop ends it
                 el [ cmd == 'record' && line.count > 7 ]
-                    rq : string line.mid[ 7, line.count - 7 ]
-                    if [ aa && rq.compare[ 'stop' ] == 0 ]
-                        aa.record = null
-                    el [ aa ]
-                        aa.record = rq
+                    app_record[ line.mid[ 7, line.count - 7 ] ]
                     agent_sock_reply[ 'ok\n' ]
                     continue
                 # quit: the orderly close, as the window's close button
@@ -2148,14 +2273,7 @@ abstract live_app media_app
                     agent_sock_reply[ '{tx}\n' ]
                     continue
                 el [ cmd == 'call' && parts.count >= 2 ]
-                    fm : Au_t [ (aa) ? find_member[ typeid[ aa ],
-                            parts[1].chars,
-                        AU_MEMBER_FUNC, 0, true ] : null ]
-                    got : i32 [ 0 ]
-                    if [ fm && fm.access_type == interface.action ]
-                        rest : string set_word[ line, parts ]
-                        got = Au_call_words[ aa, parts[1].chars,
-                                             rest.chars ]
+                    got : i32 app_call[ parts[1], set_word[ line, parts ] ]
                     agent_sock_reply[ (got == 1) ? 'ok\n'
                         : ((got < 0) ? 'missing arguments\n'
                                      : 'unknown\n') ]
@@ -2168,31 +2286,13 @@ abstract live_app media_app
                         : 'unknown\n' ]
                     continue
                 el [ cmd == 'set' && parts.count >= 2 ]
-                    member : Au_t [ (aa) ? find_member[ typeid[ aa ],
-                            parts[1].chars,
-                        AU_MEMBER_VAR, 0, true ] : null ]
-                    # a string with no value is cleared (record stops)
-                    if [ member && parts.count < 3
-                         && member.src != typeid[ string ] ]
-                        member = null
-                    if [ member ]
-                        word : string set_word[ line, parts ]
-                        val : Au.convert[ member.src, word ]
-                        if [ val ] aa.set_property[ parts[1], val ]
-                        wn.title_refresh[]
-                    agent_sock_reply[ (member) ? 'ok\n' : 'unknown\n' ]
+                    ok_ : bool app_set[ parts[1], set_word[ line, parts ] ]
+                    agent_sock_reply[ (ok_) ? 'ok\n' : 'unknown\n' ]
                     continue
-                # the shell's slider: the root element's volume
+                # an agent's look at the root element's volume
                 el [ cmd == 'volume' ]
-                    member : Au_t [ (aa) ? find_member[ typeid[ aa ],
-                            'volume',
-                        AU_MEMBER_VAR, 0, true ] : null ]
-                    if [ parts.count >= 2 && member ]
-                        val : Au.convert[ member.src, parts[1] ]
-                        if [ val ] aa.set_property[ 'volume', val ]
-                    level : f32 [ 1.0 ]
-                    if [ member ]
-                        level = f32[ aa.member_object[ member ] ]
+                    level : f32 app_volume[ (parts.count >= 2) ? parts[1]
+                        : '' ]
                     agent_sock_reply[ '{level}\n' ]
                     continue
                 # the shell letterboxes only an app that locked its
@@ -6619,6 +6719,61 @@ Display Window
     mutable drag_at             : vec2f
     mutable drag_now            : Drag
     mutable drag_on             : element
+    # a reload coming on: the old screen as a texture, since when
+    mutable tv_tex              : Texture
+    mutable tv_at               : i64
+
+    # a reload as a television coming on: the old screen goes grey
+    # and dim, then a bright line at the middle opens up and down,
+    # the new app running behind it (only clipped, never a still)
+    func tv_draw []
+        if [ tv_win != a ]
+            tv_win = a
+            au_live_handoff_hook[ @reload_handoff ]
+        if [ tv_shot && !tv_tex && screen ]
+            tv_tex = Texture [ vk: screen.vk, w: screen.w,
+                sampler: tv_shot, width: tv_shot.width,
+                height: tv_shot.height, linear: true ]
+            tv_at   = epoch_millis[]
+            tv_shot = null
+        if [ !tv_tex ] return
+        el_ : f32 [ epoch_millis[] - tv_at ]
+        dim_ms  : f32 [ 140.0 ]
+        scan_ms : f32 [ 520.0 ]
+        if [ el_ >= dim_ms + scan_ms ]
+            tv_tex = null
+            restyle = true
+            return
+        will_animate = true
+        ww : f32 [ width ]
+        wh : f32 [ height ]
+        g : f32 [ clamp[ el_ / dim_ms, 0.0, 1.0 ] ]
+        p : f32 [ clamp[ (el_ - dim_ms) / scan_ms, 0.0, 1.0 ] ]
+        q : f32 [ 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p) ]
+        cy : f32 [ wh * 0.5 ]
+        half : f32 [ wh * 0.5 * q ]
+        full : rect rect [ x: 0.0, y: 0.0, w: ww, h: wh ]
+        for [ k: i32 0, k < 2, k += 1 ]
+            y0 : f32 [ (k == 0) ? 0.0 : cy + half ]
+            y1 : f32 [ (k == 0) ? cy - half : wh ]
+            if [ y1 <= y0 ] continue
+            screen.save[]
+            screen.clip_rounded_rect[ 0.0, y0, ww, y1 - y0,
+                                      0.0, 0.0, 0.0, 0.0 ]
+            screen.color_filter[ 0.0, 1.0 - g, 1.0 - 0.55 * g ]
+            screen.draw_image[ tv_tex, full ]
+            screen.restore[]
+        if [ el_ >= dim_ms ]
+            al : f32 [ 1.0 - p ]
+            screen.save[]
+            screen.fill_color[ rgba [ r: 1.0, g: 1.0, b: 1.0, a: al ] ]
+            screen.box_shadow[ rgba [ r: 0.75, g: 0.85, b: 1.0, a: al ],
+                               0.0, 0.0, 14.0, 2.0, false ]
+            screen.rect_to[ 0.0, cy - half - 1.0, ww, 2.0 ]
+            screen.paint[]
+            screen.rect_to[ 0.0, cy + half - 1.0, ww, 2.0 ]
+            screen.paint[]
+            screen.restore[]
 
     # the window's place on its monitor: x y its top left, w h the
     # monitor's size, in pixels (hosted: as its host shows it)
@@ -7020,6 +7175,7 @@ Display Window
         if [ vk.time_until > 0 ] vk.paint_who = 'overlay'
         app_object.on_overlay*[ screen ]
         drag_ghost[]
+        tv_draw[]
         overlay_end : i64 [ epoch_micros[] ]
 
         if [ stdout_overlay && !text_mode && !hidden ]
@@ -8998,6 +9154,19 @@ Display Window
             min[ r.y, half ], min[ r.z, half ], min[ r.w, half ] ]
         draw_blur[ cv, e, stage ]
         cv.restore[]
+
+# the window drawing now, and its screen as it was at a reload's
+# switch: the next instance comes on through it, as a television does
+# (trinity is not reloaded with the app, so these cross the swap)
+intern tv_win  : Window
+intern tv_shot : Image
+
+# the host's switch, in the old instance after its last frame: its
+# take goes out, its screen is kept for the next one
+func reload_handoff [] -> none
+    record_handoff[]
+    if [ tv_win && tv_win.screen && tv_win.screen.color ]
+        tv_shot = Image [ tv_win.screen.color ]
 
 class offscreen
     context vk    : vk_context

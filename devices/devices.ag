@@ -88,6 +88,9 @@ func host_app_request [ nm: cstr, flags: i32 ] -> i32
 func host_app_flags   [ slot: i32 ] -> i32
 func host_app_state   [ slot: i32 ] -> i32
 func host_app_pid     [ slot: i32 ] -> i32
+# a file or folder into a hosted app's view at its own path, read
+# only (rw 0) or writable; the supervisor mounts it: 1 done, 0 not
+func host_app_share   [ slot: i32, path: cstr, rw: i32 ] -> i32
 func host_app_count   [ ] -> i32
 func host_app_name    [ slot: i32, out: @i8, cap: i32 ] -> i32
 func host_app_stop    [ slot: i32 ]

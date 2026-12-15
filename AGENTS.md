@@ -1,5 +1,17 @@
 9# silver
 
+## Rule #1 — Quality analysis first, on every change
+
+Before a change: trace the whole path the user's action takes,
+with timings and the real state, and name every fault found on
+it, not only the one reported. After a change: check each effect
+the user would see (speed, place, look, every case of the
+action), with numbers, and list what is still wrong. A fix
+reported without that analysis is not done (Dec 14: pause took
+30 s and landed nowhere after several "fixes").
+
+---
+
 ## Rule #0 — Plain simple English, always
 
 Speak plainly. Name the image, the axis, and the units in every description of geometry or data ("the crop's center moves up the y axis by 10% of the crop size" — never "raised 0.1"). No jargon, no compressed geometry-speak, no trying to sound sophisticated — that reads as obtuse and hides the meaning. Show the diff of every code and file change.
@@ -26,7 +38,7 @@ left flora's old code in place, and it printed garbage still).
 
 ---
 
-## Rule #1 — NEVER perform git operations
+## Rule #1b — NEVER perform git operations
 
 DO NOT run `git checkout`, `git reset`, `git restore`, `git clean`, or any other git command that modifies or discards file contents. These operations destroy work irreversibly. The only git commands permitted are read-only: `git status`, `git diff`, `git log`, `git blame`. If asked to "revert" something, edit the file directly — never use git to do it.
 
@@ -17697,3 +17709,158 @@ not the shell's: it only knows their status.
    lines, nor serves software_list / device_status; a provider here
    is started by the service command and told to join our socket
    (sense_tick), leases from other orbiters gone.
+
+## The documents shade pinned — live list (Dec 14 2026)
+
+his: the slidedown (the documents shade) pinned in place by a
+toggle, a split section the editor sits under; one row that scrolls
+sideways; the user drags its height like the other splits.
+1. DONE one element draws the shade and the pinned strip (DocStrip,
+   SystemBar.ag): rows by its height, columns sideways, scrolled by
+   the wheel or a drag on its ground, eased 0.14, the ends faded 24
+   px (mask_glow is top, right, bottom, left), no thumb; the foot's
+   alpha line is its own layer (`l0 b1px r0 b0`: a `b0 h1px` line
+   fell a pixel outside and was clipped). The pin (orbiter/images/
+   keep.svg, Material Symbols) is a square column the strip's
+   height at its right end, 11 px per unit, tilted in the shade,
+   upright pinned, no border, the near light alone. Pinned: a strip
+   in the window under its title (EditorView 'docs'), the split and
+   title under it; a DocSeam under it drags the height (win_docs_h,
+   persisted and in the session's pane_state), shown by filter_n
+   0.3; win_docs per window. Checked in the box: pin, click away,
+   a tab's press opening the file, unpin, the seam's drag 50 -> 130
+   px, the line's pixel in each state.
+   Found on the way: a press route hands each parent `ev.target` as
+   itself; the pressed element is `ev.origin`.
+2. DONE (his: the player's files with spaces: 'no file') three
+   routes: share_into skipped any path under silver's folder, but
+   an app's view covers install/home and install/tmp (silver-host's
+   bound_reaches), so a capture picked into a running player was
+   never shared; the command line's tail cut the file at its first
+   space (Frame.ag: the longest start that exists, then quoted as
+   one word); the navigator's launch was right. Checked in the box
+   by the player's own log: each route opens the whole name.
+
+## The app API on the host ring, never the socket — live list (Dec 14 2026)
+
+his: "socket api is NOT PART OF AN APP API. AT ALL. it is for AGENTS,
+ONLY." Nothing between the shell and an app goes over trinity-<app>.sock
+or an exec of the launcher; the socket stays for agents and tests.
+1. DONE the ring carries text: HM kinds 35 and up (trinity.ag enum HM),
+   12 bytes a message, a 0 byte ends it (ring_text, RingText,
+   RingTexts). Shell -> app: set (name, tab, value), call, search,
+   record, volume (a hundredths), ask (a: the kind wanted),
+   reload_mode, picked, instr_log, instr_read, instr_width. App ->
+   shell: props, stats, instruments, instr, instr_entries,
+   aspect_lock, system (the system api's words), navline (a
+   navigator's pick). The app side (live_app): app_set, app_call,
+   app_record, app_volume, app_reload_mode, app_answer, app_text; the
+   socket's set / call / record / volume call the same. The startup
+   drain of ring 1 keeps these too (it dropped every early message:
+   the overlay's take, a pick before the app was up).
+2. DONE instancing AppView: set_live, act, search_words, record_to,
+   volume_to, ask, reload_mode, give_file, instr_log, share, ring_in;
+   InstHost gained system_line and nav_line (orbiter's OrbInstHost
+   -> system_line, nav_app_line). Every agent_sock_* in orbiter's
+   app paths is gone (push_live takes the AppView; sys_set / sys_act
+   by inst_named). An AppView made outside the registry (the overlay,
+   the navigator app, widgets, Apps.ag's two) takes the shell's host.
+   The --opener launch prop is gone everywhere.
+3. DONE the share is the supervisor's: HostApp gains share, share_rw,
+   share_state (devices.c and silver-host.c alike: EVERY launcher
+   relinks, a running orbiter restarts); host_app_share asks, the
+   supervisor's child enters the view (view_share_do) and mounts it.
+   No exec of `<launcher> --view-share` anywhere.
+4. DONE apps: navigator posts navline when hosted (else opens itself);
+   screenshots posts system; hyperspace posts system (readings, jobs)
+   when hosted; star-reader and flightsim alone host hyperspace in a
+   slot of their own launcher (host_app_request) and read its ring.
+   Checked in the box: a pick into the running player (set + the
+   supervisor's share), screenshots' chord -> take -> windows -> shot
+   -> the file, the navigator's ctrl+Enter -> aeon started.
+5. OPEN, left on the socket, each a process with no ring: the
+   service-run provider (Senses.ag provider_send 'app join', and
+   hyperspace's joined sockets), xdg-open's 'app open', an app's
+   'app coupled' to an open orbiter (trinity.ag), a program's own menu
+   server (trinity-menu-<pid>: Apps.ag sock_menu, Chrome.ag 'sock.'
+   clicks). These need a channel of their own (his call).
+
+## IDE mode stops the release app (Dec 15 2026)
+
+DONE, checked in the Box: the window's IDE toggle (the title's IDE
+box, the menu's console entry, the band dragged shut) goes through
+con_flip (Debug.ag). Up: the window's app, a release build, is
+stopped (held, its args kept) and its code shown, so play there runs
+the debug build (host bits 15373). Down: a held, ended or debug
+instance is started again as a release build (bits 15368), in front.
+A failed instance is left alone. The STATE dump's inst line gains
+`debug`. test-windows.py: 660 / 220 / 187 / 164 fps; the one failure
+is the old "no New Instance in the app menu".
+Then (his: the status text at the bottom, never painted in the
+window; no IDE operation touches the window's inside): AppView's
+overlay (starting, attaching, paused, ended words and the /tmp log
+tail painted over the app's area) and AppPane's ended text are gone;
+AppView.status_text says it all (not running, starting, attaching,
+paused, ended with the key to press) and the foot bar's TipLine shows
+it when no button is hovered. Seen in the Box: "not running: play to
+run it", "starting colortest...". Speed under his running orbiter
+(36% CPU): 219 / 188 / 145 with the line, 183 / 135 / 104 without it
+in the same hour: the sized case is the old flaky one.
+Then (his: the pinned strip's drag in nudges, a row at a time, no
+new row until it fits): doc_height_set snaps the split to whole rows
+(1.5 units for one, a doc_pitch more each); the shown height eases to
+it by filter_n as before. Box, the seam dragged 8 px at a time: 50 px
+for 40 px of drag, 91 at 48 (eased 85 -> 91 in two frames), 132 at
+88: one row, two, three.
+Then (his: whole rows in a free window too): the half-window cap on
+the pinned strip is doc_fit of half the height (Panes.ag). Box: docked
+338 px (8 rows); pulled free (473 tall, half 236) the strip is 215 px,
+5 whole rows.
+
+## Desktop and bar presses (Dec 15 2026)
+
+1. DONE (his: the console's stdout menu took two presses away) it
+   is opened inside on_press, after the shut check, so its "opening
+   press keeps it" guard ate the first press away. The guard
+   (out_pop_new) is gone. Box: open, one press away, shut.
+2. DONE (his: clicking the desktop shows its system menu, so the
+   icons can be turned on or off) with every window free the bar
+   had no pane (-1) and hid the desktop's two toggles (apps, side).
+   They show whenever the bar's pane is empty or none; a press on
+   the desktop under free windows makes the bar its (bar_pane -1
+   while desk_typing); a press on the bar's own buttons keeps that.
+3. DONE (found by it) a window dragged free by its document's
+   name stopped at the pull: the bar re-rendered without doc_<pi>,
+   trinity dropped the orphaned capture, and the name's release
+   never came (grab_pane stale: the next press on the bar went to a
+   kept grab). orbiter grab_key: the bar keeps the element the drag
+   began on (BarDoc or BarGrab) while the grab runs. Box: a 120 px
+   drag by the name moves the window 120 px; after it no grab left;
+   the first press on the apps toggle toggles (38k px changed).
+test-windows.py: 825 / 325 / 186 fps; sized 104 (the old flaky one).
+
+## Orbiter cleanup and IDE terminals (Dec 15 2026)
+
+1. DONE removed 2,568 lines net from Orbiter. Most were unused
+   parts of the IDE panel and the old dock. Task bar pins show
+   icons and open windows show titles. The window tests passed at
+   806 frames per second on the desktop and 388, 309 and 247 for
+   a free window still, moving and resizing.
+2. DONE the IDE terminal now measures its panel before starting.
+   It started at 47 columns by 28 rows. The same shell opened at
+   126 columns by 29 rows in its own window. Codex reached sign-in
+   with an empty test home. No request was sent. The installed
+   build passed startup and typing at 80 columns by 24 rows too.
+3. DONE console-2 shows the agent's own icon. Two windows of
+   the same agent share one icon and keep separate titles.
+
+## Orion Europa track meshes (Dec 15 2026)
+
+1. DONE Fewer, wider plasma chevrons on the side lane.
+2. DONE One raised rumble strip per lane, two or three across
+   the track.
+3. OPEN Optional centre parts. Keep kerbs full size, overlap
+   them at joins and use less of the receding road panel.
+4. DONE Editable Blender Bézier track and part palette.
+5. OPEN Assign palette objects to columns by section.
+6. OPEN Generate a track in Silver. Leave textures to the game.

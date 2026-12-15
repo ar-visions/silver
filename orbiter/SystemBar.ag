@@ -501,6 +501,12 @@ element TipLine
             if [ e.parent == parent && e inherits BarButton ]
                 bb : BarButton e
                 if [ bb.tip ] t = bb.tip
+        # no tip: the window's app's state (not painted in the window)
+        if [ t.count == 0 ]
+            o : cast orbiter [ w.app_object ]
+            av : AppView (o) ? o.pane_av[ o.pane_index_of[ a ] ] : null
+            st : string (av) ? av.status_text[] : null
+            if [ st ] t = st
         cur : string (label) ? label : ''
         if [ cur == t ] return
         label    = t
@@ -837,17 +843,128 @@ element MenuPanel
 # the navigator lists, a column each 195 units the width holds;
 # typing finds in it, a press is the row's (or its close's)
 MenuPanel DocsPanel
-    # a faint light along its foot: where the shade ends
-    style : CSS {
-        layers.foot:
-            fill_color: #ffffff26
-            area: l0 b0 r0 h1px
-    }
-
     public func render [] -> Elements
         t : Elements []
         if [ !items || !bounds || !ux ] return t
+        o : orbiter cast orbiter [ ux.app_object ]
+        fl : bool [ filter && filter.count > 0 ]
+        t[ 'strip' ] = DocStrip [ items: items, filter: filter,
+            lit: lit, pane: (o) ? o.active_pane : 0,
+            area: Region [ (fl) ? 'l0 t0 r0 b2.2' : 'l0 t0 r0 b0' ] ]
+        if [ fl ]
+            t[ 'filter' ] = MenuFilter [ edit: filter,
+                area: Region { l0.7 b1.8 r0.7 h1.2 } ]
+        return t
+
+    # the strip takes every press of its own
+    public func on_click [ ev: Event ]
+        return
+
+# the user's toggle at the shade's top right: the shade pinned in
+# the window (lit there, where it unpins); a push pin
+Button DocPin
+    public pane : i32
+    public checked : bool
+    mutable pin_svg : SVGModel
+    style : CSS {
+        # the strip's whole height at its right end, square; no
+        # border: the pointer's inner light alone
+        layers.body:
+            fill_color: #0000
+            radius: 0
+            stroke_width: 0
+            near_inset: 2.0
+            near_inset_color: #ff84ffaa
+        :hovered
+            layers.body:
+                fill_color: #ffffff12
+                near_inset: 4.0
+    }
+
+    # the pin lies at 45 degrees in the shade, upright once pinned
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        u : f32 ux_unit[ w ]
+        tint : string '#e4e4ea'
+        pin_svg = row_icon[ 'images/keep.svg', tint ]
+        cv : Canvas w.screen
+        sz : f32 [ round[ 11.0 * u ] ]
+        cv.save[]
+        cv.translate[ round[ bounds.w * 0.5 ], round[ bounds.h * 0.5 ] ]
+        if [ !checked ] cv.rotate[ -0.7854 ]
+        cv.svg_override[ rgba [ tint ] ]
+        cv.draw_svg[ pin_svg, 0.0 - sz * 0.5, 0.0 - sz * 0.5, sz, sz ]
+        cv.svg_override_off[]
+        cv.restore[]
+
+# the documents' tabs: as many rows as the height holds (the shade;
+# one in the window's pinned strip), the columns run sideways,
+# scrolled by the wheel or a drag on the ground, eased, the ends
+# faded where more lie; no thumb. a tab's press opens the file; the
+# pin at the top right pins the shade in the window or lets it go
+element DocStrip
+    public pane   : i32
+    public items  : vec TrayEntry
+    # what is typed: only the entries holding it show
+    public filter : string
+    # the entry the arrow keys chose (-1 none)
+    public lit    : i32 [ -1 ]
+    # px scrolled, and where it eases to
+    intern shift : f32
+    intern goal  : f32
+    # the pointer's x at a press on the ground, -1 none
+    intern grab  : f32 [ -1.0 ]
+    intern from  : f32
+    intern moved : bool
+    # the columns laid out last, for the scroll's reach
+    intern cols  : i32
+    style : CSS {
+        layers.ground:
+            fill_color: #0000
+        # a faint light along its foot: where it ends, in the shade
+        # and pinned alike
+        layers.foot:
+            area: l0 b1px r0 b0
+            fill_color: #ffffff26
+    }
+
+    func orb [] -> orbiter
+        return cast orbiter [ (ux) ? ux.app_object : null ]
+
+    func pinned [] -> bool
+        o : orbiter orb[]
+        return (o) ? o.doc_pinned[ pane ] : false
+
+    # a tab's width and the gap after it, in px
+    func tab_w [ u: f32 ] -> f32
+        return round[ 191.0 * u ]
+
+    func pitch [ u: f32 ] -> f32
+        return tab_w[ u ] + round[ 4.0 * u ]
+
+    # the pin's column at the right: its box and a gap before it
+    func pin_w [ u: f32 ] -> f32
+        return round[ 0.8 * unit_of[] ] + round[ 4.0 * u ]
+
+    func unit_of [] -> f32
+        return (fc > 0.0) ? fc : 22.0
+
+    func row_w [] -> f32
         u : f32 ux_unit[ ux ]
+        return (bounds) ? bounds.w - pin_w[ u ] : 0.0
+
+    func most [] -> f32
+        if [ !bounds ] return 0.0
+        u : f32 ux_unit[ ux ]
+        m : f32 [ f32[ cols ] * pitch[ u ] + round[ 20.0 * u ]
+            - row_w[] ]
+        return (m > 0.0) ? m : 0.0
+
+    public func render [] -> Elements
+        t : Elements []
+        if [ !items || !ux || !bounds ] return t
+        u : f32 ux_unit[ ux ]
+        up : f32 unit_of[]
         fl : bool [ filter && filter.count > 0 ]
         idx : vec i32 []
         for [ i: i32 1, i < items.count, i += 1 ]
@@ -857,47 +974,186 @@ MenuPanel DocsPanel
             t[ 'none' ] = TrayNote [
                 label: (fl) ? 'Nothing named so' : 'No documents',
                 area: Region { l0.7 t0.6 r0.7 h1 } ]
-        cols : i32 doc_cols[ bounds.w, u ]
-        rows : i32 [ (idx.count + cols - 1) / cols ]
+        # the rows the height holds: 0.3 above the first, each a
+        # pitch, the last only its own 1.05
+        hu : f32 [ bounds.h / up ]
+        rows : i32 [ i32[ (hu - 0.3 - 1.05) / doc_pitch ] + 1 ]
         if [ rows < 1 ] rows = 1
+        cols = (idx.count + rows - 1) / rows
         pad : f32 [ round[ 10.0 * u ] ]
-        # the right keeps the scroll thumb's room as well
-        pr : f32 [ pad + round[ 14.0 * u ] ]
-        cw : f32 [ (bounds.w - pad - pr) / f32[ cols ] ]
         sw : f32 [ round[ 30.0 * u ] ]
         rs : Elements []
-        # made row by row, each one flowed after the last (only a
-        # flowed child scrolls): a row's first tab down a pitch, the
-        # rest of it back up to that same top
-        gap : f32 [ doc_pitch - 1.05 ]
-        for [ r: i32 0, r < rows, r += 1 ]
-            for [ c: i32 0, c < cols, c += 1 ]
-                k : i32 [ c * rows + r ]
-                if [ k >= idx.count ] continue
-                at : i32 idx[ k ]
-                e : TrayEntry items[ at ]
-                x : f32 [ round[ pad + f32[ c ] * cw ] ]
-                ty : 't{gap}+'
-                if [ c > 0 ] ty = 't-1.05+'
-                el [ r == 0 ] ty = 't0.3+'
-                sd : bool [ e.side && e.side.count > 0 ]
-                rw : f32 [ round[ cw - 4.0 * u ] - ((sd) ? sw : 0.0) ]
-                rs[ 'd{at}' ] = DocTab [ label: e.label, entry: at,
-                    icon_file: doc_icon[ e.label ],
-                    chosen: at == lit, diff: e.diff, adds: e.adds,
-                    dels: e.dels, single: !sd, sided: sd,
-                    sided_single: sd,
-                    area: Region [ 'l{x}px {ty} w{rw}px h1.05' ] ]
-                if [ sd ]
-                    rs[ 'd{at}_side' ] = TraySide [ label: e.side,
-                        entry: at, single: true, area: Region [
-                        'l{x + rw}px t-1.05+ w{sw}px h1.05' ] ]
-        t[ 'rows' ] = PanelRows [ elements: rs,
-            area: Region [ (fl) ? 'l0 t0 r0 b2.2' : 'l0 t0 r0 b0' ] ]
-        if [ fl ]
-            t[ 'filter' ] = MenuFilter [ edit: filter,
-                area: Region { l0.7 b1.8 r0.7 h1.2 } ]
+        for [ k: i32 0, k < idx.count, k += 1 ]
+            at : i32 idx[ k ]
+            e : TrayEntry items[ at ]
+            c : i32 [ k / rows ]
+            r : i32 [ k - c * rows ]
+            x : f32 [ round[ pad + f32[ c ] * pitch[ u ] - shift ] ]
+            y : f32 [ 0.3 + f32[ r ] * doc_pitch ]
+            sd : bool [ e.side && e.side.count > 0 ]
+            rw : f32 [ tab_w[ u ] - ((sd) ? sw : 0.0) ]
+            rs[ 'd{at}' ] = DocTab [ label: e.label, entry: at,
+                icon_file: doc_icon[ e.label ],
+                chosen: at == lit, diff: e.diff, adds: e.adds,
+                dels: e.dels, single: !sd, sided: sd,
+                sided_single: sd,
+                area: Region [ 'l{x}px t{y} w{rw}px h1.05' ] ]
+            if [ sd ]
+                rs[ 'd{at}_side' ] = DocClose [ label: e.side,
+                    entry: at, single: true, area: Region [
+                    'l{x + rw}px t{y} w{sw}px h1.05' ] ]
+        t[ 'row' ] = element [ elements: rs,
+            area: Region [ 'l0 t0 r{pin_w[ u ]}px b0' ] ]
+        t[ 'pin' ] = DocPin [ checked: pinned[], pane: pane,
+            area: Region { r0 t0 w0.8 b0 } ]
         return t
+
+    public func tick [ w: Window ]
+        goal = clamp[ goal, 0.0, most[] ]
+        if [ shift != goal ]
+            shift = filter_n[ shift, goal, 0.14, ux.frame_factor ]
+            if [ abs[ goal - shift ] < 0.5 ] shift = goal
+            ux.restyle      = true
+            ux.will_animate = true
+        rw : element (elements) ? elements[ 'row' ] : null
+        if [ !rw ] return
+        st : f32 [ (shift > 0.5) ? 24.0 : 0.0 ]
+        en : f32 [ (most[] - shift > 0.5) ? 24.0 : 0.0 ]
+        # (top, right, bottom, left): the left fades where it is
+        # scrolled, the right where more lie
+        if [ rw.mask_glow.w != st || rw.mask_glow.y != en ]
+            rw.mask_glow = vec4f [ 0.0, en, 0.0, st ]
+            rw.pristine  = false
+
+    public func on_wheel [ ev: Event ]
+        ev.no_propagation = true
+        d : f32 [ ev.mouse.wheel_delta.y + ev.mouse.wheel_delta.x ]
+        goal -= d * 40.0
+        ux.will_animate = true
+
+    public func on_press [ ev: Event ]
+        # a tab's or the pin's press is its own: only the ground drags
+        if [ ev.origin != a ] return
+        ev.no_default     = true
+        ev.no_propagation = true
+        grab  = ux.mouse.x
+        from  = goal
+        moved = false
+        ux.set_capture[ a ]
+
+    public func on_move [ ev: Event ]
+        if [ grab < 0.0 ] return
+        ev.no_default = true
+        d : f32 [ ux.mouse.x - grab ]
+        if [ abs[ d ] > 8.0 ] moved = true
+        if [ !moved ] return
+        goal  = clamp[ from - d, 0.0, most[] ]
+        shift = goal
+        ux.restyle = true
+
+    public func on_release [ ev: Event ]
+        if [ grab < 0.0 ] return
+        ux.release_capture[ a ]
+        grab = -1.0
+        ev.no_default     = true
+        ev.no_propagation = true
+
+    public func on_click [ ev: Event ]
+        e : cast element [ ev.origin ]
+        o : orbiter orb[]
+        if [ !e || !o || !items ] return
+        if [ e inherits DocPin ]
+            o.doc_pin[ pane, !pinned[] ]
+            return
+        # a recent's close: out of the recents (and the open shade)
+        if [ e inherits DocClose ]
+            dc : cast DocClose [ e ]
+            at : i32 [ dc.entry ]
+            if [ at <= 0 || at >= items.count ] return
+            if [ o.drawer_open && o.menu_kind == 'crumb'
+                 && o.crumb_docs ]
+                o.menu_pick_side[ at ]
+                return
+            rp : string items[ at ].target
+            if [ o.recents ]
+                ri : i32 o.recents.index_of[ rp ]
+                if [ ri >= 0 ] o.recents.remove[ ri ]
+            o.session_dirty = true
+            ux.restyle = true
+            return
+        if [ !(e inherits DocTab) ] return
+        dt : cast DocTab [ e ]
+        k : i32 [ dt.entry ]
+        if [ k <= 0 || k >= items.count ] return
+        if [ o.drawer_open && o.menu_kind == 'crumb' && o.crumb_docs ]
+            o.drawer_shut[]
+        o.active_pane = pane
+        o.doc_pick[ path items[ k ].target ]
+        ux.restyle = true
+
+# the split under a window's pinned strip: dragged, the strip takes
+# the height (more rows), the rest of the window follows under it,
+# easing there; its line lit by the pointer's near light, as the
+# windows' seams
+element DocSeam
+    public pane : i32
+    # the strip's top in the window's space
+    public top  : f32
+    intern dragging  : bool
+    intern cursor_on : bool
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : Canvas [ w.screen ]
+        st : Style (ux) ? ux.st : null
+        ground : rgba [ (st) ? st.theme_color[ '#1d0f3f' ]
+            : rgba [ '#1d0f3f' ] ]
+        lit : rgba [ (st) ? st.theme_color[ '#ff7aa480' ]
+            : rgba [ '#ff7aa480' ] ]
+        lit.a = 1.0
+        cv.save[]
+        w.near_light_reach[ cv, a, 0.0, 0.0, 2.0 ]
+        cv.near_style[ 0.0, 1.0, lit, w.near_y_fade ]
+        cv.box_shadow[ rgba [ r: lit.r, g: lit.g, b: lit.b,
+            a: 1.0 / 255.0 ], 0.0, 0.0, 2.0, 1.0, true ]
+        cv.fill_color[ ground ]
+        cv.stroke_color[ rgba [ '#0000' ] ]
+        # on the strip's foot line (its bottom row: 2 px in here)
+        cv.rect_to[ 0.0, 2.0, bounds.w, 1.0 ]
+        cv.paint[]
+        cv.no_shadows[]
+        cv.restore[]
+
+    public func tick [ w: Window ]
+        o : orbiter cast orbiter [ w.app_object ]
+        if [ o ] o.doc_ease[ pane, w.frame_factor ]
+
+    func on_press [ ev: Event ]
+        dragging = true
+        ux.set_capture[ a ]
+        ev.no_default     = true
+        ev.no_propagation = true
+
+    func on_move [ ev: Event ]
+        if [ !cursor_on ]
+            ux.seam_cursor[ 2 ]
+            cursor_on = true
+        if [ !dragging || !parent ] return
+        o : orbiter cast orbiter [ ux.app_object ]
+        if [ !o ] return
+        wo : vec2f ux.win_origin[ parent ]
+        hp : f32 [ ux.mouse.y - (wo.y + top) ]
+        o.doc_height_set[ pane, hp / o.unit_px[] ]
+        ev.no_default = true
+
+    func on_release [ ev: Event ]
+        if [ dragging ] ux.release_capture[ a ]
+        dragging = false
+
+    func on_leave [ ev: Event ]
+        if [ !dragging && cursor_on ]
+            ux.seam_cursor[ 0 ]
+            cursor_on = false
 
 # a document's tab in the shade: its file's icon in the strip, its
 # name faded out before its counts (or the tab's end)
@@ -942,6 +1198,42 @@ TrayRow DocTab
             x += cw
         cv.restore[]
         cv.set_font[ was ]
+
+# a recent tab's close: the tab's own outline and corners, its x
+# drawn as two round-capped strokes at 45 degrees
+TraySide DocClose
+    style : CSS {
+        layers.body:
+            stroke_width: 1
+            stroke_color: #ffffff14
+        :single
+            layers.body:
+                radius: 0 7 7 0
+        layers.line:
+            fill_color: #0000
+        layers.face:
+            label_color: #0000
+    }
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        u : f32 ux_unit[ w ]
+        cv : Canvas w.screen
+        cx : f32 [ bounds.w * 0.5 ]
+        cy : f32 [ bounds.h * 0.5 ]
+        d : f32 [ 5.0 * u * 0.7071 ]
+        cv.save[]
+        cv.fill_color[ rgba [ '#0000' ] ]
+        cv.stroke_color[ rgba [ (hovered) ? '#ffffff' : '#e4e4eacc' ] ]
+        cv.stroke_width[ 1.6 * u ]
+        cv.stroke_offset[ 0.0 ]
+        cv.set_stroke_cap[ Cap.round ]
+        cv.move_to[ cx - d, cy - d ]
+        cv.line_to[ cx + d, cy + d ]
+        cv.move_to[ cx + d, cy - d ]
+        cv.line_to[ cx - d, cy + d ]
+        cv.paint[]
+        cv.restore[]
 
 # the icon file for a document, by the navigator's table
 func doc_icon [ name: string ] -> string

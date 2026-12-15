@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # orbiter's windows and instances, driven as the user does: a hidden
 # orbiter in a box (its own home), its socket, its STATE dump
-import os, socket, subprocess, sys, tempfile, threading, time
+import os, re, socket, subprocess, sys, tempfile, threading, time
 
 ROOT = '/src/silver'
 BOX = ROOT + '/platform/native/build/fp6-box'
@@ -61,9 +61,16 @@ class Box:
         x, y = b[0] + b[2] / 2, b[1] + b[3] / 2
         s.send(f'move {x} {y}', 0.1)
         s.send(f'press {x} {y} {button}', 0.1)
-        s.send(f'release {x} {y} {button}', 0.1)
         s.send(f'release {x} {y} {button}', w)
         return True
+
+    def press_entry(s, label):
+        tree = s.send('tree', 0)
+        rows = r'"(entry_\d+)":\{"type":"TrayRow".*?"label":"([^"]*)"'
+        for key, text in re.findall(rows, tree):
+            if text == label:
+                return s.press(key, 0, 0.2)
+        return False
 
     # the state now: panes and instances from the log's dump
     def state(s):
@@ -119,11 +126,26 @@ def check(name, st, consoles, at_least=False):
           + ('' if not bad else ': ' + '; '.join(bad)))
     if bad: fails.append(name)
 
-def console_entry(b):
-    for i in b.state()['insts']:
-        if i['running'] == 'true' and i['app'].endswith('/console'):
-            return f'run_{i["iid"]}'
-    return None
+def ide_window(b):
+    b.send(f'app nav open {ROOT}/orbiter/Nav.ag', 2)
+    if not b.press('pide_0') or not b.bounds('inst_panel'):
+        print('FAIL the IDE panel did not open')
+        fails.append('IDE')
+        return
+    if not b.press('pclose_0') or b.bounds('inst_panel'):
+        print('FAIL the IDE panel stayed open after closing the window')
+        fails.append('close IDE')
+        return
+    src = f'{ROOT}/orbiter/Apps.ag'
+    b.send(f'app nav open {src}', 2)
+    if not any(p['src'] == src for p in b.state()['panes']):
+        print('FAIL Apps.ag did not open')
+        fails.append('reopen')
+    elif b.bounds('inst_panel'):
+        print('FAIL Apps.ag inherited the closed window’s IDE panel')
+        fails.append('new window')
+    else:
+        print('ok   the new window opens with its IDE closed')
 
 # four consoles as the user opens them: the card's launch, then the
 # app menu's New Instance
@@ -131,8 +153,7 @@ def four_then_close(b):
     b.send('app launch console', 6)
     check('first console', b.state(), 1)
     for k in range(1, 4):
-        # the app menu's New Instance (the row after Show Code)
-        if not b.press('menu_0', 0, 1.0) or not b.press('entry_3', 0, 0.2):
+        if not b.press('menu_0') or not b.press_entry('New Instance'):
             print('FAIL no New Instance in the app menu')
             fails.append('menu')
             return
@@ -206,7 +227,7 @@ def speed(b):
         if not ok: fails.append(name)
 
 if __name__ == '__main__':
-    for case in (four_then_close, speed):
+    for case in (four_then_close, ide_window, speed):
         b = Box(env='SILVER_HZ=1000') if case == speed else Box()
         try:
             case(b)

@@ -1371,12 +1371,14 @@ Layer EditorLayer
                 cv.stroke_offset[ 0.0 ]
                 cv.rounded[ 0.0, 0.0, 0.0, 0.0 ]
                 cv.fill_color[ rgba['#ffffff'] ]
-                gtip : f32 [ bounds.x + gut_w + 12.0 ]
-                cv.move_to[ gtip - 11.0, mid - 6.0 ]
-                cv.line_to[ gtip - 6.0,  mid - 6.0 ]
-                cv.line_to[ gtip,        mid ]
-                cv.line_to[ gtip - 6.0,  mid + 6.0 ]
-                cv.line_to[ gtip - 11.0, mid + 6.0 ]
+                # the arrow in the gutter's right end, never over
+                # the line's first letter (its number moves left)
+                gtip : f32 [ bounds.x + gut_w - 2.0 ]
+                cv.move_to[ gtip - 9.0, mid - 5.0 ]
+                cv.line_to[ gtip - 5.0, mid - 5.0 ]
+                cv.line_to[ gtip,       mid ]
+                cv.line_to[ gtip - 5.0, mid + 5.0 ]
+                cv.line_to[ gtip - 9.0, mid + 5.0 ]
                 cv.close_path[ ]
                 cv.paint[ ]
                 if [ editor.stop_col >= 0 ]
@@ -1390,8 +1392,10 @@ Layer EditorLayer
                 rnum > 0
                 && !(showing && editor.hover_gutter && editor.hover_line == li) ]
                 cv.fill_color[ rgba['#ffffff80'] ]
+                nw : f32 [ (!showing && stop_vrow == li) ? gut_w - 14.0
+                    : gut_w - 6.0 ]
                 cv.draw_text[ '{rnum}',
-                    rect [ x: bounds.x, y: yg, w: gut_w - 6.0, h: lh ],
+                    rect [ x: bounds.x, y: yg, w: nw, h: lh ],
                     vec2f [ 1.0, 0.5 ], vec2f [ 0.0, 0.0 ],
                     Overflow.visible, null, false ]
 
@@ -3666,8 +3670,8 @@ Control Editor
         return rows
 
     # arrive at a 1-based line as if the user clicked the end of it: the
-    # caret there, no range, the line in view, the pane focused, a nav
-    # point to return to
+    # caret there, no range, the line in view, a nav point to return
+    # to (the keyboard stays where the user put it)
     public func land_on [ lno: i32 ]
         goto_line[ lno ]
         ln : string line_get[ sel_line ]
@@ -3675,7 +3679,6 @@ Control Editor
         anchor_col   = sel_col
         saved_scroll = scroll.y
         pristine     = false
-        if [ ux ] ux.set_focus[ a ]
         if [ nav && src ]
             nav.record[ pane_index, '{src.absolute[]}', sel_line,
                         sel_col, scroll.y ]
@@ -4085,6 +4088,15 @@ Control Editor
         if [ buf_ ]
             buf_.mtime  = src.modified_time[]
             buf_.sync_i = hist_i
+        # a new file's own buffer: saved now, nothing unsaved; its
+        # window's next new file starts empty
+        el [ cur_buf ]
+            cur_buf.sync_i = hist_i
+            nk : 'new:{pane_index}'
+            if [ fcm[ nk ] == cur_buf ]
+                fresh_ : FileBuf [ lines: list string [] ]
+                fresh_.lines.push[ '' ]
+                fcm[ nk ] = fresh_
 
     func file_ext [ p: path ] -> string
         fn  : string p.filename[]
@@ -4723,6 +4735,49 @@ Control Editor
         lines.push[ '' ]
         if [ oo ] oo.ed_viewer*[ a, want ]
 
+    # a new file's buffer: its own history, so its edits undo and
+    # count as unsaved before it has a file
+    public func scratch_buffer []
+        if [ !src && !cur_buf ] swap_history[ FileBuf [] ]
+
+    # the buffer's whole text, as a save writes it
+    public func text_now [] -> string
+        out : string [ '' ]
+        for [ i: i32 0, i < lines.count, i += 1 ]
+            if [ i > 0 ] out = out + '\n'
+            out = out + line_get[ i ]
+        return out
+
+    # the buffer as it was before a live reload: its text back as one
+    # undo item, still unsaved (the file on disk is not touched)
+    public func restore_text [ text: string, line: i32, col: i32 ]
+        if [ !text || !hist ] return
+        before_ : list string []
+        for [ s: string ] in lines
+            before_.push[ s ]
+        after_ : list string []
+        for [ p: string ] in text.split[ "\n" ]
+            after_.push[ p ]
+        g : EditAction []
+        g.full_before = before_
+        g.full_after  = after_
+        g.sl0 = sel_line
+        g.sc0 = sel_col
+        g.sl1 = clamp[ line, 0, after_.count - 1 ]
+        g.sc1 = col
+        while [ hist.count > hist_i ]
+            hist.pop[]
+        hist.push[ g ]
+        hist_i = hist.count
+        touch_hist[]
+        cur_group = null
+        edit_kind = -1
+        swap_lines[ after_ ]
+        sel_line    = clamp[ line, 0, lines.count - 1 ]
+        sel_col     = col
+        anchor_line = -1
+        pristine    = false
+
     # a disk change (agents editing) becomes ONE undo item: the buffer
     # swaps to disk content; cmd+Z restores what was here before
     func reload_from_disk []
@@ -4896,12 +4951,23 @@ Control Editor
         isc  : bool [
             orbn && view_name && orbn.console_of*[ view_name ] ]
         if [ !src && !isc ]
-            # no file: nothing to show; the window's app is the
-            # window's, it runs on
+            # no file: the window's new file, kept by its window so
+            # its text is there when the window comes back to it
             mounted = null
             close_view[]
-            lines = list string []
-            lines.push[ '' ]
+            fcn : map FileBuf [string] buffers[]
+            if [ !fcn ]
+                lines = list string []
+                lines.push[ '' ]
+                return
+            uk : 'new:{pane_index}'
+            ub : FileBuf fcn[ uk ]
+            if [ !ub ]
+                ub = FileBuf [ lines: list string [] ]
+                ub.lines.push[ '' ]
+                fcn[ uk ] = ub
+            lines = ub.lines
+            swap_history[ ub ]
             return
         mount[ resolve_view[] ]
         # a stop that arrived before this file was in: land on it now
@@ -6029,6 +6095,17 @@ Control Editor
                 ux.set_clipboard[ txt ]
                 delete_selection[]
                 ux.will_animate = true
+            return
+
+        # Key.A
+        if [ (ev.key.ctrl || ev.key.meta) && ev.key.unicode == 65 ]
+            if [ lines.count == 0 ] return
+            anchor_line = 0
+            anchor_col  = 0
+            sel_line    = lines.count - 1
+            sel_col     = line_get[ sel_line ].count
+            pristine    = false
+            if [ ux ] ux.will_animate = true
             return
 
         # ctrl/cmd+k cuts the caret's line; presses in a row collect

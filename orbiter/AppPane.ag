@@ -8,8 +8,16 @@ func orbiter.win_size []
     n : i32 [ editor_slots.count ]
     if [ !win_iid ]  win_iid  = vec i32 []
     if [ !win_edit ] win_edit = vec bool []
+    if [ !win_ide ] win_ide = vec bool []
+    if [ !win_docs ] win_docs = vec bool []
+    if [ !win_docs_h ] win_docs_h = vec f32 []
+    if [ !win_docs_shown ] win_docs_shown = vec f32 []
     while [ win_iid.count < n ]  win_iid  += -1
     while [ win_edit.count < n ] win_edit += false
+    while [ win_ide.count < n ] win_ide += false
+    while [ win_docs.count < n ] win_docs += false
+    while [ win_docs_h.count < n ] win_docs_h += 0.0
+    while [ win_docs_shown.count < n ] win_docs_shown += 0.0
 
 # the instance the window shows (null: none)
 func orbiter.pane_av [ pi: i32 ] -> AppView
@@ -62,6 +70,11 @@ func orbiter.pane_show_app [ pi: i32, av: AppView ]
 func orbiter.pane_show_code [ pi: i32 ]
     av : AppView pane_av[ pi ]
     if [ !av ] return
+    # no file in the window (or its folder): the app's own code
+    ed : Editor pane_at[ pi ]
+    if [ !ed || !ed.src || ed.src.is_dir[] ]
+        own : path av_code[ av ]
+        if [ own ] bind_pane[ own, pi ]
     av.edited      = true
     win_edit[ pi ] = true
     if [ ux ] ux.restyle = true
@@ -77,6 +90,12 @@ func orbiter.pane_drop_app [ pi: i32 ]
 func orbiter.win_drop [ pi: i32 ]
     if [ win_iid && pi < win_iid.count ] win_iid.remove[ pi ]
     if [ win_edit && pi < win_edit.count ] win_edit.remove[ pi ]
+    if [ win_ide && pi < win_ide.count ] win_ide.remove[ pi ]
+    if [ pane_agent && pi < pane_agent.count ] pane_agent.remove[ pi ]
+    if [ win_docs && pi < win_docs.count ] win_docs.remove[ pi ]
+    if [ win_docs_h && pi < win_docs_h.count ] win_docs_h.remove[ pi ]
+    if [ win_docs_shown && pi < win_docs_shown.count ]
+        win_docs_shown.remove[ pi ]
 
 # the app in a window: its frames and its input, nothing else
 element AppPane
@@ -219,18 +238,8 @@ element AppPane
         v.vh = b.h
         v.vsx = 0.0
         v.vsy = 0.0
-        if [ !v.ended ]
-            v.draw_frame[ w.screen, b ]
-            return
-        # ended: why, where its picture was
-        cv : Canvas w.screen
-        cv.font_size[ 16 ]
-        cv.fill_color[ rgba[ '#ddddddcc' ] ]
-        nt : string [ (v.note && v.note.count > 0) ? v.note : 'ended' ]
-        cv.draw_text[ '{nt} — F5 or play to run again', b,
-            vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.ellipsis,
-            null, false ]
-        cv.flush_text[ ]
+        # ended: nothing in the window (the foot says why)
+        if [ !v.ended ] v.draw_frame[ w.screen, b ]
 
     func on_press [ ev: Event ]
         v : av[]

@@ -699,7 +699,10 @@ Backdrop Enceladus
         skq  : quatf [ skq_ ]
         skm : mat4f.identity[]
         skm = skm.rotate[ skq ]
-        skm = skm.scale [ vec3f [ 30.0, 30.0, 30.0 ] ]
+        # past the rings' far edge (saturn 24 out, rings 19.8 round
+        # it: 44), inside the far plane (60): at 30 its depth cut the
+        # rings off where they went behind it
+        skm = skm.scale [ vec3f [ 55.0, 55.0, 55.0 ] ]
         sky.model = skm
         sky.view  = _view
         sky.proj  = _proj

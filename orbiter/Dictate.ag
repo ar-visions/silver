@@ -46,6 +46,14 @@ func orbiter.dict_cancel []
 
 # a take's words, after what is in the field
 func orbiter.dict_take_in [ dt: string ]
+    # spoken into a window's console: the agent's, from there
+    if [ con_dictate >= 0 ]
+        cp : i32 [ con_dictate ]
+        con_dictate    = -1
+        orbit_flushing = false
+        if [ dt && dt.trim[].count > 0 ] console_agent[ dt, cp ]
+        if [ ux ] ux.restyle = true
+        return
     fe : element find_el[ a, 'dict_text' ]
     had : string [ (fe && fe.edit) ? fe.edit : dict_words ]
     if [ dt && dt.count > 0 ]

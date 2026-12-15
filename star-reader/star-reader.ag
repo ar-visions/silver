@@ -1452,9 +1452,9 @@ element StarView
         cv.paint[]
         cv.set_font[ null ]
 
-# our own hyperspace started: kept across a live reload, which
-# would else start a second on the same cameras
-persist gaze_spawned : bool
+# our own hyperspace, hosted in a slot (0 none): kept across a live
+# reload, which would else start a second on the same cameras
+persist gaze_slot : i32
 
 element reader : trinity
     width  : i32 [ 1280 ]
@@ -1465,9 +1465,9 @@ element reader : trinity
     # hyperspace's gaze: 'x y' from the monitor's middle (-0.5 to
     # 0.5), or none
     public [ Live ] gaze : string
-    # orbiter's socket: in orbiter, orbiter runs the gaze service
-    public [ Launch ] opener : string
     mutable full_started : bool
+    # the hosted hyperspace's texts on its ring, as they arrive
+    mutable gaze_texts : RingTexts
     # the gaze last asked for (ms), and whether any has come
     mutable gaze_asked : i64
     mutable gaze_came : bool
@@ -1480,44 +1480,39 @@ element reader : trinity
         log 'star-reader: focused geometry test failed'
         exit[ 1 ]
 
-    # alone, our own hyperspace sends the gaze here
-    public func on_agent [ s: string ]
-        ws : vec string s.trim[].split[ ' ' ]
-        if [ ws.count < 5 || ws[ 0 ] != 'system'
-             || ws[ 3 ] != 'gaze' ] return
-        gz : string ws[ 4 ]
-        if [ ws.count >= 6 ] gz = '{gz} {ws[ 5 ]}'
-        gaze = gz
-        gaze_came = true
+    # alone, our own hyperspace is hosted in a slot of our launcher:
+    # its readings ride that slot's ring ('gaze x y')
+    func gaze_read []
+        if [ gaze_slot <= 0 ] return
+        if [ !gaze_texts ] gaze_texts = RingTexts []
+        for [ i: i32 0, i < 64, i += 1 ]
+            t : i32 [ host_poll2[ gaze_slot, 0 ] ]
+            if [ t == 0 ] break
+            if [ t < i32[ HM.props ] ] continue
+            tx : string gaze_texts.add[ t, host_pa[], host_pb[], host_pc[] ]
+            if [ !tx || t != i32[ HM.system ] ] continue
+            ws : vec string tx.trim[].split[ ' ' ]
+            if [ ws.count < 2 || ws[ 0 ] != 'gaze' ] continue
+            gz : string ws[ 1 ]
+            if [ ws.count >= 3 ] gz = '{gz} {ws[ 2 ]}'
+            gaze = gz
+            gaze_came = true
 
-    # the cameras on: in orbiter its hyperspace service (it ends
-    # with us); alone a hyperspace of our own, which ends when we do
+    # the cameras on: in orbiter its hyperspace (it ends with us);
+    # alone a hyperspace of our own in a slot, which ends with us
     func gaze_on []
         if [ preview >= 0.0 ] return
+        gaze_read[]
         if [ gaze ] gaze_came = true
         now : i64 epoch_millis[]
         if [ gaze_came || now - gaze_asked < 3000 ] return
         first : bool [ gaze_asked == 0 ]
         gaze_asked = now
         # hosted, orbiter runs hyperspace for what we sense
-        if [ host_slot[] > 0 || (opener && opener.count > 0) ] return
-        if [ !first || gaze_spawned ] return
-        gaze_spawned = true
-        rt : string getenv[ 'XDG_RUNTIME_DIR' ]
-        if [ !rt ] rt = '/tmp'
-        # one already running (another app's): it takes us too
-        hs : string '{rt}/trinity-hyperspace.sock'
-        jl : string 'app join {getpid[]} {rt}/trinity-reader.sock\n'
-        if [ agent_path_send[ hs.chars, jl.chars ] != 0 ]
-            log 'star-reader: joined the running hyperspace'
-            return
-        log 'star-reader: starting hyperspace for the gaze'
-        run : command {
-            ../../bin/hyperspace --hidden true --view gaze
-            --owner {getpid[]}
-            --opener {rt}/trinity-reader.sock > /dev/null 2>&1 &
-        }
-        run.exec[ false ]
+        if [ host_slot[] > 0 ] return
+        if [ !first || gaze_slot > 0 ] return
+        gaze_slot = host_app_request[ 'hyperspace --view gaze', 0 ]
+        log 'star-reader: hyperspace for the gaze in slot {gaze_slot}'
 
     public func on_frame [ w: Window ]
         gaze_on[]

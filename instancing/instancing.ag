@@ -64,6 +64,13 @@ class InstHost
     # or minimized; else only its service end runs
     public func app_up [ v: AppView ] -> bool
         return true
+    # the app's line to the shell's system api (a capture, a
+    # reading, a job): its words
+    public func system_line [ av: AppView, words: string ]
+        return
+    # a navigator app's pick: its word, then the rest
+    public func nav_line [ av: AppView, words: string ]
+        return
 
 # the shell's running apps, in the order made
 class Instances

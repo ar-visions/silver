@@ -2221,7 +2221,7 @@ declare_class_4(const_tokens, tokens, array, collective)
 // the .f wire format. ONE definition: the writer lives in silver.c and the
 // reader in Au.c, and a version that moved on only one side would either
 // reject every map or silently misparse it
-#define SILVER_FMT_VERSION  6u            // v6: each token's type name too
+#define SILVER_FMT_VERSION  7u            // v7: a section holds only its own file
 #define SILVER_FMT_MAGIC    0x53464D54u   // 'SFMT'
 #define SILVER_FMT_SECTION  0xC0DEFACEu
 #define SILVER_FMT_END      0x00000000u

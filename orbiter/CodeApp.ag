@@ -133,6 +133,9 @@ func orbiter.ed_start [ ed: Editor, clean: bool ]
     inst_fresh = false
     nv : AppView inst_reg[].want[ ed.src, null, '', fr ]
     if [ !insts.made ]
+        # play's mode holds for the one it starts again (debug, or
+        # release), as for a new one
+        if [ !nv.started ] nv.debug_build = inst_debug_next
         if [ clean ] nv.restart[ true ]
         embed_app[ ed, nv ]
         return
@@ -200,6 +203,13 @@ func orbiter.ed_app_view [ ed: Editor ]
 # resumed from a stop with the code showing: still running 150 ms
 # on, the app's frame fades in over it, then it is the app
 func orbiter.ed_resume [ ed: Editor ]
+    # a stop that came before this editor: it lands once the file
+    # it names is in this one
+    if [ stop_wait_src && ed.loaded_src && ed.lh_cache > 0.0 ]
+        ws : path [ stop_wait_src.chars ]
+        if [ '{ws.absolute[]}' == '{ed.loaded_src.absolute[]}' ]
+            ed.apply_stop[ stop_wait_ln, stop_wait_col ]
+            stop_wait_src = null
     pi : i32 ed.pane_index
     rv : AppView pane_av[ pi ]
     if [ !rv || rv.ended || rv.held ] return
@@ -238,6 +248,8 @@ func orbiter.ed_file [ ed: Editor ]
     # views below)
     if [ pane_browsing[ pi ] ] return
     src : path ed.src
+    # a stop that came before this editor: it lands once its file
+    # is in
     av  : AppView pane_av[ pi ]
     if [ av && av.viewer && av.doc && src && !av_owns[ av, src ] ]
         ed_close_app[ ed ]

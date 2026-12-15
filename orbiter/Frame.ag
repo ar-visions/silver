@@ -96,18 +96,27 @@ func orbiter.init []
         docked_repos: docked_repos, self_user: self_user,
         test_propose: test_propose ]
     nav.nav_root = project_root[]
-    # first token is ours to open; everything after belongs to the
-    # module
+    # the first thing named is ours to open; everything after belongs
+    # to the module. a file named with spaces: the longest start that
+    # exists (a module's folder, a file), else the first word
     if [ module_args && module_args.count > 0 ]
-        sp_ : i32 [ module_args.index_of[ ' ' ] ]
-        if [ sp_ > 0 ]
-            resource    = module_args.mid[ 0, sp_ ]
-            module_args = module_args.mid[ sp_ + 1,
-                                           module_args.count - sp_
-                                           - 1 ]
-        el
-            resource    = module_args
-            module_args = ''
+        cut : i32 [ module_args.count ]
+        while [ cut > 0 ]
+            cp_ : path module_args.mid[ 0, cut ]
+            if [ cp_.exists[] ] break
+            bk_ : i32 [ module_args.mid[ 0, cut ].rindex_of[ ' ' ] ]
+            cut = (bk_ > 0) ? bk_ : 0
+        if [ cut <= 0 ]
+            sp_ : i32 [ module_args.index_of[ ' ' ] ]
+            cut = (sp_ > 0) ? sp_ : module_args.count
+        resource = module_args.mid[ 0, cut ]
+        module_args = (cut < module_args.count)
+            ? module_args.mid[ cut + 1, module_args.count - cut - 1 ]
+            : ''
+        # the module's file named with spaces: one word to the host
+        tp_ : path module_args
+        if [ module_args.count > 0 && tp_.exists[] ]
+            module_args = arg_word[ module_args ]
     dbg_start : bool [ false ]
     if [ resource && resource.count > 0 ]
         rp : path '{startup_path}/{resource}'
@@ -234,13 +243,23 @@ func orbiter.land_paused [ av: AppView ]
                 link_av   = av
                 link_pane = q
         if [ ux ] ux.restyle = true
-    # stopped: its code in front, where the stop is
+    # stopped: its code in front, where the stop is; a continue
+    # brings the app back (in_view)
     for [ pi: i32 0, pi < editor_slots.count, pi += 1 ]
         if [ pane_av[ pi ] == av && pane_live[ pi ] ]
+            av.in_view = true
             pane_show_code[ pi ]
-    for [ df: frame ] in av.debugger.read_frames[]
+    fs : vec Au av.debugger.read_frames[]
+    for [ df: frame ] in fs
         sp : string '{df.source}'
         if [ df.line > 0 && sp.ends_with[ '.ag' ] ]
+            apply_break[ sp, i32[ df.line ], 0 ]
+            return
+    # no silver frame (stopped in libc): the top frame, its source
+    # or its machine code
+    for [ df: frame ] in fs
+        sp : string '{df.source}'
+        if [ df.line > 0 && sp.count > 0 ]
             apply_break[ sp, i32[ df.line ], 0 ]
             return
 
@@ -335,6 +354,15 @@ func orbiter.tick [ w: Window ]
     if [ last_bp_count >= 0 && bpc != last_bp_count ]
         save_session[]
     last_bp_count = bpc
+    # the console is lldb's while the window's app is stopped in
+    # the debugger, its log again once it runs
+    sa_ : AppView pane_av[ active_pane ]
+    cd_ : bool [ sa_ && stopped_at[ sa_ ] ]
+    # only as it stops or runs on: the console's menu picks between
+    if [ cd_ != stop_was ]
+        stop_was = cd_
+        con_dbg  = cd_
+        if [ ux ] ux.restyle = true
     if [ pending_finder >= 0 ]
         fte : element title_at[ pending_finder ]
         if [ fte ]
@@ -405,7 +433,10 @@ func orbiter.tick [ w: Window ]
         page_pane = -1
     if [ pending_run >= 0 ]
         red : Editor pane_at[ pending_run ]
-        if [ red ]
+        # the app already in front and running: nothing waits
+        pav : AppView pane_av[ pending_run ]
+        if [ !red && pav && !pav.held ] pending_run = -1
+        el [ red ]
             # one that ended (quit, failed) gives way to a new one
             if [ red.win_av[] && red.win_av[].ended ]
                 red.win_set[ null ]
@@ -487,6 +518,8 @@ func orbiter.tick [ w: Window ]
             # a debug launch waits for the debugger before its init;
             # attach shown or not. a plain run is never traced
             if [ !av8.attached && av8.slot >= 0 ]
+                # running now: its bar shows stop and pause
+                force_update[]
                 if [ !av8.debug_build ]
                     av8.attached = true
                 el
@@ -528,8 +561,6 @@ func orbiter.tick [ w: Window ]
     # a restored free window: shown once its pane has an editor
     if [ mini_wait >= 0 ] mini_show[]
     reveal_tick[]
-    # a dock menu's row, pressed last frame
-    if [ dock_act ] dock_pop_do[]
     if [ task_act ] task_pop_do[]
     qf_frame[]
     if [ desk_act ] desk_pop_do[]
@@ -537,11 +568,10 @@ func orbiter.tick [ w: Window ]
     if [ card_act ] card_pop_do[]
     # the agents' sessions renamed by their terminals' titles
     titles_tick[]
-    # a dock press's new tab: its launch once its editor is there
     if [ launch_wait && pane_at[ active_pane ] ]
-        lw_ : DockIcon launch_wait
+        dir : launch_wait
         launch_wait = null
-        dock_icon_click[ lw_ ]
+        dock_launch[ dir, launch_fresh ]
         launch_tab = -1
     # a dock menu's instance in its new tab, once its editor is there
     if [ show_wait > 0 && pane_at[ active_pane ] ]
@@ -757,7 +787,7 @@ func orbiter.tick [ w: Window ]
         # its last height kept for the next time
         if [ be.extent < 0.0 ]
             be.extent = 0.0
-            if [ con_up[ bi ] ] con_flip[ bi ]
+            if [ ide_on[ bi ] ] con_flip[ bi ]
             if [ ux ] ux.restyle = true
             continue
         # the code above it never snaps shut: it takes the rest
@@ -832,8 +862,6 @@ func orbiter.main_els [] -> Elements
         && ((pad) ? !ux.app_keys_hidden : keys_up[]) ]
     bar : bool [ !use_mobile && !keys && ux.words_wanted
         && languages_added[] ]
-    # the task bar's room: none while it hides (it slides over)
-    # no task bar: the dock holds the tasks
     kb : f32 [ 0.0 ]
     kt : f32 [ kb + round[ 1.34 * unit_px[] ] ]
     foot : string [ (keys) ? 'l0 t0 r0 b41%'
@@ -855,51 +883,8 @@ func orbiter.main_els [] -> Elements
     el [ pad ]
         left['keys_tab'] = AppKeysTab [
             area: Region { r8px b8px w1.6 h1.6 } ]
-    # no right panel: the callstack is on the bottom bar now,
-    # and its seam shade had nothing left to shade
     t['left'] = element [ elements: left ]
     return t
-
-# a task's view fitted in bx: its pane's in small, else the
-# app's own picture
-func orbiter.draw_view [ w: Window, cv: Canvas, pi: i32, iid: i32,
-                 bx: rect ]
-    th : Canvas (pi >= 0 && pi < editor_slots.count)
-        ? view_thumb[ w, pi ] : null
-    pw : f32 [ 0.0 ]
-    ph : f32 [ 0.0 ]
-    ft : Texture null
-    su : f32 [ 1.0 ]
-    sv : f32 [ 1.0 ]
-    # its content's size, not its texture's (rounded up)
-    if [ th ]
-        pw = f32[ th.content_w ]
-        ph = f32[ th.content_h ]
-    el
-        av : AppView instance_by[ iid ]
-        if [ !av ] return
-        ft = (av.have_frame) ? av.front[] : null
-        wv : u64 window_of[ av ]
-        if [ wv != 0 ] ft = window_texture[ cv, wv ]
-        if [ !ft ] return
-        pw = f32[ ft.width ]
-        ph = f32[ ft.height ]
-        # an app's frame: its part of the texture
-        if [ wv == 0 ]
-            pw = f32[ av.aw ]
-            ph = f32[ av.ah ]
-            su = av.used_u[]
-            sv = av.used_v[]
-    if [ pw <= 0.0 || ph <= 0.0 ] return
-    # it fills the box: the view's top, cut to the box's shape
-    fit : f32 [ max[ bx.w / pw, bx.h / ph ] ]
-    uw : f32 [ min[ bx.w / (pw * fit), 1.0 ] ]
-    vh : f32 [ min[ bx.h / (ph * fit), 1.0 ] ]
-    u0 : f32 [ (1.0 - uw) * 0.5 ]
-    if [ th ] cv.draw_canvas_crop[ th, bx, u0, 0.0, u0 + uw, vh ]
-    el
-        cv.draw_image_crop[ ft, bx, u0 * su, 0.0, (u0 + uw) * su,
-                            vh * sv ]
 
 # the full navigator's fade toward shown or gone, 150 ms whole
 func orbiter.fade_nav [ w: Window ]
@@ -997,8 +982,6 @@ func orbiter.render [] -> Elements
     return (!ux) ? null : Elements [
         'galaxy' : galaxy_element[],
         'scene'  : scene_element[],
-        # the dock down the left (not on a phone): the panes after
-        # it
         # the orbiter menu over all of it (slid in): the windows under
         # it not drawn, hit or scrolled
         'main'   : Splitter [ hide: menu_covers[],
@@ -1031,9 +1014,14 @@ func orbiter.render [] -> Elements
             ? element [ animated: true,
                 # under the bar: over it, it took the bar's presses
                 area: Region [ drawer_area[ top ] ],
-                elements: Elements [ 'drawer' : MenuDrawer [
-                    open: drawer_open,
-                    elements: drawer_els[] ] ] ] : null,
+                # the documents' shade takes the area's whole width
+                elements: (menu_kind == 'crumb' && crumb_docs)
+                    ? Elements [ 'ddrawer' : WinDrawer [
+                        open: drawer_open,
+                        elements: drawer_els[] ] ]
+                    : Elements [ 'drawer' : MenuDrawer [
+                        open: drawer_open,
+                        elements: drawer_els[] ] ] ] : null,
         # a free window's menu: inside it, down to its foot, masked
         # to its round corner
         'wdrawer_at' : (drawer_on[] && win_menu[])
@@ -1049,11 +1037,6 @@ func orbiter.render [] -> Elements
             # its ground once, not live: the exchange blurs its own
             ? ExchangeDrawer [ open: drawer_open,
                                background_lens: false ] : null,
-        # the task bar over the menus: one run to the window's foot
-        # meets it, and shows no gap as it slides away
-        # the main menu up: it is the whole window, the dock under it
-        # the task bar along the foot: a button a window, then the
-        # system's cells at its right end
         'dock'   : (use_mobile) ? null
             : TaskFoot [ elements: task_els[], hide: hide_ui,
             area: Region [ 'l0 b{task_h[]}px r0 b0' ] ],
@@ -1071,7 +1054,6 @@ func orbiter.render [] -> Elements
         # an app over everything (screenshots, by its chord)
         'over_app' : (over_on) ? AppOverlay [ topmost: true,
             area: Region { l0 t0 r0 b0 } ] : null,
-        # a dock icon's menu, where it was pressed
         'card_pop' : (card_pop && bounds) ? PopMenu [
             items: card_pop_items[], area: pop_region[ card_pop_x,
                 card_pop_y, bounds.w, bounds.h, card_pop_items[] ],
@@ -1096,11 +1078,26 @@ func orbiter.render [] -> Elements
                 - 26.0, bounds.w, bounds.h, task_pop_items[] ],
             pick: lambda task_pop_pick[ a ],
             quit: lambda task_pop_quit[ a ] ] : null,
-        'dock_pop' : (dock_pop && bounds) ? PopMenu [
-            items: dock_pop_items[], area: pop_region[ dock_pop_x,
-                dock_pop_y, bounds.w, bounds.h, dock_pop_items[] ],
-            pick: lambda dock_pop_pick[ a ],
-            quit: lambda dock_pop_quit[ a ] ] : null,
+        'tab_pop' : (tab_pop && bounds) ? PopMenu [
+            items: tab_pop_items[], area: pop_region[ agent_pop_x,
+                agent_pop_y, bounds.w, bounds.h, tab_pop_items[] ],
+            pick: lambda tab_pop_pick[ a ],
+            quit: lambda agent_pop_quit[ a ] ] : null,
+        'agent_pop' : (agent_pop && bounds) ? PopMenu [
+            items: agent_pop_items[], area: pop_region[ agent_pop_x,
+                agent_pop_y, bounds.w, bounds.h, agent_pop_items[] ],
+            pick: lambda agent_pop_pick[ a ],
+            quit: lambda agent_pop_quit[ a ] ] : null,
+        'out_pop' : (out_pop && bounds) ? PopMenu [
+            items: out_pop_items[], area: pop_region[ out_pop_x,
+                out_pop_y, bounds.w, bounds.h, out_pop_items[] ],
+            pick: lambda out_pop_pick[ a ],
+            quit: lambda out_pop_quit[ a ] ] : null,
+        'stack_pop' : (stack_pop && bounds) ? PopMenu [
+            items: stack_pop_items[], area: pop_region[ stack_pop_x,
+                stack_pop_y, bounds.w, bounds.h, stack_pop_items[] ],
+            pick: lambda stack_pop_pick[ a ],
+            quit: lambda stack_pop_quit[ a ] ] : null,
         'switcher' : (switcher) ? Switcher [
             area: Region [ 'l0 t{top}px r0 b0' ] ] : null,
         'avatar' : CornerAvatar [ topmost: true,

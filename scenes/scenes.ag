@@ -455,8 +455,11 @@ ModelViewProject RingShader
         vec3  p    = v_world_pos.xyz - ctr;
         vec3  q    = p - sun * dot(p, sun);
         float rp   = ubo.rgeo.y * rout;
+        // the planet's shadow across the rings: dimmed, never gone
+        // (saturn's own light still reaches them), its edge soft
+        // enough to read as a shadow and not as the rings cut off
         float sh   = (dot(p, sun) < 0.0)
-                   ? mix(0.12, 1.0, smoothstep(rp * 0.96, rp * 1.04, length(q)))
+                   ? mix(0.35, 1.0, smoothstep(rp * 0.90, rp * 1.10, length(q)))
                    : 1.0;
         vec3  col  = band.rgb * (0.03 + 0.97 * ndl) * sh * ubo.gain;
         float a    = band.a * smoothstep(0.0, 0.012, t) * (1.0 - smoothstep(0.985, 1.0, t));
@@ -524,7 +527,7 @@ ModelViewProject SaturnShader
                     float ra = texture(height, vec2(ur, 0.5)).a;
                     // none past the terminator: the wrapped light
                     // there never came from the sun
-                    float lit = smoothstep(-0.2, 0.1,
+                    float lit = smoothstep(0.0, 0.2,
                         dot(normalize(v_mpos), sm));
                     shad = 1.0 - ra * 0.85 * lit;
                 }}

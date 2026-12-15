@@ -23,8 +23,6 @@ element screenshots : trinity
     width  : i32    [ 1280 ]
     height : i32    [ 800 ]
     public title : string [ 'screenshots' ]
-    # the host's socket path: the system api
-    public [ Launch ] opener : string
     # the host's windows: 'x y w h,...' in points
     public [ Live ] windows : string
     # '' nothing up, 'screen', 'window' or 'area'
@@ -63,11 +61,10 @@ element screenshots : trinity
         mode = ''
         act  = 'shot'
 
-    # a line to the host's system api, as this app
+    # a line to the host's system api, as this app: on its ring
     func ask [ words: string ]
-        ln : string 'app system screenshots {host_slot[]} {words}\n'
-        if [ opener && opener.count > 0 ]
-            agent_path_send[ opener.chars, ln.chars ]
+        sl : i32 host_slot[]
+        if [ sl > 0 ] ring_text[ sl, 0, i32[ HM.system ], words ]
 
     # where a file goes, under this app's home
     func file_of [] -> string
@@ -83,6 +80,7 @@ element screenshots : trinity
     # the host's word: 'screen', 'window' or 'area'; a
     # screenshot until the dialog says a video
     action func take [ what: string ]
+        log 'screenshots: {what} asked'
         held  = false
         chose = false
         act   = 'shot'

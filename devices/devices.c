@@ -3245,6 +3245,7 @@ HOST_API int  host_tex_used(int s, int sd, int wh, int* w, int* h) { return 0; }
 HOST_API int  host_tex_front(int s, int sd)                      { return -1; }
 HOST_API int  host_tex_pull(int s, int sd, int wh, int* w, int* h, int* f) { return -1; }
 HOST_API int  host_app_request(const char* nm, int f)            { return -1; }
+HOST_API int  host_app_share(int s, const char* p, int rw)        { return 0; }
 HOST_API int  host_app_flags(int s)                              { return 0; }
 HOST_API int  host_app_state(int s)                              { return 0; }
 HOST_API int  host_app_pid(int s)                                { return 0; }
@@ -3330,6 +3331,10 @@ typedef struct {
     volatile int32_t verdict;   // 0 unset, >0 exit code+1, <0 -signal, -1000 build failed
     volatile int32_t flags;     // launch flags (silver-host's HOST_APP_*); never in the name
     char name[1024];            // "module [flags] [default-arg]" silver-host spawns
+    // a share asked of the supervisor: the path, writable or not;
+    // state 0 none, 1 asked, 2 mounted, 3 failed
+    char share[4096];
+    volatile int32_t share_rw, share_state;
 } HostApp;
 #define HOST_CLIP (8 << 20)     // the system clipboard's bytes
 typedef struct {
@@ -4074,6 +4079,24 @@ HOST_API int host_app_state(int slot) {
     HostShared* hs = host_shared();
     if (!hs || slot < 0 || slot >= hs_cap()) return 0;
     return hs->app[slot].state;
+}
+
+// the supervisor mounts it into the app's view (view_share): asked
+// through the slot, waited for 3 s at most
+HOST_API int host_app_share(int slot, const char* path, int rw) {
+    HostShared* hs = host_shared();
+    if (!hs || !path || !*path || slot <= 0 || slot >= hs_cap() ||
+        hs->host_pid <= 0) return 0;
+    HostApp* ap = &hs->app[slot];
+    for (int w = 0; ap->share_state == 1 && w < 300; w++) usleep(10000);
+    strncpy((char*)ap->share, path, sizeof(ap->share) - 1);
+    ((char*)ap->share)[sizeof(ap->share) - 1] = 0;
+    ap->share_rw = rw;
+    __sync_synchronize();
+    ap->share_state = 1;
+    kill((pid_t)hs->host_pid, SIGUSR1);
+    for (int w = 0; ap->share_state == 1 && w < 300; w++) usleep(10000);
+    return ap->share_state == 2 ? 1 : 0;
 }
 
 HOST_API int host_app_pid(int slot) {

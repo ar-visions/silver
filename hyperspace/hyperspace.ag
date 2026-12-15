@@ -119,8 +119,6 @@ element hyperspace : trinity
     # record's dot: grid (over the screen), edges (round its sides)
     # or negatives (prompts, no dot)
     public [ Launch ] route : string [ 'grid' ]
-    # orbiter's socket (it runs the training jobs for this app)
-    public [ Launch ] opener : string
     # the app that started this one for itself (its pid): when it
     # ends, so does this
     public [ Launch ] owner : i32
@@ -204,8 +202,6 @@ element hyperspace : trinity
     # the gaze as last sent ('x y', 'none'), and when
     intern gaze_sent : string
     intern gaze_sent_at : i64
-    # when sends to the opener began failing (ms), 0 while they work
-    intern gaze_lost_at : i64
     # the head's answer last sent (its count)
     intern head_sent : i32
 
@@ -408,7 +404,7 @@ element hyperspace : trinity
         all_left = rest
         all_ms = epoch_millis[]
         log 'hyperspace: Train all: {all_now}'
-        hs_job_go[ all_now, opener ]
+        hs_job_go[ all_now ]
         if [ ux ] ux.restyle = true
 
     # record's menu: Cancel stops this run and deletes what it took
@@ -860,51 +856,33 @@ element hyperspace : trinity
             el log 'hyperspace: {ws[ 1 ]} is gone'
         joined = keep
 
-    # the gaze to the opener ('x y' from the monitor's middle in
-    # -0.5..0.5, or 'none'): orbiter hands it on to the apps that take
-    # it; an app that started this one alone takes it itself. Sent on
-    # a change, again every 2 s; the gaze service ends when no one is
-    # there to take it
+    # a reading to the host that runs this app: its ring carries it
+    # (the host hands it on to the apps that sense it); the joined
+    # (the service command's case) take it by their sockets
+    func reading_send [ words: string ]
+        sl : i32 hs_slot[]
+        if [ sl > 0 ] ring_text[ sl, 0, i32[ HM.system ], words ]
+        joined_send[ 'app system hyperspace {sl} {words}\n' ]
+
+    # the gaze ('x y' from the monitor's middle in -0.5..0.5, or
+    # 'none'), sent on a change, again every 2 s
     func gaze_send [ words: string ]
-        has_op : bool [ opener && opener.count > 0 ]
-        if [ !has_op && (!joined || joined.count == 0) ] return
+        if [ hs_slot[] <= 0 && (!joined || joined.count == 0) ] return
         now : i64 epoch_millis[]
         if [ gaze_sent && gaze_sent == words
              && now - gaze_sent_at < 2000 ] return
         gaze_sent = words
         gaze_sent_at = now
-        ln : string 'app system hyperspace {hs_slot[]} gaze {words}\n'
-        joined_send[ ln ]
-        # no opener (run alone on a machine): the joined take it
-        if [ !has_op ] return
-        if [ agent_path_send[ opener.chars, ln.chars ] != 0 ]
-            gaze_lost_at = 0
-            return
-        # a busy opener refuses a send now and then: wait it out
-        gaze_sent = null
-        if [ gaze_lost_at == 0 ] gaze_lost_at = now
-        # gone: 3 s with its socket's file gone, else a minute (one
-        # still loading refuses for a while; a stale file stays)
-        op : path [ opener ]
-        wait : i64 [ (op.exists[]) ? 60000 : 3000 ]
-        # an owner's end is owner_check's: others may still use it
-        if [ view == 'gaze' && hs_slot[] <= 0 && owner <= 0
-             && now - gaze_lost_at > wait ]
-            log 'hyperspace: {opener} is gone: the gaze ends'
-            exit[ 0 ]
+        reading_send[ 'gaze {words}' ]
 
     # the head's place from the top camera ('x y gap', each answer
-    # once): orbiter hands it on to the apps that say export head
+    # once): the host hands it on to the apps that say export head
     func head_send []
-        has_op : bool [ opener && opener.count > 0 ]
-        if [ !has_op && (!joined || joined.count == 0) ] return
+        if [ hs_slot[] <= 0 && (!joined || joined.count == 0) ] return
         ev : EyeView [ cast EyeView [ camera_view[ 0 ] ] ]
         if [ !ev || ev.head_seen == head_sent ] return
         head_sent = ev.head_seen
-        ln : string 'app system hyperspace {hs_slot[]} head '
-            + '{ev.head_x} {ev.head_y} {ev.head_gap}\n'
-        joined_send[ ln ]
-        if [ has_op ] agent_path_send[ opener.chars, ln.chars ]
+        reading_send[ 'head {ev.head_x} {ev.head_y} {ev.head_gap}' ]
 
     # where the hand points (the bottom camera's point model), a
     # yellow dot on the screen
@@ -1311,7 +1289,7 @@ element hyperspace : trinity
             if [ jn == 'all' ]
                 if [ all_left ]
                     if [ all_now && all_now.count > 0 ]
-                        hs_job_stop[ all_now, opener ]
+                        hs_job_stop[ all_now ]
                     all_left = null
                     all_now = ''
                 el
@@ -1320,8 +1298,8 @@ element hyperspace : trinity
                 if [ ux ] ux.restyle = true
                 return
             if [ hs_job_state[ jn ] == 'running' ]
-                hs_job_stop[ jn, opener ]
-            el hs_job_go[ jn, opener ]
+                hs_job_stop[ jn ]
+            el hs_job_go[ jn ]
             if [ ux ] ux.restyle = true
 
 # Microsoft's FaceSynthetics (rendered faces at every angle, the

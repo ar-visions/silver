@@ -117,7 +117,7 @@ func scene_exports_stamp [ entries: vec path ] -> i64
 
 func editor_under [ spl: element ] -> Editor 
     te : element [ spl ]
-    for [ d: i32 0, d < 4, d += 1 ]
+    for [ d: i32 0, d < 6, d += 1 ]
         if [ !te || !te.elements ] return null
         te = te.elements[ 'text' ]
         if [ te && te inherits Editor ] return Editor te
@@ -177,10 +177,16 @@ element orbiter : trinity # implements compiler
     # the instances, in the order added, and each one's agent
     persist home_order : vec string
     persist home_agent : map string [ string ]
+    # each instance's folder, when not silver's (an app's session)
+    persist home_root  : map string [ string ]
     mutable home_made  : i32
     # the instances kept between runs until ended, each one
-    # 'name|agent|model|session'; brought back once a run starts
+    # 'name|agent|model|session|folder'; brought back once a run
+    # starts
     intern [ StatePersist ] home_saved : vec string
+    # the apps' own agent sessions, each 'module|instance', oldest
+    # first: an app's console lists its own
+    intern [ StatePersist ] app_sess : vec string
     # the services the user last left on, by module
     intern [ StatePersist ] services_on : vec string
     # the files opened in windows, newest first: the documents shade's
@@ -373,12 +379,20 @@ element orbiter : trinity # implements compiler
     intern free_order       : vec i32
     # the console's toolbar: the debugger's console up
     intern con_dbg          : bool
-    # the windows (pane numbers) whose own console is up
-    intern con_panes        : vec i32
-    # the console's call stack column, at its right; off at first
-    intern con_stack_on     : bool
-    # the foot's play: a release build, not a debug one
-    intern run_release      : bool
+    # the window whose console last asked the agent (its steps are
+    # written there), and the one a spoken line is going to
+    # the IDE's new agent part open: the agents to start one of
+    intern ide_pick         : bool
+    intern con_agent_pane   : i32 [ -1 ]
+    intern con_dictate      : i32 [ -1 ]
+    # the window whose console's + asked which agent; and a line
+    # typed into an agent, its Enter sent a moment after (a burst
+    # with its Enter reads as a paste to the agent's input)
+    intern con_pick_pane    : i32 [ -1 ]
+    intern con_enter        : string
+    intern con_enter_ms     : i64
+    # its builds: 0 debug while its IDE is up, 1 debug, 2 release
+    intern run_debug        : i32
     # the foot's verbose: builds print everything
     intern run_verbose      : bool
     # a stopped program's instance, for its pane's editor once mounted
@@ -404,6 +418,8 @@ element orbiter : trinity # implements compiler
     # the window a drag on the bar is pulling (-1 none): the grab
     # stays while the window leaves the bar
     intern grab_pane        : i32 [ -1 ]
+    # the bar element the drag began on: kept while it runs
+    intern grab_key : string
     # how far the pointer is past a dragged window held at an edge
     intern over_x           : f32
     intern over_y           : f32
@@ -791,21 +807,6 @@ element orbiter : trinity # implements compiler
     # a pane whose app the dock toggled out: its editor lets the app
     # go and steps back once it is mounted again (-1: none)
     mutable toggled_out    : i32 [ -1 ]
-    # a bar chip dragged onto the dock to pin it (-1: none)
-    mutable drag_iid       : i32 [ -1 ]
-    # the press, in the window
-    mutable drag_x0        : f32
-    mutable drag_y0        : f32
-    mutable drag_moved     : bool
-    # its icon's top in the pins, eased toward the pointer
-    mutable drag_at        : f32
-    # the pin slot the drop would take (-1: none)
-    mutable drag_slot      : i32 [ -1 ]
-    # each pin's eased shift: a gap opens at the slot
-    mutable pin_off        : vec f32
-    # a dock pin pressed: its key; a move past 6 px drags it to
-    # another place in the pins, else it is a click at the release
-    mutable drag_pin       : string
     # the drawer's ground: one copy of the screen and one blur chain
     # for the window, kept (a chain built again per drawer crashed)
     mutable drawer_snap    : Texture
@@ -828,24 +829,19 @@ element orbiter : trinity # implements compiler
     # recording from a shift-click on orbiter's button: a click on it
     # again sends the take, Esc throws it away
     mutable mic_by_press  : bool
-    # the instance panel's sections fold on their headers
-    # one open at a time: properties to begin with
-    mutable props_open    : bool [ true ]
-    mutable stack_open    : bool
     # the callstack lists frames with no known source too
     mutable stack_unknown : bool
-    mutable instr_open    : bool
-    mutable rec_open      : bool
-    # the record tab's take: whose (-1 orbiter itself, else an
-    # instance's iid; -2 none), the file, its start, the second shown
+    # -2 is idle, -1 is Orbiter, else the recording app ID.
     mutable rec_iid       : i32 [ -2 ]
     mutable rec_path      : string
     mutable rec_from      : i64
     mutable rec_sec       : i64
-    # what the tab records next: orbiter (0) or the selected app (1)
-    mutable rec_pick      : i32
     # the next instance made starts in debug mode (the menu's Debug)
     mutable inst_debug_next : bool
+    # a stop whose window has no code editor yet: landed once it has
+    mutable stop_wait_src : string
+    mutable stop_wait_ln  : i32
+    mutable stop_wait_col : i32
     # what the display panel records next: -1 orbiter, else an iid
     mutable rec_want      : i32 [ -1 ]
     # the window a menu's take records (its size and place held)
@@ -904,6 +900,9 @@ element orbiter : trinity # implements compiler
     # each pane's group (-1 none): the members share one place, one
     # shown; across a reload too
     persist pane_grp : vec i32
+    # each window's console: the agent instance it shows ('' its
+    # app's log), across a reload too
+    persist pane_agent : vec string
     # each group's size in its split (px; 0 a share): its members
     # take it in turn, so a tab chosen never sizes the frame again
     persist grp_size : vec f32
@@ -919,11 +918,25 @@ element orbiter : trinity # implements compiler
     intern pane_keys   : vec string
     persist win_iid  : vec i32
     persist win_edit : vec bool
+    persist win_ide  : vec bool
+    # the documents' shade pinned in the window: a strip across its
+    # top, the rest under it
+    persist win_docs : vec bool
+    # its height in units (0: one row), the user's split
+    persist win_docs_h : vec f32
+    # the height shown, easing toward it (filter_n, as the splits)
+    mutable win_docs_shown : vec f32
+    # the console under the code or app: the bar's console button
+    persist con_band : bool
+    # the agent side hidden in IDE mode (kept for every instance)
+    intern [ StatePersist ] side_off : bool
     # a window's tab carried off its bar (-1 none)
     mutable tab_drag  : i32 [ -1 ]
     # a group member's tab pressed (shown as it lands): orbiter holds
     # the press, past 8 px it is that tab's drag (-1 none)
     intern tab_held   : i32 [ -1 ]
+    # a launch for the side: its session waits for the view's size
+    intern home_sized : bool
     intern tab_x0     : f32
     # a task bar pin pressed: past 6 px it is carried to a new place
     intern task_held  : string
@@ -937,11 +950,6 @@ element orbiter : trinity # implements compiler
     intern tab_y0     : f32
     # the window a carried tab is over (drop_kind's 5), -1 none
     intern drop_win   : i32 [ -1 ]
-    # the screen as drawn this frame, and each pane's view in small
-    # cut from it (a hidden pane keeps its last)
-    intern view_snap   : Texture
-    intern snap_frame  : i64 [ -1 ]
-    intern view_thumbs : map Canvas [string]
     # the docked panes' order left to right, by pane number (none:
     # in number order)
     persist pane_seq : vec i32
@@ -951,10 +959,9 @@ element orbiter : trinity # implements compiler
     mutable mini_rect     : vec f32
     # a restored one waits for its new pane's editor
     mutable mini_wait     : i32 [ -1 ]
-    # a dock press waiting on the tab it made in a group (its pane's
-    # editor comes a frame later)
-    intern launch_wait    : DockIcon
-    # a dock icon's right-press menu: its icon, where it was pressed
+    # A module waiting for its new window's editor.
+    intern launch_wait    : path
+    intern launch_fresh   : bool
     # the orbiter menu's drawer: its app
     intern cfg_ae         : AppEntry
     # the drawer's height (px), and the app whose menus it holds
@@ -962,22 +969,30 @@ element orbiter : trinity # implements compiler
     intern cfg_menu_of    : string
     intern cfg_panel_of   : string
     intern cfg_panel_src  : element
-    intern dock_pop       : DockIcon
-    intern dock_pop_x     : f32
-    intern dock_pop_y     : f32
-    # its drawer's items as listed (a row's 'drawer n'), and the words
-    # typed to find among them
-    intern dock_drawer    : vec AppEntry
-    intern dock_find      : string
-    # the menu's New instance: the dock press makes one, not reuses
-    intern dock_fresh     : bool
-    # its row pressed, done on the next frame (never inside the press)
-    intern dock_act       : string
     # a task bar button's menu: the button, where it was pressed,
     # the row pressed (done on the next frame)
     intern task_pop       : TaskWin
+    # the callstack's own menu (a right press in it): its views
+    # the console's own menu (stdout, lldb, clear): open, the press
+    # that opened it, where
+    intern out_pop        : bool
+    intern out_pop_x      : f32
+    intern out_pop_y      : f32
+    intern out_pop_pane   : i32
+    # the window's app stopped last frame (lldb comes up at a stop)
+    intern stop_was       : bool
+    intern stack_pop      : bool
+    intern stack_pop_new  : bool
+    intern stack_pop_x    : f32
+    intern stack_pop_y    : f32
+    # the console's +: which agent and model, a popup where pressed
+    intern agent_pop      : vec string
+    intern agent_pop_new  : bool
+    intern agent_pop_x    : f32
+    intern agent_pop_y    : f32
+    # a session tab's own menu (a right press on it): which session
+    intern tab_pop        : string
     intern task_pop_x     : f32
-    intern task_pop_y     : f32
     intern task_act       : string
     # quick find, at the task bar's left end: up, its words, its
     # field to focus once mounted
@@ -1044,8 +1059,6 @@ element orbiter : trinity # implements compiler
     intern [ StatePersist ] set_rate     : i32 [ 25 ]
     # the agent platform's floor reflects the scene (costly)
     intern [ StatePersist ] set_mirrors  : string [ 'off' ]
-    # the dock's names under its icons; off: the icons larger
-    intern [ StatePersist ] set_dock_names : string [ 'off' ]
     intern [ StatePersist ] set_layout   : string [ 'us' ]
     # the time zone ('Asia/Tokyo'); '' the system's own
     intern [ StatePersist ] set_zone     : string
@@ -1393,7 +1406,9 @@ element orbiter : trinity # implements compiler
 
     func arg_word [ s: string ] -> string
 
-    func sys_reply [ who: string, ln: string ]
+    func sys_set [ who: string, name: string, value: string ]
+    func sys_act [ who: string, name: string, words: string ]
+    func inst_named [ who: string ] -> AppView
     func job_line [ mod: string, jn: string ] -> string
     func job_dir [ mod: string ] -> path
     func job_start [ mod: string, jn: string ]
@@ -1457,6 +1472,11 @@ element orbiter : trinity # implements compiler
                         cur: string ]
 
     func module_spec [ mod: string ] -> string
+    func instr_page_els [] -> Elements
+    func agent_rows [ m: vec TrayEntry ]
+    func home_agent_of [ nm: string ] -> string
+    func app_agent_of [ pi: i32, an: string ] -> string
+    func release_for [ pi: i32 ] -> bool
 
     func instance_name [ av: AppView ] -> string
 
@@ -1490,8 +1510,6 @@ element orbiter : trinity # implements compiler
     func instance_action [ ed: Editor, av: AppView, act: string ]
 
     func land_paused [ av: AppView ]
-
-    func debug_acts [ av: AppView ] -> vec string
 
     func stopped_at [ av: AppView ] -> bool
 
@@ -1528,9 +1546,6 @@ element orbiter : trinity # implements compiler
     func alt_tab [ pane_ix: i32, key: string, id: string, icon: string,
                    alt_id: string, alt_icon: string, on_cmd: bool,
                    off: bool, lit: bool, area: Region ] -> AltTab
-
-    func dock_tabs [ grp: vec path, prefix: string, active: path,
-                     win: Window ] -> Elements
 
     func tok_binary [ p: path ] -> bool
 
@@ -2005,7 +2020,7 @@ element orbiter : trinity # implements compiler
 
     func scene_prop_apply [ e: element, nm: string, v: string ]
 
-    func push_live [ lp: LaunchPanel, mod: string, only: element ]
+    func push_live [ lp: LaunchPanel, av: AppView, only: element ]
 
     public func scene_prop_set [ nm: string, v: string ]
 
@@ -2166,13 +2181,6 @@ element orbiter : trinity # implements compiler
 
     func pane_showing [ av: AppView ] -> i32
 
-    func view_snap_take [ w: Window ] -> bool
-
-    func view_thumb [ w: Window, pi: i32 ] -> Canvas
-
-    func draw_view [ w: Window, cv: Canvas, pi: i32, iid: i32,
-                     bx: rect ]
-
     func any_docked [] -> bool
 
     func free_ids [] -> vec string
@@ -2300,6 +2308,7 @@ element orbiter : trinity # implements compiler
     public func ghost_paint [ cv: Canvas, w: Window, nm: string,
                               hr: rect ]
     func tab_hold_frame []
+    func con_drag_frame []
 
     public func drop_kind [ m: vec2f, pi: i32 ] -> i32
 
@@ -2356,23 +2365,26 @@ element orbiter : trinity # implements compiler
 
     func pin_key_of [ av: AppView ] -> string
 
-    func pins_shown [] -> i32
-
     func dock_pin [ ps: string ] -> bool
     func pin_facts [ ps: string ] -> string
 
     func plain_folder [ p: path ] -> bool
 
-    func dock_icon_click [ di: DockIcon ]
-    func drawer_of [ ae: AppEntry ] -> vec AppEntry
-    func drawer_pick [ ae: AppEntry ]
-    func dock_pop_key [ ev: Event ] -> bool
-    func dock_pop_items [] -> vec PopItem
-    func dock_pop_pick [ act: string :: o: orbiter ] -> none
-    func dock_pop_quit [ :: o: orbiter ] -> none
+    func dock_launch [ dir: path, fresh: bool ]
     func task_pop_pick [ act: string :: o: orbiter ] -> none
+    func stack_pop_pick [ act: string :: o: orbiter ] -> none
+    func stack_pop_quit [ :: o: orbiter ] -> none
+    func out_pop_items [] -> vec PopItem
+    func out_pop_pick [ act: string :: o: orbiter ] -> none
+    func out_pop_quit [ :: o: orbiter ] -> none
+    func stack_pop_items [] -> vec PopItem
+    func agent_pop_items [] -> vec PopItem
+    func agent_pop_open [ pi: i32 ]
+    func agent_pop_pick [ act: string :: o: orbiter ] -> none
+    func agent_pop_quit [ :: o: orbiter ] -> none
+    func tab_pop_items [] -> vec PopItem
+    func tab_pop_pick [ act: string :: o: orbiter ] -> none
     func task_pop_quit [ :: o: orbiter ] -> none
-    func dock_pop_do []
 
     public func card_pop_open [ ae: AppEntry, pi: i32 ]
 
@@ -2396,12 +2408,6 @@ element orbiter : trinity # implements compiler
 
     func launch_pane [ src: path ] -> i32
 
-    func pin_release []
-
-    func pin_insert [ key: string, at: i32 ]
-
-    func dock_drag_frame []
-
     public func on_release [ ev: Event ]
 
     func unit_px [] -> f32
@@ -2411,8 +2417,6 @@ element orbiter : trinity # implements compiler
     func menu_w [] -> f32
 
     func globe_w [ pi: i32 ] -> f32
-
-    func dock_els [] -> Elements
 
     func home_button [ ar: Region, bar: bool ] -> element
 
@@ -2476,18 +2480,17 @@ element orbiter : trinity # implements compiler
     func task_h [] -> f32
     func task_els [] -> Elements
     func home_els [ t: Elements ] -> f32
+    func pane_home [ pi: i32 ] -> string
     func task_key [ pi: i32 ] -> string
-    func task_lit [ ky: string ] -> bool
-    func task_titles [ t: Elements, ky: string, x0: f32,
-                       skip: i32, lift: bool, app: TaskWin ]
     func task_eased [ ky: string, x: f32 ] -> f32
     func task_group_w [ ky: string ] -> f32
-    func task_title_w [ pi: i32 ] -> f32
+    func task_width [ titles: f32 ] -> f32
+    func task_title_w [ name: string ] -> f32
     func task_av [ pi: i32 ] -> AppView
     func task_label [ pi: i32 ] -> string
     func task_text_w [ nm: string ] -> f32
     func task_group_els [ t: Elements, ky: string, pi: i32,
-                          n: i32, x: f32, lift: bool ]
+                          n: i32, x: f32, lift: bool ] -> f32
     func task_icon_press [ ti: TaskWin ]
     func pin_at [ ae: AppEntry, x: f32 ]
     func pane_new [] -> i32
@@ -2530,7 +2533,7 @@ element orbiter : trinity # implements compiler
 
     public func is_app_src [ ms: path ] -> bool
 
-    func pane_entry [ act: string ] -> bool
+    func pane_menu_title [] -> string
 
     func pane_menu []
 
@@ -2602,8 +2605,6 @@ element orbiter : trinity # implements compiler
 
     func find_live []
 
-    func con_up [ pi: i32 ] -> bool
-
     func con_flip [ pi: i32 ]
 
     func console_show [ pi: i32 ]
@@ -2630,9 +2631,30 @@ element orbiter : trinity # implements compiler
 
     func console_input [ line: string, pi: i32 ]
 
+    func console_agent [ line: string, pi: i32 ]
+
+    func con_log_line [ pi: i32, text: string ]
+
+    func con_agent_status [ rest: string ]
+
+    func gear_press [ pi: i32, shift: bool ]
+
+    func ide_on [ pi: i32 ] -> bool
+
+    func ide_els [ pi: i32 ] -> Elements
+
+    func ide_body [ pi: i32, op: string ] -> Elements
+
+    func debug_bar_els [ pi: i32, fh: f32 ] -> Elements
+
+    func agent_choices [] -> vec string
+
     func dbg_run [ line: string ]
 
-    func console_tool_els [] -> Elements
+
+    func con_agent_of [ pi: i32 ] -> string
+
+    func con_agent_set [ pi: i32, nm: string ]
 
     func app_entries [] -> vec AppEntry
 
@@ -2738,6 +2760,26 @@ element orbiter : trinity # implements compiler
 
     func home_launch [ nm: string, an: string, model: string,
                        session: string ]
+
+    func home_launch_at [ nm: string, an: string, model: string,
+                          session: string, root: string,
+                          prompt: string ]
+
+    func app_session_new [ pi: i32, pick: string ] -> string
+
+    func app_agent_menu [ pi: i32 ]
+
+    func app_session_end [ nm: string ]
+
+    func con_enter_tick []
+
+    func app_sessions [ pi: i32 ] -> vec string
+
+    func app_context [ pi: i32, root: string ] -> string
+
+    func pane_mod [ pi: i32 ] -> string
+
+    func pane_mod_src [ pi: i32 ] -> path
 
     func home_first [ an: string ] -> string
 
@@ -3016,6 +3058,15 @@ element orbiter : trinity # implements compiler
     func capture_dir [] -> path
     func rec_window [ pi: i32, mic: bool ]
     func doc_shade [ pi: i32 ]
+    func doc_items [ pi: i32 ] -> vec TrayEntry
+    func doc_pinned [ pi: i32 ] -> bool
+    func doc_pin [ pi: i32, on: bool ]
+    func doc_height [ pi: i32 ] -> f32
+    func doc_height_set [ pi: i32, hu: f32 ]
+    func doc_fit [ hu: f32 ] -> f32
+
+    func doc_shown [ pi: i32 ] -> f32
+    func doc_ease [ pi: i32, rate: f32 ]
     func doc_shade_h [ w: f32, h: f32 ] -> f32
     func app_exts [ mod: string ] -> vec string
     func doc_pick [ p: path ]

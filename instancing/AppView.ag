@@ -191,8 +191,9 @@ class AppView
     mutable in_view    : bool
     mutable seen_us    : i64
     # picture in picture: its box from the pane's right and bottom
-    mutable pip_r      : f32 [ 16.0 ]
-    mutable pip_b      : f32 [ 16.0 ]
+    # clear of the code's scrollbar and its pip toggle
+    mutable pip_r      : f32 [ 24.0 ]
+    mutable pip_b      : f32 [ 30.0 ]
     # its width asked (0: the default), and the box as now shown
     mutable pip_w      : f32
     mutable pip_sr     : f32
@@ -254,6 +255,12 @@ class AppView
     # its builds applied as they land (the app's own default), or
     # held until Reload
     mutable manual_reload : bool
+    # the app's texts on its ring, as they arrive
+    mutable texts      : RingTexts
+    # each instrument's entries as last answered (a line each), and
+    # when asked
+    mutable instr_ent  : map string [string]
+    mutable instr_ent_ms : map i64 [string]
     # it takes its window's search (the app said so)
     mutable searches   : bool
 
@@ -406,6 +413,19 @@ class AppView
                     wk_ : cast Window [ cv.w ]
                     if [ wk_ ] wk_.restyle = true
                     break
+            el [ t == i32[ HM.volume ] ]
+                app_vol = f32[ host_pa[] ] / 100.0
+            el [ t == i32[ HM.aspect_lock ] ]
+                locked = host_pa[] != 0
+                # its locked shape, unless it sent its own
+                if [ locked && pic_w <= 0 && host_pb[] > 0 ]
+                    pic_w = host_pb[]
+                    pic_h = host_pc[]
+            el [ t >= i32[ HM.props ] ]
+                if [ !texts ] texts = RingTexts []
+                tx : string texts.add[ t, host_pa[], host_pb[],
+                    host_pc[] ]
+                if [ tx ] ring_in[ t, tx, cv ]
             # the app's title, three bytes a message; a 0 byte ends it
             el [ t == i32[ HM.title ] ]
                 if [ !title_buf ] title_buf = vec u8 []
@@ -534,48 +554,15 @@ class AppView
         # ask what it offers. KEEP asking until it answers — the app
         # opens its agent socket a moment after it is ready, and a
         # one-shot ask that lands in that gap leaves the bar with no
-        # instruments button
+        # its instruments' names, asked until it answers (ring_in
+        # takes the answer: its aspect, props and volume follow)
         if [
             ready && !instr_ask && !stopped && !paused && app_mod
             && app_mod.count > 0 ]
             ak : i64 [ epoch_millis[] ]
             if [ instr_ak == 0 || ak - instr_ak > 500 ]
                 instr_ak = ak
-                vb : local i8 [ 512 ]
-                if [
-                    agent_sock_ask[ sock_name[].chars, 'instruments\n',
-                                    @vb[0], 512 ] > 0 ]
-                    vs8 : string [ @vb[0] ]
-                    vt : string vs8.trim[]
-                    if [ vt && vt.count > 0 ]
-                        instr_names = vt.split[ ' ' ]
-                        instr_ask   = true
-                        if [
-                            agent_sock_ask[ sock_name[].chars,
-                                            'aspect\n', @vb[0],
-                                            512 ] > 0 ]
-                            la : string [ @vb[0] ]
-                            lw : vec string la.trim[].split[ ' ' ]
-                            locked = lw.count > 0 && lw[ 0 ] == '1'
-                            # its locked shape, unless it sent its own
-                            if [ locked && lw.count >= 3 && pic_w <= 0 ]
-                                pic_w = i32[ lw[ 1 ].integer_value[] ]
-                                pic_h = i32[ lw[ 2 ].integer_value[] ]
-                        # the app enumerates its own Launch/Live members
-                        pb8 : local i8 [ 16384 ]
-                        if [
-                            agent_sock_ask_block[ sock_name[].chars,
-                                                  'props\n', @pb8[0],
-                                                  16384 ] > 0 ]
-                            ps8 : string [ @pb8[0] ]
-                            props = ps8.trim[]
-                        # the app's own gain seeds the slider, once
-                        if [
-                            agent_sock_ask[ sock_name[].chars,
-                                            'volume\n', @vb[0],
-                                            512 ] > 0 ]
-                            lv : string [ @vb[0] ]
-                            app_vol = f32[ lv.trim[].real_value[] ]
+                ask[ i32[ HM.instruments ] ]
         # a pane that draws asks for the next frame as it reads this one
         # (draw_frame); one shown nowhere is told so, and asked nothing
         # (it runs on at a few frames a second)
@@ -591,39 +578,16 @@ class AppView
         if [ started && slot >= 0 && !held && !ended ]
             pa_ : Window [ cv.w ]
             if [ pa_ ] pa_.record_pull[ slot ]
-        # the app's live props, re-read twice a second: a value the app
-        # changed itself (esc leaving full-screen) shows here without a
-        # round trip. gated on the process, not on a frame: a windowed
-        # or still-loading instance answers its socket long before (or
-        # without) drawing here
+        # the app's live props, asked twice a second: a value the app
+        # changed itself (esc leaving full-screen) shows here without
+        # a round trip. gated on the process, not on a frame
         if [
             started && slot >= 0 && !stopped && !paused && !ended
             && !held && app_mod && app_mod.count > 0 ]
             pk : i64 [ epoch_millis[] ]
             if [ props_ak == 0 || pk - props_ak > 500 ]
                 props_ak = pk
-                pb_ : local i8 [ 16384 ]
-                if [
-                    agent_sock_ask_block[ sock_name[].chars, 'props\n',
-                                          @pb_[0], 16384 ] > 0 ]
-                    ps_ : string [ @pb_[0] ]
-                    pt_ : string ps_.trim[]
-                    if [ pt_ && pt_.count > 0 ] props = pt_
-                    # the app's display is the truth: a change it made
-                    # (esc, its own code) is followed here, unless the
-                    # user's pick is in flight
-                    if [ props && pk - disp_ms > 1500 ]
-                        ps8 : LaunchProps []
-                        Au.parse_agi[ null, props.chars, ps8 ]
-                        if [ ps8.props ]
-                            for [ p8: Prop ] in ps8.props
-                                if [ p8.ident != 'display' || !p8.stops || !p8.value ]
-                                    continue
-                                for [ i8: i32 0,
-                                      i8 < p8.stops.count && i8 <= 3,
-                                      i8 += 1 ]
-                                    if [ p8.stops[ i8 ] == p8.value && i8 != display ]
-                                        disp_pending = i8
+                ask[ i32[ HM.props ] ]
         instr_service[ cv ]
         # the window's pixels per point (a cached canvas carries no
         # device scale in its transform, which read 1 here and drew the
@@ -698,6 +662,117 @@ class AppView
     # 'name:side:log' from the app, straight into our live state. side
     # is
     # -1 for the usual case: an instrument that is entries and no view
+    # the shell's words to the app ride its ring, a method each;
+    # nothing goes over the app's socket (that is the agents')
+    func set_live [ name: string, value: string ]
+        if [ slot <= 0 || !name ] return
+        ring_text[ slot, 1, i32[ HM.set ],
+            '{name}\t{(value) ? value : ""}' ]
+
+    func act [ name: string, words: string ]
+        if [ slot <= 0 || !name ] return
+        ring_text[ slot, 1, i32[ HM.call ],
+            '{name}\t{(words) ? words : ""}' ]
+
+    func search_words [ t: string ]
+        if [ slot <= 0 ] return
+        ring_text[ slot, 1, i32[ HM.search ], (t) ? t : '' ]
+
+    # a take into the folder (or file) named; '' ends it
+    func record_to [ t: string ]
+        if [ slot <= 0 ] return
+        ring_text[ slot, 1, i32[ HM.record ], (t) ? t : '' ]
+
+    func volume_to [ v: f32 ]
+        if [ slot <= 0 ] return
+        host_post2[ slot, 1, i32[ HM.volume ], i32[ round[ v * 100.0 ] ],
+            0, 0 ]
+
+    # an answer wanted of the app (its props, stats, instruments ...)
+    func ask [ kind: i32 ]
+        if [ slot <= 0 ] return
+        host_post2[ slot, 1, i32[ HM.ask ], kind, 0, 0 ]
+
+    func reload_mode [ manual: bool ]
+        if [ slot <= 0 ] return
+        host_post2[ slot, 1, i32[ HM.reload_mode ], (manual) ? 1 : 0, 0,
+            0 ]
+
+    # a file picked for the app's own dialog
+    func give_file [ p: path ]
+        if [ slot <= 0 || !p ] return
+        ring_text[ slot, 1, i32[ HM.picked ], '{p}' ]
+
+    func instr_log [ nm: string ]
+        if [ slot <= 0 || !nm ] return
+        ring_text[ slot, 1, i32[ HM.instr_log ], nm ]
+
+    # a file or folder into the app's view at its own path (the
+    # supervisor mounts it); the path the app reads it at
+    func share [ p: path, rw: bool ] -> string
+        fs : string '{p.absolute[]}'
+        if [ slot <= 0 ] return fs
+        sv : string [ getenv[ 'SILVER' ] ]
+        # silver's folder reaches the view as it is, but no app's home
+        # or tmp (covered there): those are mounted in
+        own : bool [ false ]
+        if [ sv ]
+            for [ d: string ] in vec string [] [ 'home', 'tmp' ]
+                ip : path '{sv}/install/{d}'
+                if [ fs.starts_with[ '{sv}/install/{d}/' ]
+                     || fs.starts_with[ '{ip.absolute[]}/' ] ] own = true
+            if [ fs.starts_with[ '{sv}/' ] && !own ] return fs
+        if [ host_app_share[ slot, fs.chars, (rw) ? 1 : 0 ] != 1 ]
+            log 'share: {fs} did not reach {app_mod}'
+        return fs
+
+    # a text from the app on its ring, by its kind
+    func ring_in [ kind: i32, tx: string, cv: Canvas ]
+        wn : cast Window [ cv.w ]
+        if [ kind == i32[ HM.props ] ]
+            pt : string tx.trim[]
+            if [ pt && pt.count > 0 ] props = pt
+            # the app's display is the truth: a change it made (esc,
+            # its own code) is followed here, unless the user's pick
+            # is in flight
+            pk : i64 [ epoch_millis[] ]
+            if [ props && pk - disp_ms > 1500 ]
+                ps8 : LaunchProps []
+                Au.parse_agi[ null, props.chars, ps8 ]
+                if [ ps8.props ]
+                    for [ p8: Prop ] in ps8.props
+                        if [ p8.ident != 'display' || !p8.stops
+                             || !p8.value ]
+                            continue
+                        for [ i8: i32 0, i8 < p8.stops.count && i8 <= 3,
+                              i8 += 1 ]
+                            if [ p8.stops[ i8 ] == p8.value
+                                 && i8 != display ]
+                                disp_pending = i8
+        el [ kind == i32[ HM.stats ] ]
+            log 'APP {app_mod}-{slot}: {tx.trim[]}'
+        el [ kind == i32[ HM.instruments ] ]
+            vt : string tx.trim[]
+            if [ vt && vt.count > 0 ]
+                instr_names = vt.split[ ' ' ]
+                instr_ask   = true
+                ask[ i32[ HM.aspect_lock ] ]
+                ask[ i32[ HM.props ] ]
+                ask[ i32[ HM.volume ] ]
+        el [ kind == i32[ HM.instr ] ]
+            instr_apply[ tx ]
+        el [ kind == i32[ HM.instr_entries ] ]
+            nl : i32 [ tx.index_of[ '\n' ] ]
+            if [ !instr_ent ] instr_ent = map string [string] []
+            nm : string [ (nl > 0) ? tx.mid[ 0, nl ] : tx ]
+            instr_ent[ nm ] = (nl > 0) ? tx.mid[ nl + 1, tx.count - nl - 1 ]
+                : ''
+            if [ wn ] wn.restyle = true
+        el [ kind == i32[ HM.system ] ]
+            if [ host ] host.system_line*[ a, tx ]
+        el [ kind == i32[ HM.navline ] ]
+            if [ host ] host.nav_line*[ a, tx ]
+
     func instr_apply [ s: string ]
         instr_live = vec string []
         if [ !instr_side ] instr_side = map i32 [string] []
@@ -726,11 +801,7 @@ class AppView
     # the ONLY toggle: logging for one instrument. the reply is state
     func instr_toggle [ nm: string, logging: bool ]
         if [ !app_mod || !nm || nm.count == 0 ] return
-        cb : local i8 [ 512 ]
-        if [
-            agent_sock_ask[ sock_name[].chars, 'instr-log {nm}\n',
-                            @cb[0], 512 ] > 0 ]
-            instr_apply[ string [ @cb[0] ] ]
+        instr_log[ nm ]
 
     # one instrument on at a time: nm turns on and every other turns
     # off; nm already on turns off, leaving none
@@ -771,11 +842,7 @@ class AppView
         nw : i64 [ epoch_millis[] ]
         if [ app_mod && (instr_ms == 0 || nw - instr_ms > 1000) ]
             instr_ms = nw
-            sb : local i8 [ 1024 ]
-            if [
-                agent_sock_ask[ sock_name[].chars, 'instr\n', @sb[0],
-                                1024 ] > 0 ]
-                instr_apply[ string [ @sb[0] ] ]
+            ask[ i32[ HM.instr ] ]
         if [ !instr_live || instr_live.count == 0 ] return
         if [ !itex0 ]     itex0     = map Texture [string] []
         if [ !itex1 ]     itex1     = map Texture [string] []
@@ -823,21 +890,26 @@ class AppView
         if [ !instr_pw ] instr_pw = map i32 [string] []
         if [ instr_num[ instr_pw, nm, -1 ] == iw ] return
         instr_pw[ nm ] = iw
-        agent_sock_send[ sock_name[].chars, 'instr-width {nm} {iw}\n' ]
+        if [ slot > 0 ]
+            ring_text[ slot, 1, i32[ HM.instr_width ], '{nm}\t{iw}' ]
 
     # the entries themselves, asked of the running instance
     func instr_entries [ nm: string ] -> vec string
         if [ !app_mod || !nm || nm.count == 0 ] return null
-        # a parked peer answers nothing: the ask would sit its whole
-        # timeout, every frame
+        # a parked peer answers nothing
         if [ stopped || paused ] return null
-        rb : local i8 [ 8192 ]
-        if [ agent_sock_ask[ sock_name[].chars, 'instr-read {nm}\n', @rb[0], 8192 ] <= 0 ]
-            return null
-        rs : string [ @rb[0] ]
-        rt : string rs.trim[]
-        if [ rt.count == 0 ] return null
-        return rt.split[ '\n' ]
+        # asked four times a second; the last answer meanwhile
+        if [ !instr_ent_ms ] instr_ent_ms = map i64 [string] []
+        now : i64 epoch_millis[]
+        was : i64 [ (instr_ent_ms.contains[ nm ]) ? instr_ent_ms[ nm ]
+            : 0 ]
+        if [ now - was > 250 && slot > 0 ]
+            instr_ent_ms[ nm ] = now
+            ring_text[ slot, 1, i32[ HM.instr_read ], nm ]
+        if [ !instr_ent || !instr_ent.contains[ nm ] ] return null
+        ent : string instr_ent[ nm ]
+        if [ !ent || ent.count == 0 ] return null
+        return ent.split[ '\n' ]
 
     func draw_frame [ cv: Canvas, bounds: rect ]
         # its next picture wakes the host's next frame
@@ -901,9 +973,6 @@ class AppView
                                     rect [ x: fitx, y: fity, w: cw,
                                            h: ch ],
                     0.0, 0.0, cw / fitw * used_u[], ch / fith * used_v[] ]
-        # no frame yet: say what it is doing instead of drawing nothing
-        if [ ended || halted[] || !have_frame ]
-            overlay[ cv, bounds ]
 
     # its picture scaled whole into a box (picture in picture)
     func draw_fitted [ cv: Canvas, box: rect ]
@@ -947,13 +1016,8 @@ class AppView
             if [ pane_sec != 0 && pw_ && pw_.stats ]
                 log 'PANE slot={slot} req={pane_req} flips={pane_flip}'
                 # the app's own counters beside ours: a leak shows in
-                # either
-                sb_ : local i8 [ 8192 ]
-                if [
-                    agent_sock_ask[ sock_name[].chars, 'stats\n',
-                                    @sb_[0], 8192 ] > 0 ]
-                    sl_ : string [ @sb_[0] ]
-                    log 'APP {app_mod}-{slot}: {sl_.trim[]}'
+                # either (its answer is logged as it comes)
+                ask[ i32[ HM.stats ] ]
             pane_sec  = ps_
             pane_req  = 0
             pane_flip = 0
@@ -1060,10 +1124,14 @@ class AppView
     # what the shell should SAY about this app right now. null once it
     # is up and drawing — waiting blind is the thing this exists to stop
     func status_text [] -> string
+        if [ held ] return 'not running: play to run it'
         if [ ended ]
-            return (note && note.count > 0) ? note : 'exited'
-        if [ paused ]
-            return (note && note.count > 0) ? note : 'paused'
+            nt : string [ (note && note.count > 0) ? note : 'exited' ]
+            return (failed[]) ? '{nt}: F5 or play to run again'
+                : '{nt}: F5 or click to restart'
+        if [ halted[] ]
+            return (note && note.count > 0) ? '{note}: F5 to relaunch'
+                : 'paused: F8 or click to resume'
         if [ attaching ] return 'attaching debugger to {app_mod}...'
         st7 : i32 [ (slot >= 0) ? host_app_state[ slot ] : 0 ]
         if [ st7 == 1 ]  return '{build_step[]}...'
@@ -1107,62 +1175,6 @@ class AppView
         if [ !host ] return true
         return host.is_app_src*[ path '{m}.ag' ]
 
-    func overlay [ cv: Canvas, bounds: rect ]
-        st_ : i32 [ (slot >= 0) ? host_app_state[ slot ] : 0 ]
-        msg : string [
-            (st_ == 1) ? '{build_step[]}…'
-            : 'starting {app_mod}…' ]
-        if [ ended ]
-            msg = (failed[]) ? '{note} — F5 or play to run again'
-                : '{note} — F5 or click to restart'
-        el [ halted[] ]
-            msg = (note && note.count > 0) ? '{note} — F5 to relaunch' : 'paused — F8 or click to resume'
-        el [ attaching ]
-            msg = 'attaching debugger to {app_mod}…'
-        cv.font_size[ 16 ]
-        cv.fill_color[ '#dddddd' ]
-        cv.draw_text[ msg,
-                      rect [ x: bounds.x, y: bounds.y + 16.0,
-                             w: bounds.w, h: 24.0 ],
-            vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.visible,
-            null, false ]
-        cv.paint[]
-        if [ !ended && !paused && app_mod ]
-            lp_ : string '/tmp/{app_mod}.log'
-            fp_ : fopen[ lp_.chars, 'rb' ]
-            if [ fp_ ]
-                fseek[ fp_, 0, SEEK_END ]
-                sz : i32 [ ftell[ fp_ ] ]
-                back : i32 [ (sz < 4000) ? sz : 4000 ]
-                fseek[ fp_, sz - back, SEEK_SET ]
-                b_ : local i8 [ 4096 ]
-                n_ : i32 [ fread[ @b_[0], 1, back, fp_ ] ]
-                fclose[ fp_ ]
-                if [ n_ > 0 ]
-                    b_[n_] = 0
-                    txt_   : string [ @b_[0] ]
-                    lines_ : txt_.split[ '\n' ]
-                    lh  : f32 [ 16.0 ]
-                    maxn : i32 [ (bounds.h - 56.0) / lh ]
-                    st0  : i32 [
-                        (lines_.count > maxn) ? lines_.count - maxn
-                        : 0 ]
-                    cv.font_size[ 12 ]
-                    cv.fill_color[ '#8899aa' ]
-                    y_ : f32 [ bounds.y + 44.0 ]
-                    for [ i: i32 st0, i < lines_.count, i += 1 ]
-                        ln : string lines_[ i ]
-                        if [ ln && ln.count > 0 ]
-                            cv.draw_text[ ln,
-                                          rect [ x: bounds.x + 16.0,
-                                                 y: y_,
-                                                 w: bounds.w - 32.0,
-                                                 h: lh ],
-                                vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
-                                Overflow.clip, null, false ]
-                        y_ += lh
-                    cv.paint[]
-
     func module_name [] -> string
         fn : src.filename[]
         di : i32 [ fn.index_of[ '.' ] ]
@@ -1202,10 +1214,6 @@ class AppView
         bm_ : string mod
         if [ '{dir_.filename[]}' == mod && '{dir_}' != '{rt_}/{mod}' ]
             bm_ = '{dir_}'
-        # an app with an opener launch prop takes orbiter's socket:
-        # its picks come back as `app nav` lines
-        if [ ma_.index_of[ '--opener' ] < 0 && takes_opener[ mod ] ]
-            ma_ = ' --opener {opener_sock[]}{ma_}'
         # a file named with spaces is one word to the host: quoted
         dq : string [ (doc) ? '{doc}' : '' ]
         if [ dq.index_of[ ' ' ] >= 0 ] dq = '"{dq}"'
@@ -1229,10 +1237,6 @@ class AppView
         ir : path inst_root[]
         cmd = 'tail -n +1 -F {ir}/tmp/{mod}.{slot}.log'
 
-    # the module declares an opener launch prop of its own
-    func takes_opener [ mod: string ] -> bool
-        return takes_prop[ mod, 'opener' ]
-
     # the module declares a prop of this name of its own
     func takes_prop [ mod: string, name: string ] -> bool
         if [ !mod ] return false
@@ -1246,11 +1250,6 @@ class AppView
         for [ p: Prop ] in lp.props
             if [ p.ident == name && p.module == mod ] return true
         return false
-
-    # orbiter's own socket by its path: the app's view shares it
-    func opener_sock [] -> string
-        rt : cstr getenv[ 'XDG_RUNTIME_DIR' ]
-        return (rt) ? '{string [ rt ]}/trinity-orbiter.sock' : ''
 
     # hosted apps open one socket per instance:
     # trinity-<mod>-<slot>.sock

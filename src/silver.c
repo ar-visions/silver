@@ -2206,6 +2206,13 @@ void silver_fmt_end(silver a) {
     rename(tmp->chars, a->format->chars);
 }
 
+// a token of this section's file (a replayed or imported token
+// names another file, and its line is not this file's line)
+static bool fmt_mine(token t, path src) {
+    return !t->source || t->source == src
+        || strcmp(t->source->chars, src->chars) == 0;
+}
+
 void silver_write_fmt(silver a, array toks) {
     if (!a->format || !a->format->count || !toks || !toks->count) return;
     path src = null;
@@ -2234,7 +2241,7 @@ void silver_write_fmt(silver a, array toks) {
     u32   np = 0;
     each(toks, token, t) {
         Au_t d = t->decl;
-        if (!d) continue;
+        if (!d || !fmt_mine(t, src)) continue;
         if (d->source && d->src_line > 0 && !fmt_path_ix(dp, np, d->source))
             dp[np++] = d->source;
         Au_t ty = fmt_type_of(d);
@@ -2247,10 +2254,10 @@ void silver_write_fmt(silver a, array toks) {
 
     // line-major: bucket the tokens by their 1-based source line
     u32 nlines = 0;
-    each(toks, token, t) if (t->line >= 1 && (u32)t->line > nlines) nlines = (u32)t->line;
+    each(toks, token, t) if (t->line >= 1 && fmt_mine(t, src) && (u32)t->line > nlines) nlines = (u32)t->line;
     u32* lcount = calloc(nlines ? nlines : 1, 4);
     u32  nv = 0;
-    each(toks, token, t) if (t->line >= 1) { lcount[t->line - 1]++; nv++; }
+    each(toks, token, t) if (t->line >= 1 && fmt_mine(t, src)) { lcount[t->line - 1]++; nv++; }
 
     u32  total = 4 + 4 + cl + 8 + ptotal + 4 + nlines * 4 + nv * 32;
     unsigned char* b = malloc(total);
@@ -2276,7 +2283,7 @@ void silver_write_fmt(silver a, array toks) {
         o += 4 + lcount[L] * 32;
     }
     each(toks, token, t) {
-        if (t->line < 1) continue;
+        if (t->line < 1 || !fmt_mine(t, src)) continue;
         Au_t d = t->decl;
         u32  px = 0, dln = 0;                   // 1-based; 0 = resolves nowhere
         if (d && d->source && d->src_line > 0) {
@@ -2471,18 +2478,17 @@ static void uninstall_products(silver a) {
     exit(0);
 }
 
-// a cached build never parsed the app element: the host binary beside the
-// product says it is live, and that host is what tests, ships and runs
-static void silver_recover_live(silver a) {
-    if (((aether)a)->is_live || a->is_external) return;
-    // the same app_ext the host was written with, or a cached run finds
-    // nothing and silver exits 0 having neither built nor launched
+// A plain app is its own product. A live app has a host.
+static bool silver_recover_app(silver a) {
+    if (a->is_external) return false;
+    if (((aether)a)->is_live) return true;
     path host = f(path, "%o/%o%s%s", a->build_dir, a->name,
         silver_build_tag(a), app_ext);
-    if (file_exists("%o", host)) {
-        ((aether)a)->is_live = true;
-        if (!a->live_binary) a->live_binary = hold(host);
-    }
+    if (!file_exists("%o", host)) return false;
+    if (a->product && !strcmp(host->chars, a->product->chars)) return true;
+    ((aether)a)->is_live = true;
+    if (!a->live_binary) a->live_binary = hold(host);
+    return true;
 }
 
 
@@ -2529,9 +2535,8 @@ static void silver_live_run(silver a) {
         verify(cov, "coverage: silver_coverage_run not found in %o", a->product);
         exit(cov());
     }
-    silver_recover_live(a);
-    // --build compiles only: skip launching the app (a bare `silver <app>` runs it).
-    if (!a->build && (a->run || (((aether)a)->is_live && !a->is_external))) {
+    bool runnable = silver_recover_app(a);
+    if (!a->build && (a->run || runnable)) {
         int n = a->run ? len(a->run) : 0;
         char** argv = calloc(n + 4, sizeof(char*));
         path run_binary = a->live_binary ? a->live_binary : a->product;
@@ -3483,7 +3488,7 @@ static void silver_run_tests(silver a) {
 // the ABI of what silver emits: bump it when object layouts, method
 // slots, calls or the runtime calls change. a fix that leaves the
 // emitted code as it was keeps it, and nothing rebuilds for it
-#define SILVER_ABI 3
+#define SILVER_ABI 4
 
 // the stamp a product is built under: the number above, and a hash
 // of Au's own headers (its object layout), so that never goes unseen
@@ -4404,7 +4409,7 @@ AU_EXPORT void silver_init(silver a) {
         // the host is what tests and ships: know it before either.
         // --build reaches here with is_live unset, so recover FIRST or the
         // launcher below is skipped and a silver-host.c edit never takes
-        silver_recover_live(a);
+        silver_recover_app(a);
         if (((aether)a)->is_live) {
             // with app_ext missing this never found the host, so a cached build
             // silently SKIPPED recompiling it -- an edit to silver-host.c only
@@ -6186,6 +6191,17 @@ static Au_t vec_elem_of(etype t) {
     return m ? m : typeid(Au);
 }
 
+// an element type for vec T: canonical, but an alias that says what
+// its own elements are (alias names : vec string) stays itself
+static etype vec_elem_keep(etype t) {
+    if (!t) return null;
+    Au_t ea = t->autype;
+    while (ea && ea->member_type == AU_MEMBER_VAR) ea = ea->src;
+    if (ea && ea->is_alias && ea->meta.a) return t;
+    etype c = canonical(t);
+    return c ? c : t;
+}
+
 // the vector type carrying T as its meta
 static etype vector_etype(silver a, Au_t elem) {
     etype vt = etype_prep((aether)a, typeid(vector));
@@ -7150,7 +7166,7 @@ enode silver_read_enode(silver a, etype mdl_expect, bool from_ref, bool load) { 
     if (!cmode && (read_if(a, "vec") || read_if(a, "new"))) {
         etype mdl = read_etype(a, null);
         validate(mdl, "expected element type after %o", element(a, -1));
-        etype mdl_c = canonical(mdl);
+        etype mdl_c = vec_elem_keep(mdl);
         enode esize = null;
         shape sh  = null;
         array seeds = null;
@@ -7209,9 +7225,17 @@ enode silver_read_enode(silver a, etype mdl_expect, bool from_ref, bool load) { 
             }
             enode vec = e_create(a, pt, null, false);
             vec->meta_a = (Au)elem;
+            // a seed that is itself a vector is ONE element (pushed);
+            // += would add its elements one by one
+            Au_t eau = au_arg_type((Au)elem);
+            efunc f_push = (eau && au_is_vector(eau)) ?
+                (efunc)u(efunc, find_member(typeid(vector), "push",
+                    AU_MEMBER_FUNC, 0, true)) : null;
             if (seeds)
-                each(seeds, enode, s)
-                    e_assign((aether)a, vec, (Au)s, OPType__assign_add);
+                each(seeds, enode, s) {
+                    if (f_push) e_fn_call(a, f_push, a(vec, s), false, false);
+                    else e_assign((aether)a, vec, (Au)s, OPType__assign_add);
+                }
             return vec;
         }
         // a shaped vec is the vector class sized to the shape: count is
@@ -8513,9 +8537,18 @@ void aether_emit_block_probe(silver, i32);
 enode parse_statements(silver a) { sequencer
     statements st = new(statements, mod, (aether)a, autype, def(top_scope(a), null, AU_MEMBER_NAMESPACE, 0));
     push_scope(a, (Au)st, 21);
-    enode vr = null;
+    enode vr    = null;
+    bool  ended = false;
     while (peek(a)) {
-        vr = parse_statement(a);
+        // a return ends its block: anything after it is never
+        // reached, and its code would land past the terminator (only
+        // a statement of this block that is a return: a nested block
+        // hands its last node up, so the node does not tell)
+        validate(!ended,
+            "unreachable: a statement after this block's return");
+        token head = peek(a);
+        vr    = parse_statement(a);
+        ended = head && eq(head, "return");
     }
     pop_scope(a);
     return vr;
@@ -8998,7 +9031,7 @@ etype read_etype(silver a, array* p_expr) { sequencer
             pop_tokens(a, false);
             return null;
         }
-        etype ec = canonical(elem);
+        etype ec = vec_elem_keep(elem);
         pop_tokens(a, true);
         etype vt = etype_prep((aether)a, typeid(vector));
         return etype(mod, (aether)a, autype, vt->autype,
@@ -14663,7 +14696,14 @@ enode parse_return(silver a) {
     etype parse_type = rtype && canonical(rtype)->autype->is_scalar ?
         u(etype, canonical(rtype)->autype->src) : rtype;
     efunc ctx   = context_func(a);
-    consume(a, Syntax__keyword);
+    token rt9   = consume(a, Syntax__keyword);
+    // a function returning none takes no value: a word after its
+    // return on the line would be read as a statement of its own
+    token nx9   = peek(a);
+    validate(!is_v || !nx9 || !rt9 || nx9->line != rt9->line ||
+             eq(nx9, "]") || eq(nx9, ")") || eq(nx9, ","),
+        "%o returns none: its return takes no value",
+        ctx ? (Au)string(ctx->autype->ident) : (Au)string("this function"));
     a->expr_level++;
     enode expr  = is_v ? null : parse_expression(a,
         parse_type, false, true);
@@ -15318,7 +15358,11 @@ enode silver_parse_member_expr(silver a, enode mem, bool in_ref) { sequencer
         // a vector of packed elements (non-class) indexes its origin
         // inline; class elements go through the getter/setter (held refs)
         Au_t velem = (au_rec && au_is_vector(au_rec)) ? vec_elem_of((etype)mem) : null;
-        bool vec_packed = velem && !velem->is_class;
+        // an element alias (names : vec string) packs as what it names
+        Au_t vreal = velem;
+        while (vreal && vreal->is_alias && vreal->src && vreal->src != vreal)
+            vreal = vreal->src;
+        bool vec_packed = vreal && !vreal->is_class;
         if (vec_packed || (is_indexable_ptr && !inherits(au_rec, typeid(collective)) && !has_getter)) {
             r = null;
         } else if (r) {
@@ -15387,6 +15431,17 @@ enode silver_parse_member_expr(silver a, enode mem, bool in_ref) { sequencer
                         index_expr->loaded = false;
                         index_expr = e_load((aether)a, index_expr, null);
                     }
+                } else if (meta_a && !index_expr->meta_a) {
+                    // typed already (a vector's getter), the element's
+                    // own element type still rides on it: a vec of
+                    // vec string indexed twice reads strings
+                    Au_t ma = meta_a;
+                    while (ma && ma->is_alias && !ma->meta.a && ma->src)
+                        ma = ma->src;
+                    if (ma && ma->meta.a) {
+                        index_expr->meta_a = (Au)ma->meta.a;
+                        index_expr->meta_b = ma->meta.b;
+                    }
                 }
             }
 
@@ -15414,6 +15469,13 @@ enode silver_parse_member_expr(silver a, enode mem, bool in_ref) { sequencer
             }
         }
         pop_tokens(a, true);
+        // a[ i ][ j ]: index what the index gave (same line), as a
+        // call's result is
+        token close8 = element(a, -1);
+        token open8  = peek(a);
+        if (index_expr && !is_cmode(a) && open8 && close8 &&
+                open8->line == close8->line && eq(open8, "["))
+            return parse_member_expr(a, index_expr, in_ref);
         return index_expr;
     } else if (is_macro) {
 
@@ -16178,6 +16240,18 @@ etype silver_read_def(silver a, interface access) {
             if (alias_au->is_pointer)
                 target = pointer((aether)a, (Au)target);
             alias_au->src = target->autype;
+            // a target that says what its elements are (vec string)
+            // keeps that on the alias itself, as a deferred alias does:
+            // a vec of the alias then still knows its strings
+            if (!alias_au->is_pointer && target->meta_a) {
+                alias_au->meta.a = (Au_t)target->meta_a;
+                alias_au->meta.b = target->meta_b;
+                etype ealias = etype(mod, (aether)a, autype, alias_au,
+                    meta_a, (Au)alias_au->meta.a, meta_b, alias_au->meta.b);
+                etype_register((aether)a, (Au)alias_au, (Au)hold(ealias), true);
+                e_typeid((aether)a, u(etype, alias_au));
+                return ealias;
+            }
             etype_register((aether)a, (Au)alias_au, (Au)hold(target), false);
             return target;
         }

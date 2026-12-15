@@ -94,7 +94,8 @@ element PopMenu
                 icon: ic, label: it.label, act: it.act, on: it.on,
                 danger: it.danger, still: st, edged: i > 0,
                 first_row: i == 0, last_row: i == n - 1,
-                lone: n == 1, hint: it.field, lit: i == chosen ]
+                lone: n == 1, hint: it.field, lit: i == chosen,
+                heading: it.note && !it.field ]
             if [ it.field ]
                 e[ 'field' ] = PopEntry [
                     area: Region [ 'l50px t{y + 8.0}px r8px h30px' ],
@@ -155,9 +156,18 @@ Button PopRow
     public hint      : bool
     # chosen by the arrows from the text box
     public lit       : bool
+    # a heading: across the whole width, over the icon column
+    public heading   : bool
     icon_fit : 0.6
 
     style : CSS {
+        # a heading's ground, over the icon column, and its line
+        # under it across the whole width
+        layers.hbase:
+            fill_color: #0000
+        layers.hline:
+            area: l0 b1px r0 b0
+            fill_color: #0000
         layers.body:
             fill_color: #0000
             radius: 0
@@ -205,17 +215,30 @@ Button PopRow
             layers.face:
                 label_color: #ffffff66
                 label_offset: 14.0 0.0
+        :heading
+            layers.hbase:
+                fill_color: #1c1830
+            layers.hline:
+                fill_color: #ffffff14
+            layers.sep:
+                area: l0 t0 r0 h1px
         :hint
             layers.face:
                 label_color: #0000
         :first_row
             layers.body:
                 radius: 8 8 0 0
+            layers.hbase:
+                radius: 8 8 0 0
         :last_row
             layers.body:
                 radius: 0 0 8 8
+            layers.hbase:
+                radius: 0 0 8 8
         :lone
             layers.body:
+                radius: 8
+            layers.hbase:
                 radius: 8
     }
 

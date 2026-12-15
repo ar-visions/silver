@@ -108,6 +108,10 @@ typedef struct {
     volatile int32_t verdict;   // 0 unset, >0 exit code+1, <0 -signal, -1000 build failed
     volatile int32_t flags;     // HOST_APP_* launch flags; never in the name
     char name[1024];            // "module [flags] [default-arg]" to spawn
+    // a share asked of this supervisor (host_app_share): the path,
+    // writable or not; state 0 none, 1 asked, 2 mounted, 3 failed
+    char share[4096];
+    volatile int32_t share_rw, share_state;
 } HostApp;
 #define HOST_APP_DEBUG       1  // the app stops before init so orbiter can attach lldb
 #define HOST_APP_CLEAN       2  // a full --clean rebuild before the spawn
@@ -153,6 +157,7 @@ static HostShared* shm_map(int fd, size_t* mapped) {
 
 static int rebuild_blocking(const char* name, int clean);
 #if defined(__linux__)
+static void share_serve(int k);
 // a bound app's line to its holder, which runs its builds
 static int g_broker = -1;
 static int broker_build_wait(int block, int* st);
@@ -783,8 +788,12 @@ static int supervise_wait(int argc, char** argv, const char* appname,
         // shortens the poll tick; state==1 in a slot is the request itself.
         int spawned = 0;
         int cap = shm_cap();
-        for (int k = 1; k < cap; k++)
+        for (int k = 1; k < cap; k++) {
             if (g_shm->app[k].state == 1) { spawn_slot_app(k, bindir); spawned = 1; }
+#if defined(__linux__)
+            if (g_shm->app[k].share_state == 1) share_serve(k);
+#endif
+        }
         int   st = 0;
         // WUNTRACED: a frozen peer (crash handler raised SIGSTOP) reports here
         pid_t r  = waitpid(-1, &st, WNOHANG | WUNTRACED);
@@ -1823,26 +1832,23 @@ static pid_t view_holder(pid_t p) {
     return 0;
 }
 
-// --view-share <pid> <app> <file> [rw]; --view-unshare <path>
-static int view_share(int argc, char** argv) {
-    int take = strcmp(argv[1], "--view-share") == 0;
-    if (argc < 5) {
-        fprintf(stderr, "%s <pid> <app> <file|name>\n", argv[1]);
-        return 2;
-    }
+// a file into (take) or out of an app's view, at its own path there;
+// this process enters the view's namespaces: a child of the caller
+static int view_share_do(pid_t app, const char* name, const char* file,
+                         int rw, int take) {
     char src[4096] = "", at[4600], ns[64];
     struct stat st;
-    if (take && (!realpath(argv[4], src) || stat(src, &st) != 0)) {
-        fprintf(stderr, "view: no file %s\n", argv[4]);
+    if (take && (!realpath(file, src) || stat(src, &st) != 0)) {
+        fprintf(stderr, "view: no file %s\n", file);
         return 1;
     }
-    pid_t hold = view_holder(atoi(argv[2]));
+    pid_t hold = view_holder(app);
     if (!hold) {
-        fprintf(stderr, "view: %s is not a bound app\n", argv[2]);
+        fprintf(stderr, "view: %d is not a bound app\n", (int)app);
         return 1;
     }
     // a share is at its own path in the view
-    if (!take) snprintf(src, sizeof(src), "%s", argv[4]);
+    if (!take) snprintf(src, sizeof(src), "%s", file);
     snprintf(at, sizeof(at), VIEW_ROOT "%s", src);
     snprintf(ns, sizeof(ns), "/proc/%d/ns/user", (int)hold);
     int userns = open(ns, O_RDONLY | O_CLOEXEC);
@@ -1850,7 +1856,7 @@ static int view_share(int argc, char** argv) {
     int mntns = open(ns, O_RDONLY | O_CLOEXEC);
     if (userns < 0 || mntns < 0 || setns(userns, CLONE_NEWUSER) != 0 ||
         setns(mntns, CLONE_NEWNS) != 0) {
-        fprintf(stderr, "view: cannot enter %s's view: %s\n", argv[3],
+        fprintf(stderr, "view: cannot enter %s's view: %s\n", name,
             strerror(errno));
         return 1;
     }
@@ -1864,10 +1870,49 @@ static int view_share(int argc, char** argv) {
         rmdir(at);
         return 0;
     }
-    int rw = argc > 5 && strcmp(argv[5], "rw") == 0;
     if (view_graft(src, at, S_ISDIR(st.st_mode), rw) != 0) return 1;
-    printf("%s\n", src);
     return 0;
+}
+
+// --view-share <pid> <app> <file> [rw]; --view-unshare <pid> <app> <path>
+static int view_share(int argc, char** argv) {
+    int take = strcmp(argv[1], "--view-share") == 0;
+    if (argc < 5) {
+        fprintf(stderr, "%s <pid> <app> <file|name>\n", argv[1]);
+        return 2;
+    }
+    int rw = argc > 5 && strcmp(argv[5], "rw") == 0;
+    return view_share_do((pid_t)atoi(argv[2]), argv[3], argv[4], rw, take);
+}
+
+// a slot's share request (host_app_share): a child of this
+// supervisor enters the app's view and mounts it; the state says
+static void share_serve(int k) {
+    HostApp* ap = &g_shm->app[k];
+    char file[4096], name[256];
+    snprintf(file, sizeof(file), "%s", (const char*)ap->share);
+    snprintf(name, sizeof(name), "%s", (const char*)ap->name);
+    char* sp = strchr(name, ' ');
+    if (sp) *sp = 0;
+    char* sl = strrchr(name, '/');
+    const char* app = sl ? sl + 1 : name;
+    int rc = 1;
+    if (ap->app_pid > 0) {
+        pid_t c = fork();
+        if (c == 0)
+            _exit(view_share_do((pid_t)ap->app_pid, app, file,
+                ap->share_rw, 1));
+        if (c > 0) {
+            int st = 0;
+            while (waitpid(c, &st, 0) < 0 && errno == EINTR) {}
+            rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+        }
+    }
+    if (rc == 0)
+        fprintf(stderr, "silver-host: %s shared into %s's view\n", file,
+            app);
+    __sync_synchronize();
+    ap->share_state = rc == 0 ? 2 : 3;
 }
 
 static int bound_under(const char* p, const char* dir) {
@@ -2926,15 +2971,16 @@ int main(int argc, char** argv) {
     // debug launch: orbiter may attach. on Linux it attaches once the app
     // is up (lldb attached during its start loops on SIGSTOP); elsewhere
     // the app parks here until orbiter continues it (SIGCONT)
-    if (getenv("SILVER_DEBUG")) {
-        // orbiter is a sibling, not our ancestor — yama scope 1 blocks it
 #ifdef __linux__
-        prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+    // orbiter is a sibling: pause attaches to any run, not
+    // only a debug launch (yama scope 1 refuses it otherwise)
+    prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
 #else
+    if (getenv("SILVER_DEBUG")) {
         fprintf(stderr, "silver-host: SILVER_DEBUG — pid %d stopped before init for attach\n", (int)getpid());
         raise(SIGSTOP);
-#endif
     }
+#endif
     if (do_init) do_init();
     {
         char app_lib[4096];

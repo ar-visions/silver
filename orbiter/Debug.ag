@@ -121,12 +121,10 @@ func orbiter.rec_start [ av: AppView, file: path ]
         rec_iid = av.iid
         # the take's folder into the app's view, writable: from its
         # view it reaches only silver's folder and its own home
-        share_rw[ av, (file) ? file.parent_dir[] : dir ]
-        sk : string av.sock_name[]
-        mic : string [ (record_mic) ? 'true' : 'false' ]
-        agent_sock_send[ sk.chars, 'set rec_qp {rec_qp_name[]}\n' ]
-        agent_sock_send[ sk.chars, 'set record_mic {mic}\n' ]
-        agent_sock_send[ sk.chars, 'record {dir}\n' ]
+        av.share[ (file) ? file.parent_dir[] : dir, true ]
+        av.set_live[ 'rec_qp', rec_qp_name[] ]
+        av.set_live[ 'record_mic', (record_mic) ? 'true' : 'false' ]
+        av.record_to[ '{dir}' ]
     el
         rec_iid = -1
         record = '{dir}'
@@ -136,13 +134,11 @@ func orbiter.rec_stop []
         record = null
     el [ rec_iid >= 0 ]
         av : AppView instance_by[ rec_iid ]
-        if [ av && !av.ended && av.slot >= 0 ]
-            agent_sock_send[ av.sock_name[].chars, 'record stop\n' ]
+        if [ av && !av.ended && av.slot >= 0 ] av.record_to[ '' ]
     rec_iid  = -2
     rec_pane = -1
 
-# the take's clock in the record tab, a second at a time; an app
-# that ended took its take with it
+# A recording ends with the app that owns it.
 func orbiter.rec_tick []
     if [ rec_iid == -2 ] return
     if [ rec_iid >= 0 ]
@@ -154,7 +150,7 @@ func orbiter.rec_tick []
     sec : i64 [ (epoch_millis[] - rec_from) / 1000 ]
     if [ sec != rec_sec ]
         rec_sec = sec
-        if [ (rec_open || sys_view == 'display'
+        if [ (sys_view == 'display'
               || (sys_rec_by && sys_rec_by.count > 0)) && ux ]
             ux.restyle = true
 
@@ -312,6 +308,9 @@ func orbiter.rec_setting_set [ name: string, v: string ] -> bool
 # the callstack is read from lldb once per stop; every render reads
 # the cache
 func orbiter.debug_frames [] -> vec Au
+    # running again: no stack (the last stop's frames are gone)
+    dv : dbg active_debugger[]
+    if [ !dv || dv.running ] return vec Au []
     return (frame_cache) ? frame_cache : vec Au []
 
 # a console the project's agi declares: a view name of ours
@@ -385,20 +384,6 @@ func orbiter.console_cmd [ mod: string ] -> string
         n += 1
     return (n > 0) ? '{c} & wait' : c
 
-# a task's buttons on the bottom bar: its log, then pause while
-# it runs (the debugger attaches), the steps once stopped
-func orbiter.debug_acts [ av: AppView ] -> vec string
-    out : vec string []
-    if [ !av || av.ended || av.held || !av.started ] return out
-    out.push[ 'console' ]
-    if [ stopped_at[ av ] ]
-        for [ ac: string ] in vec string [] [ 'continue',
-                'step_next', 'step_in', 'step_out' ]
-            out.push[ ac ]
-        return out
-    out.push[ 'pause' ]
-    return out
-
 # every debugger takes the console's assembly switch
 func orbiter.asm_sync []
     if [ !debuggers ] return
@@ -435,25 +420,31 @@ func orbiter.err_text_for [ p: path ] -> string
 func orbiter.err_line_no [] -> i32
     return err_line
 
-# a window's console is up
-func orbiter.con_up [ pi: i32 ] -> bool
-    if [ !con_panes ] return false
-    for [ c: i32 ] in con_panes
-        if [ c == pi ] return true
-    return false
-
-# a window's console up, or down
+# Opening the IDE stops a release build.
 func orbiter.con_flip [ pi: i32 ]
-    was : vec i32 [ con_panes ]
-    con_panes = vec i32 []
-    for [ c: i32 ] in was
-        if [ c != pi ] con_panes.push[ c ]
-    if [ con_panes.count == was.count ] con_panes.push[ pi ]
+    win_size[]
+    if [ pi < 0 || pi >= win_ide.count ] return
+    up : !win_ide[ pi ]
+    win_ide[ pi ] = up
+    av : AppView pane_av[ pi ]
+    if [ !av || av.failed[] ] return
+    if [ up ]
+        if [ av.debug_build || av.held || av.ended ] return
+        instance_action[ pane_at[ pi ], av, 'stop' ]
+        pane_show_code[ pi ]
+        return
+    if [ av.held || av.ended || av.debug_build ]
+        if [ av.app_mod ] stop_debug[ dbg_key[ av ] ]
+        av.restart*[ false ]
+        av.debug_build = false
+        av.held        = false
+    pane_front[ pi, true ]
 
 # a window's console up (its band's link to what the app said)
 func orbiter.console_show [ pi: i32 ]
-    if [ !con_up[ pi ] ] con_flip[ pi ]
-    con_dbg = false
+    if [ !ide_on[ pi ] ] gear_press[ pi, false ]
+    con_band = true
+    con_dbg  = false
     if [ ux ] ux.restyle = true
 
 # the window's console, the last line holding key chosen and in
@@ -482,17 +473,522 @@ func orbiter.console_sid [ pi: i32 ] -> string
 
 # a line typed at the console's foot: lldb's in the debugger's
 # console, else the selected app's standard input
-# a typed line has somewhere to go: the debugger, or the pane's
+# a typed line has somewhere to go: the debugger, or the window's
 # running app's standard input
 func orbiter.console_takes [ pi: i32 ] -> bool
     if [ con_dbg ] return true
     av : AppView pane_inst[ pi ]
     return av && !av.ended && av.slot > 0 && av.app_mod
 
+# a line into the window's console: its app's log, as typed lines
+func orbiter.con_log_line [ pi: i32, text: string ]
+    av : AppView pane_inst[ pi ]
+    if [ !av || av.slot <= 0 || !av.app_mod ] return
+    lp : string '{install_root[]}/tmp/{av.app_mod}.{av.slot}.log'
+    lf : i32 open[ lp.chars, O_WRONLY | O_APPEND ]
+    if [ lf < 0 ] return
+    ln : string '{text}\n'
+    write[ lf, ln.chars, ln.count ]
+    close[ lf ]
+
+# the first message a window's app session starts with: the app,
+# where it is, how it ran, the rules; then it waits for the issue
+# the module a window is about: its running app's, else the one its
+# code file belongs to (a module's folder holds <name>.ag); '' none
+func orbiter.pane_mod [ pi: i32 ] -> string
+    av : AppView pane_inst[ pi ]
+    if [ av && av.app_mod && av.app_mod.count > 0 ] return av.app_mod
+    sp : path pane_mod_src[ pi ]
+    if [ !sp ] return ''
+    dn : string sp.parent_dir[].filename[]
+    mf : path '{sp.directory[]}/{dn}.ag'
+    return (mf.exists[]) ? dn : sp.stem[]
+
+# that module's source: its app's, else the window's code file
+func orbiter.pane_mod_src [ pi: i32 ] -> path
+    av : AppView pane_inst[ pi ]
+    own : path (av) ? av_code[ av ] : null
+    if [ own ] return own
+    ed : Editor pane_at[ pi ]
+    if [ ed && ed.src && ed.src.ext[] == 'ag' ] return ed.src
+    return null
+
+# the first message a window's app session starts with: the app,
+# where it is, how it ran, the rules; then it waits for the issue
+func orbiter.app_context [ pi: i32, root: string ] -> string
+    av : AppView pane_inst[ pi ]
+    md : string pane_mod[ pi ]
+    own : path pane_mod_src[ pi ]
+    src : string [ (own) ? '{own}' : '(no source found)' ]
+    lg : string [ (av && av.slot > 0)
+        ? '{install_root[]}/tmp/{md}.{av.slot}.log' : '(not running)' ]
+    nt : string [ (av && av.note && av.note.count > 0)
+        ? av.note : 'none' ]
+    ag : path '{root}/AGENTS.md'
+    own_rules : string [ (ag.exists[]) ? ' and {ag}' : '' ]
+    tx : string {
+        You are working on {md}, a silver module run in orbiter.
+        Its source: {src}
+        Its folder (your working folder): {root}
+        Its log while it runs: {lg}
+        Its last problem: {nt}
+        The rules, to read first: {startup_path}/AGENTS.md,
+        {startup_path}/LANGUAGE.md{own_rules}.
+        Fix only what is asked, then stop and say what you changed.
+        Say you are ready, then wait for the first request.
+    }
+    return tx.trim[]
+
+# a new agent session for a window's app: in its folder, told about
+# it; this app's sessions keep it (its console lists them)
+func orbiter.app_session_new [ pi: i32, pick: string ] -> string
+    md : string pane_mod[ pi ]
+    if [ md.count == 0 ]
+        home_why = 'this window shows no app or module'
+        return ''
+    if [ !pick || pick.count == 0 ]
+        home_why = 'no agent picked'
+        return ''
+    own : path pane_mod_src[ pi ]
+    root : string [ (own) ? '{own.directory[]}' : '{startup_path}' ]
+    an : string home_pick_agent[ pick ]
+    mo : string home_pick_model[ pick ]
+    if [ !home_order ] home_order = vec string []
+    nm : string md
+    n : i32 [ 2 ]
+    while [ home_order.index_of[ nm ] >= 0 ]
+        nm = '{md}-{n}'
+        n += 1
+    home_sized = true
+    home_launch_at[ nm, an, mo, '', root, app_context[ pi, root ] ]
+    home_sized = false
+    if [ !home_session[ nm ] ]
+        if [ !home_why || home_why.count == 0 ]
+            home_why = '{an} did not start in {root}'
+        return ''
+    if [ !app_sess ] app_sess = vec string []
+    app_sess.push[ '{md}|{nm}' ]
+    home_open = ''
+    save_session[]
+    return nm
+
+# the console's +: which agent and model the new session runs,
+# claude's first; the last one used first of all
+func orbiter.app_agent_menu [ pi: i32 ]
+    ch : vec string home_choices[]
+    if [ ch.count == 0 ]
+        log 'orbiter: no agent installed'
+        return
+    vals : vec string []
+    lead : vec string [] [ agent_last, 'claude' ]
+    for [ ld: string ] in lead
+        for [ c: string ] in ch
+            if [ ld && home_pick_agent[ c ] == ld
+                 && vals.index_of[ c ] < 0 ]
+                vals.push[ c ]
+    for [ c: string ] in ch
+        if [ vals.index_of[ c ] < 0 ] vals.push[ c ]
+    con_pick_pane = pi
+    agent_pop     = vals
+    # opened by orbiter's own press handling, past its shut check:
+    # the next press away shuts it
+    agent_pop_new = false
+    agent_pop_x   = (ux) ? ux.last_move.x : 0.0
+    agent_pop_y   = (ux) ? ux.last_move.y : 0.0
+    force_update[]
+
+# the agents header's popup: this app's running sessions, each
+# agent's models under its name, and the current one's end
+func orbiter.agent_pop_open [ pi: i32 ]
+    con_pick_pane = pi
+    agent_pop     = vec string [] [ 'open' ]
+    agent_pop_new = false
+    agent_pop_x   = (ux) ? ux.last_move.x : 0.0
+    agent_pop_y   = (ux) ? ux.last_move.y : 0.0
+    force_update[]
+
+func orbiter.agent_pop_items [] -> vec PopItem
+    out : vec PopItem []
+    pi : i32 con_pick_pane
+    ss : vec string app_sessions[ pi ]
+    if [ ss.count > 0 ]
+        out.push[ PopItem [ label: 'running', note: true ] ]
+        for [ nm: string ] in ss
+            mo : string home_model_of[ nm ]
+            out.push[ PopItem [ act: 'run:{nm}', on: nm == con_agent_of[ pi ],
+                label: (mo.count > 0) ? '{home_title[ nm ]}  ·  {mo}'
+                    : home_title[ nm ] ] ]
+    ch : vec string agent_choices[]
+    seen : vec string []
+    for [ c: string ] in ch
+        an : string home_pick_agent[ c ]
+        if [ seen.index_of[ an ] >= 0 ] continue
+        seen.push[ an ]
+        out.push[ PopItem [ label: an, note: true ] ]
+        for [ c2: string ] in ch
+            if [ home_pick_agent[ c2 ] != an ] continue
+            m2 : string home_pick_model[ c2 ]
+            out.push[ PopItem [ act: c2,
+                label: (m2.count > 0) ? m2 : 'default' ] ]
+    if [ con_agent_of[ pi ].count > 0 ]
+        out.push[ PopItem [ label: 'End this agent', act: 'end',
+            danger: true ] ]
+    return out
+
+func orbiter.agent_pop_pick [ act: string :: o: orbiter ] -> none
+    pi : i32 o.con_pick_pane
+    if [ act == 'end' ]
+        o.app_session_end[ o.con_agent_of[ pi ] ]
+    el [ act.starts_with[ 'run:' ] ]
+        o.con_agent_set[ pi, act.mid[ 4, act.count - 4 ] ]
+    el
+        nn : string o.app_session_new[ pi, act ]
+        if [ nn.count > 0 ] o.con_agent_set[ pi, nn ]
+        el log 'orbiter: the agent did not start ({o.home_why})'
+    # an agent picked: the side shows it (in IDE mode)
+    if [ act != 'end' ]
+        if [ !o.ide_on[ pi ] ] o.gear_press[ pi, false ]
+        o.side_off = false
+    o.agent_pop = null
+    o.force_update[]
+
+func orbiter.agent_pop_quit [ :: o: orbiter ] -> none
+    o.agent_pop = null
+    o.tab_pop   = null
+    o.force_update[]
+
+# a session tab's menu: show it, or end it
+func orbiter.tab_pop_items [] -> vec PopItem
+    out : vec PopItem []
+    out.push[ PopItem [ label: home_title[ tab_pop ], note: true ] ]
+    out.push[ PopItem [ label: 'Show', act: 'show' ] ]
+    out.push[ PopItem [ label: 'End session', act: 'end',
+        danger: true ] ]
+    return out
+
+func orbiter.tab_pop_pick [ act: string :: o: orbiter ] -> none
+    nm : string o.tab_pop
+    if [ act == 'end' ] o.app_session_end[ nm ]
+    el [ act == 'show' ] o.con_agent_set[ o.con_pick_pane, nm ]
+    o.tab_pop = null
+    o.force_update[]
+
+# a session ended: its agent, its tab, its place in the app's list
+func orbiter.app_session_end [ nm: string ]
+    if [ !nm || nm.count == 0 ] return
+    home_end[ nm ]
+    if [ app_sess ]
+        kept : vec string []
+        for [ e: string ] in app_sess
+            at : i32 [ e.index_of[ '|' ] ]
+            if [ at > 0 && e.mid[ at + 1, e.count - at - 1 ] == nm ]
+                continue
+            kept.push[ e ]
+        app_sess = kept
+    if [ pane_agent ]
+        for [ i: i32 0, i < pane_agent.count, i += 1 ]
+            if [ pane_agent[ i ] == nm ] pane_agent[ i ] = ''
+    save_session[]
+    if [ ux ] ux.restyle = true
+
+# the callstack's menu: how its frames read (machine code steps,
+# and frames with no source shown as their instructions)
+func orbiter.stack_pop_items [] -> vec PopItem
+    out : vec PopItem []
+    out.push[ PopItem [ label: 'Frames with no source', act: 'unknown',
+        on: stack_unknown ] ]
+    out.push[ PopItem [ label: 'Machine code', act: 'asm',
+        on: con_asm ] ]
+    return out
+
+func orbiter.stack_pop_pick [ act: string :: o: orbiter ] -> none
+    if [ act == 'unknown' ]
+        o.stack_unknown = !o.stack_unknown
+    el [ act == 'asm' ]
+        o.con_asm = !o.con_asm
+        o.asm_sync[]
+        d : dbg o.active_debugger[]
+        if [ d ] d.show[]
+    o.stack_pop = false
+    o.force_update[]
+
+# the console's menu: what it shows, and clearing it
+func orbiter.out_pop_items [] -> vec PopItem
+    out : vec PopItem []
+    out.push[ PopItem [ label: 'Standard output', act: 'out',
+        on: !con_dbg ] ]
+    out.push[ PopItem [ label: 'lldb', act: 'lldb', on: con_dbg ] ]
+    out.push[ PopItem [ label: 'Clear', act: 'clear' ] ]
+    return out
+
+func orbiter.out_pop_pick [ act: string :: o: orbiter ] -> none
+    if [ act == 'out' ] o.con_dbg = false
+    el [ act == 'lldb' ] o.con_dbg = true
+    el [ act == 'clear' ]
+        cc : ConsoleSession (o.ed_sessions)
+            ? o.ed_sessions[ o.console_sid[ o.out_pop_pane ] ] : null
+        if [ cc ] cc.clear_log[]
+        if [ o.con_dbg ] o.dbg_lines = list string []
+        if [ o.ux ] o.dirty_consoles[ o.ux.root ]
+    o.out_pop = false
+    o.force_update[]
+
+func orbiter.out_pop_quit [ :: o: orbiter ] -> none
+    o.out_pop = false
+    o.force_update[]
+
+func orbiter.stack_pop_quit [ :: o: orbiter ] -> none
+    o.stack_pop = false
+    o.force_update[]
+
+# a typed line's Enter, once its text has landed in the agent
+func orbiter.con_enter_tick []
+    if [ !con_enter || con_enter.count == 0 ] return
+    if [ epoch_millis[] < con_enter_ms ] return
+    hs : ConsoleSession home_session[ con_enter ]
+    con_enter = ''
+    if [ hs ] hs.write_input[ '\r' ]
+
+# a window's app's sessions still running, oldest first
+func orbiter.app_sessions [ pi: i32 ] -> vec string
+    out : vec string []
+    md : string pane_mod[ pi ]
+    if [ md.count == 0 || !app_sess ] return out
+    for [ e: string ] in app_sess
+        at : i32 [ e.index_of[ '|' ] ]
+        if [ at <= 0 ] continue
+        if [ e.mid[ 0, at ] != md ] continue
+        nm : string e.mid[ at + 1, e.count - at - 1 ]
+        if [ home_session[ nm ] ] out.push[ nm ]
+    return out
+
+# an agent session's agent (claude, codex ...)
+func orbiter.home_agent_of [ nm: string ] -> string
+    if [ !home_agent || !home_agent.contains[ nm ] ] return nm
+    return home_agent[ nm ]
+
+# the window's app's last session of agent an ('' none)
+func orbiter.app_agent_of [ pi: i32, an: string ] -> string
+    out : string ''
+    for [ nm: string ] in app_sessions[ pi ]
+        if [ home_agent_of[ nm ] == an ] out = nm
+    return out
+
+# the agent a window's console shows ('' none, or its session gone)
+func orbiter.con_agent_of [ pi: i32 ] -> string
+    if [ !pane_agent || pi < 0 || pi >= pane_agent.count ] return ''
+    nm : string pane_agent[ pi ]
+    if [ !nm || nm.count == 0 || !home_session[ nm ] ] return ''
+    return nm
+
+# a window's console shows that agent ('' its app's log again)
+func orbiter.con_agent_set [ pi: i32, nm: string ]
+    if [ pi < 0 ] return
+    if [ !pane_agent ] pane_agent = vec string []
+    while [ pane_agent.count <= pi ]
+        pane_agent.push[ '' ]
+    pane_agent[ pi ] = (nm) ? nm : ''
+    # the app's last session: its entry moved to the end
+    md : string pane_mod[ pi ]
+    if [ nm && nm.count > 0 && md.count > 0 && app_sess ]
+        k : string '{md}|{nm}'
+        at : i32 [ app_sess.index_of[ k ] ]
+        if [ at >= 0 && at < app_sess.count - 1 ]
+            app_sess.remove[ at ]
+            app_sess.push[ k ]
+    con_dbg = false
+    if [ ux ] ux.restyle = true
+
+# the window's console asks the agent: typed into the agent's own
+# terminal when one is in it; else the line, with the app's source
+# as Dictate sends it, its steps written back here
+func orbiter.console_agent [ line: string, pi: i32 ]
+    words : string line.trim[]
+    if [ words.count == 0 ] return
+    an : string con_agent_of[ pi ]
+    if [ an.count > 0 ]
+        hs : ConsoleSession home_session[ an ]
+        hs.write_input[ words ]
+        con_enter    = an
+        con_enter_ms = epoch_millis[] + 80
+        if [ ux ] ux.will_animate = true
+        return
+    con_agent_pane = pi
+    con_log_line[ pi, '> {words}' ]
+    dict_av    = pane_inst[ pi ]
+    dict_words = words
+    dict_shot  = false
+    dict_state = false
+    if [ !dict_agent || dict_agent.count == 0 ]
+        dict_agent = agent_last
+    if [ (!dict_agent || dict_agent.count == 0) && agents
+         && agents.count > 0 ]
+        dict_agent = agents[ 0 ].name
+    dict_go[]
+
+# the agent's word, as a line in the asking window's console
+func orbiter.con_agent_status [ rest: string ]
+    if [ con_agent_pane < 0 ] return
+    sp : i32 [ rest.index_of[ ' ' ] ]
+    st : string [ (sp > 0) ? rest.mid[ 0, sp ] : rest ]
+    tx : string [
+        (sp > 0) ? rest.mid[ sp + 1, rest.count - sp - 1 ] : '' ]
+    if [ st == 'sent' || st == 'idle' || st == 'description' ]
+        return
+    if [ st == 'diff' ]
+        # a file it edits, once: its diff header
+        if [ !tx.starts_with[ 'diff --git ' ] ] return
+        bi : i32 [ tx.index_of[ ' b/' ] ]
+        f : string [
+            (bi > 0) ? tx.mid[ bi + 3, tx.count - bi - 3 ] : tx ]
+        con_log_line[ con_agent_pane, 'agent: editing {f}' ]
+        return
+    if [ st == 'note' ]
+        for [ l: string ] in tx.split[ "\n" ]
+            con_log_line[ con_agent_pane, 'agent: {l}' ]
+        return
+    if [ st == 'busy' ]
+        con_log_line[ con_agent_pane, 'agent: … {tx}' ]
+        return
+    if [ st == 'needs' ]
+        con_log_line[ con_agent_pane, 'agent: needs you: {tx}' ]
+        return
+    if [ st == 'done' ]
+        con_log_line[ con_agent_pane, 'agent: done' ]
+        return
+    con_log_line[ con_agent_pane, 'agent: {st} {tx}' ]
+
+# Shift also starts dictation for this window.
+func orbiter.gear_press [ pi: i32, shift: bool ]
+    if [ pi < 0 ] return
+    if [ orbit_cap_on && con_dictate == pi ] dict_stop[]
+    el [ shift ]
+        con_dictate = pi
+        dict_listen[]
+    on : bool ide_on[ pi ]
+    active_pane = pi
+    if [ !on || !shift ] con_flip[ pi ]
+    if [ !on ] con_dbg = false
+    force_update[]
+    if [ ux ] ux.restyle = true
+
+func orbiter.ide_on [ pi: i32 ] -> bool
+    return win_ide && pi >= 0 && pi < win_ide.count
+        && win_ide[ pi ] && !pane_empty[ pi ]
+
+# the agents section for window pi: one agent at a time. none: the
+# list to pick from (its app's running sessions to go back to, then
+# the agents to start one of); one: its terminal under a bar with
+# its name and an x that ends it, the list again after
+func orbiter.ide_els [ pi: i32 ] -> Elements
+    t : Elements []
+    cur : string con_agent_of[ pi ]
+    # none shown: the app's last session (the saved ones started
+    # again first)
+    if [ cur.count == 0 ]
+        home_names[]
+        ss : vec string app_sessions[ pi ]
+        if [ ss.count > 0 ]
+            cur = ss[ ss.count - 1 ]
+            con_agent_set[ pi, cur ]
+    if [ cur.count == 0 ]
+        t['ide_none'] = IdeGroup [
+            label: 'no agent: pick one in the app menu (Agent…)',
+            area: Region { l0 t0.3 r0 h1 } ]
+        return t
+    t['ide_body'] = element [ elements: ide_body[ pi, cur ],
+        area: Region { l0 t0 r0 b0 } ]
+    return t
+
+# the open part's own: an agent's terminal and its line, or the
+# agents to start one of
+func orbiter.ide_body [ pi: i32, op: string ] -> Elements
+    t : Elements []
+    if [ op == 'new' ]
+        rh : f32 [ round[ 1.06 * unit_px[] ] ]
+        gh : f32 [ round[ 0.9 * unit_px[] ] ]
+        gap : f32 [ round[ 0.35 * unit_px[] ] ]
+        y : f32 [ gap ]
+        # this app's sessions still running: a group, back to one
+        ss : vec string app_sessions[ pi ]
+        if [ ss.count > 0 ]
+            t['grp_running'] = IdeGroup [ label: 'running',
+                area: Region [ 'l0 t{y}px r0 h{gh}px' ] ]
+            y += gh
+            for [ nm: string ] in ss
+                if [ nm.count == 0 ] continue
+                mo : string home_model_of[ nm ]
+                k : 'con_ag_{nm}'
+                t[ k ] = AltTab [ buttons: vec string [] [ k ],
+                    icon_ids: vec string [] [ '_text' ],
+                    labels: vec string [] [ (mo.count > 0)
+                        ? '{home_title[ nm ]}  ·  {mo}'
+                        : home_title[ nm ] ],
+                    label_font: 'fonts/BarlowCondensed-Regular.ttf',
+                    manual: true, seg_radius: 0.0, use_spacing: false,
+                    rest_fill: rgba [ '#ffffff06' ],
+                    area: Region [ 'l0 t{y}px r0 h{rh}px' ] ]
+                y += rh
+            y += gap
+        # each agent a group: its name, its models side by side in
+        # one row under it (a press starts that one)
+        ch : vec string agent_choices[]
+        seen : vec string []
+        for [ c: string ] in ch
+            an : string home_pick_agent[ c ]
+            if [ seen.index_of[ an ] >= 0 ] continue
+            seen.push[ an ]
+            ids : vec string []
+            lbs : vec string []
+            for [ c2: string ] in ch
+                if [ home_pick_agent[ c2 ] != an ] continue
+                m2 : string home_pick_model[ c2 ]
+                ids.push[ 'con_pick_{c2}' ]
+                lbs.push[ (m2.count > 0) ? m2 : 'default' ]
+            t[ 'grp_{an}' ] = IdeGroup [ label: an,
+                area: Region [ 'l0 t{y}px r0 h{gh}px' ] ]
+            y += gh
+            t[ 'models_{an}' ] = AltTab [ buttons: ids,
+                icon_ids: vec string [] [ ],
+                labels: lbs,
+                label_font: 'fonts/BarlowCondensed-Regular.ttf',
+                manual: true, seg_radius: 0.0, use_spacing: false,
+                rest_fill: rgba [ '#ffffff06' ],
+                area: Region [ 'l0 t{y}px r0 h{rh}px' ] ]
+            y += rh + gap
+        return t
+    cs : ConsoleSession home_session[ op ]
+    if [ !cs ] return t
+    if [ !ed_sessions ] ed_sessions = map ConsoleSession [string] [ ]
+    hs : string 'home:{op}'
+    ed_sessions[ hs ] = cs
+    # its own prompt takes the typing: no line of ours under it
+    t['ground'] = ConsoleGround [ area: Region { l0 t0 r0 b0 } ]
+    t['agent_term'] = RunConsole [ session_id: hs, scroll_fade: 72.0,
+        sessions: ed_sessions, focusable: true,
+        area: Region { l0 t0 r0 b0 } ]
+    return t
+
+# the agents and models to start a session of: the last used and
+# claude's first
+func orbiter.agent_choices [] -> vec string
+    ch : vec string home_choices[]
+    vals : vec string []
+    lead : vec string [] [ agent_last, 'claude' ]
+    for [ ld: string ] in lead
+        for [ c: string ] in ch
+            if [ ld && home_pick_agent[ c ] == ld
+                 && vals.index_of[ c ] < 0 ]
+                vals.push[ c ]
+    for [ c: string ] in ch
+        if [ vals.index_of[ c ] < 0 ] vals.push[ c ]
+    return vals
+
 func orbiter.console_input [ line: string, pi: i32 ]
     if [ con_dbg ]
         dbg_run[ line ]
         return
+    # the app's own standard input; it shows in its log as typed
     av : AppView pane_inst[ pi ]
     if [ !av || av.ended || av.slot <= 0 || !av.app_mod ] return
     at : string '{install_root[]}/tmp/{av.app_mod}.{av.slot}'
@@ -502,54 +998,10 @@ func orbiter.console_input [ line: string, pi: i32 ]
     ln : string '{line}\n'
     write[ fd, ln.chars, ln.count ]
     close[ fd ]
-    # it shows in the log, as typed
-    lp : string '{at}.log'
-    lf : i32 open[ lp.chars, O_WRONLY | O_APPEND ]
-    if [ lf < 0 ] return
-    echo : string '> {line}\n'
-    write[ lf, echo.chars, echo.count ]
-    close[ lf ]
+    con_log_line[ pi, '> {line}' ]
 
 # the console's toolbar: the debugger's console, clear, the call
 # stack and the machine code
-func orbiter.console_tool_els [] -> Elements
-    t : Elements []
-    bw : f32 [ 1.33 * unit_px[] ]
-    sw : f32 [ 2.6 * unit_px[] ]
-    t['con_dbg'] = AltTab [ buttons: vec string [] [ 'con_dbg' ],
-        icon_ids: vec string [] [ '_text' ],
-        labels: vec string [] [ 'lldb' ],
-        label_font: 'fonts/BarlowCondensed-Regular.ttf',
-        manual: true, seg_radius: 0.0, use_spacing: false,
-        rest_fill: rgba [ '#0000' ], sel_mask: (con_dbg) ? 1 : 0,
-        area: Region [ 'l0 t0 w{bw}px b1px' ] ]
-    t['con_clear'] = AltTab [
-        buttons: vec string [] [ 'con_clear' ],
-        icon_ids: vec string [] [ 'clear_all' ], icon_scale: 0.6,
-        manual: true, seg_radius: 0.0, use_spacing: false,
-        rest_fill: rgba [ '#0000' ],
-        area: Region [ 'l{bw}px t0 w{bw}px b1px' ] ]
-    # at the right: the call stack column's switch
-    t['con_stack'] = AltTab [
-        buttons: vec string [] [ 'con_stack' ],
-        icon_ids: vec string [] [ '_text' ],
-        labels: vec string [] [ 'Callstack' ],
-        label_font: 'fonts/BarlowCondensed-Regular.ttf',
-        manual: true, seg_radius: 0.0, use_spacing: false,
-        rest_fill: rgba [ '#0000' ],
-        sel_mask: (con_stack_on) ? 1 : 0,
-        area: Region [ 'r0 t0 w{sw * 1.1}px b1px' ] ]
-    # left of it: the debugger's assembly view
-    t['con_asm'] = AltTab [
-        buttons: vec string [] [ 'con_asm' ],
-        icon_ids: vec string [] [ '_text' ],
-        labels: vec string [] [ 'ASM' ],
-        label_font: 'fonts/BarlowCondensed-Regular.ttf',
-        manual: true, seg_radius: 0.0, use_spacing: false,
-        rest_fill: rgba [ '#0000' ], sel_mask: (con_asm) ? 1 : 0,
-        area: Region [ 'r{sw * 1.1}px t0 w{sw * 0.8}px b1px' ] ]
-    return t
-
 # the last n bytes of a file, '' when there is none
 func orbiter.log_tail [ fp: string, n: i32 ] -> string
     fh : handle fopen[ fp.chars, 'r' ]

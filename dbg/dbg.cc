@@ -59,6 +59,11 @@ struct dbg_state {
     bool             parked      = false;
     // steps taken on their own to get a step back into .ag code
     int              auto_steps  = 0;
+    // a pause that found no app code (a stack read stale after a
+    // fork): it runs on a moment and is taken again
+    int              pause_tries = 0;
+    // that pause again, once the process says it runs
+    bool             restop      = false;
     std::mutex       deliver;
     // Au's object header and type record, from the app's debug info
     bool             au_looked   = false;
@@ -224,6 +229,17 @@ DBG_API Au dbg_poll(dbg debug) {
             continue;
 
         lldb::StateType state = lldb::SBProcess::GetStateFromEvent(event);
+        if (state == lldb::eStateRunning && S(debug)->restop) {
+            S(debug)->restop = false;
+            usleep(20000);
+            S(debug)->process.Stop();
+            continue;
+        }
+        // a stop lldb already resumed (a fork's SIGCHLD): continuing it
+        // again leaves the forking thread stuck in fork for good
+        if (state == lldb::eStateStopped &&
+            lldb::SBProcess::GetRestartedFromEvent(event))
+            continue;
 
         // process exit FIRST — a dead process has no thread/frame, so the frame-valid
         // guard below would otherwise eat the exit event and the session would hang
@@ -278,6 +294,17 @@ DBG_API Au dbg_poll(dbg debug) {
                 S(debug)->process.Continue();
                 continue;
             }
+            // a stop nobody asked for: the app forking (console starts
+            // its shell), exec, or no reason at all; it runs on
+            if (!S(debug)->interrupted &&
+                (reason == lldb::eStopReasonNone ||
+                 reason == lldb::eStopReasonFork ||
+                 reason == lldb::eStopReasonVFork ||
+                 reason == lldb::eStopReasonVForkDone ||
+                 reason == lldb::eStopReasonExec)) {
+                S(debug)->process.Continue();
+                continue;
+            }
             int  fl = 0; while (file_path[fl]) fl++;
             bool is_ag = line_entry.IsValid() && line > 0 && fl >= 3 &&
                          file_path[fl-3] == '.' && file_path[fl-2] == 'a' && file_path[fl-1] == 'g';
@@ -291,35 +318,74 @@ DBG_API Au dbg_poll(dbg debug) {
                 // stack is the app's, not a condition variable's.
                 uint32_t nt    = S(debug)->process.GetNumThreads();
                 bool     found = false;
-                for (uint32_t ti = 0; ti < nt && !found; ++ti) {
-                    lldb::SBThread th = S(debug)->process.GetThreadAtIndex(ti);
-                    if (!th.IsValid()) continue;
+                // a thread's first frame in app code: a line of .ag, else
+                // (a release build) a silver module's own source
+                auto land_in = [&](lldb::SBThread th, bool by_module) {
+                    if (!th.IsValid()) return false;
                     uint32_t nf = th.GetNumFrames();
                     for (uint32_t fi = 0; fi < nf; ++fi) {
-                        lldb::SBFrame     fr = th.GetFrameAtIndex(fi);
-                        lldb::SBLineEntry le = fr.GetLineEntry();
+                        lldb::SBFrame fr = th.GetFrameAtIndex(fi);
                         char fp[1024]; fp[0] = 0;
-                        le.GetFileSpec().GetPath(fp, sizeof(fp));
-                        int n = 0; while (fp[n]) n++;
-                        if (!le.IsValid() || le.GetLine() == 0 || n < 3 ||
-                            fp[n-3] != '.' || fp[n-2] != 'a' || fp[n-1] != 'g') continue;
+                        u32  fl_ = 0;
+                        if (by_module) {
+                            fl_ = 1;
+                            if (!dbg_module_src(fr, fp, sizeof(fp), &fl_)) continue;
+                        } else {
+                            lldb::SBLineEntry le = fr.GetLineEntry();
+                            le.GetFileSpec().GetPath(fp, sizeof(fp));
+                            int n = 0; while (fp[n]) n++;
+                            if (!le.IsValid() || le.GetLine() == 0 || n < 3 ||
+                                fp[n-3] != '.' || fp[n-2] != 'a' || fp[n-1] != 'g') continue;
+                            fl_ = le.GetLine();
+                        }
                         S(debug)->process.SetSelectedThread(th);
                         th.SetSelectedFrame(fi);
                         thread = th;
-                        line   = le.GetLine();
-                        column = le.GetColumn();
+                        line   = fl_;
+                        column = by_module ? 0 : fr.GetLineEntry().GetColumn();
                         source = f(path, "%s", fp);
                         is_ag  = true;
-                        found  = true;
-                        break;
+                        return true;
+                    }
+                    return false;
+                };
+                // the main thread first: a pause is where the app is
+                lldb::SBThread main_th = S(debug)->process.GetThreadAtIndex(0);
+                found = land_in(main_th, false) || land_in(main_th, true);
+                // the main thread in no app code: its stack read stale
+                // (lldb after a fork), or in a library a moment; a moment
+                // on, the pause is taken again
+                if (!found && S(debug)->pause_tries < 5) {
+                    S(debug)->pause_tries++;
+                    S(debug)->interrupted = true;
+                    S(debug)->restop      = true;
+                    S(debug)->process.Continue();
+                    continue;
+                }
+                for (uint32_t ti = 1; ti < nt && !found; ++ti)
+                    found = land_in(S(debug)->process.GetThreadAtIndex(ti), false);
+                for (uint32_t ti = 1; ti < nt && !found; ++ti)
+                    found = land_in(S(debug)->process.GetThreadAtIndex(ti), true);
+                // no app code after all: the top frame's machine code,
+                // so the pause still lands somewhere
+                if (!found) {
+                    char ap[1024];
+                    u32  al = 1;
+                    lldb::SBFrame f0 = thread.GetFrameAtIndex(0);
+                    if (dbg_asm_file(debug, f0, ap, sizeof(ap), &al)) {
+                        source = f(path, "%s", ap);
+                        line   = al;
+                        column = 0;
+                        is_ag  = true;
                     }
                 }
+                S(debug)->pause_tries = 0;
                 is_sig = false;
             }
             printf("dbg stop: reason=%d sig=%lld ag=%d at %s:%u\n", (int)reason,
                 (long long)(thread.GetStopReasonDataCount() > 0
                     ? thread.GetStopReasonDataAtIndex(0) : -1),
-                (int)is_ag, file_path, line);
+                (int)is_ag, source ? source->chars : "", line);
             {   // no line info in a release build: the module offset is the next best thing
                 lldb::SBFrame   f0 = thread.GetFrameAtIndex(0);
                 lldb::SBAddress pa = f0.GetPCAddress();
@@ -738,6 +804,7 @@ DBG_API none dbg_pause(dbg debug) {
     lldb::SBProcess process = S(debug)->process;
     if (!process.IsValid() || process.GetState() != lldb::eStateRunning) return;
     S(debug)->interrupted = true;
+    S(debug)->pause_tries = 0;
     process.Stop();
 }
 
@@ -1300,8 +1367,22 @@ DBG_API vector dbg_read_frames   (dbg debug) {
         lldb::SBLineEntry le = frm.GetLineEntry();
         char fp[1024]; fp[0] = 0;
         le.GetFileSpec().GetPath(fp, sizeof(fp));
-        path src = hold(f(path, "%s", fp));
         u32  ln  = le.GetLine();
+        // no source here (libc's usleep.c, a release build): the
+        // frame's machine code, at its instruction
+        if (!fp[0] || ln == 0 || access(fp, R_OK) != 0) {
+            char ap[1024];
+            u32  al = 1;
+            // a silver module's code built without lines: its source
+            if (dbg_module_src(frm, ap, sizeof(ap), &al)) {
+                snprintf(fp, sizeof(fp), "%s", ap);
+                ln = al;
+            } else if (dbg_asm_file(debug, frm, ap, sizeof(ap), &al)) {
+                snprintf(fp, sizeof(fp), "%s", ap);
+                ln = al;
+            }
+        }
+        path src = hold(f(path, "%s", fp));
         frame fr = new0(frame,
             debug,     debug,
             func_name, func_name,

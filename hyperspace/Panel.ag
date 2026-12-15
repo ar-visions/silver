@@ -315,8 +315,8 @@ element HyperspacePanel
             job_ms = epoch_millis[]
             jn : string item.id.mid[ 4, item.id.count - 4 ]
             # only a job running: a finished one's pid may be reused
-            if [ hs_job_state[ jn ] == 'running' ] hs_job_stop[ jn, '' ]
-            el hs_job_go[ jn, '' ]
+            if [ hs_job_state[ jn ] == 'running' ] hs_job_stop[ jn ]
+            el hs_job_go[ jn ]
         el [ item.id == 'del_eyes' || item.id == 'del_gaze' ]
             # a click arrives twice: a delete takes the first alone
             if [ epoch_millis[] - del_ms < 300 ] return

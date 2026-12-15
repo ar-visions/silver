@@ -1589,6 +1589,8 @@ func orbiter.over_tick []
             width: im.width, height: im.height, linear: true ]
         if [ !over_view ]
             av : AppView [ ]
+            # its words to the shell go through the shell's host
+            av.host = inst_reg[].host
             rt : path path.path_startup[]
             av.src = path '{rt}/{over_mod}/{over_mod}.ag'
             av.viewer  = true
@@ -1598,17 +1600,13 @@ func orbiter.over_tick []
             over_view = av
         over_on = true
         ux.restyle = true
-    if [ over_on && over_ask && over_view ]
-        ln : string 'call take {over_ask}\n'
-        if [ agent_sock_send[ over_view.sock_name[].chars,
-                              ln.chars ] == 1 ]
-            over_ask = null
+    if [ over_on && over_ask && over_view && over_view.slot > 0 ]
+        over_view.act[ 'take', over_ask ]
+        over_ask = null
 
 # the app put away: done, or Escape (cancel, told)
 func orbiter.over_hide [ cancel: bool ]
-    if [ cancel && over_view ]
-        ln : string 'call cancel\n'
-        agent_sock_send[ over_view.sock_name[].chars, ln.chars ]
+    if [ cancel && over_view ] over_view.act[ 'cancel', '' ]
     over_on  = false
     over_ask = null
     over_tex = null
@@ -1630,6 +1628,7 @@ func orbiter.over_hide [ cancel: bool ]
 #   record stop                  the take ends
 #   gaze x y | gaze none         the gaze, to the apps that take it
 func orbiter.system_line [ line: string ]
+    log 'system: {line}'
     ws : vec string line.trim[].split[ ' ' ]
     if [ ws.count < 3 ] return
     mod  : string ws[ 0 ]
@@ -1664,14 +1663,14 @@ func orbiter.system_line [ line: string ]
             nx : string '{i32[ r.x ]} {i32[ r.y ]} {i32[ r.w ]}'
             nx = '{nx} {i32[ r.h ]}'
             rs = (rs.count > 0) ? '{rs},{nx}' : nx
-        sys_reply[ who, 'set windows {rs}' ]
+        sys_set[ who, 'windows', rs ]
         return
     if [ verb == 'record' && ws.count >= 4 && ws[ 3 ] == 'stop' ]
         if [ rec_iid != -2 ] rec_stop[]
         record_rect = ''
         f : string [ (sys_rec_rel) ? sys_rec_rel : '' ]
         if [ sys_rec_by && sys_rec_by.count > 0 ]
-            sys_reply[ who, 'call system_done {f}' ]
+            sys_act[ who, 'system_done', f ]
         sys_rec_by = ''
         apps_gen += 1
         if [ ux ] ux.restyle = true
@@ -1715,7 +1714,7 @@ func orbiter.system_line [ line: string ]
         if [ im ] im.png[ fp ]
         log 'system: {who} shot {fp}'
         over_hide[ false ]
-        sys_reply[ who, 'call system_done {rel}' ]
+        sys_act[ who, 'system_done', rel ]
         return
     # a take: the overlay off the screen first, then orbiter's own
     # recorder over that part
@@ -1821,15 +1820,26 @@ func orbiter.job_stop [ mod: string, jn: string ]
 # module senses it (export senses ['gaze']), as its live prop
 func orbiter.gaze_forward [ prop: string, words: string ]
     if [ !instances ] return
-    ln : string 'set {prop} {words}\n'
     want : vec string [] [ prop ]
     for [ av: AppView ] in instances
         if [ av && !av.ended && av.src && senses_any[ av.src, want ] ]
-            agent_sock_send[ av.sock_name[].chars, ln.chars ]
+            av.set_live[ prop, words ]
 
-func orbiter.sys_reply [ who: string, ln: string ]
-    l2 : string '{ln}\n'
-    agent_sock_send[ who.chars, l2.chars ]
+# the instance a system line names ('<module>-<slot>')
+func orbiter.inst_named [ who: string ] -> AppView
+    if [ !instances || !who ] return null
+    for [ av: AppView ] in instances
+        if [ av && !av.ended && av.sock_name[] == who ] return av
+    return null
+
+# the system api's answers: a live prop set, an action called
+func orbiter.sys_set [ who: string, name: string, value: string ]
+    av : AppView inst_named[ who ]
+    if [ av ] av.set_live[ name, value ]
+
+func orbiter.sys_act [ who: string, name: string, words: string ]
+    av : AppView inst_named[ who ]
+    if [ av ] av.act[ name, words ]
 
 # a file let go over the window: the element under the pointer and
 # its parents take it as a drop (a console types its path)
@@ -1924,8 +1934,7 @@ func orbiter.agent_cards [ ae: AppEntry ] -> vec AppEntry
             module: true, agi: ae.agi, group: ae.group,
             built: ae.built, agent_pick: c ] ]
     for [ nm: string ] in home_names[]
-        an : string [ (home_agent && home_agent.contains[ nm ])
-                      ? home_agent[ nm ] : nm ]
+        an : home_agent_of[ nm ]
         if [ an != ae.name || !home_session[ nm ] ] continue
         out.push[ AppEntry [ name: home_title[ nm ],
             sub: home_model_of[ nm ],
@@ -2051,10 +2060,7 @@ func orbiter.card_pop_do []
         apps_pick[ pi, ae ]
     el [ act.starts_with[ 'inst ' ] ]
         show_own[ i32[ act.mid[ 5, act.count - 5 ].integer_value[] ] ]
-    # a new one: the dock's New instance, the same path
-    el [ act == 'fresh' ]
-        dock_fresh = true
-        dock_icon_click[ DockIcon [ file: ae.file, module: true ] ]
+    el [ act == 'fresh' ] dock_launch[ ae.file, true ]
     el [ act == 'props' ]
         app_info_open[ ae ]
     el [ act == 'dock' ]
@@ -2309,6 +2315,8 @@ func orbiter.widget_view [ i: i32 ] -> AppView
     if [ av ] return av
     root : path.path_startup[]
     av = AppView [ ]
+    # its words to the shell go through the shell's host
+    av.host = inst_reg[].host
     av.src = path '{root}/{mod}/{mod}.ag'
     if [ !av.src.exists[] ]
         av.src = path '{root}/featured/{mod}/{mod}.ag'
@@ -2336,16 +2344,13 @@ func orbiter.widget_place [ top: bool ]
         ft : string apps_filter
         if [ av.slot > 0 && av.filter_sent != ft ]
             av.filter_sent = ft
-            agent_sock_send[ av.sock_name[].chars,
-                'set widget_filter {ft}\n' ]
+            av.set_live[ 'widget_filter', ft ]
         if [ av.top_sent == i32[ top ] ] continue
         av.top_sent = i32[ top ]
         tf : string '--trinity.widget_top {top}'
         av.module_args = '--trinity.widget true {tf}'
         # not started yet: its launch line carries it
-        if [ av.slot > 0 ]
-            agent_sock_send[ av.sock_name[].chars,
-                'set widget_top {top}\n' ]
+        if [ av.slot > 0 ] av.set_live[ 'widget_top', '{top}' ]
 
 # a widget shows: no filter typed, or something in it matches
 func orbiter.widget_shown [ i: i32 ] -> bool
@@ -2756,7 +2761,8 @@ func orbiter.home_names [] -> vec string
             for [ e: string ] in vec string [ home_saved ]
                 f : vec string e.split[ '|' ]
                 if [ f.count >= 4 ]
-                    home_launch[ f[ 0 ], f[ 1 ], f[ 2 ], f[ 3 ] ]
+                    home_launch_at[ f[ 0 ], f[ 1 ], f[ 2 ], f[ 3 ],
+                        (f.count >= 5) ? f[ 4 ] : '', '' ]
             home_open = ''
     if [ !home_order ] return vec string []
     return vec string [ home_order ]
@@ -2847,8 +2853,7 @@ func orbiter.home_start [ an: string, model: string ]
 func orbiter.home_first [ an: string ] -> string
     if [ !home_order ] return ''
     for [ nm: string ] in home_order
-        ag : string [ (home_agent && home_agent.contains[ nm ])
-                      ? home_agent[ nm ] : nm ]
+        ag : home_agent_of[ nm ]
         if [ ag == an && home_session[ nm ] ] return nm
     return ''
 
@@ -2891,14 +2896,15 @@ func orbiter.home_keep []
     home_saved = vec string []
     if [ home_order ]
         for [ nm: string ] in home_order
-            an : string [ (home_agent.contains[ nm ])
-                          ? home_agent[ nm ] : nm ]
+            an : home_agent_of[ nm ]
             md : string home_model_of[ nm ]
             se : string ''
             if [ home_runs && home_runs.contains[ nm ] ]
                 run : AgentRun home_runs[ nm ]
                 if [ run.resume ] se = run.resume
-            home_saved.push[ '{nm}|{an}|{md}|{se}' ]
+            rt : string [ (home_root && home_root.contains[ nm ])
+                          ? home_root[ nm ] : '' ]
+            home_saved.push[ '{nm}|{an}|{md}|{se}|{rt}' ]
     save_session[]
 
 # the home is on screen: the desktop, or the active pane empty
@@ -2939,6 +2945,8 @@ func orbiter.desk_press [ t: element ]
         if [ e inherits HomeView ]
             hv = cast HomeView [ e ]
             break
+        # the bar's own buttons (the desktop's toggles) keep it
+        if [ e.id == 'system' ] return
     desk_typing = hv != null
     if [ !hv ] return
     if [ hv.pane >= 0 && hv.pane < editor_slots.count ]
@@ -3038,9 +3046,7 @@ func orbiter.apps_pick [ pi: i32, ae: AppEntry ]
         w_ : string install_word[ ae ]
         if [ !w_ || w_ == 'failed' || w_ == 'cancelled' ]
             install_start[ ae, false ]
-    el [ ae.module ]
-        di : DockIcon [ file: ae.file, module: true ]
-        dock_icon_click[ di ]
+    el [ ae.module ] dock_launch[ ae.file, false ]
     if [ ux ] ux.restyle = true
 
 # the builds the switcher shows, newest first: only an app
@@ -3108,29 +3114,44 @@ func orbiter.featured_names [] -> vec string
 # new one)
 func orbiter.home_launch [ nm: string, an: string, model: string,
                    session: string ]
+    home_launch_at[ nm, an, model, session, '', '' ]
+
+# the same in a folder ('' silver's), its first message given ('' none:
+# the agent waits for the user)
+func orbiter.home_launch_at [ nm: string, an: string, model: string,
+                   session: string, root: string, prompt: string ]
     if [ !home_sess ] home_sess = map ConsoleSession [ string ] []
     if [ !home_runs ] home_runs = map AgentRun [ string ] []
     if [ !home_ran ]  home_ran  = map string [ string ] []
     if [ !home_order ] home_order = vec string []
     if [ !home_agent ] home_agent = map string [ string ] []
     if [ home_order.index_of[ nm ] >= 0 ] return
-    root : string '{startup_path}'
+    dir : string [ (root && root.count > 0) ? root : '{startup_path}' ]
     # past the instances held (a reload starts the count again)
     home_made = max[ home_made, home_order.count ] + 1
     sid : i32 [ 1000 + home_made ]
-    line : agent_term_line_in[ sid, an, root, model, session ]
+    line : agent_term_line_in[ sid, an, dir, model, session ]
     if [ line.count == 0 ]
         home_why = agent_error[]
         return
+    # a new session's first message: its agent's own last word (claude
+    # and codex take it so, then go on in the terminal)
+    if [ prompt && prompt.count > 0 && session.count == 0
+         && (an == 'claude' || an == 'codex') ]
+        line = '{line} {shell_word[ prompt ]}'
+    if [ !home_root ] home_root = map string [ string ] []
+    if [ root && root.count > 0 ] home_root[ nm ] = root
     home_why = ''
     cs : ConsoleSession []
     cs.name       = 'home_{nm}'
     # its name, for what it tells orbiter
     cs.launch_cmd = 'env ORBITER_AGENT={nm} {line}'
-    cs.cwd        = root
+    cs.cwd        = dir
     # its text's backgrounds faint over the platform
     cs.cell_alpha = 0.2
-    cs.start[]
+    # shown at the side: it starts once that view gives its size
+    if [ home_sized ] cs.start_sized = true
+    el cs.start[]
     home_sess[ nm ]  = cs
     home_ran[ nm ]   = model
     home_agent[ nm ] = an
