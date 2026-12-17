@@ -54,21 +54,19 @@ BlurGround TitleBlur
         foot = (et.free) ? 8.0 : 0.0
         super.draw[ cv ]
 
-# a code window's: not a console's or a new tab's; a free one rounds.
-# the navigator over any of them: the frost
+# Agent windows and the navigator share the frost.
 BlurGround CodeBlur
     func draw [ cv: Canvas ]
         ev : cast EditorView [ parent ]
         if [ !ev ] return
-        nav : bool [ ev.browse_active[] ]
-        # the navigator app shown in it: the frost too
+        frosted : ev.is_agent || ev.browse_active[]
         orb : cast orbiter [ (ev.ux) ? ev.ux.app_object : null ]
         pi : i32 ev.pane_index
-        if [ !nav && orb && pi >= 0 && orb.pane_live[ pi ] ]
+        if [ !frosted && orb && pi >= 0 && orb.pane_live[ pi ] ]
             av : AppView orb.pane_av[ pi ]
-            nav = av && !av.ended && orb.is_nav_av[ av ]
-        if [ !nav && (ev.is_console || ev.is_empty) ] return
-        stage = (nav) ? BlurStage.frost : BlurStage.blur
+            frosted = av && !av.ended && orb.is_nav_av[ av ]
+        if [ !frosted && (ev.is_console || ev.is_empty) ] return
+        stage = (frosted) ? BlurStage.frost : BlurStage.blur
         round = (ev.free) ? 8.0 : 0.0
         foot = round
         super.draw[ cv ]
@@ -491,7 +489,7 @@ element EditorView
             # code chip the app shows in its place)
             if [ e && fi_ && !orb[].pane_live[ pane_index ] && fi_.pip
                  && !fi_.ended && !fi_.held && !fi_.viewer ]
-                edels['pip:{pane_index}'] = PipView [ inst: fi_,
+                edels['pip:{pane_index}'] = PanePreview [ inst: fi_,
                     area: Region [ pip_at[ fi_ ] ] ]
             edels['rail'] = ToolRail [ no_scroll: true,
                                        area: Region [
@@ -615,7 +613,7 @@ element EditorView
             elements: cf ]
         # its call stack beside the log: the frames the debugger
         # stops in (a click goes to one, a right press its views)
-        fr : vec Au o.stack_frames[]
+        fr : visible_frames[ o.debug_frames[], o.stack_unknown ]
         if [ fr && fr.count > 0 ]
             inner['con_stackcol'] = ConStack [ frames: fr ]
         sk : f32 [ round[ 16.0 * o.unit_px[] ] ]
@@ -1058,162 +1056,9 @@ element ResumeFade
         cv.restore[]
         ux.will_animate = true
 
-# the picture in picture's box as now shown: r is its right edge
-# (with a width), b its top's distance from the bottom
-func pip_at [ av: AppView ] -> string
-    ar : f32 [ (av.aw > 0 && av.ah > 0)
-        ? f32[ av.aw ] / f32[ av.ah ] : 1.6 ]
-    h : f32 [ round[ av.pip_sw / ar ] ]
-    w : f32 [ round[ av.pip_sw ] ]
-    at : string 'r{round[ av.pip_sr ]}px b{h + round[ av.pip_sb ]}px'
-    return '{at} w{w}px h{h}px'
-
-# the app run from the editor, small over its source: a drag moves
-# it, its edges and corners size it (its shape kept), never off the
-# view; it eases to where it is put. a press alone brings the app
-# back to the whole pane
-element PipView
-    animated : true
-    public inst : AppView
-    mutable grab : vec2f
-    mutable from_r : f32
-    mutable from_b : f32
-    mutable from_w : f32
-    # the edges held: 1 left, 2 top, 4 right, 8 bottom; 0 moves it
-    mutable side : i32
-    mutable dragging : bool
-    mutable moved : bool
-
-    func aspect [] -> f32
-        if [ inst.aw > 0 && inst.ah > 0 ]
-            return f32[ inst.aw ] / f32[ inst.ah ]
-        return 1.6
-
-    # the box asked, kept inside the view (pb: the parent's)
-    func keep_in [ pb: rect ]
-        ar : f32 aspect[]
-        top : f32 [ min[ pb.w, pb.h * ar ] ]
-        if [ inst.pip_w <= 0.0 ]
-            inst.pip_w = min[ pb.w * 0.3, pb.h * 0.45 * ar ]
-        inst.pip_w = clamp[ inst.pip_w, min[ 120.0, top ], top ]
-        h : f32 [ inst.pip_w / ar ]
-        inst.pip_r = clamp[ inst.pip_r, 0.0,
-                            max[ pb.w - inst.pip_w, 0.0 ] ]
-        inst.pip_b = clamp[ inst.pip_b, 0.0, max[ pb.h - h, 0.0 ] ]
-
-    # each frame: the shown box eases to the asked one
-    func on_state [ m: i32 ]
-        if [ inst && parent && parent.bounds ]
-            keep_in[ parent.bounds ]
-            if [ inst.pip_sw <= 0.0 ]
-                inst.pip_sr = inst.pip_r
-                inst.pip_sb = inst.pip_b
-                inst.pip_sw = inst.pip_w
-            el
-                ff : f32 [ ux.frame_factor ]
-                inst.pip_sr = filter_n[ inst.pip_sr, inst.pip_r, 0.3,
-                                         ff ]
-                inst.pip_sb = filter_n[ inst.pip_sb, inst.pip_b, 0.3,
-                                         ff ]
-                inst.pip_sw = filter_n[ inst.pip_sw, inst.pip_w, 0.3,
-                                         ff ]
-            area = Region [ pip_at[ inst ] ]
-            pristine = false
-        super.on_state[ m ]
-
-    public func draw [ w: Window ]
-        if [ w.draw_stage != CanvasType.screen || !bounds || !inst ]
-            return
-        cv : Canvas w.screen
-        inst.draw_fitted[ cv, rect [ x: 0.0, y: 0.0, w: bounds.w,
-                                     h: bounds.h ] ]
-        cv.fill_color[ rgba [ '#0000' ] ]
-        cv.stroke_color[ rgba [ '#ffffff30' ] ]
-        cv.stroke_width[ 1.0 ]
-        cv.stroke_offset[ -0.5 ]
-        cv.rounded_rect[ 0.0, 0.0, bounds.w, bounds.h, 0.0, 0.0, 0.0,
-                         0.0 ]
-        cv.paint[]
-        cv.stroke_width[ 0.0 ]
-        cv.stroke_offset[ 0.0 ]
-        ux.will_animate = true
-
-    # the edges within 8 px of a point in the box
-    func edges_at [ p: vec2f ] -> i32
-        if [ !bounds ] return 0
-        g : f32 [ 8.0 ]
-        s : i32 [ 0 ]
-        if [ p.x < g ] s |= 1
-        if [ p.y < g ] s |= 2
-        if [ p.x > bounds.w - g ] s |= 4
-        if [ p.y > bounds.h - g ] s |= 8
-        return s
-
-    func cursor_for [ s: i32 ]
-        kind : i32 [ 0 ]
-        if [ s == 1 || s == 4 ] kind = 1
-        if [ s == 2 || s == 8 ] kind = 2
-        if [ s == 3 || s == 12 ] kind = 5
-        if [ s == 6 || s == 9 ] kind = 6
-        ux.seam_cursor[ kind ]
-
-    func on_press [ ev: Event ]
-        ev.no_default = true
-        ev.stop[]
-        if [ !inst ] return
-        # the window's pointer: the box moves under its own
-        grab = vec2f [ ux.mouse.x, ux.mouse.y ]
-        from_r = inst.pip_r
-        from_b = inst.pip_b
-        from_w = inst.pip_w
-        side = edges_at[ ev.mouse.pos ]
-        dragging = true
-        moved = false
-        set_capture[]
-
-    func on_move [ ev: Event ]
-        if [ !dragging ]
-            cursor_for[ edges_at[ ev.mouse.pos ] ]
-            return
-        if [ !inst || !parent || !parent.bounds ] return
-        dx : f32 [ ux.mouse.x - grab.x ]
-        dy : f32 [ ux.mouse.y - grab.y ]
-        if [ !moved && abs[ dx ] + abs[ dy ] < 4.0 ] return
-        moved = true
-        pb : rect parent.bounds
-        ar : f32 aspect[]
-        h0 : f32 [ from_w / ar ]
-        if [ side == 0 ]
-            inst.pip_r = from_r - dx
-            inst.pip_b = from_b - dy
-        el
-            # the box in the view's terms; the far edges stay
-            l0 : f32 [ pb.w - from_r - from_w ]
-            t0 : f32 [ pb.h - from_b - h0 ]
-            nw : f32 [ 0.0 ]
-            if [ (side & 4) != 0 ] nw = from_w + dx
-            if [ (side & 1) != 0 ] nw = from_w - dx
-            if [ (side & 8) != 0 ] nw = max[ nw, (h0 + dy) * ar ]
-            if [ (side & 2) != 0 ] nw = max[ nw, (h0 - dy) * ar ]
-            top : f32 [ min[ pb.w, pb.h * ar ] ]
-            nw = clamp[ nw, min[ 120.0, top ], top ]
-            nh : f32 [ nw / ar ]
-            l : f32 [ ((side & 1) != 0) ? l0 + from_w - nw : l0 ]
-            t : f32 [ ((side & 2) != 0) ? t0 + h0 - nh : t0 ]
-            inst.pip_w = nw
-            inst.pip_r = pb.w - l - nw
-            inst.pip_b = pb.h - t - nh
-        keep_in[ pb ]
-        ux.will_animate = true
-
-    func on_release [ ev: Event ]
-        ev.no_default = true
-        ev.stop[]
-        dragging = false
-        ux.release_capture[ a ]
-        ux.seam_cursor[ 0 ]
-        if [ moved ] return
-        o : orbiter [ ux.app_object ]
+PipView PanePreview
+    func expand []
+        o : cast orbiter [ ux.app_object ]
         if [ !o || !inst ] return
         for [ q: i32 0, q < o.editor_slots.count, q += 1 ]
             if [ o.pane_av[ q ] == inst ] o.set_display[ q, inst, 1 ]
@@ -2252,6 +2097,7 @@ Console RunConsole
         o.force_update[]
 
     func filter [] -> string
+        if [ agent_term[] ] return null
         o : cast orbiter [ (ux) ? ux.app_object : null ]
         return (o && o.con_filter && o.con_filter.count > 0)
             ? o.con_filter : null
@@ -3505,17 +3351,6 @@ func orbiter.fstate [ p: path ] -> file_state
         file_states[ k_ ] = fs
     return fs
 
-# the frames the callstack lists: one with no known source only when
-# asked
-func orbiter.stack_frames [] -> vec Au
-    all : vec Au debug_frames[]
-    if [ stack_unknown ] return all
-    known : vec Au []
-    for [ fr: Frame ] in all
-        if [ fr && fr.file && fr.line > 0 ] known.push[ fr ]
-    # none known (a release build, a stop in system code): all
-    return (known.count > 0) ? known : all
-
 # a recorded take into the exchange, as Enter sends a line: into
 # the last conversation, else a new one about the recorded file,
 # with the agent and model last used; the exchange stays put away
@@ -3858,53 +3693,6 @@ func orbiter.parent_pid [ pid: i32 ] -> i32
     words : vec string rest.split[ ' ' ]
     if [ words.count < 2 ] return 0
     return i32[ words[ 1 ].integer_value[] ]
-
-func orbiter.views_of_agi [ e: path, asc: vec string, bin: vec string,
-                    anyv: vec string ]
-    ax : e.ext[]
-    if [ !ax || !(ax == 'agi') ] return
-    mod   : string e.stem[]
-    ftext : string e.load[ typeid[string], null ]
-    if [ !ftext ] return
-    n2  : i32 [ ftext.count ]
-    ls : i32 [ 0 ]
-    for [ i: i32 0, i <= n2, i += 1 ]
-        c : i32 [ (i < n2) ? ((i32 ftext.chars[i]) & 255) : 10 ]
-        if [ c != 10 ] continue
-        line : string ftext.mid[ ls, i - ls ]
-        ls = i + 1
-        if [ line.index_of[ 'views:' ] == 0 ]
-            views_line[ line, mod, asc, bin, anyv ]
-
-func orbiter.views_line [ vl: string, mod: string, asc: vec string,
-                  bin: vec string, anyv: vec string ]
-    ln : i32 [ vl.count ]
-    j   : i32 [ 0 ]
-    while [ j < ln ]
-        cq : i32 [ (i32 vl.chars[j]) & 255 ]
-        if [ cq != 39 ]
-            j += 1
-            continue
-        k : i32 [ j + 1 ]
-        while [ k < ln && ((i32 vl.chars[k]) & 255) != 39 ] k += 1
-        nm : string vl.mid[ j + 1, k - j - 1 ]
-        j = k + 1
-        # optional ': member' up to the , or ] delimiter
-        mem_ : string ''
-        while [ j < ln ]
-            cm : i32 [ (i32 vl.chars[j]) & 255 ]
-            if [ cm == 44 || cm == 93 || cm == 39 ] break
-            if [ (cm >= 97 && cm <= 122) || (cm >= 65 && cm <= 90) ]
-                ks : i32 [ j ]
-                j = alpha_end[ vl, j ]
-                mem_ = vl.mid[ ks, j - ks ]
-                continue
-            j += 1
-        if [ nm.count > 0 ]
-            if [ mem_ == 'ascii' ]       asc.push[ nm ]
-            el [ mem_ == 'binary' ]      bin.push[ nm ]
-            el                           anyv.push[ nm ]
-            view_mods[ nm ] = mod
 
 # the views a pane's file can be shown in: its editor first, then
 # the rail views its kind admits (the consoles among them); no file

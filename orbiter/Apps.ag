@@ -1428,14 +1428,7 @@ func orbiter.run_find_in_files []
     find_seen    = 0
     find_scan_mt = 0
     find_q_run   = q
-    # one word (letters, digits, underscore) searches through the
-    # index; anything else reads the files as before
     if [ !tok_cache ] tok_cache = map TokBloom [string] [ ]
-    find_q_word = q.count > 1
-    for [ i_: i32 0, i_ < q.count, i_ += 1 ]
-        if [ !tok_is_word[ i32[ q[ i_ ] ] ] ] find_q_word = false
-    find_q_hash = (find_q_word) ? tok_hash[ q, 0, q.count ] : u64[
-        0 ]
     find_dirs    = vec path []
     find_files   = vec path []
     find_dirs.push[ root ]
@@ -1508,23 +1501,9 @@ func orbiter.ensure_views []
     view_tools     = vec string []
     view_tools_bin = vec string []
     view_mods      = map string [string] []
-    asc9a : vec string []
-    bin9a : vec string []
-    any9a : vec string []
-    root : path.path_startup[]
-    if [ root ]
-        d : path '{install_root[]}/export'
-        entries : d.ls[ null, false ]
-        if [ entries ]
-            for [ e: path ] in entries
-                views_of_agi[ e, asc9a, bin9a, any9a ]
-    for [ s: string ] in asc9a
-        view_tools.push[ s ]
-    for [ s: string ] in bin9a
-        view_tools_bin.push[ s ]
-    for [ s: string ] in any9a
-        view_tools.push[ s ]
-        view_tools_bin.push[ s ]
+    d : path '{install_root[]}/export'
+    catalog_views[ d.ls[ null, false ], view_tools,
+                   view_tools_bin, view_mods ]
 
 # scene classes modules register in install/export/*.agi
 func orbiter.ensure_scenes []
@@ -1543,37 +1522,8 @@ func orbiter.ensure_scenes []
     scene_revision += 1
     scene_names = vec string []
     scene_mods  = map string [string] []
-    # first entry is always 'solid', a flat colour of the user's:
-    # with no scenes exported the selector still has a choice
-    scene_names.push[ string 'solid' ]
-    for [ e: path ] in entries
-        ax : e.ext[]
-        if [ !ax || !(ax == 'agi') ] continue
-        ftext : string e.load[ typeid[string], null ]
-        if [ !ftext ] continue
-        n2  : i32 [ ftext.count ]
-        ls_ : i32 [ 0 ]
-        for [ i: i32 0, i <= n2, i += 1 ]
-            c : i32 [ (i < n2) ? ((i32 ftext.chars[i]) & 255) : 10 ]
-            if [ c != 10 ] continue
-            line : string ftext.mid[ ls_, i - ls_ ]
-            ls_ = i + 1
-            if [ !(line.index_of[ 'scenes:' ] == 0) ] continue
-            ln : i32 [ line.count ]
-            j   : i32 [ 0 ]
-            while [ j < ln ]
-                cq : i32 [ (i32 line.chars[j]) & 255 ]
-                if [ cq != 39 ]
-                    j += 1
-                    continue
-                k : i32 [ j + 1 ]
-                while [ k < ln && ((i32 line.chars[k]) & 255) != 39 ]
-                    k += 1
-                nm : string line.mid[ j + 1, k - j - 1 ]
-                j = k + 1
-                if [ nm.count > 0 ]
-                    scene_names.push[ nm ]
-                    scene_mods[ nm ] = e.stem[]
+    scene_names.push[ 'solid' ]
+    catalog_scenes[ entries, scene_names, scene_mods ]
 
 # owner-module: the compiler's name for a module's export and lib
 func orbiter.install_name_of [ m: string ] -> string
@@ -2126,7 +2076,7 @@ func orbiter.app_entries [] -> vec AppEntry
             : ''
         ae.widget = agi_word[ tx, 'widget' ]
         ae.serves = agi_word[ tx, 'serves' ]
-        ae.provides = agi_word[ tx, 'provides' ]
+        ae.provides = catalog_value[ tx, 'provides:' ]
         ae.startup = source_word[ tx, 'startup:' ]
         ae.daemon = source_word[ tx, 'daemon:' ]
         ae.service = agi_word[ tx, 'service' ]
@@ -2154,7 +2104,7 @@ func orbiter.app_entries [] -> vec AppEntry
         oe.store = store_has[ n ]
         oe.widget = source_word[ src, 'export widget' ]
         oe.serves = source_word[ src, 'export serves' ]
-        oe.provides = source_word[ src, 'export provides' ]
+        oe.provides = catalog_value[ src, 'export provides' ]
         oe.startup = source_word[ src, 'export startup' ]
         oe.daemon = source_word[ src, 'export daemon' ]
         oe.panel = source_word[ src, 'export panels' ]
@@ -2188,7 +2138,7 @@ func orbiter.app_entries [] -> vec AppEntry
         fe.panel = source_word[ src, 'export panels' ]
         fe.widget = source_word[ src, 'export widget' ]
         fe.serves = source_word[ src, 'export serves' ]
-        fe.provides = source_word[ src, 'export provides' ]
+        fe.provides = catalog_value[ src, 'export provides' ]
         fe.startup = source_word[ src, 'export startup' ]
         fe.daemon = source_word[ src, 'export daemon' ]
         fe.host = source_word[ src, 'export host' ]
@@ -2602,48 +2552,19 @@ func orbiter.install_poll []
     now : i64 [ epoch_millis[] ]
     if [ now - inst_ms < 500 ] return
     inst_ms = now
-    root : string '{path.path_startup[]}'
     ch : bool [ false ]
     for [ i: i32 0, i < inst_names.count, i += 1 ]
         nm : string inst_names[ i ]
         if [ inst_word[ i ] == 'cancelled' ] continue
         evp : string '{install_root[]}/tmp/install-{nm}.events'
         tx : string log_tail[ evp, 65536 ]
-        wd : string inst_word[ i ]
-        pc : f32 [ inst_pct[ i ] ]
-        # the module's imports, from its source: the steps are
-        # each import's phases, in order
-        tot : i32 [ import_count[ nm ] ]
-        seen : vec string []
-        cur : f32 [ 0.0 ]
-        # silver's own module percent: what moves while the
-        # imports it skips (already built) go by
-        mp : f32 [ 0.0 ]
-        for [ ln: string ] in tx.split[ '\n' ]
-            ws : vec string ln.split[ ' ' ]
-            if [ ws.count >= 4 && ws[ 0 ] == 'step' ]
-                known : bool [ false ]
-                for [ sn: string ] in seen
-                    if [ sn == ws[ 1 ] ] known = true
-                if [ !known ] seen.push[ ws[ 1 ] ]
-                cur = phase_share[ ws[ 2 ],
-                    f32[ ws[ 3 ].integer_value[] ] ]
-                wd = 'building'
-                if [ tot > 0 && seen.count > 0 ]
-                    pc = max[ mp, min[ 1.0, (f32[ seen.count - 1 ]
-                        + cur) / f32[ tot ] ] ]
-            el [ ws.count >= 3 && ws[ 0 ] == 'module'
-                 && ws[ 1 ] == nm ]
-                mp = f32[ ws[ 2 ].integer_value[] ] / 100.0
-                if [ mp > pc ] pc = mp
-                wd = 'building'
-            el [ ws.count >= 2 && ws[ 0 ] == 'end' ]
-                rc : i64 ws[ 1 ].integer_value[]
-                wd = (rc == 0) ? 'installed' : 'failed'
-                if [ rc == 0 ] pc = 1.0
-        if [ wd != inst_word[ i ] || pc != inst_pct[ i ] ]
-            inst_word[ i ] = wd
-            inst_pct[ i ]  = pc
+        job : BuildProgress [ state: inst_word[ i ],
+            fraction: inst_pct[ i ] ]
+        job.read_events[ tx, nm, import_count[ nm ] ]
+        if [ job.state != inst_word[ i ]
+             || job.fraction != inst_pct[ i ] ]
+            inst_word[ i ] = job.state
+            inst_pct[ i ]  = job.fraction
             ch = true
     if [ ch && ux ] ux.restyle = true
 
@@ -2709,32 +2630,9 @@ func orbiter.build_state [ f: path, nm: string ] -> f32
     if [ fgets[ @b[0], 512, fh ] ] av = string [ @b[0] ]
     fclose[ fh ]
     if [ av != 'silver' && !av.ends_with[ '/silver' ] ] return -2.0
-    return events_frac[ tx, nm ]
-
-# how far a build's events have come, 0..1, -1 not yet known:
-# its imports' steps in order, and silver's module percent
-func orbiter.events_frac [ tx: string, nm: string ] -> f32
-    tot : i32 [ import_count[ nm ] ]
-    seen : vec string []
-    cur : f32 [ 0.0 ]
-    pc : f32 [ -1.0 ]
-    mp : f32 [ 0.0 ]
-    for [ ln: string ] in tx.split[ '\n' ]
-        ws : vec string ln.split[ ' ' ]
-        if [ ws.count >= 4 && ws[ 0 ] == 'step' ]
-            known : bool [ false ]
-            for [ sn: string ] in seen
-                if [ sn == ws[ 1 ] ] known = true
-            if [ !known ] seen.push[ ws[ 1 ] ]
-            cur = phase_share[ ws[ 2 ],
-                f32[ ws[ 3 ].integer_value[] ] ]
-            if [ tot > 0 && seen.count > 0 ]
-                pc = max[ mp, min[ 1.0, (f32[ seen.count - 1 ]
-                    + cur) / f32[ tot ] ] ]
-        el [ ws.count >= 3 && ws[ 0 ] == 'module' && ws[ 1 ] == nm ]
-            mp = f32[ ws[ 2 ].integer_value[] ] / 100.0
-            if [ mp > pc ] pc = mp
-    return pc
+    job : BuildProgress [ fraction: -1.0 ]
+    job.read_events[ tx, nm, import_count[ nm ] ]
+    return job.fraction
 
 # an app updating now: how far, 0..1 (-1 not yet known), or
 # -2 when it is not building
@@ -2766,73 +2664,6 @@ func orbiter.import_count_of [ nm: string ] -> i32
             n += 1
     return n
 
-# every Device silver knows (its model): devices.agi's, then those
-# a module ships (<module>/<alias>.agi, as os-bootstrap's fp6); each
-# 'name TAB platform TAB host TAB run TAB file' (a phone has no host:
-# silver reaches it by its run line)
-func orbiter.device_blocks [] -> vec string
-    out : vec string []
-    root : path path.path_startup[]
-    device_blocks_in[ path '{root}/devices.agi', out ]
-    for [ d: path ] in root.ls[ null, false ]
-        if [ !d.is_dir[] || d.filename[].starts_with[ '.' ] ] continue
-        for [ f: path ] in d.ls[ '.agi', false ]
-            device_blocks_in[ f, out ]
-    return out
-
-# a file's Device blocks into out, a name once (the first wins)
-func orbiter.device_blocks_in [ f: path, out: vec string ]
-    tx : string f.load[ typeid[ string ], null ]
-    if [ !tx || tx.index_of[ 'Device' ] < 0 ] return
-    nm : string ''
-    pf : string ''
-    host : string ''
-    run : string ''
-    for [ ln: string ] in '{tx}\nend:'.split[ '\n' ]
-        if [ ln.count == 0 || ln.starts_with[ '#' ] ] continue
-        # an entry starts at the margin: 'vm: Device'
-        if [ !ln.starts_with[ '\t' ] && !ln.starts_with[ ' ' ] ]
-            if [ nm.count > 0 ]
-                seen : bool [ false ]
-                for [ o: string ] in out
-                    if [ o.starts_with[ '{nm}\t' ] ] seen = true
-                row : '{nm}\t{pf}\t{host}\t{run}\t{f}'
-                if [ !seen ] out.push[ row ]
-            nm = ''
-            pf = ''
-            host = ''
-            run = ''
-            # a quoted name holds colons ('fe80::1%eth0': Device)
-            q : i32 [ -1 ]
-            if [ ln.starts_with[ "'" ] ]
-                q2 : i32 ln.mid[ 1, ln.count - 1 ].index_of[ "'" ]
-                if [ q2 >= 0 ] q = q2 + 1
-            c : i32 [ (q > 0) ? q + 1 : ln.index_of[ ':' ] ]
-            if [ c > 0 && ln.index_of[ 'Device' ] > c ]
-                nm = (q > 0) ? ln.mid[ 1, q - 1 ] : ln.mid[ 0, c ].trim[]
-            continue
-        t : string ln.trim[]
-        if [ t.starts_with[ 'host:' ] ]
-            host = t.mid[ 5, t.count - 5 ].trim[]
-        el [ t.starts_with[ 'platform:' ] ]
-            pf = t.mid[ 9, t.count - 9 ].trim[]
-        el [ t.starts_with[ 'run:' ] ]
-            run = t.mid[ 4, t.count - 4 ].trim[]
-
-# the devices as 'name host' (host '' for a phone)
-func orbiter.device_list [] -> vec string
-    out : vec string []
-    for [ b: string ] in device_blocks[]
-        ws : vec string b.split[ '\t' ]
-        if [ ws.count >= 3 ] out.push[ '{ws[ 0 ]} {ws[ 2 ]}' ]
-    return out
-
-# a device's block, '' when silver knows none by that name
-func orbiter.device_block [ nm: string ] -> string
-    for [ b: string ] in device_blocks[]
-        if [ b.starts_with[ '{nm}\t' ] ] return b
-    return ''
-
 # the bar's devices: this machine, then each devices.agi entry,
 # the screen's one checked; a pick makes the orbiter menu its
 func orbiter.devices_open [ mt: MenuTop ]
@@ -2842,15 +2673,11 @@ func orbiter.devices_open [ mt: MenuTop ]
         return
     rows : vec string [] [ 'Local' ]
     vals : vec string [] [ 'this' ]
-    for [ b: string ] in device_blocks[]
-        ws : vec string b.split[ '\t' ]
-        if [ ws.count < 3 ] continue
-        # a phone shows its platform: it has no host
-        wh : string [ (ws[ 2 ].count > 0) ? ws[ 2 ] : ws[ 1 ] ]
-        # named by its host: the host once
-        if [ wh == ws[ 0 ] ] rows.push[ ws[ 0 ] ]
-        el rows.push[ '{ws[ 0 ]}   {wh}' ]
-        vals.push[ ws[ 0 ] ]
+    for [ d: DeviceEntry ] in device_catalog[ path.path_startup[] ]
+        wh : (d.host.count > 0) ? d.host : d.platform
+        if [ wh == d.name ] rows.push[ d.name ]
+        el rows.push[ '{d.name}   {wh}' ]
+        vals.push[ d.name ]
     # connected to by its address, not one of the file's
     if [ device_on && device_on.count > 0 && !vals.contains[ device_on ] ]
         rows.push[ device_on ]

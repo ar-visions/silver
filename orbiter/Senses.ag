@@ -18,21 +18,8 @@ func orbiter.senses_of [ src: path ] -> string
     k : string '{src}'
     if [ !sense_of.contains[ k ] ]
         tx : string src.load[ typeid[ string ], null ]
-        sense_of[ k ] = (tx) ? source_word[ tx, 'export senses' ] : ''
+        sense_of[ k ] = catalog_value[ tx, 'export senses' ]
     return sense_of[ k ]
-
-# an export's list as words: "['gaze', 'head']" is gaze, head
-func orbiter.export_words [ tx: string ] -> vec string
-    out : vec string []
-    if [ !tx ] return out
-    for [ p: string ] in tx.split[ "," ]
-        w : string p.trim[]
-        if [ w.starts_with[ "[" ] ] w = w.mid[ 1, w.count - 1 ].trim[]
-        if [ w.ends_with[ "]" ] ] w = w.mid[ 0, w.count - 1 ].trim[]
-        if [ w.count >= 2 && w.starts_with[ "'" ] ]
-            w = w.mid[ 1, w.count - 2 ]
-        if [ w.count > 0 ] out.push[ w ]
-    return out
 
 # a module's senses hold one of these words
 func orbiter.senses_any [ src: path, words: vec string ] -> bool
@@ -59,15 +46,11 @@ func orbiter.provider_send [ ae: AppEntry, ln: string ]
 # every machine)
 func orbiter.sense_pick [ ae: AppEntry ] -> string
     if [ service_is_on[ ae.name ] ] return 'here'
-    for [ d: string ] in device_list[]
-        sp : i32 [ d.index_of[ ' ' ] ]
-        if [ sp <= 0 ] continue
-        nm : string d.mid[ 0, sp ]
-        if [ sp >= d.count - 1 ] continue
-        m : Machine [ host: d.mid[ sp + 1, d.count - sp - 1 ],
-            ssh_opts: device_ssh[ nm ] ]
+    for [ d: DeviceEntry ] in device_catalog[ path.path_startup[] ]
+        if [ !d.host.count ] continue
+        m : Machine [ host: d.host, ssh_opts: device_ssh[ d.name ] ]
         for [ s: Software ] in m.software[]
-            if [ s.name == ae.name && s.on && s.built ] return nm
+            if [ s.name == ae.name && s.on && s.built ] return d.name
     return ''
 
 # the socket a device's provider sends to: ours, carried by ssh

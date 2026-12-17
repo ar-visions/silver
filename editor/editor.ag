@@ -19,6 +19,7 @@ import code
 import lang
 import navigator
 import instancing
+import nodelist
 
 
 import <stdio.h>
@@ -38,6 +39,7 @@ import <signal.h>
 import <time.h>
 
 import Editor
+import StackRows
 
 # silver's install folder
 func editor_install [] -> path

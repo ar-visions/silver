@@ -149,7 +149,7 @@ NavHost OrbNavHost
         ed : Editor orb.pane_at[ orb.active_pane ]
         return ed && ed.is_protocol[ s ]
 
-    # the word index for find in files, on the index's thread
+    # Build the text index on the file listing thread.
     func index_pass []
         orb.tok_warm[]
 
@@ -840,23 +840,6 @@ func orbiter.nav_mask [ pi: i32 ] -> i32
         if [ !edp || !edp.nav || !edp.nav.can_back[] ]    ndm |= 1
         if [ !edp || !edp.nav || !edp.nav.can_forward[] ] ndm |= 2
     return ndm
-
-func orbiter.source_word [ tx: string, key: string ] -> string
-    at : i32 [ -1 ]
-    k : '{key} '
-    if [ tx.starts_with[ k ] ] at = 0
-    el
-        n_ : i32 [ tx.index_of[ '\n{k}' ] ]
-        if [ n_ >= 0 ] at = n_ + 1
-    if [ at < 0 ] return ''
-    rest : tx.mid[ at + k.count, tx.count - at - k.count ]
-    e_ : i32 [ rest.index_of[ '\n' ] ]
-    v : string (e_ >= 0) ? rest.mid[ 0, e_ ] : rest
-    q : i32 [ v.index_of[ "'" ] ]
-    if [ q < 0 ] return ''
-    r2 : v.mid[ q + 1, v.count - q - 1 ]
-    q2 : i32 [ r2.index_of[ "'" ] ]
-    return (q2 >= 0) ? r2.mid[ 0, q2 ] : r2
 
 # the navigator as thumbnails: chosen, or always on a phone
 func orbiter.nav_thumbs [] -> bool

@@ -4,6 +4,12 @@ export 0.1.0
 
 import vec
 import trinity
+import <math.h>
+    -lm
+
+import Controls
+import BarControls
+import Paint
 
 Option NavButton
     style : CSS {
@@ -242,9 +248,7 @@ element StepField
             return
         cv : Canvas [ w.screen ]
         bw : f32 [ 24.0 ]
-        cv.set_font[ shared_font[ cv,
-            'fonts/BarlowCondensed-Regular.ttf', 17 ] ]
-        cv.font_size[ 17 ]
+        prop_font[ cv, 17 ]
         cv.fill_color[ '#fff6' ]
         cv.draw_text[ '-', rect [ x: 0.0, y: 0.0, w: bw, h: bounds.h ],
             vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.visible,
@@ -383,7 +387,14 @@ ArgsField LaunchField
 # a number as a field shows it: up to 3 decimals, no trailing zeros
 func num_text [ v: f32, whole: bool ] -> string
     if [ whole ] return '{v.0f}'
-    t : '{v.3f}'
+    return trim_decimal[ '{v.3f}' ]
+
+# Dark sRGB colours need finer steps in linear light.
+func paint_number [ v: f32 ] -> string
+    return trim_decimal[ '{v.6f}' ]
+
+func trim_decimal [ value: string ] -> string
+    t : value
     while [ t.ends_with[ '0' ] ]
         t = t.mid[ 0, t.count - 1 ]
     if [ t.ends_with[ '.' ] ] t = t.mid[ 0, t.count - 1 ]
@@ -487,9 +498,7 @@ LaunchField DragField
         # a percent says so at the cell's right
         if [ top == 100.0 ]
             cv.fill_color[ '#fff6' ]
-            cv.set_font[ shared_font[ cv,
-                'fonts/BarlowCondensed-Regular.ttf', 16 ] ]
-            cv.font_size[ 16 ]
+            prop_font[ cv, 16 ]
             cv.draw_text[ '%', rect [ x: bounds.w - 22.0, y: 0.0,
                                       w: 16.0, h: bounds.h ],
                 vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ],
@@ -643,52 +652,20 @@ element ColorPick
         if [ !elements || !elements.contains[ 'hex' ] ] return null
         return elements[ 'hex' ] inherits ColorHex
 
-    # the numbers of a 'r, g, b, a' text
-    func nums_of [ t: string ] -> vec f32
-        out : vec f32 []
-        if [ !t ] return out
-        for [ w: string ] in t.split[ ',' ]
-            s : w.trim[]
-            if [ s.count > 0 ] out.push[ f32[ s.real_value[] ] ]
-        return out
-
-    # the value read into kind and stops
     func parse_paint [ t: string ]
-        offs = vec f32 []
-        cols = vec f32 []
-        kind = 0
-        if [ !t || t.count == 0 ] return
-        if [ t.index_of[ '|' ] < 0 ]
-            nums : nums_of[ t ]
-            if [ nums.count < 3 ] return
-            offs.push[ 0.0 ]
-            for [ k: i32 0, k < 3, k += 1 ]
-                cols.push[ nums[ k ] ]
-            cols.push[ (nums.count > 3) ? nums[ 3 ] : 1.0 ]
-            return
-        parts : t.split[ '|' ]
-        word : parts[ 0 ].trim[]
-        kind = 1
-        if [ word.compare[ 'radial' ] == 0 ] kind = 2
-        for [ k: i32 1, k < parts.count, k += 1 ]
-            p : parts[ k ]
-            ci : i32 [ p.index_of[ ':' ] ]
-            if [ ci <= 0 ] continue
-            head : p.mid[ 0, ci ].trim[]
-            nums : nums_of[ p.mid[ ci + 1, p.count - ci - 1 ] ]
-            if [ nums.count < 3 ] continue
-            offs.push[ f32[ head.real_value[] ] ]
-            for [ j: i32 0, j < 3, j += 1 ]
-                cols.push[ nums[ j ] ]
-            cols.push[ (nums.count > 3) ? nums[ 3 ] : 1.0 ]
+        data : PaintData []
+        data.parse_paint[ t ]
+        kind = data.kind
+        offs = data.offs
+        cols = data.cols
 
     # stop i's colour as 'r, g, b, a'
     func num4 [ i: i32 ] -> string
         if [ i < 0 || i * 4 + 3 >= cols.count ] return ''
-        r : num_text[ cols[ i * 4 ], false ]
-        g : num_text[ cols[ i * 4 + 1 ], false ]
-        b : num_text[ cols[ i * 4 + 2 ], false ]
-        al : num_text[ cols[ i * 4 + 3 ], false ]
+        r : paint_number[ cols[ i * 4 ] ]
+        g : paint_number[ cols[ i * 4 + 1 ] ]
+        b : paint_number[ cols[ i * 4 + 2 ] ]
+        al : paint_number[ cols[ i * 4 + 3 ] ]
         return '{r}, {g}, {b}, {al}'
 
     # kind and stops as the value
@@ -710,7 +687,7 @@ element ColorPick
 
     # the chosen stop's colour set ('r, g, b, a'); none yet: one
     func set_current [ t: string ]
-        nums : nums_of[ t ]
+        nums : paint_numbers[ t ]
         if [ nums.count < 3 ] return
         if [ !offs || offs.count == 0 ]
             offs = vec f32 [] [ 0.0 ]
@@ -731,12 +708,12 @@ element ColorPick
 
     # linear numbers as #rrggbbaa ('' none yet)
     func hex_of [ t: string ] -> string
-        nums : nums_of[ t ]
+        nums : paint_numbers[ t ]
         if [ nums.count < 3 ] return ''
         al : f32 [ (nums.count > 3) ? nums[ 3 ] : 1.0 ]
-        r : hex2[ to_srgb[ nums[ 0 ] ] ]
-        g : hex2[ to_srgb[ nums[ 1 ] ] ]
-        b : hex2[ to_srgb[ nums[ 2 ] ] ]
+        r : hex2[ paint_srgb[ nums[ 0 ] ] ]
+        g : hex2[ paint_srgb[ nums[ 1 ] ] ]
+        b : hex2[ paint_srgb[ nums[ 2 ] ] ]
         return '#{r}{g}{b}{hex2[ al ]}'
 
     # a hex digit's value (-1 not one)
@@ -764,10 +741,10 @@ element ColorPick
             if [ hi < 0 || lo < 0 ] return ''
             vals.push[ f32[ hi * 16 + lo ] / 255.0 ]
         if [ vals.count == 3 ] vals.push[ 1.0 ]
-        r : num_text[ pow[ vals[ 0 ], 2.2 ], false ]
-        g : num_text[ pow[ vals[ 1 ], 2.2 ], false ]
-        b : num_text[ pow[ vals[ 2 ], 2.2 ], false ]
-        return '{r}, {g}, {b}, {num_text[ vals[ 3 ], false ]}'
+        r : paint_number[ paint_linear[ vals[ 0 ] ] ]
+        g : paint_number[ paint_linear[ vals[ 1 ] ] ]
+        b : paint_number[ paint_linear[ vals[ 2 ] ] ]
+        return '{r}, {g}, {b}, {paint_number[ vals[ 3 ] ]}'
 
     # the typed hex in: a whole one is the chosen colour at once;
     # not typing, the field shows the chosen colour
@@ -796,9 +773,9 @@ element ColorPick
         parse_paint[ now ]
         if [ sel >= offs.count ] sel = 0
         if [ offs.count == 0 ] return
-        r : f32 [ to_srgb[ cols[ sel * 4 ] ] ]
-        g : f32 [ to_srgb[ cols[ sel * 4 + 1 ] ] ]
-        b : f32 [ to_srgb[ cols[ sel * 4 + 2 ] ] ]
+        r : paint_srgb[ cols[ sel * 4 ] ]
+        g : paint_srgb[ cols[ sel * 4 + 1 ] ]
+        b : paint_srgb[ cols[ sel * 4 + 2 ] ]
         alpha = cols[ sel * 4 + 3 ]
         hi : f32 [ max[ r, max[ g, b ] ] ]
         lo : f32 [ min[ r, min[ g, b ] ] ]
@@ -813,9 +790,6 @@ element ColorPick
         if [ h < 0.0 ] h += 1.0
         hue = h
 
-    func to_srgb [ c: f32 ] -> f32
-        return pow[ clamp[ c, 0.0, 1.0 ], 1.0 / 2.2 ]
-
     # hue, saturation and value as display red, green, blue
     func shown [ h: f32, sv: f32, vv: f32 ] -> rgba
         k : f32 [ (h - floor[ h ]) * 6.0 ]
@@ -829,10 +803,10 @@ element ColorPick
     # the picked colour into the chosen stop (linear numbers)
     func put []
         c : shown[ hue, sat, val ]
-        r : num_text[ pow[ c.r, 2.2 ], false ]
-        g : num_text[ pow[ c.g, 2.2 ], false ]
-        b : num_text[ pow[ c.b, 2.2 ], false ]
-        set_current[ '{r}, {g}, {b}, {num_text[ alpha, false ]}' ]
+        r : paint_number[ paint_linear[ c.r ] ]
+        g : paint_number[ paint_linear[ c.g ] ]
+        b : paint_number[ paint_linear[ c.b ] ]
+        set_current[ '{r}, {g}, {b}, {paint_number[ alpha ]}' ]
         read_of = edit
 
     # a kind chosen: solid keeps the chosen stop's colour; a
@@ -1012,9 +986,9 @@ element ColorPick
 
     # stop i in display colours
     func stop_rgba [ i: i32 ] -> rgba
-        return rgba [ r: to_srgb[ cols[ i * 4 ] ],
-                      g: to_srgb[ cols[ i * 4 + 1 ] ],
-                      b: to_srgb[ cols[ i * 4 + 2 ] ],
+        return rgba [ r: paint_srgb[ cols[ i * 4 ] ],
+                      g: paint_srgb[ cols[ i * 4 + 1 ] ],
+                      b: paint_srgb[ cols[ i * 4 + 2 ] ],
                       a: cols[ i * 4 + 3 ] ]
 
     # light and dark squares, 4 px, under what is see-through
@@ -1892,3 +1866,12 @@ element LaunchPanel
                 out = (out.count > 0) ? '{out} --{fl} {v}' : '--{fl} {v}'
         if [ pos.count > 0 ] out = (out.count > 0) ? '{out} {pos}' : pos
         return out
+
+expect func t_picker_color [] -> bool
+    pick : ColorPick []
+    sample : '0.0052, 0.0052, 0.007, 1'
+    if [ pick.hex_of[ sample ] != '#101014ff' ] return false
+    for [ c: string ] in vec string [] [
+            '#010203ff', '#1010147f', '#fafbcdef' ]
+        if [ pick.hex_of[ pick.linear_of[ c ] ] != c ] return false
+    return true

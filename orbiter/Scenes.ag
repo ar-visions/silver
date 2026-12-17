@@ -30,36 +30,12 @@ func orbiter.solid_paint []
         solid_pick = '0.0052, 0.0052, 0.007, 1'
     if [ solid_shown && solid_shown == solid_pick ] return
     solid_shown = '{solid_pick}'
-    solid_kind  = 0
-    solid_stops = vec f32 []
-    parts : vec string [] [ solid_pick ]
-    if [ solid_pick.index_of[ '|' ] >= 0 ]
-        parts = solid_pick.split[ '|' ]
-        if [ parts[ 0 ].trim[].compare[ 'radial' ] == 0 ]
-            solid_kind = 2
-        el solid_kind = 1
-    for [ k: i32 0, k < parts.count, k += 1 ]
-        p : parts[ k ]
-        off : f32 [ 0.0 ]
-        ci : i32 [ p.index_of[ ':' ] ]
-        if [ solid_kind > 0 ]
-            if [ k == 0 || ci <= 0 ] continue
-            off = p.mid[ 0, ci ].trim[].real_value[]
-            p = p.mid[ ci + 1, p.count - ci - 1 ]
-        nums : vec f32 []
-        for [ w: string ] in p.split[ ',' ]
-            t : w.trim[]
-            if [ t.count > 0 ] nums.push[ f32[ t.real_value[] ] ]
-        if [ nums.count < 3 ] continue
-        solid_stops.push[ off ]
-        for [ j: i32 0, j < 3, j += 1 ]
-            solid_stops.push[ solid_srgb[ nums[ j ] ] ]
-        al : f32 [ (nums.count > 3) ? nums[ 3 ] : 1.0 ]
-        solid_stops.push[ al ]
-    if [ solid_stops.count < 5 ]
+    data : PaintData []
+    data.parse_paint[ solid_pick ]
+    solid_kind = (data.offs.count > 1) ? data.kind : 0
+    solid_stops = data.display_stops[]
+    if [ !solid_stops.count ]
         solid_stops = vec f32 [] [ 0.0, 0.0627, 0.0627, 0.0784, 1.0 ]
-        solid_kind  = 0
-    if [ solid_stops.count < 10 ] solid_kind = 0
     # the theme chosen, whatever the ground
     ux.st.set_theme[ theme_map[ ui_theme ] ]
     # one colour is the ground; a gradient goes over black
@@ -70,12 +46,6 @@ func orbiter.solid_paint []
             a: solid_stops[ 4 ] ]
     ux.apply_solid[]
     ux.restyle = true
-
-# a linear 0..1 colour channel as sRGB
-func orbiter.solid_srgb [ c: f32 ] -> f32
-    v : f32 [ clamp[ c, 0.0, 1.0 ] ]
-    if [ v <= 0.0031308 ] return v * 12.92
-    return 1.055 * pow[ v, 1.0 / 2.4 ] - 0.055
 
 # a gradient ground over the flat colour, under everything
 func orbiter.solid_ground [ cv: Canvas ]

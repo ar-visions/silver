@@ -105,20 +105,18 @@ func orbiter.find_step []
             find_scanned += 1
             mt : f.modified_time[]
             if [ mt > find_scan_mt ] find_scan_mt = mt
-            # a one word query goes through the index: the file's
-            # bloom answers without reading it, and a miss is final
-            if [ find_q_word ]
+            if [ find_q_run.count >= 3 ]
                 key_ : string '{f}'
                 tok_lock.lock[]
                 tb  : TokBloom tok_cache[ key_ ]
                 tok_lock.unlock[]
                 if [ tb && tb.mt == mt ]
-                    if [ !tok_bits[ tb, find_q_hash ] ] continue
+                    if [ !tok_bits[ tb, find_q_run ] ] continue
                 el
                     if [ !f.exists[] ] continue
                     c_ : string [ f.load[ typeid[string], null ] ]
                     if [ !c_ ] continue
-                    if [ !tok_pass[ key_, mt, c_, find_q_hash ] ]
+                    if [ !tok_pass[ key_, mt, c_, find_q_run ] ]
                         continue
             scan_file_hits[ f, find_q_run ]
             continue
@@ -349,42 +347,6 @@ func orbiter.reveal_match [ ed: Editor, row: i32, col: i32 ]
     ed.pristine = false
     win : ux
     if [ win ] win.will_animate = true
-
-func orbiter.glob_at [ pat: string, pi0: i32, str: string,
-               si0: i32 ] -> bool
-    pi : i32 [ pi0 ]
-    si : i32 [ si0 ]
-    pn : i32 [ pat.count ]
-    sn : i32 [ str.count ]
-    while [ pi < pn ]
-        pc : i32 [ pat[ pi ] ]
-        if [ pc == 42 ]                              # '*'
-            # '**' — cross '/'
-            if [ pi + 1 < pn && pat[ pi + 1 ] == 42 ]
-                np : i32 [ pi + 2 ]
-                if [ np < pn && pat[ np ] == 47 ] np = np + 1
-                for [ k: i32 si, k <= sn, k += 1 ]
-                    if [ glob_at[ pat, np, str, k ] ] return true
-                return false
-            # single '*' — stop at '/'
-            el
-                np : i32 [ pi + 1 ]
-                for [ k: i32 si, k <= sn, k += 1 ]
-                    if [ glob_at[ pat, np, str, k ] ] return true
-                    if [ k < sn && str[ k ] == 47 ] return false
-                return false
-        el [ pc == 63 ]                             # '?'
-            if [ si >= sn || str[ si ] == 47 ] return false
-            pi = pi + 1
-            si = si + 1
-        el
-            if [ si >= sn || str[ si ] != pc ] return false
-            pi = pi + 1
-            si = si + 1
-    return si >= sn
-
-func orbiter.glob_match [ pat: string, str: string ] -> bool
-    return glob_at[ pat, 0, str, 0 ]
 
 func orbiter.glob_pass [ e: path ] -> bool
     if [ !pattern_text || pattern_text.count == 0 ] return true
@@ -685,7 +647,7 @@ func orbiter.tok_binary [ p: path ] -> bool
         if [ e.compare[ b ] == 0 ] return true
     return false
 
-# the word index's limit: past it a search reads the file
+# When the cache is full, search reads each new file.
 func orbiter.tok_most [] -> i64
     return 48 * 1024 * 1024
 
@@ -728,96 +690,16 @@ func orbiter.tok_warm []
         for [ i_: i32 0, i_ < lim, i_ += 1 ]
             if [ c[ i_ ] == 0 ] nb = true
         if [ nb ] continue
-        tok_pass[ fs, mt, c, 0 ]
+        tok_pass[ fs, mt, c, null ]
     drop[ todo ]
 
-# a word char: the run that makes one token
-func orbiter.tok_is_word [ c: i32 ] -> bool
-    if [ c >= 97 && c <= 122 ] return true
-    if [ c >= 65 && c <= 90 ]  return true
-    if [ c >= 48 && c <= 57 ]  return true
-    return c == 95
-
-# FNV-1a over the word, eight bytes at a time: the bytes pack into a
-# u64 and one multiply folds the whole group in
-func orbiter.tok_hash [ s: string, i0: i32, i1: i32 ] -> u64
-    h : u64 [ 14695981039346656037 ]
-    i : i32 [ i0 ]
-    while [ i < i1 ]
-        g : u64 [ 0 ]
-        n : i32 [ 0 ]
-        while [ n < 8 && i < i1 ]
-            g = (g << 8) | u64[ u8[ s[ i ] ] ]
-            n += 1
-            i += 1
-        h = (h ^ g) * 1099511628211
-    return h
-
-func orbiter.tok_bits [ tb: TokBloom, hv: u64 ] -> bool
-    b1 : i32 [ (hv >> 3) & u64[ tb.mask ] ]
-    b2 : i32 [ (hv >> 33) & u64[ tb.mask ] ]
-    w1 : u64 [ tb.w[ b1 >> 6 ] ]
-    if [ (w1 & (u64[1] << u64[ b1 & 63 ])) == 0 ] return false
-    w2 : u64 [ tb.w[ b2 >> 6 ] ]
-    return (w2 & (u64[1] << u64[ b2 & 63 ])) != 0
-
-func orbiter.tok_mark [ tb: TokBloom, hv: u64 ]
-    b1 : i32 [ (hv >> 3) & u64[ tb.mask ] ]
-    b2 : i32 [ (hv >> 33) & u64[ tb.mask ] ]
-    tb.w[ b1 >> 6 ] = tb.w[ b1 >> 6 ] | (u64[1] << u64[ b1 & 63 ])
-    tb.w[ b2 >> 6 ] = tb.w[ b2 >> 6 ] | (u64[1] << u64[ b2 & 63 ])
-
-# one pass over the bytes: every word hashed, the query compared as
-# a number, and the file's bloom built for the next search. the
-# class test is inline here: a call per byte costs more than the
-# hashing does
 func orbiter.tok_pass [ key: string, mt: i64, content: string,
-                q: u64 ] -> bool
-    n    : i32 [ content.count ]
-    want : i32 [ 512 ]
-    est  : i32 [ n / 5 * 12 ]
-    while [ want < est && want < 65536 ] want = want * 2
-    tb : TokBloom [ ]
-    tb.mt   = mt
-    tb.mask = want - 1
-    tb.w    = vec u64 []
-    for [ i: i32 0, i < want / 64, i += 1 ] tb.w.push[ 0 ]
-    b   : ref u8 [ cast ref u8 [ content.chars ] ]
-    hit : bool [ false ]
-    i   : i32 [ 0 ]
-    while [ i < n ]
-        c : i32 [ b[ i ] ]
-        w : bool [
-            (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
-            || (c >= 48 && c <= 57) || c == 95 ]
-        if [ !w ]
-            i += 1
-            continue
-        # the word, folded eight bytes at a time as it is read
-        h : u64 [ 14695981039346656037 ]
-        g : u64 [ 0 ]
-        k : i32 [ 0 ]
-        while [ w ]
-            g = (g << 8) | u64[ c ]
-            k += 1
-            if [ k == 8 ]
-                h = (h ^ g) * 1099511628211
-                g = 0
-                k = 0
-            i += 1
-            if [ i >= n ] break
-            c = i32[ b[ i ] ]
-            w = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) ||
-                (c >= 48 && c <= 57) || c == 95
-        if [ k > 0 ] h = (h ^ g) * 1099511628211
-        hv : u64 [ h ]
-        if [ hv == q ] hit = true
-        tok_mark[ tb, hv ]
-    # 48 MB of index is plenty for a source tree; past that, files
-    # are read on every search as before
+                        query: string ] -> bool
+    tb : tok_scan[ content ]
+    tb.mt = mt
     tok_lock.lock[]
-    if [ n <= 307200 && tok_bytes < tok_most[] ]
+    if [ content.count <= 307200 && tok_bytes < tok_most[] ]
         tok_cache[ key ] = tb
-        tok_bytes += (want / 8) + tok_each[]
+        tok_bytes += tb.w.count * 8 + tok_each[]
     tok_lock.unlock[]
-    return hit
+    return !query || tok_bits[ tb, query ]

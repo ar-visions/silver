@@ -1399,81 +1399,6 @@ element DeskTabs
                 repaint_held[ a, false ]
                 return
 
-# a module's icon: icon.png, its export's icon, else a cube
-# a card in the apps view: one of our app modules, or a featured one
-# (featured/<name>/<name>.ag)
-class AppEntry
-    public name    : string
-    # a card its module's menus made: the arguments its app runs
-    # with (the name is the card's, the module its folder's)
-    public args    : string
-    # its module's folder
-    public file    : path
-    public module  : bool
-    public agi     : path
-    # its section: a SoftwareGroup's name
-    public group   : string
-    # a module that builds a program: the program it installs
-    public built   : path
-    # a hosted app: its library; gone, it is not built
-    public lib     : path
-    # the module whose build links this one: it cannot be deleted
-    public needed  : string
-    # a store's apps (install/stores/<name>), shown as its folder
-    public apps    : vec AppEntry
-    # a store app: the line it runs with, its program in install/bin
-    public launch  : string
-    # a store app's folder outside silver, shared into its view
-    public share   : string
-    # a line orbiter runs itself, outside any view (export host)
-    public host    : string
-    # the service it needs up first (export service ['waydroid'])
-    public service : string
-    # a file its app opens (a rom, a disc): the card opens it
-    public opens   : path
-    # a widget's size in desktop cells, 'WxH' (export widget ['4x3'])
-    public widget  : string
-    # the args its service runs with (export serves ['--serve 7788'])
-    public serves  : string
-    # what it gives the apps that sense it (export provides
-    # ['gaze']): it runs only while one does
-    public provides : string
-    # the line it runs at every start, in the background (export
-    # startup ['steam -silent'])
-    public startup : string
-    # a program run as a service, off until switched on (export
-    # daemon ['httpd -DFOREGROUND'])
-    public daemon  : string
-    # it has a store folder (install/stores/<name>), apps or none
-    public store   : bool
-    # its store's dialog (export login): the class the drawer shows
-    # while what the store needs is missing
-    public login   : string
-    # its menus on the bar, its folder open (export menus): a class
-    public menus   : string
-    # its app configuration panel (export panels): a class
-    public panel   : string
-    # its chords (export chords): ctrl / cmd + shift + a key, 'k=word'
-    public chords  : string
-    # the folder of what it makes, under its home (export contains)
-    public contains : string
-    # a card that shows all of an app's contained files: the app
-    public more    : string
-    # the orbiter menu's drawer: the app's settings form, no card
-    public form    : bool
-    # words in a drawer (what keys make the app's things): no press
-    public note    : bool
-    # a second line under its name (an agent's session's model)
-    public sub     : string
-    # an agent's drawer: a model a new session starts on
-    # ('agent|model'), or a session shown
-    public agent_pick : string
-    public agent_run  : string
-    # the picked device's, not this machine's: its state as it said
-    public remote       : bool
-    public remote_on    : bool
-    public remote_built : bool
-
 # an app over everything: its frame over the screen as it was when
 # its chord was pressed; Escape puts it away
 element AppOverlay
@@ -1727,26 +1652,6 @@ func orbiter.system_line [ line: string ]
     sys_rec_at   = epoch_millis[] + 120
     log 'system: {who} records {fp}'
     over_hide[ false ]
-
-# a line back to the app that asked, on its own socket
-# every quoted word of an export's line ('key: [ 'a', 'b' ]')
-func source_words [ tx: string, key: string ] -> vec string
-    words : vec string []
-    k : '{key} '
-    at : i32 [ -1 ]
-    if [ tx.starts_with[ k ] ] at = 0
-    el
-        n_ : i32 [ tx.index_of[ '\n{k}' ] ]
-        if [ n_ >= 0 ] at = n_ + 1
-    if [ at < 0 ] return words
-    rest : tx.mid[ at + k.count, tx.count - at - k.count ]
-    e_ : i32 [ rest.index_of[ '\n' ] ]
-    v : string [ (e_ >= 0) ? rest.mid[ 0, e_ ] : rest ]
-    # the split's odd pieces are the quoted ones
-    pieces : vec string v.split[ "'" ]
-    for [ i: i32 1, i < pieces.count, i += 2 ]
-        words.push[ pieces[ i ] ]
-    return words
 
 # a module's job by its name: its line from its export (jobs:
 # ['name the line', ..]), '' none
@@ -2761,8 +2666,21 @@ func orbiter.home_names [] -> vec string
             for [ e: string ] in vec string [ home_saved ]
                 f : vec string e.split[ '|' ]
                 if [ f.count >= 4 ]
-                    home_launch_at[ f[ 0 ], f[ 1 ], f[ 2 ], f[ 3 ],
-                        (f.count >= 5) ? f[ 4 ] : '', '' ]
+                    dir : (f.count >= 5) ? f[ 4 ] : ''
+                    model : f[ 2 ]
+                    sid : f[ 3 ]
+                    # A missing chat ID opens the local picker.
+                    if [ dir.count > 0 && f[ 1 ] == 'codex'
+                         && sid.count == 0 ]
+                        sid = "*"
+                        # Old Debug tabs saved 5.6 without a chat.
+                        if [ model == 'gpt-5.6-sol' ]
+                            for [ c: string ] in home_choices[]
+                                if [ home_pick_agent[ c ] == f[ 1 ] ]
+                                    model = home_pick_model[ c ]
+                                    break
+                    home_launch_at[ f[ 0 ], f[ 1 ], model, sid, dir,
+                        '' ]
             home_open = ''
     if [ !home_order ] return vec string []
     return vec string [ home_order ]
@@ -3147,8 +3065,8 @@ func orbiter.home_launch_at [ nm: string, an: string, model: string,
     # its name, for what it tells orbiter
     cs.launch_cmd = 'env ORBITER_AGENT={nm} {line}'
     cs.cwd        = dir
-    # its text's backgrounds faint over the platform
-    cs.cell_alpha = 0.2
+    # Codex draws the selected chat in black on a light row.
+    if [ an != 'codex' ] cs.cell_alpha = 0.2
     # shown at the side: it starts once that view gives its size
     if [ home_sized ] cs.start_sized = true
     el cs.start[]

@@ -10,23 +10,22 @@ export icon ['codex']
 
 import trinity
 
-# the version taken
 func codex_ver [] -> string
-    return '0.163.0'
+    return '0.178.0'
 
 AgentRun CodexAgent
     # its sandbox (bwrap) works here: 1, 0, or -1 not tried yet
     intern boxed : i32 [ -1 ]
 
     func program [] -> string
-        return 'codex'
+        return '{install[]}/bin/codex'
 
     # `codex sandbox -- true`, once: bwrap fails where user
     # namespaces are denied
     func sandbox_works [] -> bool
         if [ boxed < 0 ]
-            exe : string '{install[]}/bin/codex'
-            probe : command { {exe} sandbox -- true > /dev/null 2>&1 }
+            exe : program[]
+            probe : command { "{exe}" sandbox -- true > /dev/null 2>&1 }
             boxed = (probe.exec[ false ] == 0) ? 1 : 0
         return boxed == 1
 
@@ -58,12 +57,15 @@ AgentRun CodexAgent
 
     # its own program in the exchange's terminal
     func terminal [ model: string ] -> vec string
-        box : string [ (sandbox_works[]) ? 'workspace-write'
-                       : 'danger-full-access' ]
-        a : vec string [] [ '-C', root, '-c', 'sandbox_mode="{box}"' ]
+        # The shared server can lag behind Silver's CLI.
+        a : vec string [] [ '--no-daemon', '-C', root,
+                            '-s', 'workspace-write' ]
         if [ model.count > 0 ]
             a.push[ '-m' ]
             a.push[ model ]
+        if [ resume && resume.count > 0 ]
+            a.push[ 'resume' ]
+            a.push[ (resume == "*") ? '--all' : resume ]
         return a
 
     # its title: a spinning braille dot before it while it works
@@ -100,19 +102,50 @@ AgentRun CodexAgent
             if [ m.count == 0 ] m = str[ e, 'message' ]
             fail[ m ]
 
-# at the build: OpenAI's package for this version, kept in
-# install/lib/codex/<version>, codex linked as install/bin/codex
+expect func t_codex_terminal [] -> bool
+    model : 'gpt-6.3-astra'
+    run : CodexAgent [ root: '/src/silver' ]
+    if [ run.program[] != '{run.install[]}/bin/codex' ] return false
+    fresh : run.terminal[ model ]
+    if [ fresh.index_of[ '--no-daemon' ] < 0
+         || fresh.index_of[ 'workspace-write' ] < 0
+         || fresh.index_of[ model ] < 0
+         || fresh.index_of[ 'resume' ] >= 0 ] return false
+    run.resume = "*"
+    picker : run.terminal[ model ]
+    if [ picker.index_of[ '--no-daemon' ] < 0
+         || picker.index_of[ 'resume' ] < 0
+         || picker.last[] != '--all' ] return false
+    run.resume = '00000000-0000-4000-8000-000000000001'
+    args : run.terminal[ model ]
+    return args.count == fresh.count + 2
+        && args.index_of[ '--no-daemon' ] >= 0
+        && args[ fresh.count ] == 'resume'
+        && args.last[] == run.resume
+
+# Keep the old link until the new package runs.
 export func install_codex []
-    ins : string '{path.path_install[]}'
+    ins : '{path.path_install[]}'
     ver : codex_ver[]
     dir : '{ins}/lib/codex/{ver}'
     exe : path '{dir}/bin/codex'
-    if [ !exe.exists[] ]
+    part : path '{dir}/codex.tar.gz.part'
+    if [ !exe.exists[] || part.exists[] ]
         url : 'https://github.com/openai/codex/releases/download/rust-v{ver}/codex-package-x86_64-unknown-linux-musl.tar.gz'
-        get : command { mkdir -p {dir} && curl -fsSL {url} | tar xz
-            -C {dir} }
+        sha : '493626d618ba486c9322d273f475d28a'
+            + 'b55d45301c4827f148b702a39377a84d'
+        get : command {
+            mkdir -p "{dir}" && cd "{dir}" &&
+            curl -fsSL --retry 3 "{url}" -o codex.tar.gz.part &&
+            echo "{sha}  codex.tar.gz.part" | sha256sum -c --quiet &&
+            tar xzf codex.tar.gz.part && rm codex.tar.gz.part
+        }
         if [ get.exec[ false ] != 0 ]
-            log 'codex: {ver} failed'
-            return
-    ln : command { ln -sfn {exe} {ins}/bin/codex }
-    if [ ln.exec[ false ] == 0 ] log 'codex: {ver}'
+            fault 'Could not install Codex {ver}'
+    link : command {
+        test "$("{exe}" --version)" = "codex-cli {ver}" &&
+        ln -sfn "{exe}" "{ins}/bin/codex"
+    }
+    if [ link.exec[ false ] != 0 ]
+        fault 'Could not activate Codex {ver}'
+    log 'Installed Codex {ver}'

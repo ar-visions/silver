@@ -10917,6 +10917,30 @@ static void emit_export_funcs(aether a, Au_t module_base, efunc f) {
     pop_scope(a);
 }
 
+static void static_initializer(aether a, Au_t mem) {
+    evar var = u(evar, mem);
+    if (!var || !var->initializer) return;
+    if (!mem->is_persist) {
+        build_user_initializer(a, u(etype, mem));
+        return;
+    }
+    // Restored zeroes also override a declared default.
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(a->module_ctx, 0);
+    LLVMTypeRef ty = LLVMFunctionType(LLVMInt1TypeInContext(a->module_ctx), &ptr, 1, false);
+    LLVMValueRef bound = LLVMGetNamedFunction(a->module_ref, "au_persist_bound");
+    if (!bound) bound = LLVMAddFunction(a->module_ref, "au_persist_bound", ty);
+    LLVMValueRef slot = _llvalue((enode)var);
+    LLVMValueRef kept = LLVMBuildCall2(B, ty, bound, &slot, 1, "restored");
+    LLVMValueRef fn = LLVMGetBasicBlockParent(LLVMGetInsertBlock(B));
+    LLVMBasicBlockRef fresh = LLVMAppendBasicBlockInContext(a->module_ctx, fn, "default");
+    LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(a->module_ctx, fn, "ready");
+    LLVMBuildCondBr(B, kept, done, fresh);
+    LLVMPositionBuilderAtEnd(B, fresh);
+    build_user_initializer(a, u(etype, mem));
+    LLVMBuildBr(B, done);
+    LLVMPositionBuilderAtEnd(B, done);
+}
+
 AU_EXPORT none aether_build_module_initializer(aether a, enode init) {
     emit_guard;
     Au_t au = init->autype;
@@ -11100,7 +11124,7 @@ AU_EXPORT none aether_build_module_initializer(aether a, enode init) {
                 _u64(mem->traits),
                 _u32(mem->rtype->offset), // offset?
                 _u32(mem->rtype->abi_size),
-                e_null(a, null),
+                mem->is_persist ? value(etypeid(ARef), _llvalue((enode)mvar)) : e_null(a, null),
                 mem->meta.a ? e_typeid(a, u(etype, mem->meta.a)) : e_null(a, etypeid(Au_t)),
                 e_meta_b,
                 _i32(fbits_index(mem->context, mem) + 1), // AF-bit slot (1-based; 0=unset)
@@ -11314,7 +11338,11 @@ AU_EXPORT none aether_build_module_initializer(aether a, enode init) {
 
                 // for attrib members, build the initializer and pass as value
                 enode e_attrib_val = e_null(a, etypeid(ARef));
-                if (mem->is_attrib) {
+                if (mem->is_persist) {
+                    evar var = u(evar, mem);
+                    etype_implement((etype)var, false);
+                    e_attrib_val = value(etypeid(ARef), _llvalue((enode)var));
+                } else if (mem->is_attrib) {
                     evar var = u(evar, mem);
                     enode constructed = build_attrib_value(a, var);
                     if (constructed && _llvalue((enode)constructed)) {
@@ -11408,10 +11436,7 @@ AU_EXPORT none aether_build_module_initializer(aether a, enode init) {
     pop_scope(a);
     push_scope(a, (Au)f, 13);
     members(module_base, au) {
-        evar var = u(evar, au);
-        if (au->member_type == AU_MEMBER_VAR && var && var->initializer) {
-            build_user_initializer(a, u(etype, au));
-        }
+        if (au->member_type == AU_MEMBER_VAR) static_initializer(a, au);
     }
 
     // static class members with initializers also emit here, in module init.
@@ -11423,9 +11448,7 @@ AU_EXPORT none aether_build_module_initializer(aether a, enode init) {
         members(mdl->autype, smem) {
             if (smem->member_type != AU_MEMBER_VAR) continue;
             if (!smem->is_static) continue;
-            evar svar = u(evar, smem);
-            if (!svar || !svar->initializer) continue;
-            build_user_initializer(a, u(etype, smem));
+            static_initializer(a, smem);
         }
     }
     pop_scope(a);

@@ -23,15 +23,6 @@ class FileBuf
     public line_last   : vec i32
     public tree_dirty  : bool [ true ]
 
-# a file's words as 64 bit hashes, held in a bloom: a search asks this
-# before it reads the file again, and a miss is certain (no false
-# negative)
-class TokBloom
-    public mt   : i64
-    public mask : i32       # bits - 1, a power of two
-    public w    : vec u64
-
-
 class VRow
     public src   : i32 [ -1 ]
     public var   : variable

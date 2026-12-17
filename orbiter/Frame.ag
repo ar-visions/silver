@@ -272,16 +272,6 @@ func orbiter.ease_menu [ w: Window ]
     w.will_animate = true
     force_update[]
 
-func orbiter.alpha_end [ vl: string, j: i32 ] -> i32
-    ln : i32 [ vl.count ]
-    k  : i32 [ j ]
-    while [ k < ln ]
-        c : i32 [ (i32 vl.chars[k]) & 255 ]
-        if [ !((c >= 97 && c <= 122) || (c >= 65 && c <= 90)) ]
-            break
-        k += 1
-    return k
-
 # the agent view's galaxy behind the platform, unless the chosen
 # scene is it already
 func orbiter.galaxy_element [] -> element
@@ -667,6 +657,14 @@ func orbiter.tick [ w: Window ]
                 # the app wrote: the consoles showing it repaint,
                 # nothing else
                 if [ s.read_output[] ] dirty_consoles[ w.root ]
+                el [ s.pid > 0 && k.starts_with[ 'home:' ]
+                     && waitpid[ s.pid, null, WNOHANG ] == s.pid ]
+                    s.pid = 0
+                    nm : k.mid[ 5, k.count - 5 ]
+                    an : home_agent_of[ nm ]
+                    tip : 'Pick {an} again in the app menu.'
+                    s.print_text[ '\r\n{an} exited. {tip}\r\n' ]
+                    dirty_consoles[ w.root ]
     if [ ed_sessions ]
         ags : ConsoleSession ed_sessions[ orbit_sid ]
         if [ ags && ags.agent_busy[] ] busy_at = epoch_millis[]
@@ -946,26 +944,6 @@ func orbiter.ease_fade [ w: Window ]
         pane_fade[ i ] = f
         w.will_animate = true
         force_update[]
-
-# an import's place through its phases, 0..1: fetching to 0.2,
-# set up to 0.3, building to 0.9, installing to 1; pct -1 is
-# the phase's start
-func orbiter.phase_share [ ph: string, pct: f32 ] -> f32
-    a : f32 [ 0.9 ]
-    b : f32 [ 1.0 ]
-    if [ ph == 'clone' || ph == 'fetch' || ph == 'submodule'
-         || ph == 'checkout' || ph == 'unpack' || ph == 'patch'
-         || ph == 'overlay' ]
-        a = 0.0
-        b = 0.2
-    el [ ph == 'configure' || ph == 'setup' || ph == 'prebuild' ]
-        a = 0.2
-        b = 0.3
-    el [ ph == 'build' || ph == 'command' ]
-        a = 0.3
-        b = 0.9
-    f : f32 [ (pct < 0.0) ? 0.0 : min[ pct, 100.0 ] / 100.0 ]
-    return a + (b - a) * f
 
 func orbiter.render [] -> Elements
     # --install shows only the wizard, over the scene

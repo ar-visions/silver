@@ -1,5 +1,5 @@
 import <stdio.h>
-import imod
+import imod with Hits
 
 expect func t_imod [] -> bool
     c: Counter [ count: 5 ]
@@ -7,6 +7,11 @@ expect func t_imod [] -> bool
     c.inc
     n: Named [ 3 ]
     return c.value[] == 7 && string [ c ] == 'count-7' && n.score == 3 && n.name == 'n-3' && (c + 1) == 8
+
+expect func t_external_intern [] -> bool
+    item : Named [ 3 ]
+    add_hits[ item, 40 ]
+    return item.bump_hits[] == 41
 
 app itest
     func init []

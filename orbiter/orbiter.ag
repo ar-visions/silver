@@ -33,6 +33,13 @@ import spectra
 import speech
 import code
 import avatar
+import themes
+import nodelist
+import appcatalog
+import filematch
+import buildprogress
+import githistory
+import devicecatalog
 import properties
 import navigator
 import wizard
@@ -82,11 +89,9 @@ ifdef [ windows ]
     import <posix.h>    # declares forkpty, which always fails here
 
 # import our own sub-modules
-import NodeList
+import Panels
 import Platform
-import Git
 import SystemBar
-import Themes
 import Login
 
 # the editor under a pane's split. 'text' is the editor/instruments
@@ -103,17 +108,6 @@ func install_root [] -> path
     i : path path.path_install[]
     install_at = (i) ? i : path '{path.path_startup[]}/install'
     return install_at
-
-func scene_exports_stamp [ entries: vec path ] -> i64
-    stamp : i64 [ 1469598103934665603 ]
-    if [ !entries ] return stamp
-    for [ entry: path ] in entries
-        ext : entry.ext[]
-        if [ !ext || ext != 'agi' ] continue
-        name : string entry.filename[]
-        stamp = stamp * 1099511 + i64[ name.hash[] ]
-        stamp = stamp * 1099511 + entry.modified_time[]
-    return stamp
 
 func editor_under [ spl: element ] -> Editor 
     te : element [ spl ]
@@ -531,12 +525,9 @@ element orbiter : trinity # implements compiler
     intern find_seen     : i32 
     intern find_t0       : i64  
     intern find_listed   : bool      # the file list came from the index
-    # the word index: path -> bloom of its word hashes, and the memory
-    # it is allowed to hold before new files simply go unindexed
+    # The cache stops growing at its memory limit.
     intern tok_cache     : map TokBloom [string]
     intern tok_bytes     : i64
-    intern find_q_hash   : u64       # the query, hashed as one word
-    intern find_q_word   : bool      # ... when the query IS one word
     public replace_text  : string
     public pattern_text  : string
     public find_showing  : bool
@@ -1252,8 +1243,6 @@ element orbiter : trinity # implements compiler
 
     func debug_frames [] -> vec Au
 
-    func stack_frames [] -> vec Au
-
     func refresh_frames []
 
     func agent_cmd [ sid: string ] -> string
@@ -1836,7 +1825,6 @@ element orbiter : trinity # implements compiler
     func service_list [] -> vec AppEntry
 
     func service_is_on [ nm: string ] -> bool
-    func device_list [] -> vec string
     func devices_open [ mt: MenuTop ]
     func device_connect []
     func device_try [ ad: string ] -> string
@@ -1848,7 +1836,6 @@ element orbiter : trinity # implements compiler
     func is_daemon [ ae: AppEntry ] -> bool
     func is_service [ ae: AppEntry ] -> bool
     func device_ssh [ nm: string ] -> string
-    func device_host [ nm: string ] -> string
     func device_read []
     func device_entries [] -> vec AppEntry
     func device_service [ nm: string ]
@@ -1858,11 +1845,8 @@ element orbiter : trinity # implements compiler
     func device_remove [ nm: string ]
     func device_logs []
     func devices_file [] -> path
-    func device_blocks [] -> vec string
-    func device_blocks_in [ f: path, out: vec string ]
-    func device_block [ nm: string ] -> string
     func device_key [ nm: string ] -> string
-    func device_info_lines [] -> vec string
+    func device_info_lines [ d: DeviceEntry ] -> vec string
     func dev_button [ id: string, ar: string ] -> RoundTab
     func bar_find_el [ t: Elements, xr: f32 ] -> f32
     func bar_find_toggle []
@@ -1875,7 +1859,6 @@ element orbiter : trinity # implements compiler
 
     func gives [ ae: AppEntry ] -> bool
     func senses_of [ src: path ] -> string
-    func export_words [ tx: string ] -> vec string
     func senses_any [ src: path, words: vec string ] -> bool
     func sense_wanted [ ae: AppEntry ] -> bool
     func provider_send [ ae: AppEntry, ln: string ]
@@ -1925,39 +1908,18 @@ element orbiter : trinity # implements compiler
 
     func reveal_match [ ed: Editor, row: i32, col: i32 ]
 
-    func glob_at [ pat: string, pi0: i32, str: string,
-                   si0: i32 ] -> bool
-
-    func glob_match [ pat: string, str: string ] -> bool
-
     func glob_pass [ e: path ] -> bool
 
     func tree_mtime [ dir: path ] -> i64
 
-    func tok_is_word [ c: i32 ] -> bool
-
-    func tok_hash [ s: string, i0: i32, i1: i32 ] -> u64
-
-    func tok_bits [ tb: TokBloom, hv: u64 ] -> bool
-
-    func tok_mark [ tb: TokBloom, hv: u64 ]
-
     func tok_pass [ key: string, mt: i64, content: string,
-                    q: u64 ] -> bool
+                    query: string ] -> bool
 
     func scan_file_hits [ p: path, q: string ]
 
     func search_pane [] -> string
 
     func ensure_views []
-
-    func views_of_agi [ e: path, asc: vec string, bin: vec string,
-                        anyv: vec string ]
-
-    func views_line [ vl: string, mod: string, asc: vec string,
-                      bin: vec string, anyv: vec string ]
-
-    func alpha_end [ vl: string, j: i32 ] -> i32
 
     func views_for [ ed: Editor ] -> vec string
 
@@ -2011,8 +1973,6 @@ element orbiter : trinity # implements compiler
     public func scene_spec [] -> string
 
     func solid_paint []
-
-    func solid_srgb [ c: f32 ] -> f32
 
     func solid_ground [ cv: Canvas ]
 
@@ -2708,10 +2668,6 @@ element orbiter : trinity # implements compiler
 
     func run_of [ src: path ] -> string
 
-    func source_word [ tx: string, key: string ] -> string
-
-    func agi_word [ tx: string, key: string ] -> string
-
     func this_arch [] -> string
 
     func runs_here [ m: path ] -> bool
@@ -2844,15 +2800,11 @@ element orbiter : trinity # implements compiler
 
     func build_state [ f: path, nm: string ] -> f32
 
-    func events_frac [ tx: string, nm: string ] -> f32
-
     func build_frac [ nm: string ] -> f32
 
     func import_count [ nm: string ] -> i32
 
     func import_count_of [ nm: string ] -> i32
-
-    func phase_share [ ph: string, pct: f32 ] -> f32
 
     func log_tail [ fp: string, n: i32 ] -> string
 
@@ -3108,6 +3060,56 @@ element orbiter : trinity # implements compiler
                         e_.pristine      = false
                     el e_.ensure_caret_visible[]
                     pending_sel[i_] = vec2i [ x: -1, y: -1 ]
+
+GitList PaneHistory
+    public root : path
+    public file : path
+
+    func init []
+        if [ !root ]
+            orb : cast orbiter [ ux.app_object ]
+            if [ orb ] root = orb.project_root[]
+
+    func refresh []
+        orb : cast orbiter [ ux.app_object ]
+        branches : git_capture[ root, 'branch', false ]
+        scope : (file) ? '-- {file.absolute[]}' : ''
+        commits : git_capture[ root,
+            'log --format=%h%x09%s%x09%cr {scope}', false ]
+        chosen : (orb) ? orb.nav.git_ref_of[ orb.nav.repo_root[] ]
+            : 'HEAD'
+        populate[ branches, commits, chosen ]
+
+    func activate [ idx: i32 ]
+        orb : cast orbiter [ ux.app_object ]
+        pick : revision[ idx ]
+        if [ !orb || pick.count == 0 ] return
+        orb.nav.set_git_ref[ orb.nav.repo_root[], pick ]
+        ed : orb.pane_of[ a ]
+        if [ ed ]
+            ed.view_name = ''
+            ed.load_file[]
+        ux.restyle = true
+
+    func on_key [ ev: Event ]
+        if [ ev.key.state && ev.key.unicode == 256 ]
+            orb : cast orbiter [ ux.app_object ]
+            ed : (orb) ? orb.pane_of[ a ] : null
+            if [ ed ]
+                ed.git_on = false
+                orb.set_pane_view[ ed, '' ]
+                ux.restyle = true
+            ev.no_default = true
+            return
+        super.on_key[ ev ]
+
+ResourceView GitView
+    func view_id [] -> string
+        return 'git'
+    func applies [] -> FileType
+        return FileType.ascii
+    func view_element [] -> element
+        return PaneHistory [ file: src ]
 
 # its xdg-open (xdg-open.c) into install/bin, made again when the
 # source is newer: a program orbiter starts opens addresses in aura

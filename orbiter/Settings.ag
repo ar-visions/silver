@@ -176,56 +176,29 @@ func orbiter.mic_frame []
     listen_file = null
     listen_shot = null
 
-# 20 bands of what plays now, from the players' last 1024 samples:
-# a windowed DFT at log-spaced bins (2..400: ~86 Hz to 17 kHz at
-# 44.1 kHz), in dB over 60 dB; up at once, down slowly
 func orbiter.vol_spectrum []
     n : i32 [ 1024 ]
     nb : i32 [ 20 ]
     if [ !vol_scope ]
         vol_scope = vec f32 [ n ]
-        for [ i: i32 0, i < n, i += 1 ]
-            vol_scope.push[ 0.0 ]
+        for [ i: i32 0, i < n, i += 1 ] vol_scope.push[ 0.0 ]
     if [ !vol_bands ]
         vol_bands = vec f32 [ nb ]
-        for [ i: i32 0, i < nb, i += 1 ]
-            vol_bands.push[ 0.0 ]
+        for [ i: i32 0, i < nb, i += 1 ] vol_bands.push[ 0.0 ]
     wave : vec f32 [ n ]
-    for [ i: i32 0, i < n, i += 1 ]
-        wave.push[ 0.0 ]
+    for [ i: i32 0, i < n, i += 1 ] wave.push[ 0.0 ]
     heard : bool [ false ]
-    av0 : AppView active_app[]
+    active : active_app[]
     if [ instances ]
         for [ v: AppView ] in instances
             if [ v.slot <= 0 || v.ended || v.held ] continue
-            if [ av0 && v != av0 ] continue
-            got : i32 [ host_audio_scope[ v.slot, @vol_scope[ 0 ],
-                                         n ] ]
+            if [ active && v != active ] continue
+            got : host_audio_scope[ v.slot, @vol_scope[ 0 ], n ]
             if [ got < n ] continue
             heard = true
             for [ i: i32 0, i < n, i += 1 ]
-                sv : f32 [ vol_scope[ i ] ]
-                wave[ i ] += sv
-    for [ b: i32 0, b < nb, b += 1 ]
-        lv : f32 [ 0.0 ]
-        if [ heard ]
-            k : f32 [ 2.0 * pow[ 200.0, f32[ b ] / f32[ nb - 1 ] ] ]
-            re : f32 [ 0.0 ]
-            im : f32 [ 0.0 ]
-            for [ i: i32 0, i < n, i += 1 ]
-                hw : f32 [ 0.5 - 0.5 * cos[ 6.2832 * f32[ i ]
-                    / f32[ n ] ] ]
-                ph : f32 [ 6.2832 * k * f32[ i ] / f32[ n ] ]
-                smp : f32 [ wave[ i ] ]
-                x : f32 [ smp * hw ]
-                re += x * cos[ ph ]
-                im -= x * sin[ ph ]
-            mg : f32 [ sqrt[ re * re + im * im ] * 4.0 / f32[ n ] ]
-            # dB: 20 log10 = 8.6859 ln
-            db : f32 [ 8.6859 * log[ mg + 0.000001 ] ]
-            lv = clamp[ (db + 60.0) / 60.0, 0.0, 1.0 ]
-        was : f32 [ vol_bands[ b ] ]
-        vol_bands[ b ] = (lv > was) ? lv : was * 0.88
+                wave[ i ] += vol_scope[ i ]
+    audio_bands[ wave, vol_bands, heard ]
 
 # the zone in use: the chosen one, else the system's
 func orbiter.zone_now [] -> string
@@ -678,23 +651,3 @@ func orbiter.agi_path [] -> path
             startup_path = d
             return p2
     return p
-
-# a top-level key's first word in agi text: 'module: knes' gives
-# knes, "software: ['games']" gives games; '' when absent
-func orbiter.agi_word [ tx: string, key: string ] -> string
-    at : i32 [ -1 ]
-    k : '{key}: '
-    if [ tx.starts_with[ k ] ] at = 0
-    el
-        n_ : i32 [ tx.index_of[ '\n{k}' ] ]
-        if [ n_ >= 0 ] at = n_ + 1
-    if [ at < 0 ] return ''
-    rest : tx.mid[ at + k.count, tx.count - at - k.count ]
-    e_ : i32 [ rest.index_of[ '\n' ] ]
-    v : string ((e_ >= 0) ? rest.mid[ 0, e_ ] : rest).trim[]
-    q : i32 [ v.index_of[ "'" ] ]
-    if [ q >= 0 ]
-        r2 : v.mid[ q + 1, v.count - q - 1 ]
-        q2 : i32 [ r2.index_of[ "'" ] ]
-        return (q2 >= 0) ? r2.mid[ 0, q2 ] : r2
-    return v

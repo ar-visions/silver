@@ -12,6 +12,19 @@ reported without that analysis is not done (Dec 14: pause took
 
 ---
 
+## Rule #1a — Tell the user what is happening
+
+Report failures, delays, blockers and unexpected findings as
+soon as you see them, even outside the task. Say when the
+requested work is done, what is still taking time and why.
+Tell the user before starting extra work. Separate what you
+verified from what you suspect.
+In the final answer, repeat what failed, what passed on retry
+and what remains broken or unverified. A progress update alone
+is never enough.
+
+---
+
 ## Rule #0 — Plain simple English, always
 
 Speak plainly. Name the image, the axis, and the units in every description of geometry or data ("the crop's center moves up the y axis by 10% of the crop size" — never "raised 0.1"). No jargon, no compressed geometry-speak, no trying to sound sophisticated — that reads as obtuse and hides the meaning. Show the diff of every code and file change.
@@ -425,6 +438,70 @@ The exception (Dec 1, the user's): an agent already standing by in
 a trinity app (its exchange or console) may be talked to over that
 app's socket (one app's own: no line is a broadcast). Starting one
 is still the user's word alone.
+
+---
+
+## Leviathan in Silver (Dec 16 2026)
+
+1. CHECKED the moving Perlin glow on the cyan fins and violet
+   spine. On one paused 1308 by 911 pixel close-up, the glow
+   raised the number of pixels above 210 out of 255 in any
+   color channel from 6,833 to 18,774.
+2. CHECKED the swim follows four Bézier arcs over 16 seconds.
+   The body and tail follow the head. The close camera tracks
+   72% of the horn's motion. The full camera leaves room for
+   the tail. Both views recorded at 1728 by 1200 pixels.
+3. CHECKED the water runs without clicks. At 1308 by 911 pixels
+   the hidden viewer showed 60 frames per second, 0 paused and
+   60 on resume. The clock wakes the window before the shader
+   passes draw. V changes view, B changes glow and Space pauses.
+   Switching back while paused restored identical pixels.
+
+---
+
+## ChatGPT in Orbiter Debug (Dec 16 2026)
+
+1. CHECKED Debug log searches leave Codex visible. After a normal
+   exit or a silent startup failure, picking Codex opens it again.
+2. CHECKED the local app server lists all 20 sampled desktop chats.
+   The saved edits match all nine line counts in the screenshot.
+3. RECOMMENDED use the installed Codex app server for a native
+   session list, progress, approvals and per-file edits in Debug.
+   A separate server sees saved chats, not another process's work.
+4. CHECKED the Orbiter installer verifies Codex 0.178.0. New
+   terminals and the old Debug tab both showed GPT-6.3 Astra.
+5. CHECKED the launcher passes a saved ID to Codex. Without an ID,
+   restored tabs offer all folders. The console folder showed
+   zero chats. All folders showed 25 in the picker. Escape opened
+   a fresh 6.3 prompt. Selected row contrast rose from 1.74 to 15.46.
+   No existing chat was resumed and no prompt was sent in the test.
+6. CHECKED both modules' own tests and test-windows.py passed.
+   Frames per second were 981 on the desktop and 381, 274 and 236
+   with a free window still, moving and resizing. The full imported
+   suite was stopped above 33 GB during the OS image test.
+7. CHECKED agent windows use frost when docked or free. On Saturn's
+   rings the largest change in brightness across five horizontal
+   pixels fell from 40 to 7 out of 255 in the free window and from
+   38 to 7 docked. Codex keeps its selected row opaque in both.
+8. CHECKED Silver's Codex 0.178.0 used a shared 0.164.0 server that
+   lacked GPT-6.3 Astra. The first test bypassed it. Orbiter now
+   passes --no-daemon for new chats, saved IDs and the picker.
+   The real /model menu marked GPT-6.3 Astra current in the free
+   window and restored Debug tab. No prompt was sent.
+9. CHECKED Silver is first on PATH. The other CLI belongs to the
+   ChatGPT desktop package. No npm copy or manual removal needed.
+   Both module tests passed. Window tests passed at 982 frames per
+   second on the desktop, 346 still, 261 moving and 219 resizing.
+10. REMOVED Silver's 0.163.0 release and the separate Codex server
+    with its updater and both releases, 0.164.0 and 0.178.0.
+    Kept ChatGPT and all 254 saved sessions, including 5 archived.
+11. CHECKED Orbiter uses only Silver's Codex 0.178.0. With it
+    hidden, the exchange, new chats, picker and resume all refused
+    the copy in ChatGPT. With it present, the app and Debug showed
+    GPT-6.3 Astra as current. Neither installed a separate server.
+    Trinity, Codex and Orbiter's own tests passed. Window tests
+    passed at 797 frames per second on the desktop, 374 still,
+    332 moving and 259 resizing.
 
 ---
 
@@ -17856,11 +17933,61 @@ test-windows.py: 825 / 325 / 186 fps; sized 104 (the old flaky one).
 
 ## Orion Europa track meshes (Dec 15 2026)
 
-1. DONE Fewer, wider plasma chevrons on the side lane.
-2. DONE One raised rumble strip per lane, two or three across
-   the track.
-3. OPEN Optional centre parts. Keep kerbs full size, overlap
-   them at joins and use less of the receding road panel.
-4. DONE Editable Blender Bézier track and part palette.
-5. OPEN Assign palette objects to columns by section.
-6. OPEN Generate a track in Silver. Leave textures to the game.
+See [Orion Europa track notes](europatrack/AGENTS.md) for the
+track palette, extension joints, tunnel and surface jump.
+
+## Orbiter shared modules (Dec 15 2026)
+
+1. DONE themes. All 170 alternate colour entries match.
+2. DONE nodelist. Row activation and scrolling pass.
+3. DONE appcatalog. Source and installed lists both return
+   gaze and head for Hyperspace.
+4. DONE filematch. Wildcards respect folder boundaries and
+   the index finds text within names. Editor builds.
+5. DONE properties now owns StatusLabel, SetGroup, PropChip,
+   ThemeRow and BarBattery. Platform stayed in Orbiter.
+   Panels.ag holds the app code that used to be in NodeList.ag.
+
+All four modules and properties passed their tests. A separate
+app passed 8 of 8 checks. Editor, Aeon and Orbiter built.
+Orbiter passed its test and all window checks at 256 to 976
+frames per second. Installed and marked tested.
+
+## More shared Orbiter modules (Dec 16 2026)
+
+1. DONE buildprogress. Installs and builds share the event reader.
+2. DONE githistory. After four rows scrolled, the first visible
+   commit was abc2. Hover and click both selected abc2.
+   PaneHistory and GitView moved into orbiter.ag. Orbiter now
+   has 23 submodules. The build and window tests passed.
+3. DONE devicecatalog. First entries win, including addresses
+   with colons. Orbiter builds with all three libraries.
+4. DONE ten bar controls in properties. A separate app passed
+   all four checks for the new libraries and controls.
+5. DONE instancing owns the preview. It fits a 640 by 360 pixel
+   pane and keeps its minimum width of 120 pixels when it fits.
+6. DONE appcatalog reads scenes and views and orders cards.
+   A drag onto a duplicate card now keeps both saved names.
+7. DONE Editor uses debugger frames directly. The filename test
+   and stack test pass after fixing Au for paths without a slash.
+8. DONE properties reads colours and gradients. The picker and
+   the desktop agree on #101014 and dark hex colours round trip.
+9. DONE spectra reads 1,024 samples into 20 bands. Silence, a
+   pulse, decay and a single band passed.
+
+These moves removed 1,083 lines from Orbiter and 85 lines
+overall, including the new tests. Platform stayed in Orbiter.
+All 16 component checks and all 9 checks in a separate app
+passed. Editor and Orbiter passed their tests. Aeon built.
+The installed modules matched the tested files. The window
+suite passed at 982 frames per second on the desktop, 351 with
+a free window, 281 moving it and 210 resizing it. Marked tested.
+
+## Silver external extensions (Dec 16 2026)
+
+1. DONE verified that extending a module preserves its existing
+   types and their subclasses. An extension can write intern
+   data and supply a matching body for a declared method.
+2. DONE python3 support/test-import-with.py compares plain
+   and extended builds and checks 46 rejected declarations.
+   Both itest checks passed with the installed parser.

@@ -958,6 +958,46 @@ func wav_load [ p: path ] -> AudioClip
     return clip
 
 
+# Logarithmic bins 2 to 400, displayed over 60 dB.
+func audio_bands [ wave: vec f32, bands: vec f32, heard: bool ]
+    n : (wave) ? wave.count : 0
+    last : max[ bands.count - 1, 1 ]
+    for [ b: i32 0, b < bands.count, b += 1 ]
+        lv : f32 [ 0.0 ]
+        if [ heard && n > 0 ]
+            k : f32 [ 2.0 * pow[ 200.0, f32[ b ] / last ] ]
+            re : f32 [ 0.0 ]
+            im : f32 [ 0.0 ]
+            for [ i: i32 0, i < n, i += 1 ]
+                angle : 6.2832 * i / n
+                hw : f32 [ 0.5 - 0.5 * cos[ angle ] ]
+                ph : f32 [ angle * k ]
+                x : wave[ i ] * hw
+                re += x * cos[ ph ]
+                im -= x * sin[ ph ]
+            mg : f32 [ sqrt[ re * re + im * im ] * 4.0 / n ]
+            db : f32 [ 8.6859 * log[ mg + 0.000001 ] ]
+            lv = clamp[ (db + 60.0) / 60.0, 0.0, 1.0 ]
+        was : bands[ b ]
+        bands[ b ] = (lv > was) ? lv : was * 0.88
+
+expect func t_audio_bands [] -> bool
+    samples : vec f32 []
+    bands : vec f32 []
+    for [ i: i32 0, i < 1024, i += 1 ] samples.push[ 0.0 ]
+    for [ i: i32 0, i < 20, i += 1 ] bands.push[ 0.0 ]
+    audio_bands[ samples, bands, true ]
+    if [ bands[ 0 ] != 0.0 ] return false
+    samples[ 512 ] = 1.0
+    audio_bands[ samples, bands, true ]
+    for [ peak: f32 ] in bands
+        if [ peak < 0.19 || peak > 0.20 ] return false
+    audio_bands[ samples, bands, false ]
+    if [ bands[ 0 ] < 0.17 || bands[ 0 ] > 0.18 ] return false
+    one : vec f32 [] [ 0.0 ]
+    audio_bands[ samples, one, true ]
+    return one[ 0 ] > 0.19 && one[ 0 ] < 0.20
+
 # a wav written to a stream: its sizes read all ones
 expect func t_wav_open_length [] -> bool
     p : path '/tmp/silver-wav-open-length.wav'

@@ -3,22 +3,15 @@
 # over ssh (its records and its service command; no shell there)
 extend orbiter
 
-# the picked device's host, from devices.agi (else as typed)
-func orbiter.device_host [ nm: string ] -> string
-    for [ d: string ] in device_list[]
-        sp : i32 [ d.index_of[ ' ' ] ]
-        if [ sp > 0 && d.mid[ 0, sp ] == nm ]
-            return d.mid[ sp + 1, d.count - sp - 1 ]
-    return nm
-
 # a device picked: its software read once (again after a switch)
 func orbiter.device_read []
     dev_soft = null
     dev_machine = null
     if [ !device_on || device_on.count == 0 ] return
     # a phone: silver reaches it by its run line, not ssh
-    if [ device_host[ device_on ].count == 0 ] return
-    dev_machine = Machine [ host: device_host[ device_on ],
+    host : device_host[ device_on ]
+    if [ host.count == 0 ] return
+    dev_machine = Machine [ host: host,
         ssh_opts: device_ssh[ device_on ] ]
     dev_soft = dev_machine.software[]
     if [ dev_machine.problem.count > 0 ]
@@ -144,11 +137,10 @@ func orbiter.device_add []
     if [ dev_problem.count > 0 ]
         if [ ux ] ux.restyle = true
         return
-    for [ d: string ] in device_list[]
-        if [ d.starts_with[ '{nm} ' ] ]
-            dev_problem = '{nm} is already a device.'
-            if [ ux ] ux.restyle = true
-            return
+    if [ device_named[ nm ] ]
+        dev_problem = '{nm} is already a device.'
+        if [ ux ] ux.restyle = true
+        return
     # its host key, as the name (its address may change)
     kd : path '{install_root[]}/var/ssh'
     mk : command [ 'mkdir -p {kd}' ]
@@ -252,14 +244,12 @@ func orbiter.dev_button [ id: string, ar: string ] -> RoundTab
 
 # a phone (no host): its platform, what silver runs it with, and
 # the file that defines it
-func orbiter.device_info_lines [] -> vec string
+func orbiter.device_info_lines [ d: DeviceEntry ] -> vec string
     out : vec string []
-    ws : vec string device_block[ device_on ].split[ '\t' ]
-    if [ ws.count < 5 ] return out
-    out.push[ '{ws[ 1 ]} · no host: silver -d {ws[ 0 ]} reaches it' ]
-    if [ ws[ 3 ].count > 0 ] out.push[ 'runs by: {ws[ 3 ]}' ]
-    rt : string '{path.path_startup[]}/'
-    fl : string ws[ 4 ]
+    out.push[ '{d.platform} · no host: silver -d {d.name} reaches it' ]
+    if [ d.run.count > 0 ] out.push[ 'runs by: {d.run}' ]
+    rt : '{path.path_startup[]}/'
+    fl : '{d.file}'
     if [ fl.starts_with[ rt ] ]
         fl = fl.mid[ rt.count, fl.count - rt.count ]
     out.push[ 'from {fl}' ]

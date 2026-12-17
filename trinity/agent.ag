@@ -47,7 +47,7 @@ class AgentRun
     func title [] -> string
         return ''
 
-    # the program, by name: silver's install first, then PATH
+    # An absolute path forbids fallback to other installs.
     func program [] -> string
         return name
 
@@ -321,6 +321,17 @@ func agent_installed [] -> vec string
         if [ so.exists[] ] out.push[ nm ]
     return out
 
+func agent_executable [ run: AgentRun ] -> string
+    prog : run.program*[]
+    exact : prog.starts_with[ "/" ]
+    own : path [ (exact) ? prog : '{run.install[]}/bin/{prog}' ]
+    if [ own.exists[] ] return '{own}'
+    if [ !exact ]
+        other : string [ agent_tool[ prog.chars ] ]
+        if [ other.count > 0 ] return other
+    agent_why = '{prog} is not installed here'
+    return ''
+
 # one message of the exchange to the agent named nm, working in
 # root: into its open process, or a run of its own. true = sent
 func agent_start [ nm: string, root: string, model: string,
@@ -347,13 +358,8 @@ func agent_start [ nm: string, root: string, model: string,
     cur.allow   = (agent_free) ? agent_free : ''
     cur.done    = false
     cur.lines   = vec string []
-    prog : string cur.program*[]
-    own : path '{cur.install[]}/bin/{prog}'
-    exe : string [ (own.exists[]) ? '{own}'
-                   : string [ agent_tool[ prog.chars ] ] ]
-    if [ exe.count == 0 ]
-        agent_why = '{prog} is not installed here'
-        return false
+    exe : agent_executable[ cur ]
+    if [ exe.count == 0 ] return false
     # a screenshot rides along: its file, named in the text
     image : string ''
     sc : i32 [ text.index_of[ 'Screenshot: ' ] ]
@@ -477,13 +483,8 @@ func agent_term_line_in [ sid: i32, nm: string, root: string,
         return ''
     run.root   = root
     run.resume = session
-    prog : string run.program*[]
-    own : path '{run.install[]}/bin/{prog}'
-    exe : string [ (own.exists[]) ? '{own}'
-                   : string [ agent_tool[ prog.chars ] ] ]
-    if [ exe.count == 0 ]
-        agent_why = '{prog} is not installed here'
-        return ''
+    exe : agent_executable[ run ]
+    if [ exe.count == 0 ] return ''
     agent_runs[ '{sid}' ] = run
     line : string shell_word[ exe ]
     # its environment first, as for its exchange

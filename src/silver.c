@@ -298,6 +298,7 @@ static _Thread_local bool g_host_build = false;
 // --listen propagates to every imported module's compile
 static string g_listen = null;
 static void build_record(silver a, etype mrec);
+static void parse_extension(silver a, path module_source);
 static void build_record_parse(silver a, etype mrec);
 static void build_record_implement(silver a, etype mrec);
 static void build_record_functions(silver a, etype mrec);
@@ -1644,6 +1645,12 @@ void silver_parse(silver a) {
         incremental_resolve(a);
     }
 
+    // One pass after the module has declared its types.
+    if (a->extensions) {
+        each (a->extensions, path, ep)
+            parse_extension(a, ep);
+    }
+
     // --test on a module that declares no tests proves nothing; say so
     // rather than exiting 0 and reading as a pass
     if (a->test && !a->is_external) {
@@ -1711,7 +1718,7 @@ void silver_parse(silver a) {
     if (a->out_defs)
         pairs(a->out_defs, i) {
             array d = (array)i->value;
-            validate(!d || len(d) != 2,
+            validate(!d || !len(d),
                 "func %o: declare the method inside its class first", i->key);
         }
 
@@ -3488,7 +3495,7 @@ static void silver_run_tests(silver a) {
 // the ABI of what silver emits: bump it when object layouts, method
 // slots, calls or the runtime calls change. a fix that leaves the
 // emitted code as it was keeps it, and nothing rebuilds for it
-#define SILVER_ABI 4
+#define SILVER_ABI 5
 
 // the stamp a product is built under: the number above, and a hash
 // of Au's own headers (its object layout), so that never goes unseen
@@ -6051,8 +6058,8 @@ string silver_peek_def(silver a) {
 
     
     if (n && is_keyword((Au)n))
-        if (eq(n, "import") || eq(n, "export") || eq(n, "func") || eq(n, "cast") ||
-            eq(n, "attrib") || eq(n, "class")  || eq(n, "enum") || eq(n, "struct") ||
+        if (eq(n, "import") || eq(n, "export") || eq(n, "func") ||
+            eq(n, "class") || eq(n, "enum") || eq(n, "struct") ||
             eq(n, "scalar") || eq(n, "alias"))
             return string(n->chars);
     
@@ -7581,12 +7588,7 @@ static tokens map_initializer(silver a, string field, tokens def_tokens, interfa
     return value;
 }
 
-// parse an extension .ag file inline into THIS module: track its source (host watch),
-// strip an optional `extend <module>` header (validating it names this module), then
-// replay its statements so its classes/methods register against this module. used both
-// for sibling extensions (import within the module dir) and for `import M with ext`,
-// where ext.ag is compiled into M's own build.
-static void parse_extension(silver a, path module_source, bool reset_imports) {
+static void parse_extension(silver a, path module_source) {
     if (index_of(a->artifacts, (Au)module_source) < 0)
         push(a->artifacts, (Au)module_source);
     if (a->verbose)
@@ -7604,14 +7606,13 @@ static void parse_extension(silver a, path module_source, bool reset_imports) {
         if (name_tok) name_tok->syntax = Syntax__type;
         start = 2;
     }
-    // siblings reset so each one's own includes re-run the import finalization; the
-    // `with` drain does NOT (it keeps processed_imports true so it can't re-drain).
-    if (reset_imports) a->processed_imports = false;
+    // Each extension can bring its own headers.
+    a->processed_imports = false;
     path saved_module_file = hold(a->module_file);
     a->module_file = hold(module_source);
     push_tokens(a, (tokens)ext_toks, start);
-    while (a->cursor < len(a->tokens))
-        parse_statement(a);
+    while (peek(a))
+        validate(parse_statement(a), "unexpected extension statement: %o", peek(a));
     // defer the format write: bodies are stashed and parsed later in build_record_parse
     if (a->format && len(a->format)) {
         if (!a->fmt_ext) a->fmt_ext = hold(array(alloc, 8));
@@ -7850,16 +7851,6 @@ enode parse_statement(silver a)
     if (!a->processed_imports && !next_is(a, "export") && !next_is(a, "import") && !next_is(a, "extend") && !next_is(a, "ifdef") && !next_is(a, "ifndef")) {
         a->processed_imports = true;
         if (a->uninstall && !a->is_external) uninstall_products(a);
-        // `import M with ext…`: the ext files were handed to THIS module's build via
-        // the `extensions` list. now that our own imports are resolved, fold each one in
-        // (its own imports + `extend M` + members) BEFORE include finalization so their
-        // headers are covered too. parse_extension keeps processed_imports true here, so
-        // the recursive parse can't re-enter this block — processed_imports IS the guard
-        // (no separate drained flag), and the list survives for the product id below.
-        if (a->extensions && len(a->extensions)) {
-            each (a->extensions, path, ep)
-                parse_extension(a, ep, false);
-        }
         scan_template_requests(a);
         aether_import_includes((aether)a);
         // NOTE: no format-cache body-skip here. sub-modules / sibling extension
@@ -8021,9 +8012,18 @@ enode parse_statement(silver a)
             "expected ] after member meta");
     }
 
-    //print_tokens(a, seq);
+    bool is_static = read_if(a, "static") != null;
+    if (read_if(a, "unmanaged"))
+        traits |= AU_TRAIT_UNMANAGED;
 
-    if (module && !next_is(a, "func") && peek_def(a)) {
+    if (module && !next_is(a, "func") && element(a, 3) &&
+            eq(element(a, 1), ".") && eq(element(a, 3), ":")) {
+        token owner = consume(a, Syntax__type);
+        validate(false, "declare field %o.%o inside its type", owner, element(a, 1));
+    }
+
+    if (module && !is_static && !(traits & AU_TRAIT_UNMANAGED) &&
+            !next_is(a, "func") && peek_def(a)) {
         verify(!has_access || (access == interface_public || access == interface_intern || access == interface_abstract),
             "undefined is invalid access-level");
         {
@@ -8042,10 +8042,6 @@ enode parse_statement(silver a)
         return (enode)read_def(a, access);
     }
 
-
-    bool is_static = read_if(a, "static") != null;
-    if (read_if(a, "unmanaged"))
-        traits |= AU_TRAIT_UNMANAGED;
 
     validate(!is_struct(top) || (!access || access == interface_public),
         "unexpected access level found in struct");
@@ -8125,9 +8121,13 @@ enode parse_statement(silver a)
             consume(a, Syntax__none);
         }
         array mbody = read_body(a);
-        array def   = hold(array(alloc, 2));
+        validate(mbody && len(mbody), "func %o.%o needs a body", cname, mname);
+        validate(!traits, "put modifiers on the declaration of %o.%o", cname, mname);
+        array def = hold(array(alloc, 4));
         push(def, (Au)header);
-        push(def, (Au)(mbody ? hold(mbody) : hold(array(alloc, 1))));
+        push(def, (Au)hold(mbody));
+        push(def, (Au)_i32(access));
+        push(def, (Au)_bool(is_static));
 
         if (!a->out_defs) a->out_defs = hold(map(hsize, 16));
         string key = f(string, "%o.%o", cname, mname);
@@ -8149,6 +8149,9 @@ enode parse_statement(silver a)
         read_if(a, "getter")     != null : false;
     bool      is_setter = !f && !is_static && !(def_func|is_lambda) && !is_cast && !is_oper && !is_ctr && !is_getter ?
         read_if(a, "setter")     != null : false;
+
+    validate(!module || !(is_cast || is_oper || is_ctr || is_getter ||
+        is_setter || next_is(a, "attrib")), "declare %o inside its type", entry);
 
     OPType assign_enum = OPType__undefined;
     enode mem = (!is_cast && !is_oper && !is_getter && !is_setter && !is_ctr) ?
@@ -8865,9 +8868,14 @@ efunc parse_func(silver a, Au_t mem, enum AU_MEMBER member_type, u64 traits, OPT
     string out_key = (rec_ctx && a->out_defs && member_type == AU_MEMBER_FUNC)
         ? f(string, "%s.%o", rec_ctx->autype->ident, name) : null;
     array  out_def = out_key ? (array)get(a->out_defs, (Au)out_key) : null;
-    if (out_def && len(out_def) == 2) {
+    if (out_def && len(out_def)) {
         validate(!inline_expr && !len(b),
             "%o has a body in its class and outside it", out_key);
+        interface access = *(i32*)out_def->origin[2];
+        bool is_static = *(bool*)out_def->origin[3];
+        interface declared = au->access_type ? au->access_type : interface_public;
+        validate((!access || access == declared) && (!is_static || au->is_static),
+            "%o: modifiers do not match the declaration in the class", out_key);
         array hdr = (array)out_def->origin[0];
         bool  same = (int)len(hdr) == hdr_end - hdr_start;
         for (int i = 0; same && i < (int)len(hdr); i++)
@@ -13366,10 +13374,7 @@ enode parse_import(silver a) {
             // handled after 'as' is read
         } else {
             if (is_extension) {
-                // sibling extension (Editor.ag etc.) imported within the module dir —
-                // parse it inline via the shared helper (tracks source, strips the
-                // `extend <name>` header, replays its statements into this module).
-                parse_extension(a, module_source, true);
+                parse_extension(a, module_source);
             } else {
                 // artifacts/resources scope to the nearest install owner,
                 // so an overlay build stays inside its own install
@@ -16208,20 +16213,23 @@ etype silver_read_def(silver a, interface access) {
         return (etype)parse_import(a);
     }
 
+    token def_tok = peek(a);
+    bool parent_named = is_class && !eq(def_tok, "class");
+    consume(a, parent_named ? Syntax__parent : Syntax__keyword);
+    string n = read_alpha(a);
+    validate(n, "expected a type name, found %o", peek(a));
+    token def_name_tok = element(a, -1);
+    Au_t top = top_scope(a);
+    validate(!find_member(top, n->chars, AU_MEMBER_TYPE, 0, false),
+        "type '%o' already defined in %o", n, a->name);
+
     if (is_alias) {
-        consume(a, Syntax__keyword);
-        string  alias_name = read_alpha(a);
-        validate(alias_name, "expected name after alias");
-        // hold the name token: the cursor is well past it by the time
-        // the alias type is made
-        token   alias_tok = element(a, -1);
         validate(read_if(a, ":"), "expected ':' after alias name");
 
         bool    is_ref = read_if(a, "ref") != null || read_if(a, "@") != null;
 
-        Au_t    top = top_scope(a);
-        Au_t    alias_au = def(top, alias_name->chars, AU_MEMBER_TYPE, AU_TRAIT_ALIAS);
-        stamp_source(alias_au, alias_tok);
+        Au_t    alias_au = def(top, n->chars, AU_MEMBER_TYPE, AU_TRAIT_ALIAS);
+        stamp_source(alias_au, def_name_tok);
         alias_au->is_pointer = is_ref;
 
         // try immediate resolution — check all type tokens are consumed
@@ -16272,34 +16280,18 @@ etype silver_read_def(silver a, interface access) {
         return (etype)e_noop(a, null);
     }
 
-    // `Parent Child` record form: the leading token is the parent class (color it _parent,
-    // unique). the bare `class`/`struct` keyword form has no parent → leave it as keyword.
-    token def_tok = peek(a);
-    bool  parent_named = is_class && def_tok && !eq(def_tok, "class");
-    consume(a, parent_named ? Syntax__parent : Syntax__keyword);
-    string n = read_alpha(a);
-    validate(n, "expected alpha-numeric identity, found %o", peek(a));
-    // the name token is where this definition LIVES; hold it, the cursor
-    // moves on long before the type is made
-    token def_name_tok = element(a, -1);
-    // the record's own name gets its own unique kind (_classname), distinct from a type ref.
-    if (is_class || is_struct) {
-        token name_tok = def_name_tok;
-        if (name_tok) name_tok->syntax = Syntax__classname;
-    }
-
-    Au_t top = top_scope(a);
     etype mtop = u(etype, top);
     enode mem  = null; // = emember(mod, (aether)a, name, n, context, mtop);
     etype mdl  = null;
     array meta = null;
     if (is_class || is_struct) {
+        def_name_tok->syntax = Syntax__classname;
         validate(is_module(mtop),
             "expected record definition at module level");
         etype existing = elookup(n->chars);
         validate(!existing || !is_type((Au)existing),
             "type '%o' already defined%s%s", n,
-            existing && existing->autype->module ? " (from " : "",
+            existing && existing->autype->module ? " in " : "",
             existing && existing->autype->module ? existing->autype->module->ident : "");
 
         mdl = record(a, (etype)a, is_class, n,

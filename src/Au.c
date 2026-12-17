@@ -1342,6 +1342,8 @@ static Au_t _push_arg(Au_t type, bool add_arg) {
     return au;
 }
 
+static void persist_bind(Au_t prop);
+
 AU_EXPORT Au_t def_prop(Au_t context, symbol ident, Au_t type, u64 traits, u32 offset, u32 abi_size, ARef value, Au_t meta_a, Au meta_b, i32 index, i32 access, symbol source, i32 src_line, Au_t meta_m, Au_t member_b) {
     Au_t prop = def(context, ident, AU_MEMBER_VAR, traits);
     prop->access_type = (interface)access;
@@ -1356,6 +1358,7 @@ AU_EXPORT Au_t def_prop(Au_t context, symbol ident, Au_t type, u64 traits, u32 o
     prop->meta.b    = meta_b && !instanceof(meta_b, Au_t) ? hold(meta_b) : meta_b;
     prop->meta.m    = meta_m;
     prop->meta.member_b = member_b;
+    if (prop->is_persist && value) persist_bind(prop);
     prop->af_index     = index; // AF-bit slot position (computed by the codegen)
     if (context && context->ident && ident &&
         strcmp(context->ident, "Option") == 0 && strcmp(ident, "selected") == 0)
@@ -1959,65 +1962,125 @@ AU_EXPORT void module_erase(Au_t module, symbol name) {
     pthread_rwlock_unlock(lk);
 }
 
-// persist slots: a `persist` member is a static global <Class>_<member>
-// in the module image. before a reload the host saves every non-null one
-// (held, so the destroy cannot free it); the new image's slots get them
-// back before its init. the compiler keeps their types out of the module
-// itself, so the old image can go
-typedef struct { char* sym; Au value; } au_persist_t;
-static au_persist_t* au_persists   = null;
-static int           au_persist_n  = 0;
+typedef struct {
+    Au_t member;
+    void *live, *next;
+    size_t bytes;
+    void* snapshot;
+    bool bound;
+} au_persist_t;
+
+static au_persist_t* au_persists;
+static int au_persist_n;
+static void* au_persist_owner;
+
+static void* persist_slot(void* handle, Au_t m) {
+    Au_t owner = m->context;
+    if (owner->member_type == AU_MEMBER_MODULE)
+        return dlsym(handle, m->ident);
+    char name[512];
+    snprintf(name, sizeof(name), "%s_%s", owner->ident, m->ident);
+    return dlsym(handle, name);
+}
+
+// Only the live thread can read a changing slot.
+static void persist_save_member(void* handle, Au_t m) {
+    if (!m || !m->is_persist || m->member_type != AU_MEMBER_VAR) return;
+    void* slot = persist_slot(handle, m);
+    if (!slot || (m->value && slot != (void*)m->value)) return;
+    au_persists = realloc(au_persists, (au_persist_n + 1) * sizeof(*au_persists));
+    au_persist_t* p = &au_persists[au_persist_n++];
+    *p = (au_persist_t){ .member = m, .live = slot };
+    if (is_inlay(m)) {
+        p->bytes = m->type->typesize;
+        p->snapshot = malloc(p->bytes);
+        memcpy(p->snapshot, slot, p->bytes);
+    } else {
+        p->snapshot = hold(*(Au*)slot);
+    }
+}
 
 AU_EXPORT int au_persist_save(void* handle) {
     if (!handle) return 0;
-    for (int i = 0; i < au_persist_n; i++) free(au_persists[i].sym);
-    free(au_persists); au_persists = null; au_persist_n = 0;
+    au_persist_owner = handle;
     pthread_rwlock_rdlock(&modules_lock);
     for (int mi = 0; mi < modules.count; mi++) {
         Au_t m = (Au_t)modules.origin[mi];
         if (!m || !m->ident || m->is_au_native) continue;
         for (int ti = 0; ti < m->members.count; ti++) {
             Au_t t = (Au_t)m->members.origin[ti];
-            if (!t || !t->ident || !(t->is_class || t->is_struct)) continue;
-            for (int i = 0; i < t->members.count; i++) {
-                Au_t mem = (Au_t)t->members.origin[i];
-                if (!mem || !mem->is_persist || mem->member_type != AU_MEMBER_VAR) continue;
-                char sym[512];
-                snprintf(sym, sizeof(sym), "%s_%s", t->ident, mem->ident);
-                Au* slot = (Au*)dlsym(handle, sym);
-                if (!slot || !*slot) continue;
-                au_persists = realloc(au_persists, sizeof(au_persist_t) * (au_persist_n + 1));
-                au_persists[au_persist_n].sym   = strdup(sym);
-                au_persists[au_persist_n].value = hold(*slot);
-                au_persist_n++;
-            }
+            if (!t || !t->ident) continue;
+            persist_save_member(handle, t);
+            if (t->member_type != AU_MEMBER_TYPE || !(t->is_class || t->is_struct)) continue;
+            for (int i = 0; i < t->members.count; i++)
+                persist_save_member(handle, (Au_t)t->members.origin[i]);
         }
     }
     pthread_rwlock_unlock(&modules_lock);
     return au_persist_n;
 }
 
-// the values land in the new image's slots; the slots own them now
 AU_EXPORT int au_persist_load(void* handle) {
     int n = 0;
     for (int i = 0; i < au_persist_n; i++) {
-        Au* slot = (Au*)dlsym(handle, au_persists[i].sym);
-        if (!slot) { drop(au_persists[i].value); continue; }
-        *slot = au_persists[i].value;   // the save's hold is the slot's
-        n++;
+        au_persist_t* p = &au_persists[i];
+        p->next = persist_slot(handle, p->member);
+        if (p->next && p->next != p->live) n++;
     }
     return n;
 }
 
-// the image that gives up its persist slots drops what they own
+// A name can survive a change of type.
+static void persist_bind(Au_t prop) {
+    if (!au_current_space || !au_current_space->capture) return;
+    for (int i = 0; i < au_persist_n; i++) {
+        au_persist_t* p = &au_persists[i];
+        if (p->next != (void*)prop->value || p->next == p->live) continue;
+        Au_t old = p->member;
+        if (old->type != prop->type || old->meta.a != prop->meta.a ||
+            old->meta.b != prop->meta.b) continue;
+        if (p->bytes) memcpy(p->next, p->snapshot, p->bytes);
+        else *(Au*)p->next = p->snapshot;
+        p->bound = true;
+        return;
+    }
+}
+
+AU_EXPORT bool au_persist_bound(void* slot) {
+    for (int i = 0; i < au_persist_n; i++)
+        if (au_persists[i].bound && au_persists[i].next == slot) return true;
+    return false;
+}
+
+// Include changes made up to the last live frame.
 AU_EXPORT int au_persist_release(void* handle) {
+    bool switched = handle == au_persist_owner;
     int n = 0;
     for (int i = 0; i < au_persist_n; i++) {
-        Au* slot = (Au*)dlsym(handle, au_persists[i].sym);
-        if (slot && *slot) { drop(*slot); *slot = null; n++; }
-        free(au_persists[i].sym);
+        au_persist_t* p = &au_persists[i];
+        if (p->bytes) {
+            if (switched && p->bound && memcmp(p->live, p->snapshot, p->bytes))
+                memcpy(p->next, p->live, p->bytes);
+            free(p->snapshot);
+        } else {
+            Au* live = p->live;
+            Au* next = p->next;
+            if (switched && p->bound && *live != p->snapshot) {
+                drop(*next);
+                *next = hold(*live);
+            }
+            if (!p->bound) drop(p->snapshot);
+            if (switched && p->next != p->live) {
+                drop(*live);
+                *live = null;
+            }
+        }
+        if (p->bound) n++;
     }
-    free(au_persists); au_persists = null; au_persist_n = 0;
+    free(au_persists);
+    au_persists = null;
+    au_persist_n = 0;
+    au_persist_owner = null;
     return n;
 }
 
@@ -4626,6 +4689,11 @@ AU_EXPORT int Au_call_named(Au a, symbol name) {
 }
 
 
+static Au* member_slot(Au a, Au_t m) {
+    if (m->is_persist) return (Au*)m->value;
+    return (Au*)((cstr)a + m->offset);
+}
+
 AU_EXPORT Au Au_get_property_by_type(Au a, Au_t find_type) {
     Au_t type = isa(a);
     while (type && type != typeid(Au)) {
@@ -4634,7 +4702,8 @@ AU_EXPORT Au Au_get_property_by_type(Au a, Au_t find_type) {
             if (mem->member_type != AU_MEMBER_VAR) continue;
             if (mem->access_type == interface_intern) continue;
             if (mem->type == find_type || (Au_t)au_arg_type((Au)mem->type) == find_type) {
-                Au *mdata = (Au*)((cstr)a + mem->offset);
+                Au* mdata = member_slot(a, mem);
+                if (!mdata) continue;
                 return is_inlay(mem) ? primitive(mem->type, mdata) : *mdata;
             }
         }
@@ -4662,7 +4731,8 @@ AU_EXPORT Au Au_get_property(Au a, symbol name) {
     Au_t type = isa(a);
     Au_t m = find_member(type, (cstr)name, AU_MEMBER_VAR, 0, true);
     if (!m) return null;
-    Au *mdata = (Au*)((cstr)a + m->offset);
+    Au* mdata = member_slot(a, m);
+    if (!mdata) return null;
     if (is_inlay(m)) return primitive(m->type, mdata);
     return *mdata;
 }
@@ -5588,7 +5658,8 @@ AU_EXPORT bool Au_member_set(Au a, Au_t m, Au value) {
         return false;
 
     Au_t type         = isa(a);
-    ARef member_ptr   = (ARef)((cstr)a + m->offset);
+    ARef member_ptr   = (ARef)member_slot(a, m);
+    if (!member_ptr) return false;
     Au_t vtype        = isa(value);
     Au   vinfo        = head(value);
 
@@ -5637,7 +5708,8 @@ AU_EXPORT Au Au_member_object(Au a, Au_t m) {
                         (m->type->traits & AU_TRAIT_ENUM) != 0;
     bool is_inlay     = (m->type->traits & AU_TRAIT_INLAY) != 0;
     Au result;
-    ARef   member_ptr = (ARef)((cstr)a + m->offset);
+    ARef member_ptr = (ARef)member_slot(a, m);
+    if (!member_ptr) return null;
     if (is_inlay || is_primitive) {
         result = alloc(m->type, 1, null, null, null, __FILE__, __LINE__, 0);
         memcpy(result, member_ptr, m->type->typesize);
@@ -8688,7 +8760,7 @@ AU_EXPORT string path_filename(path a) {
     for (num i = len - 1; i >= 0; i--) {
         if (cs[i] == '/' || i == 0) {
             cstr start = &cs[i + (cs[i] == '/')];
-            int n_bytes = len - i - 1;
+            sz n_bytes = len - (start - cs);
             memcpy((cstr)res->chars, start, n_bytes);
             res->count = n_bytes;
             break;

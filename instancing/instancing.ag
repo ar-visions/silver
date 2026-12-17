@@ -11,6 +11,8 @@ import trinity
 import devices
 import dbg
 
+import <math.h>
+    -lm
 import <stdio.h>
 import <stdlib.h>
 import <string.h>
@@ -26,6 +28,7 @@ import <signal.h>
 import <time.h>
 
 import AppView
+import Preview
 
 # silver's install, wherever the shell was started
 func inst_root [] -> path

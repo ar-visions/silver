@@ -1141,6 +1141,18 @@ expect func t_persist [] -> bool
     boots += 1
     return boots == 4
 
+class PersistFields
+    public first : i32 [ 19 ]
+    persist saved : i32 [ 7 ]
+
+expect func t_persist_property [] -> bool
+    pair : PersistFields []
+    start : pair.get_property[ 'saved' ]
+    pair.set_property[ 'saved', pair.get_property[ 'first' ] ]
+    if [ pair.saved != 19 || pair.first != 19 ] return false
+    pair.set_property[ 'saved', start ]
+    return pair.saved == 7 && pair.first == 19
+
 # the second member meta class lands in meta.member_b
 expect func t_member_meta_b [] -> bool
     ct : Au_t [ typeid[ LaunchHost ] ]

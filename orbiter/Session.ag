@@ -118,16 +118,8 @@ func orbiter.sync_targets []
         target_srcs  += p.root
 
 func orbiter.refresh_frames []
-    fr : vec Au []
-    dv : dbg active_debugger[]
-    if [ dv ]
-        dfr : dv.read_frames[]
-        if [ dfr ]
-            for [ df: frame ] in dfr
-                fr.push[
-                    Frame [ func_name: df.func_name, file: df.source,
-                            line: i32[ df.line ] ] ]
-    frame_cache = fr
+    dv : active_debugger[]
+    frame_cache = (dv) ? dv.read_frames[] : null
 
 func orbiter.last_editor_pane [] -> i32
     return editor_slots.count - 1
