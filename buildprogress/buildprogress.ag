@@ -1,0 +1,65 @@
+export 0.1.0
+
+import vec
+
+# Each import goes through the same four phases.
+func phase_share [ ph: string, pct: f32 ] -> f32
+    a : f32 [ 0.9 ]
+    b : f32 [ 1.0 ]
+    if [ ph == 'clone' || ph == 'fetch' || ph == 'submodule'
+         || ph == 'checkout' || ph == 'unpack' || ph == 'patch'
+         || ph == 'overlay' ]
+        a = 0.0
+        b = 0.2
+    el [ ph == 'configure' || ph == 'setup' || ph == 'prebuild' ]
+        a = 0.2
+        b = 0.3
+    el [ ph == 'build' || ph == 'command' ]
+        a = 0.3
+        b = 0.9
+    f : f32 [ (pct < 0.0) ? 0.0 : min[ pct, 100.0 ] / 100.0 ]
+    return a + (b - a) * f
+
+class BuildProgress
+    public state    : string
+    public fraction : f32 [ -1.0 ]
+
+    func read_events [ tx: string, name: string, total: i32 ]
+        seen : vec string []
+        overall : f32 [ 0.0 ]
+        for [ ln: string ] in tx.split[ '\n' ]
+            ws : ln.split[ ' ' ]
+            if [ ws.count >= 4 && ws[ 0 ] == 'step' ]
+                if [ !seen.contains[ ws[ 1 ] ] ] seen.push[ ws[ 1 ] ]
+                state = 'building'
+                if [ total <= 0 ] continue
+                part : phase_share[ ws[ 2 ], ws[ 3 ].integer_value[] ]
+                count : seen.count - 1
+                fraction = max[ overall, min[ 1.0,
+                    (part + count) / total ] ]
+            el [ ws.count >= 3 && ws[ 0 ] == 'module'
+                 && ws[ 1 ] == name ]
+                overall = f32[ ws[ 2 ].integer_value[] ] / 100.0
+                fraction = max[ overall, fraction ]
+                state = 'building'
+            el [ ws.count >= 2 && ws[ 0 ] == 'end' ]
+                ok : ws[ 1 ].integer_value[] == 0
+                state = (ok) ? 'installed' : 'failed'
+                if [ ok ] fraction = 1.0
+
+expect func t_build_progress [] -> bool
+    job : BuildProgress []
+    events : string {
+        module other 90
+        module demo 15
+        step lib configure 100
+        step lib build 50
+    }
+    job.read_events[ events, 'demo', 2 ]
+    if [ job.state != 'building'
+         || job.fraction < 0.2999
+         || job.fraction > 0.3001 ] return false
+    job.read_events[ 'end 1', 'demo', 2 ]
+    if [ job.state != 'failed' ] return false
+    job.read_events[ 'end 0', 'demo', 2 ]
+    return job.state == 'installed' && job.fraction == 1.0

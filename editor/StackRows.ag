@@ -1,0 +1,67 @@
+extend editor
+
+func has_source [ f: frame ] -> bool
+    return f && f.source && i32[ f.line ] > 0
+
+func visible_frames [ all: vec Au, unknown: bool ] -> vec Au
+    if [ unknown || !all ] return all
+    known : vec Au []
+    for [ f: frame ] in all
+        if [ has_source[ f ] ] known.push[ f ]
+    return (known.count > 0) ? known : all
+
+NodeList Callstack
+    style : CSS {
+        area: l0 t0 r0 b0
+        layers.cbase:
+            fill_color: #202
+            area: l0 t0 r0 b0
+        layers.content: NodeLayer
+            area: l0 t0 r0 b0
+            label_size: 15
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            row_spacing: 1.2
+            text_color: #cfe
+            col_w: 100
+    }
+    public frames : vec Au
+
+    func row_count [] -> i32
+        return (frames) ? frames.count : 0
+
+    func fr [ i: i32 ] -> frame
+        if [ i < 0 || i >= row_count[] ] return null
+        return frame frames[ i ]
+
+    func row_col0 [ i: i32 ] -> string
+        f : fr[ i ]
+        if [ !f ] return ''
+        if [ !has_source[ f ] ] return '??'
+        return '{f.source.filename[]}:{f.line}'
+
+    func row_col1 [ i: i32 ] -> string
+        f : fr[ i ]
+        return (f) ? f.func_name : ''
+
+    func row_enabled [ i: i32 ] -> bool
+        return has_source[ fr[ i ] ]
+
+    func on_key [ ev: Event ]
+        was : sel
+        super.on_key[ ev ]
+        if [ sel != was && sel >= 0 ] activate*[ sel ]
+        if [ ev.key.unicode == 265 || ev.key.unicode == 264 ]
+            ev.no_default = true
+
+expect func t_callstack [] -> bool
+    file : path 'example.ag'
+    unknown : frame [ func_name: 'library' ]
+    items : vec Au [] [ frame [ source: file, line: 3,
+        func_name: 'view' ], unknown ]
+    stack : Callstack [ frames: items ]
+    return stack.row_count[] == 2 && stack.row_enabled[ 0 ]
+        && !stack.row_enabled[ 1 ] && stack.row_col1[ 0 ] == 'view'
+        && stack.row_col0[ 0 ] == 'example.ag:3'
+        && stack.row_col0[ 1 ] == '??'
+        && visible_frames[ items, false ].count == 1
+        && visible_frames[ vec Au [] [ unknown ], false ].count == 1

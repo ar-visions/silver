@@ -1,0 +1,83 @@
+export 0.1.0
+
+import vec
+
+func glob_at [ pat: string, start: i32, str: string,
+               offset: i32 ] -> bool
+    pi : start
+    si : offset
+    while [ pi < pat.count ]
+        c : pat[ pi ]
+        pi += 1
+        if [ c == '*' ]
+            deep : pi < pat.count && pat[ pi ] == '*'
+            if [ deep ] pi += 1
+            dirs : deep && pi < pat.count && pat[ pi ] == '/'
+            if [ dirs ] pi += 1
+            if [ glob_at[ pat, pi, str, si ] ] return true
+            while [ si < str.count ]
+                slash : str[ si ] == '/'
+                if [ slash && !deep ] return false
+                si += 1
+                if [ dirs && !slash ] continue
+                if [ glob_at[ pat, pi, str, si ] ] return true
+            return false
+        if [ si >= str.count ] return false
+        if [ c == '?' ]
+            if [ str[ si ] == '/' ] return false
+        el [ str[ si ] != c ] return false
+        si += 1
+    return si == str.count
+
+func glob_match [ pat: string, str: string ] -> bool
+    return glob_at[ pat, 0, str, 0 ]
+
+class TokBloom
+    public mt   : i64
+    public mask : i32
+    public w    : vec u64
+
+# Both scans use overlapping triples for substring searches.
+func tok_visit [ tb: TokBloom, text: string, build: bool ] -> bool
+    if [ text.count < 3 ] return true
+    bytes : cast ref u8 [ text.chars ]
+    mask : u64 [ tb.mask ]
+    key : u64 [ bytes[ 0 ] ]
+    key = (key << 8) | bytes[ 1 ]
+    for [ i: i32 2, i < text.count, i += 1 ]
+        key = ((key << 8) | bytes[ i ]) & 0xffffff
+        hv : key * 6364136223846793005
+        slot : i32 [ (hv >> 48) & mask ]
+        bit : u64[ 1 ] << ((hv >> 32) & 63)
+        if [ build ] tb.w[ slot ] = tb.w[ slot ] | bit
+        el [ (tb.w[ slot ] & bit) == 0 ] return false
+    return true
+
+# A hit still needs a check against the text.
+func tok_bits [ tb: TokBloom, query: string ] -> bool
+    return tok_visit[ tb, query, false ]
+
+func tok_scan [ content: string ] -> TokBloom
+    want : i32 [ 512 ]
+    est : content.count / 5 * 12
+    while [ want < est && want < 65536 ] want *= 2
+    tb : TokBloom [ mask: want / 64 - 1, w: vec u64 [] ]
+    for [ i: i32 0, i < want / 64, i += 1 ] tb.w.push[ 0 ]
+    tok_visit[ tb, content, true ]
+    return tb
+
+expect func t_file_paths [] -> bool
+    return glob_match[ '**/app.ag', 'app.ag' ]
+        && glob_match[ '**/app.ag', 'one/two/app.ag' ]
+        && !glob_match[ '**/app.ag', 'one/myapp.ag' ]
+        && !glob_match[ '*.ag', 'one/app.ag' ]
+        && glob_match[ 'file?.ag', 'filea.ag' ]
+        && !glob_match[ 'file?.ag', 'file/.ag' ]
+
+expect func t_file_index [] -> bool
+    tb : tok_scan[ 'display_theme' ]
+    return tok_bits[ tb, 'theme' ]
+        && tok_bits[ tb, 'display_theme' ]
+        && tok_bits[ tb, 'ay_th' ]
+        && tok_bits[ tb, 'me' ]
+        && !tok_bits[ tb, 'missing' ]

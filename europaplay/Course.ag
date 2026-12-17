@@ -1,0 +1,301 @@
+extend europaplay
+
+GRAVITY : f32 [ 12.0 ]
+JUMP_SPEED : f32 [ 8.0 ]
+HOVER : f32 [ 0.48 ]
+CRUISE_SPEED : f32 [ 78.0 ]
+BOOST_SPEED : f32 [ 95.0 ]
+MIN_SLIDE : f32 [ 0.15 ]
+FULL_SLIDE : f32 [ 0.75 ]
+BOOST_TIME : f32 [ 1.7 ]
+
+CHASE_LIFT : f32 [ 2.83 ]
+CHASE_NEAR : f32 [ 1.25 ]
+
+func chase_back [ zoom: f32 ] -> f32
+    return 9.4 + zoom*0.9
+
+func race_file [ name: string ] -> path
+    return path [ '{path.path_install[]}/share/europa/{name}' ]
+
+func wrap_angle [ angle: f32 ] -> f32
+    if [ angle > 3.14159265 ] return angle - 6.28318531
+    if [ angle < -3.14159265 ] return angle + 6.28318531
+    return angle
+
+func ease_in [ phase: f32 ] -> f32
+    t : clamp[ phase, 0.0, 1.0 ]
+    return t * t * (3.0 - 2.0 * t)
+
+func between [ start: f32, end: f32, t: f32 ] -> f32
+    return start + (end - start) * t
+
+# Critically damped motion retains speed across steps.
+func damped_rate [ gap: f32, speed: f32, rate: f32, dt: f32 ] -> f32
+    step : 1.0 + rate*dt
+    return (speed + gap*rate*rate*dt)/(step*step)
+
+func read_float [ fp: @FILE ] -> f32
+    v : f32 0
+    expect fread[ @v, 4, 1, fp ] == 1, 'Incomplete Europa guide'
+    return v
+
+func read_int [ fp: @FILE ] -> i32
+    v : i32 0
+    expect fread[ @v, 4, 1, fp ] == 1, 'Incomplete Europa guide'
+    return v
+
+class Course
+    public classic : bool
+    public canyon : Canyon
+    public track : RaceLine
+    public metres : f32
+    public sections : i32
+    public samples : i32
+    public guide : vec vec3f
+    public joints : vec f32
+    public ice : IceMap
+    public items : vec TrackItem
+    mutable common : i32
+
+    func choose [ lower: bool ]
+        if [ !canyon ] return
+        track = canyon.route[ lower ]
+        metres = track.metres
+
+    func init []
+        if [ !classic ]
+            canyon = Canyon []
+            if [ canyon.coil ] items = coil_items[ canyon ]
+            choose[ true ]
+            guide = vec vec3f []
+            for [ d: f32 0, d < metres, d += 2 ]
+                guide.push[ track.point[ d ] ]
+            common = guide.count
+            rim : canyon.rim
+            for [ d: f32 rim.fork, d < rim.merge, d += 2 ]
+                guide.push[ rim.point[ d ] ]
+            return
+        file : race_file[ 'guide.bin' ]
+        fp : fopen[ file.chars, "rb" ]
+        expect fp, 'Run europatrack/play to export {file}'
+        sections = read_int[ fp ]
+        samples = read_int[ fp ] * sections
+        metres = read_float[ fp ]
+        guide = vec vec3f []
+        joints = vec f32 []
+        for [ i: i32 0, i < samples, i += 1 ]
+            x : read_float[ fp ]
+            y : read_float[ fp ]
+            z : read_float[ fp ]
+            guide.push[ vec3f [ x, y, z ] ]
+        for [ i: i32 0, i < sections * 30, i += 1 ]
+            joints.push[ read_float[ fp ] ]
+        fclose[ fp ]
+
+    func wrap [ d: f32 ] -> f32
+        return d - floor[ d / metres ] * metres
+
+    func point [ d: f32 ] -> vec3f
+        if [ track ] return track.point[ d ]
+        s : wrap[ d ] * samples / metres
+        i : i32 [ s ]
+        start : guide[ i % samples ]
+        end : guide[ (i + 1) % samples ]
+        t : s - i
+        return vec3f [ between[ start.x, end.x, t ],
+            between[ start.y, end.y, t ],
+            between[ start.z, end.z, t ] ]
+
+    func rise [ d: f32, x: f32 ] -> f32
+        bank : track.profile[ d ]
+        up : field_rise[ x/cos[ bank.x ], field_pull[ track, d ] ]
+        return bank.y + x*tan[ bank.x ] + up
+
+    func tangent [ d: f32 ] -> vec3f
+        if [ track ] return track.floor_direction[ d ]
+        after : point[ d + 1.0 ]
+        before : point[ d - 1.0 ]
+        x : after.x - before.x
+        y : after.y - before.y
+        scale : 1.0 / sqrt[ x * x + y * y ]
+        return vec3f [ x * scale, y * scale,
+            (after.z - before.z) * scale ]
+
+    func direction [ d: f32, offset: f32 ] -> vec3f
+        v : tangent[ d ]
+        if [ track ]
+            v.z += rise[ d + 0.5, offset ] - rise[ d - 0.5, offset ]
+        return v
+
+    # The nearest strip supplies ground and race progress.
+    func locate [ x: f32, y: f32 ] -> vec2f
+        stride : (classic) ? 8 : 1
+        nearest : f32 1000000000.0
+        index : i32 0
+        for [ i: i32 0, i < guide.count, i += stride ]
+            q : guide[ i ]
+            dx : x - q.x
+            dy : y - q.y
+            gap : dx*dx + dy*dy
+            if [ gap < nearest ]
+                nearest = gap
+                index = i
+        if [ classic ] return project[ x, y, index*metres/samples ]
+        low : canyon.cave
+        high : canyon.rim
+        lane : (index < common) ? low : high
+        d : index*2.0
+        if [ lane == high ] d = high.fork + (index - common)*2.0
+        enter : d - lane.fork
+        exit_m : lane.merge - d
+        if [ min[ enter, exit_m ] < -2 ]
+            if [ exit_m < 0 ] d += metres - lane.metres
+            return project[ x, y, d ]
+        prev : track
+        choose[ lane == low ]
+        here : project[ x, y, d ]
+        if [ min[ enter, exit_m ] > 75 ] return here
+        # Both exits start parallel. Compare perpendiculars.
+        choose[ lane == high ]
+        other : (enter < exit_m) ? d : track.merge - exit_m
+        there : project[ x, y, other ]
+        # Keep lap distance continuous where the roads meet.
+        overlap : max[ abs[ here.y ], abs[ there.y ] ]
+        if [ exit_m < enter && overlap < RAIL_X - HULL_X ]
+            if [ prev == track ] return there
+            choose[ lane == low ]
+            return here
+        diff : abs[ here.y ] - abs[ there.y ]
+        if [ diff > 0.001 || (abs[ diff ] <= 0.001 && prev == track) ]
+            return there
+        choose[ lane == low ]
+        return here
+
+    func project [ x: f32, y: f32, start: f32 ] -> vec2f
+        d : start
+        # Refine to the perpendicular between the samples.
+        for [ i: i32 0, i < 4, i += 1 ]
+            p : point[ d ]
+            v : tangent[ d ]
+            dx : x - p.x
+            dy : y - p.y
+            along : dx*v.x + dy*v.y
+            if [ abs[ along ] < 0.0001 || i == 3 ]
+                return vec2f [ d, dx*v.y - dy*v.x ]
+            d = wrap[ d + along ]
+        return vec2f [ d, 0 ]
+
+    func part [ k: i32, t: f32 ] -> f32
+        return between[ joints[ k ], joints[ k + 5 ], t ]
+
+    # Wall X, pivot X, bank in radians and road kerb X.
+    func side [ d: f32, right: bool ] -> vec4f
+        s : wrap[ d ] * sections / metres
+        i : i32 [ s ]
+        phase : (s - i) * 2.0
+        k : (i % sections) * 30
+        if [ right ] k += 15
+        if [ phase >= 1.0 ]
+            phase -= 1.0
+            k += 5
+        t : ease_in[ phase ]
+        pivot : part[ k + 1, t ]
+        angle : radians[ part[ k + 2, t ] ]
+        angle *= ease_in[ part[ k + 3, t ] ]
+        if [ right ] angle = 0.0 - angle
+        wall : part[ k, t ]
+        width : pivot + (wall - pivot) * cos[ angle ]
+        return vec4f [ width, pivot, angle, part[ k + 4, t ] ]
+
+    func field [ d: f32, offset: f32 ] -> bool
+        if [ !track ] return false
+        return abs[ offset ] <= RAIL_X*cos[ road_bank[ track, d ] ]
+
+    func height [ d: f32, offset: f32 ] -> f32
+        if [ track ]
+            return track.floor_z[ d ] + rise[ d, offset ]
+        p : point[ d ]
+        edge : side[ d, offset > 0.0 ]
+        across : abs[ offset ]
+        rise : max[ 0.0, across - edge.y ] * tan[ edge.z ]
+        if [ across > edge.w && across < edge.y ] rise += 0.09
+        return p.z + rise
+
+expect func t_guide [] -> bool
+    road : Course [ classic: true ]
+    first : road.point[ 0.0 ]
+    last : road.point[ road.metres ]
+    return road.samples == road.sections * 128
+        && road.metres > 0
+        && first.x == last.x && first.y == last.y
+        && first.z == last.z
+
+expect func t_joints [] -> bool
+    road : Course [ classic: true ]
+    for [ i: i32 0, i < road.sections, i += 1 ]
+        d : (i + 0.5) * road.metres / road.sections
+        left : road.side[ d, false ]
+        right : road.side[ d, true ]
+        if [ left.x < left.y || right.x < right.y ] return false
+        a : road.height[ d, -1.0 ]
+        b : road.height[ d, 1.0 ]
+        if [ a != b ] return false
+        before : road.side[ d - road.metres, false ]
+        if [ abs[ before.z - left.z ] > 0.0001 ] return false
+    return true
+
+expect func t_gravity [] -> bool
+    v : JUMP_SPEED
+    z : f32 0.0
+    peak : f32 0.0
+    for [ i: i32 0, i < 160, i += 1 ]
+        v -= GRAVITY / 120.0
+        z += v / 120.0
+        if [ z > peak ] peak = z
+    return peak > 2.5 && peak < 2.8 && z < 0.01
+
+expect func t_locate [] -> bool
+    worst : f32 0
+    start : Au.epoch_micros[]
+    for [ mode: i32 0, mode < 3, mode += 1 ]
+        road : Course [ classic: mode == 2 ]
+        road.choose[ mode == 0 ]
+        for [ d: f32 0, d < road.metres, d += 1 ]
+            q : road.point[ d ]
+            x : 4.0*sin[ d*0.2 ]
+            if [ road.track && d > road.track.fork - 3
+                && d < road.track.merge + 3 ]
+                x = (mode == 0) ? 5.0 : -5.0
+            p : across[ q, road.tangent[ d ], x, 0 ]
+            hit : road.locate[ p.x, p.y ]
+            gap : abs[ d - hit.x ]
+            gap = min[ gap, abs[ gap - road.metres ] ]
+            worst = max[ worst, max[ gap, abs[ hit.y - x ] ] ]
+            if [ worst > 0.08 ]
+                log 'Course {mode} at track Y {d} m, X {x} m projected to Y {hit.x} m, X {hit.y} m'
+                return false
+    elapsed : Au.epoch_micros[] - start
+    log 'Ground lookup on both routes and the circuit took {elapsed} microseconds. Largest error on track X or Y was {worst} m'
+    return true
+
+expect func t_merge [] -> bool
+    road : Course []
+    for [ i: i32 0, i < 2, i += 1 ]
+        road.choose[ i == 0 ]
+        path : road.track
+        side : (i == 0) ? -1.0 : 1.0
+        # Crossing the middle of the join keeps the same lap.
+        for [ run: f32 -20, run < 2, run += 0.2 ]
+            d : path.merge + run
+            p : across[ path.point[ d ], path.direction[ d ], side, 0 ]
+            q : road.locate[ p.x, p.y ]
+            if [ road.track != path || abs[ q.x - d ] > 0.05 ]
+                log 'At track Y {d} m the merge changed the reading to {q.x} m'
+                return false
+        other : road.canyon.route[ i != 0 ]
+        for [ run: f32 0, run <= 65, run += 1 ]
+            p : other.point[ other.merge - run ]
+            road.locate[ p.x, p.y ]
+        if [ road.track != other ] return false
+    return true

@@ -1,0 +1,103 @@
+extend appcatalog
+
+func scene_exports_stamp [ entries: vec path ] -> i64
+    stamp : i64 [ 1469598103934665603 ]
+    if [ !entries ] return stamp
+    for [ entry: path ] in entries
+        ext : entry.ext[]
+        if [ !ext || ext != 'agi' ] continue
+        name : entry.filename[]
+        stamp = stamp * 1099511 + i64[ name.hash[] ]
+        stamp = stamp * 1099511 + entry.modified_time[]
+    return stamp
+
+func catalog_scenes [ entries: vec path, names: vec string,
+                      mods: map string [string] ]
+    for [ e: path ] in entries
+        if [ e.ext[] != 'agi' ] continue
+        tx : string e.load[ typeid[ string ], null ]
+        for [ nm: string ] in source_words[ tx, 'scenes:' ]
+            if [ !nm.count ] continue
+            names.push[ nm ]
+            mods[ nm ] = e.stem[]
+
+func read_views [ tx: string, mod: string, asc: vec string,
+                  bin: vec string, both: vec string,
+                  mods: map string [string] ]
+    value : catalog_value[ tx, 'views:' ]
+    for [ part: string ] in value.split[ "," ]
+        nm : catalog_first[ part, false ]
+        if [ !nm.count ] continue
+        field : part.trim[]
+        if [ field.ends_with[ "]" ] ]
+            field = field.mid[ 0, field.count - 1 ].trim[]
+        if [ field.ends_with[ 'ascii' ] ] asc.push[ nm ]
+        el [ field.ends_with[ 'binary' ] ] bin.push[ nm ]
+        el both.push[ nm ]
+        mods[ nm ] = mod
+
+# A file's specific views precede the general ones.
+func catalog_views [ entries: vec path, asc: vec string,
+                     bin: vec string, mods: map string [string] ]
+    if [ !entries ] return
+    both : vec string []
+    for [ e: path ] in entries
+        if [ e.ext[] != 'agi' ] continue
+        tx : string e.load[ typeid[ string ], null ]
+        read_views[ tx, e.stem[], asc, bin, both, mods ]
+    for [ nm: string ] in both
+        asc.push[ nm ]
+        bin.push[ nm ]
+
+func app_key [ ae: AppEntry ] -> string
+    if [ ae.opens ] return '{ae.opens}'
+    if [ ae.args ] return '{ae.file}#{ae.args}'
+    return (ae.file) ? '{ae.file}' : ae.name
+
+func ordered [ names: vec string, order: vec string ] -> vec string
+    out : vec string []
+    if [ order ]
+        for [ nm: string ] in order
+            if [ names.contains[ nm ] && !out.contains[ nm ] ]
+                out.push[ nm ]
+    for [ nm: string ] in names
+        if [ !out.contains[ nm ] ] out.push[ nm ]
+    return out
+
+func ranked [ list: vec AppEntry, order: vec string ] -> vec AppEntry
+    out : vec AppEntry []
+    names : vec string []
+    index : map AppEntry [string] []
+    for [ ae: AppEntry ] in list
+        key : app_key[ ae ]
+        if [ index.contains[ key ] ] continue
+        names.push[ key ]
+        index[ key ] = ae
+    for [ key: string ] in ordered[ names, order ]
+        out.push[ index[ key ] ]
+    return out
+
+func move_name [ list: vec string, nm: string, at: string, after: bool ]
+    if [ nm == at || !list.contains[ at ] ] return
+    for [ i: i32 0, i < list.count, i += 1 ]
+        if [ list[ i ] != nm ] continue
+        list.remove[ i ]
+        for [ j: i32 0, j < list.count, j += 1 ]
+            if [ list[ j ] == at ]
+                list.insert[ nm, (after) ? j + 1 : j ]
+                return
+
+expect func t_view_order [] -> bool
+    asc : vec string []
+    bin : vec string []
+    both : vec string []
+    mods : map string [string] []
+    read_views[ "views: ['text': ascii, 'all', 'bytes': binary]",
+        'demo', asc, bin, both, mods ]
+    names : vec string [] [ 'app', 'store' ]
+    move_name[ names, 'app', 'store#1', true ]
+    if [ names.count != 2 || names[ 0 ] != 'app' ] return false
+    move_name[ names, 'app', 'store', true ]
+    return names[ 1 ] == 'app' && asc.contains[ 'text' ]
+        && both.contains[ 'all' ] && bin.contains[ 'bytes' ]
+        && mods[ 'text' ] == 'demo'

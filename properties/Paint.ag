@@ -1,0 +1,71 @@
+extend properties
+
+func paint_srgb [ c: f32 ] -> f32
+    v : clamp[ c, 0.0, 1.0 ]
+    if [ v <= 0.0031308 ] return v * 12.92
+    return 1.055 * pow[ v, 1.0 / 2.4 ] - 0.055
+
+func paint_linear [ v: f32 ] -> f32
+    if [ v <= 0.04045 ] return v / 12.92
+    return pow[ (v + 0.055) / 1.055, 2.4 ]
+
+func paint_numbers [ t: string ] -> vec f32
+    out : vec f32 []
+    if [ !t ] return out
+    for [ w: string ] in t.split[ ',' ]
+        s : w.trim[]
+        if [ s.count > 0 ] out.push[ f32[ s.real_value[] ] ]
+    return out
+
+class PaintData
+    public kind : i32
+    public offs : vec f32
+    public cols : vec f32
+
+    func add_color [ at: f32, text: string ]
+        nums : paint_numbers[ text ]
+        if [ nums.count < 3 ] return
+        offs.push[ at ]
+        for [ i: i32 0, i < 3, i += 1 ] cols.push[ nums[ i ] ]
+        cols.push[ (nums.count > 3) ? nums[ 3 ] : 1.0 ]
+
+    func parse_paint [ t: string ]
+        offs = vec f32 []
+        cols = vec f32 []
+        kind = 0
+        if [ !t || !t.count ] return
+        if [ t.index_of[ '|' ] < 0 ]
+            add_color[ 0.0, t ]
+            return
+        parts : t.split[ '|' ]
+        kind = (parts[ 0 ].trim[] == 'radial') ? 2 : 1
+        for [ i: i32 1, i < parts.count, i += 1 ]
+            p : parts[ i ]
+            ci : p.index_of[ ':' ]
+            if [ ci <= 0 ] continue
+            head : p.mid[ 0, ci ].trim[]
+            add_color[ head.real_value[], p.mid[ ci + 1,
+                p.count - ci - 1 ] ]
+
+    # Each stop holds its offset, sRGB and alpha.
+    func display_stops [] -> vec f32
+        out : vec f32 []
+        for [ i: i32 0, i < offs.count, i += 1 ]
+            out.push[ offs[ i ] ]
+            for [ k: i32 0, k < 3, k += 1 ]
+                out.push[ paint_srgb[ cols[ i * 4 + k ] ] ]
+            out.push[ cols[ i * 4 + 3 ] ]
+        return out
+
+expect func t_paint_data [] -> bool
+    paint : PaintData []
+    paint.parse_paint[ 'radial | 0: 1,0,0,1 | 1: 0,0,1,0.5' ]
+    stops : paint.display_stops[]
+    if [ paint.kind != 2 || stops.count != 10
+        || stops[ 5 ] != 1.0 || stops[ 9 ] != 0.5 ] return false
+    paint.parse_paint[ 'linear | 0: 0,0,0 | 1: 1,1,1' ]
+    if [ paint.kind != 1 || paint.cols[ 7 ] != 1.0 ] return false
+    paint.parse_paint[ '1,0,0' ]
+    if [ paint.kind || paint.offs.count != 1 ] return false
+    paint.parse_paint[ '1,0' ]
+    return paint.offs.count == 0 && paint.cols.count == 0

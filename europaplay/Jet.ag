@@ -1,0 +1,103 @@
+extend europaplay
+
+# Adapted from the core beam in avatar/avatar.ag.
+RaceLight TwinJets
+    mutable hull : mat4f
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib origin : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        mat4 bodySpace = inverse(ubo.view*ubo.hull);
+        vec4 v = inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray = mat3(bodySpace)*v.xyz;
+        origin = bodySpace[3].xyz;
+        gl_Position = vec4(a_pos.xy,0.,1.);
+    }
+
+    func nhash [ p: vec3f ] -> GLSL float {
+        p = fract(p*.3183099+vec3(.1))*17.;
+        return fract(p.x*p.y*p.z*(p.x+p.y+p.z));
+    }
+
+    func vnoise [ p: vec3f ] -> GLSL float {
+        vec3 i = floor(p), f = fract(p);
+        f = f*f*(3.-2.*f);
+        vec3 x = vec3(1,0,0), y = vec3(0,1,0), z = vec3(0,0,1);
+        return mix(mix(mix(nhash(i),nhash(i+x),f.x),
+                       mix(nhash(i+y),nhash(i+x+y),f.x),f.y),
+                   mix(mix(nhash(i+z),nhash(i+x+z),f.x),
+                       mix(nhash(i+y+z),nhash(i+1.),f.x),f.y),f.z);
+    }
+
+    func fog [ p: vec3f ] -> GLSL float {
+        return (.5*vnoise(p)+.25*vnoise(p*2.01))/.75;
+    }
+
+    func jet [ o: vec3f, dir: vec3f, side: f32 ] -> GLSL vec3f {
+        vec3 ro = o-vec3(side*.698,-3.07,.655);
+        float skid = abs(ubo.drift.x);
+        float boost = ubo.drift.y;
+        float power = max(ubo.flight.x,.68*skid);
+        float ta = ubo.time*2.+side*3.85;
+        float radius = .155+.13*power+.009*sin(ta*14.);
+        radius += .085*boost+.04*skid;
+        float span = .7+power*4.1+boost*3.3;
+        float a = max(dot(dir.xz,dir.xz),.00001);
+        float b = dot(dir.xz,ro.xz);
+        float c = dot(ro.xz,ro.xz)-radius*radius*8.;
+        float det = b*b-a*c;
+        if (det<=0. || dir.y<=.001) return vec3(0.);
+        float first = max((-b-sqrt(det))/a,(-span-ro.y)/dir.y);
+        float end = min((-b+sqrt(det))/a,-ro.y/dir.y);
+        first = max(first,0.);
+        if (end<=first) return vec3(0.);
+        float dt = (end-first)/32.;
+        float alpha = 0.;
+        vec3 col = vec3(0.);
+        for (int m=0; m<32; m++) {
+            vec3 pt = ro+dir*(first+(float(m)+.5)*dt);
+            float h = clamp(-pt.y/span,0.,1.);
+            float spread = smoothstep(.04,.43,h);
+            float w = radius*mix(.43,1.,spread)*(1.-.99*pow(h,6.));
+            float r = length(pt.xz)/w;
+            if (r>3.) continue;
+            float rate = 1.2*(1.+exp(-r*r*2.))*mix(4.,.5,h);
+            float swirl = 0.;
+            for (int q=0; q<2; q++) {
+                float ph = fract(ta/1.6+.5*float(q));
+                float turn = h*9.+rate*ph*1.6+float(q)*1.7;
+                float si = sin(turn), co = cos(turn);
+                vec2 rot = mat2(co,si,-si,co)*pt.xz;
+                swirl += (1.-abs(2.*ph-1.))
+                       * fog(vec3(rot*9.,h*10.-ta*3.5));
+            }
+            float twist = atan(pt.x,pt.z)*3.-h*28.+ta*3.5;
+            float bands = .86+.14*cos(twist);
+            float core = exp(-r*r*10.)*(.6+swirl);
+            float halo = exp(-r*2.26)*bands*(.17+1.36*swirl);
+            halo *= mix(.09,.44,spread);
+            vec3 blue = vec3(.34,.66,1.68);
+            vec3 pink = vec3(1.66,.22,.89);
+            vec3 tint = mix(blue,pink,smoothstep(.17,.77,swirl));
+            tint = mix(tint,vec3(1.7,1.24,1.5),core*.93);
+            vec3 ice=mix(vec3(.01,.63,1.32),vec3(.64,1.,1.),core);
+            vec3 fire=mix(vec3(1.6,.24,.01),vec3(1.,.93,.39),core);
+            tint=mix(tint,ice,skid);
+            tint=mix(tint,fire,boost);
+            float den = (core+halo)*pow(1.-h,.74);
+            den *= (.28+power*.72)*dt*7.;
+            den = 1.-exp(-den);
+            col += tint*den*(1.-alpha);
+            alpha += den*(1.-alpha);
+            if (alpha>.99) break;
+        }
+        return col;
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 d = normalize(ray);
+        vec3 col = jet(origin,d,-1.)+jet(origin,d,1.);
+        fragColor = vec4(col*1.25,0.);
+    }

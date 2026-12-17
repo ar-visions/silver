@@ -1,0 +1,181 @@
+export 0.1.0
+
+import vec
+import trinity
+import <math.h>
+    -lm
+
+Option NodeList
+    # Row clipping needs a canvas owned by the list.
+    no_cache : false
+    mutable sel        : i32 [ -1 ]
+    mutable row_height : f32 [ 20.0 ]
+    mutable content_y  : f32 [ 0.0 ]
+    mutable view_h     : f32 [ 0.0 ]
+
+    func row_count [] -> i32
+        return 0
+    func row_label [ i: i32 ] -> string
+        return ''
+    func row_col0 [ i: i32 ] -> string
+        return ''
+    func row_col1 [ i: i32 ] -> string
+        return ''
+    func activate [ idx: i32 ]
+        return
+    func row_enabled [ i: i32 ] -> bool
+        return true
+
+    func scroll_to_sel []
+        if [ sel < 0 || row_count*[] == 0 ] return
+        item_y : row_height * sel
+        vh : (view_h > 0.0) ? view_h : content_h
+        if [ item_y < scroll.y ]
+            scroll.y = item_y
+        el [ item_y + row_height > scroll.y + vh ]
+            scroll.y = item_y + row_height - vh
+
+    func select [ idx: i32 ]
+        sel = idx
+        if [ idx < 0 || idx >= row_count*[] ] return
+        scroll_to_sel[]
+        activate*[ idx ]
+        pristine = false
+
+    func row_at [ y: f32 ] -> i32
+        # Trinity includes the scroll in pointer events.
+        rel : y - content_y
+        visible : rel - scroll.y
+        if [ visible < 0.0 || row_height <= 0.0 ] return -1
+        if [ view_h > 0.0 && visible >= view_h ] return -1
+        idx : i32 [ rel / row_height ]
+        return (idx >= 0 && idx < row_count*[]) ? idx : -1
+
+    func on_press [ ev: Event ]
+        # A modifier click belongs to the inspector.
+        if [ ev.key.meta || ev.key.ctrl ] return
+        ev.stop[]
+        idx : row_at[ ev.mouse.pos.y ]
+        if [ idx < 0 ] return
+        if [ !row_enabled*[ idx ] ] return
+        select[ idx ]
+
+    func on_key [ ev: Event ]
+        if [ !ev.key.state || row_count*[] == 0 ] return
+        key : ev.key.unicode
+        if [ key == 265 ]
+            for [ j: i32 sel - 1, j >= 0, j -= 1 ]
+                if [ row_enabled*[ j ] ]
+                    sel = j
+                    scroll_to_sel[]
+                    pristine = false
+                    break
+        el [ key == 264 ]
+            for [ j: i32 sel + 1, j < row_count*[], j += 1 ]
+                if [ row_enabled*[ j ] ]
+                    sel = j
+                    scroll_to_sel[]
+                    pristine = false
+                    break
+        el [ key == 257 || key == 32 ]
+            if [ sel >= 0 && row_enabled*[ sel ] ]
+                select[ sel ]
+
+    func render [] -> Elements
+        return null
+
+Layer NodeLayer
+    label_size  : f32
+    public row_spacing : f32
+    public sel_color   : string
+    public sel_radius  : f32
+    public text_color  : string
+    # A positive width in pixels enables two columns.
+    public col_w       : f32
+    public div_color   : string
+
+    func draw [ cv: Canvas ]
+        nl : cast NodeList [ parent ]
+        if [ !nl ] return
+        cv.font_size[ i32[ round[ label_size * ux_unit[ nl.ux ] ] ] ]
+        spacing : (row_spacing > 0.0) ? row_spacing : 1.0
+        lh : cv.get_line_height[] * spacing
+        n : nl.row_count*[]
+        nl.row_height   = lh
+        nl.content_y    = bounds.y
+        nl.content_h    = lh * n
+        nl.view_h       = bounds.h
+        nl.scroll_speed = lh * 2.0
+        left : bounds.x
+        top : bounds.y
+        wtx : cv.transform_tx[]
+        wty : cv.transform_ty[]
+        cv.set_crop[ wtx + bounds.x, wty + bounds.y,
+                     wtx + bounds.x + bounds.w,
+                     wty + bounds.y + bounds.h ]
+        for [ i: i32 0, i < n, i += 1 ]
+            y : top + lh * i - nl.scroll.y
+            if [ y + lh < bounds.y ] continue
+            if [ y > bounds.y + bounds.h ] break
+            en : nl.row_enabled*[ i ]
+            ink : (text_color) ? text_color : '#d4d4d4'
+            tc : (en) ? ink : '#ffffff40'
+            if [ en && i == nl.sel ]
+                r : max[ sel_radius, 0.0 ]
+                cv.save[]
+                cv.rounded[ r, r, r, r ]
+                cv.fill_color[ (sel_color) ? sel_color : '#c890ff26' ]
+                cv.box_shadow[ rgba [ '#c890ff04' ], 0.0, 0.0, 8.0,
+                               0.0, true ]
+                cv.stroke_width[ 1.0 ]
+                cv.stroke_offset[ -0.5 ]
+                cv.stroke_color[ rgba [ '#ffffff1a' ] ]
+                if [ nl.ux ]
+                    nl.ux.near_light_on[ cv, nl, 0.0, 0.0 ]
+                    cv.near_style[ 2.0, 3.0, rgba [ '#c890ffaa' ],
+                                   nl.ux.near_y_fade ]
+                cv.rect_to[ left, y, bounds.w, lh ]
+                cv.paint[]
+                cv.no_shadows[]
+                cv.restore[]
+            cv.fill_color[ tc ]
+            if [ col_w > 0.0 ]
+                cv.draw_text[ nl.row_col0*[ i ],
+                    rect [ x: left + 8.0, y: y, w: col_w - 6.0, h: lh ],
+                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.ellipsis, null, true ]
+                dx : left + 8.0 + col_w
+                cv.fill_color[ tc ]
+                cv.draw_text[ nl.row_col1*[ i ],
+                    rect [ x: dx + 10.0, y: y,
+                           w: bounds.w - (col_w + 26.0), h: lh ],
+                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.ellipsis, null, true ]
+            el
+                cv.draw_text[ nl.row_label*[ i ],
+                    rect [ x: left + 8.0, y: y, w: bounds.w - 16.0,
+                           h: lh ],
+                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.clip, null, true ]
+        if [ col_w > 0.0 ]
+            cv.fill_color[ (div_color) ? div_color : '#ffffff26' ]
+            cv.stroke_width[ 0.0 ]
+            cv.rect_to[ left + 8.0 + col_w, bounds.y, 1.0, bounds.h ]
+            cv.paint[]
+        cv.clear_crop[]
+
+NodeList ListTestRows
+    mutable picked : i32 [ -1 ]
+    func row_count [] -> i32
+        return 3
+    func activate [ idx: i32 ]
+        picked = idx
+
+expect func t_list_selection [] -> bool
+    rows : ListTestRows [ row_height: 20.0 ]
+    rows.view_h = rows.row_height * 2.0
+    rows.select[ 2 ]
+    if [ rows.scroll.y != rows.row_height ] return false
+    if [ rows.row_at[ 40.0 ] != 2 ] return false
+    rows.select[ 0 ]
+    return rows.picked == 0 && rows.scroll.y == 0.0

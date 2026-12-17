@@ -1,0 +1,212 @@
+extend europaplay
+
+# A plate follows the road. Its floating sign faces the car.
+func item_quad [ mesh: IceMesh, p: vec3f, tag: vec3f ]
+    k : mesh.ice[ p, -1, -1, tag ]
+    mesh.ice[ p, 1, -1, tag ]
+    mesh.ice[ p, 1, 1, tag ]
+    mesh.ice[ p, -1, 1, tag ]
+    mesh.quad[ k, k+1, k+2, k+3 ]
+
+func item_mesh [ items: vec TrackItem ] -> GltfModel
+    mesh : IceMesh [ stride: 8 ]
+    for [ i: i32 0, i < items.count, i += 1 ]
+        item : items[ i ]
+        tag : vec3f [ i, item.kind, 0 ]
+        arrow : item.kind == ARROWS
+        wide : (arrow) ? PAD_HALF + 1 : 3.7
+        long_m : (arrow) ? PAD_RUN + 1 : 3.7
+        steps : (arrow) ? 36 : 16
+        cols : i32 12
+        for [ j: i32 0, j <= steps, j += 1 ]
+            y : (2.0*j/steps - 1.0)*long_m
+            for [ col: i32 0, col <= cols, col += 1 ]
+                x : (2.0*col/cols - 1.0)*wide
+                p : item.position[ x, y, 0.07 ]
+                k : mesh.ice[ p, x, y, tag ]
+                if [ col > 0 && j > 0 ]
+                    prev : k - cols - 1
+                    mesh.quad[ prev - 1, prev, k, k - 1 ]
+        if [ arrow ] continue
+        tag.z = 1
+        up : (item.kind == MINE) ? 1.03 : 1.92
+        item_quad[ mesh, item.position[ 0, 0, up ], tag ]
+    item_quad[ mesh, vec3f [ 0, 0, 0 ], vec3f [ 0, 0, 2 ] ]
+    return mesh.model[ 'coil-items' ]
+
+RaceLight ItemLight
+    mutable used : vec4f
+    mutable effect : vec4f
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib info : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        float id=a_normal.x;
+        float kind=a_normal.y;
+        float layer=a_normal.z;
+        uv=a_uv;
+        float burst=abs(ubo.effect.x-id)<.5 ? ubo.effect.z : 0.;
+        int bits=int(ubo.used[int(id)/16]);
+        bool done=(bits & (1 << (int(id)%16)))!=0;
+        float dist=distance(ubo.eye.xyz,a_pos);
+        float fade=1.-smoothstep(135.,215.,dist);
+        vec4 point=ubo.view*vec4(a_pos,1.);
+        if (layer>1.5) {
+            if (ubo.effect.z<.49 && ubo.effect.w<.5) {
+                gl_Position=vec4(0.,0.,-1.,1.);
+                return;
+            }
+            point=ubo.view*vec4(ubo.model[3].xyz,1.);
+            point.xy+=a_uv*3.7;
+            fade=1.;
+        } else if (done && kind>1.5 && burst<=0.) {
+            gl_Position=vec4(0.,0.,-1.,1.);
+            return;
+        } else if (layer>.5) {
+            float size=kind<2.5 ? 2.3 : 2.62;
+            point.y+=.13*sin(3.2*ubo.time+id);
+            point.xy+=a_uv*size;
+        }
+        gl_Position=ubo.proj*point;
+        if (done && layer<.5 && kind<1.5) fade*=.26;
+        info=vec4(kind,layer,burst,fade);
+    }
+
+    func paint [ kind: f32 ] -> FragGLSL vec3f {
+        if (kind<1.5) return vec3(1.,.57,.035);
+        if (kind<2.5) return vec3(1.,.035,.012);
+        if (kind<3.5 || kind>4.5) return vec3(.025,.79,1.);
+        return vec3(.32,1.,.135);
+    }
+
+    func arrows [ p: vec2f ] -> FragGLSL vec4f {
+        float x=abs(p.x);
+        float y=p.y+.85*x-.95;
+        float last=abs(y-clamp(round(y/3.6),-1.,1.)*3.6);
+        float bar=max(last-.96,x-3.22);
+        vec2 box=abs(p)-vec2(3.8,8.);
+        float d=max(box.x,box.y);
+        float aa=clamp(.6*fwidth(bar),.045,.8);
+        float ink=1.-smoothstep(-aa,aa,bar);
+        float sweep=.5+.5*cos(1.06*y-ubo.time*8.);
+        float edge=exp(-11.*abs(d+.07));
+        float pad=1.-smoothstep(-.12,.12,d);
+        float gloss=exp(-5.*abs(bar+.17));
+        float strip=exp(-24.*abs(x-3.54))*step(abs(p.y),7.7);
+        float scan=.7+.3*cos(4.*p.y-ubo.time*9.);
+        vec3 gold=vec3(1.,.5,.012);
+        vec3 c=vec3(.06,.035,.04)*pad;
+        c+=gold*(edge+strip*scan+.35*exp(-3.*abs(d)));
+        c+=gold*(ink*(.93+.5*sweep)+.28*exp(-1.8*abs(bar)));
+        c+=vec3(1.,.9,.48)*(gloss+.32*ink*sweep);
+        return vec4(c,.85*pad);
+    }
+
+    func target [ p: vec2f, tint: vec3f ] -> FragGLSL vec4f {
+        float r=length(p);
+        float angle=atan(p.y,p.x);
+        float turn=ubo.time*2.;
+        float flash=.65+.35*sin(ubo.time*8.);
+        float split=step(-.5,sin(6.*angle+turn));
+        float line=exp(-9.*abs(r-2.25))*.58;
+        line+=split*exp(-6.*abs(r-1.87));
+        if (info.x<2.5) {
+            float crossbar=abs(abs(p.x)-abs(p.y));
+            line+=flash*(1.-smoothstep(.12,.33,crossbar))
+                *(1.-smoothstep(1.65,1.86,r));
+        }
+        float shade=.66*(1.-smoothstep(1.65,2.4,r));
+        vec3 c=tint*(.54*exp(-.3*r*r)+line*1.7);
+        return vec4(c,shade);
+    }
+
+    func hazard [ p: vec2f, tint: vec3f ] -> FragGLSL vec4f {
+        float r=length(p);
+        float a=atan(p.y,p.x)+.6*ubo.time;
+        float pulse=.5+.5*sin(8.*ubo.time);
+        float ray=abs(fract(a*1.59155+.5)-.5);
+        float spike=max(ray-.415+r*.49,r-.84);
+        float d=min(spike,r-.435);
+        float aa=clamp(fwidth(r),.01,.1);
+        float mask=1.-smoothstep(-aa,aa,d);
+        float z=sqrt(max(0.,1.-r*r*5.3));
+        vec3 n=vec3(p/.44,z);
+        float sun=clamp(dot(n,vec3(-.58,.73,.38)),0.,1.);
+        vec3 metal=mix(vec3(.08,.01,.04),vec3(.62,.27,.18),sun);
+        vec3 c=metal*mask;
+        c+=tint*(1.2*exp(-26.*abs(d))+.48*exp(-5.*abs(d)));
+        float core=1.-smoothstep(.15,.2,r);
+        c+=tint*(.52+.48*pulse)*exp(-12.*r*r);
+        c+=vec3(1.,.76,.52)*core*(.66+.57*pulse);
+        c+=tint*exp(-28.*abs(r-.31))*1.65;
+        c+=vec3(1.,.27,.04)*exp(-40.*abs(r-.43));
+        return vec4(c,mask);
+    }
+
+    func token [ p: vec2f, tint: vec3f ] -> FragGLSL vec4f {
+        float r=length(p);
+        float angle=atan(p.y,p.x);
+        float hex=max(abs(p.x),dot(abs(p),vec2(.5,.866)));
+        float rim=hex-.526;
+        float aa=clamp(fwidth(r),.009,.1);
+        float mask=1.-smoothstep(-aa,aa,rim);
+        float turn=angle-ubo.time*1.7;
+        float glint=.65+.35*sin(3.*turn);
+        float dash=smoothstep(-.5,-.25,cos(3.*turn));
+        float orbit=exp(-44.*abs(r-.745))*dash;
+        float edge=exp(-36.*abs(rim));
+        vec3 c=(vec3(.016,.043,.1)+tint*(.13+.28*hex))*mask;
+        c+=tint*(orbit+edge*1.6+.4*exp(-7.*abs(rim)));
+        c+=vec3(.7,.89,1.)*glint*exp(-52.*abs(rim+.046));
+        float glyph;
+        if (info.x<3.5) {
+            float x=abs(p.x);
+            float side=max(x-.3,.4*x+p.y-.38);
+            float cut=max(-p.y-.39,.95*x-.42-p.y);
+            float shield=max(side,cut);
+            glyph=max(shield,-shield-.106);
+        } else {
+            vec2 q=p.y>0. ? p : -p;
+            float bolt=max(-q.x-.24+.86*q.y,q.x-.057-.31*q.y);
+            glyph=max(bolt,q.y-.39);
+        }
+        c+=vec3(1.)*(1.-smoothstep(-aa,aa,glyph));
+        return vec4(c,mask);
+    }
+
+    func impact [ p: vec2f ] -> FragGLSL vec4f {
+        float r=length(p);
+        float age=1.-ubo.effect.z/.85;
+        float arc=atan(p.y,p.x);
+        float blast=smoothstep(0.,.42,age);
+        float line=exp(-34.*abs(r-.21-.68*blast));
+        float spark=pow(.5+.5*cos(24.*arc),7.);
+        line+=spark*exp(-12.*abs(r-.75*blast));
+        vec3 c=paint(ubo.effect.y)*line*(1.-blast)*1.9;
+        float shield=ubo.effect.w;
+        float rim=abs(r-.66-.01*sin(6.*arc+ubo.time*4.));
+        c+=vec3(.03,.42,.6)*shield*exp(-43.*rim);
+        return vec4(c,0.);
+    }
+
+    func fragment [] -> GLSL none {
+        float kind=info.x;
+        vec3 tint=paint(kind);
+        vec4 c;
+        if (info.y>1.5) c=impact(uv);
+        else if (kind<1.5) c=arrows(uv);
+        else if (info.z>0.) {
+            float age=1.-info.z/.85;
+            float r=length(uv)*(info.y>.5 ? 1. : .28);
+            float ring=exp(-24.*abs(r-.1-.82*sqrt(age)));
+            c=vec4(paint(ubo.effect.y)*ring*2.*(1.-age),0.);
+        } else if (info.y<.5) c=target(uv,tint);
+        else if (kind<2.5) c=hazard(uv,tint);
+        else c=token(uv,tint);
+        if (info.y>.5) c*=1.-smoothstep(.85,1.,length(uv));
+        fragColor=c*info.w;
+    }

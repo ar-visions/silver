@@ -1,0 +1,291 @@
+extend europaplay
+
+JOIN_METRES : f32 [ 0.05 ]
+RAIL_X : f32 [ 12.0 ]
+BEAM_HALF : f32 [ 0.276 ]
+SHELF_X : f32 [ RAIL_X + 3.5 ]
+
+func ice_level [ x: f32, y: f32 ] -> f32
+    high : 34.5 + 5.6*sin[ y*0.007 - x*0.002 ]
+    return high + 4.2*cos[ x*0.009 + y*0.004 ]
+
+func shelf_edge [ p: vec3f ] -> f32
+    bend : 0.62*sin[ p.y*0.17 + p.x*0.085 ]
+    return SHELF_X + bend + 0.29*cos[ p.x*0.46 - p.y*0.61 ]
+
+func close_join [ a: vec3f, b: vec3f ] -> bool
+    x : a.x - b.x
+    y : a.y - b.y
+    z : a.z - b.z
+    return x*x + y*y + z*z <= JOIN_METRES * JOIN_METRES
+
+func horizontal [ a: vec3f, b: vec3f ] -> f32
+    x : a.x - b.x
+    y : a.y - b.y
+    return sqrt[ x*x + y*y ]
+
+func blend_point [ a: vec3f, b: vec3f, t: f32 ] -> vec3f
+    return vec3f [ between[ a.x, b.x, t ], between[ a.y, b.y, t ],
+        between[ a.z, b.z, t ] ]
+
+func control [ fp: @FILE ] -> vec3f
+    x : read_float[ fp ]
+    y : read_float[ fp ]
+    z : read_float[ fp ]
+    return vec3f [ x, y, z ]
+
+class CanyonSpline
+    public points : vec vec3f
+    public first : vec3f
+    public last : vec3f
+    public metres : f32
+    public lower : bool
+    public flight : bool
+
+    func read_curve [ fp: @FILE ]
+        anchors : read_int[ fp ]
+        expect anchors >= 2, 'Missing canyon anchors'
+        control[ fp ]
+        first = control[ fp ]
+        last = first
+        handle : control[ fp ]
+        points = vec vec3f []
+        points.push[ first ]
+        for [ i: i32 1, i < anchors, i += 1 ]
+            incoming : control[ fp ]
+            end : control[ fp ]
+            span : horizontal[ last, handle ]
+            span += horizontal[ handle, incoming ]
+            span += horizontal[ incoming, end ]
+            count : i32 [ ceil[ span * 4.0 ] ]
+            expect count > 0, 'Vertical or empty canyon segment'
+            prev : last
+            for [ j: i32 1, j <= count, j += 1 ]
+                t : f32 [ j ]
+                t /= count
+                a : blend_point[ last, handle, t ]
+                b : blend_point[ handle, incoming, t ]
+                c : blend_point[ incoming, end, t ]
+                p : blend_point[ blend_point[ a, b, t ],
+                    blend_point[ b, c, t ], t ]
+                step : horizontal[ prev, p ]
+                while [ points.count * 0.5 <= metres + step ]
+                    f : (points.count * 0.5 - metres) / step
+                    points.push[ blend_point[ prev, p, f ] ]
+                metres += step
+                prev = p
+            last = end
+            handle = control[ fp ]
+        expect metres > 1.0, 'Canyon guide shorter than 1 m'
+
+    # Only world Z changes on the shared hairpin.
+    func descend []
+        for [ i: i32 0, i < points.count, i += 1 ]
+            d : 0.5*i
+            if [ d > 950 ] break
+            rise : ease_in[ (d - 60)/240 ]
+            fall : ease_in[ (d - 310)/260 ]
+            exit_m : ease_in[ (d - 735)/215 ]
+            p : points[ i ]
+            p.z += 14*(rise - 2*fall + exit_m)
+            points[ i ] = p
+
+    func point [ d: f32 ] -> vec3f
+        i : i32 [ d * 2.0 ]
+        left : points[ i ]
+        part : d - i * 0.5
+        if [ i + 1 < points.count ]
+            return blend_point[ left, points[ i+1 ], part * 2.0 ]
+        if [ metres == i * 0.5 ] return last
+        return blend_point[ left, last, part / (metres - i * 0.5) ]
+
+class RaceLine
+    public coil : bool
+    public legs : vec CanyonSpline
+    public metres : f32
+    public fork : f32
+    public merge : f32
+    public lip : f32
+    public landing : f32
+    public bottom : f32
+    public banks : vec vec2f
+
+    func trace [ curves: vec CanyonSpline, cave: bool ]
+        legs = vec CanyonSpline []
+        here : curves[ 0 ]
+        while [ true ]
+            expect legs.count < curves.count, 'Loop misses start'
+            legs.push[ here ]
+            if [ here.flight ]
+                lip = metres
+                landing = metres + here.metres
+                bottom = here.last.z
+            metres += here.metres
+            next : CanyonSpline null
+            exits : i32 0
+            for [ candidate: CanyonSpline ] in curves
+                if [ !close_join[ here.last, candidate.first ] ]
+                    continue
+                exits += 1
+                if [ !next || candidate.lower == cave ]
+                    next = candidate
+            expect next, 'Open canyon guide at {here.last} m'
+            expect exits <= 2, 'More than two exits at {here.last} m'
+            if [ exits == 2 ] fork = metres
+            if [ next == curves[ 0 ] ] break
+            merge = metres
+            here = next
+        banks = bank_curve[ a ]
+
+    # A cubic spline keeps the tilt and its rate smooth.
+    func profile [ d: f32 ] -> vec2f
+        s : (metres - d)/BANK_STEP
+        i : i32 [ s ]
+        if [ i < 1 || i + 2 >= banks.count ] return banks[ 0 ]
+        t : s - i
+        u : 1.0 - t
+        a : u*u*u/6
+        b : (4.0 - 6*t*t + 3*t*t*t)/6
+        c : (4.0 - 6*u*u + 3*u*u*u)/6
+        e : t*t*t/6
+        p : banks[ i - 1 ]
+        q : banks[ i ]
+        r : banks[ i + 1 ]
+        end : banks[ i + 2 ]
+        return vec2f [ a*p.x + b*q.x + c*r.x + e*end.x,
+            a*p.y + b*q.y + c*r.y + e*end.y ]
+
+    func point [ distance: f32 ] -> vec3f
+        d : distance - floor[ distance / metres ] * metres
+        for [ leg: CanyonSpline ] in legs
+            if [ d < leg.metres ] return leg.point[ d ]
+            d -= leg.metres
+        return legs[ 0 ].first
+
+    func floor_z [ d: f32 ] -> f32
+        if [ d >= lip && d < landing ] return bottom
+        p : point[ d ]
+        return p.z
+
+    # Both paths share the return curve after the arch.
+    func plain [ d: f32 ] -> f32
+        left : (metres - d) / (metres - merge)
+        enter : ease_in[ (0.74 - left) / 0.225 ]
+        exit_m : ease_in[ (left - 0.025) / 0.225 ]
+        return min[ enter, exit_m ]
+
+    func rim_z [ p: vec3f, side: f32, low: f32 ] -> f32
+        shift : side * sin[ p.y*0.012 + p.x*0.009 ]
+        high : max[ p.z + 16.0, ice_level[ p.x, p.y ] ]
+        return between[ high + shift, p.z + 1.55 + 0.08*shift, low ]
+
+    func direction [ d: f32 ] -> vec3f
+        a : point[ d - 0.5 ]
+        b : point[ d + 0.5 ]
+        scale : 1.0 / horizontal[ a, b ]
+        return vec3f [ (b.x - a.x)*scale, (b.y - a.y)*scale,
+            (b.z - a.z)*scale ]
+
+    func floor_direction [ d: f32 ] -> vec3f
+        v : direction[ d ]
+        # Keep each cross section square through a bend.
+        room : min[ abs[ d - fork ], abs[ d - merge ] ]
+        room = min[ room, min[ d, metres - d ] ]
+        span : 0.5 + 9.5*ease_in[ room/20 ]
+        start : point[ d - span ]
+        end : point[ d + span ]
+        scale : 1.0 / horizontal[ start, end ]
+        v.x = (end.x - start.x)*scale
+        v.y = (end.y - start.y)*scale
+        if [ d >= lip && d < landing ] v.z = 0
+        return v
+
+class Canyon
+    public rim : RaceLine
+    public cave : RaceLine
+    public coil : bool
+
+    func init []
+        coil = getenv[ "EUROPA_CANYON" ] == null
+        file : race_file[ (coil) ? 'coil.bin' : 'canyon.bin' ]
+        fp : fopen[ file.chars, "rb" ]
+        expect fp, 'Run europatrack/play to export {file}'
+        curves : vec CanyonSpline []
+        for [ i: i32 0, i < 6, i += 1 ]
+            leg : CanyonSpline [ lower: i == 2, flight: i == 3 ]
+            leg.read_curve[ fp ]
+            if [ coil && i == 5 ] leg.descend[]
+            curves.push[ leg ]
+        fclose[ fp ]
+        rim = RaceLine [ coil: coil ]
+        cave = RaceLine [ coil: coil ]
+        rim.trace[ curves, false ]
+        cave.trace[ curves, true ]
+        expect rim.legs.count == 3 && cave.legs.count == 5,
+            'The two paths must share the approach and return'
+        expect cave.landing > cave.lip && cave.lip > cave.fork,
+            'The lower route needs a drop after the fork'
+
+    func route [ lower: bool ] -> RaceLine
+        if [ lower ] return cave
+        return rim
+
+    # Distance across X from a branch to the divider.
+    func divide [ route_line: RaceLine, d: f32 ] -> f32
+        enter : d - route_line.fork
+        exit_m : route_line.merge - d
+        if [ enter < 0 || exit_m < 0 ] return 0
+        other : (route_line == rim) ? cave : rim
+        at : other.fork + enter
+        if [ exit_m < enter ] at = other.merge - exit_m
+        p : route_line.point[ d ]
+        q : other.point[ at ]
+        v : route_line.direction[ d ]
+        gap : horizontal[ p, q ]
+        if [ gap < 0.001 ] return 0
+        side : abs[ v.y*(q.x - p.x) - v.x*(q.y - p.y) ]
+        return gap * gap / max[ 0.001, 2.0 * side ]
+
+expect func t_connections [] -> bool
+    p : vec3f [ 0.0, 0.0, 0.0 ]
+    return close_join[ p, vec3f [ 0.03, 0.04, 0.0 ] ]
+        && !close_join[ p, vec3f [ 0.03, 0.04, 0.01 ] ]
+        && !close_join[ p, vec3f [ 0.0, 0.0, 20.0 ] ]
+
+expect func t_routes [] -> bool
+    net : Canyon []
+    low : net.cave
+    high : net.rim
+    lip : low.point[ low.lip ]
+    rise : lip.z - low.floor_z[ low.lip ]
+    return abs[ rise - 20.0 ] < 0.001
+        && low.landing - low.lip > 119.0
+        && low.fork == high.fork
+        && close_join[ low.point[ low.merge ],
+            high.point[ high.merge ] ]
+        && close_join[ low.point[ low.metres ], high.point[ 0 ] ]
+        && net.divide[ low, low.fork + 60.0 ] > RAIL_X
+        && net.divide[ high, high.merge - 60.0 ] > RAIL_X
+
+expect func t_plain [] -> bool
+    net : Canyon []
+    lane : net.cave
+    high : f32 0
+    gap : f32 0
+    length : f32 0
+    prev : f32 0
+    for [ d: f32 lane.merge, d < lane.metres, d += 1 ]
+        p : lane.point[ d ]
+        low : lane.plain[ d ]
+        left : lane.rim_z[ p, -1, low ]
+        right : lane.rim_z[ p, 1, low ]
+        gap = max[ gap, abs[ left - right ] ]
+        if [ d > lane.merge ] high = max[ high, abs[ left - prev ] ]
+        prev = left
+        if [ low == 1 ]
+            length += 1
+            if [ abs[ left - right ] > 0.161 ] return false
+            if [ left - p.z > 1.64 || left - p.z < 1.46 ]
+                return false
+    log 'Surface length along track Y {length} m, largest rim rise or fall along Z {high} m per metre, largest left to right height difference {gap} m'
+    return length > 400 && high < 0.2 && gap <= 2.01

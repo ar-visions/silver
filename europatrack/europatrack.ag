@@ -1,0 +1,232 @@
+import <stdio.h>
+import <stdlib.h>
+import Palette
+
+func inventory [] -> vec Car
+    cars : vec Car []
+    cars.push[ Car [ key: 'Off', width: 0.08, slot: 'optional' ] ]
+    cars.push[ Car [ key: 'Channel', width: 1.12, slot: 'middle' ] ]
+    cars.push[ Car [ key: 'Vault', width: 2.28, slot: 'middle' ] ]
+    cars.push[ Car [ key: 'Lane', width: 5.76, slot: 'road' ] ]
+    cars.push[ Car [ key: 'Wide', width: 7.20, slot: 'road' ] ]
+    cars.push[ Car [ key: 'Rumble', width: 0.76, slot: 'kerb' ] ]
+    cars.push[ Car [ key: 'Arrow', width: 3.84, slot: 'side' ] ]
+    cars.push[ Car [ key: 'Apron', width: 3.84, slot: 'side' ] ]
+    cars.push[ Car [ key: 'Rail', width: 0.78, slot: 'plasma' ] ]
+    cars.push[ Car [ key: 'Wall', width: 0.80, slot: 'wall' ] ]
+    cars.push[ Car [ key: 'Low', width: 0.80, slot: 'wall' ] ]
+    return cars
+
+func join_width [ a: Car, b: Car ] -> f64
+    if [ a.slot == 'kerb' ] return a.width
+    if [ b.slot == 'kerb' ] return b.width
+    if [ a.slot == 'road' && b.slot == 'road' ]
+        if [ a.width < b.width ] return a.width
+        return b.width
+    if [ a.key == 'Off' ] return a.width
+    if [ b.key == 'Off' ] return b.width
+    return (a.width + b.width) * 0.5
+
+expect func t_join_width [] -> bool
+    c : inventory[]
+    return join_width[ c[ 1 ], c[ 0 ] ] == c[ 0 ].width
+        && join_width[ c[ 1 ], c[ 2 ] ] == join_width[ c[ 2 ], c[ 1 ] ]
+
+class Row
+    public picks : vec Car
+    public left : f64
+    public right : f64
+
+func slot_key [ i: i32 ] -> string
+    if [ i == 0 ] return 'middle'
+    k : (i - 1) % 6
+    if [ k == 0 ] return 'road'
+    if [ k == 1 || k == 3 ] return 'kerb'
+    if [ k == 2 ] return 'side'
+    if [ k == 4 ] return 'plasma'
+    return 'wall'
+
+func pick [ cars: vec Car, name: string, col: i32 ] -> Car
+    role : slot_key[ col ]
+    for [ car: Car ] in cars
+        if [ car.key != name ] continue
+        if [ car.slot == role ] return car
+        if [ name == 'Off' && role != 'wall' && role != 'road' ]
+            return car
+    return null
+
+func side_kerb [ lane: Car, name: string ] -> string
+    if [ name == 'Auto' ]
+        if [ lane.key == 'Off' ] return 'Off'
+        return 'Rumble'
+    if [ lane.key == 'Off' && name != 'Off' ] return null
+    return name
+
+func join_height [ a: Car, b: Car ] -> f64
+    if [ a.key == b.key ] return 1.0
+    if [ a.key == 'Off' ] return 1.0
+    if [ a.slot == 'wall' ]
+        if [ a.key == 'Wall' ] return 1.15 / 1.46
+        return 1.15 / 0.84
+    if [ a.slot == 'kerb' || a.slot == 'side' ] return 1.0
+    if [ b.key == 'Off' ] return 0.005
+    return 1.0
+
+func closing [ a: Row, b: Row, lane: i32 ] -> bool
+    return a.picks[ lane ].key == 'Off'
+        || b.picks[ lane ].key == 'Off'
+
+func span [ a: Row, b: Row, col: i32 ] -> f64
+    if [ col == 3 || col == 9 ]
+        if [ closing[ a, b, col ] ] return 0
+    if [ col == 4 || col == 10 ]
+        if [ closing[ a, b, col - 1 ] ] return 0
+    return join_width[ a.picks[ col ], b.picks[ col ] ]
+
+func panel_edge [ a: Row, b: Row, col: i32 ] -> f64
+    w : span[ a, b, col ]
+    if [ w == 0 && a.picks[ col ].slot == 'side' ]
+        if [ a.picks[ col + 1 ].slot == 'kerb' ]
+            return -a.picks[ col + 1 ].width
+    return w
+
+func bank [ a: Row, b: Row, lane: i32 ] -> f64
+    if [ closing[ a, b, lane ] ] return 0
+    if [ lane == 3 ] return (a.left + b.left) * 0.5
+    return -(a.right + b.right) * 0.5
+
+expect func t_banks [] -> bool
+    cars : inventory[]
+    both : vec Car []
+    closed : vec Car []
+    for [ i: i32 0, i <= 9, i += 1 ]
+        both.push[ cars[ 6 ] ]
+        closed.push[ cars[ 0 ] ]
+    a : Row [ picks: both, left: 12, right: 16 ]
+    b : Row [ picks: both, left: 10, right: -4 ]
+    end : Row [ picks: closed, left: 7, right: 11 ]
+    return bank[ a, a, 3 ] == 12 && bank[ a, a, 9 ] == -16
+        && bank[ b, b, 9 ] == 4 && bank[ a, b, 3 ] == 11
+        && bank[ a, b, 9 ] == bank[ b, a, 9 ]
+        && bank[ end, a, 3 ] == 0 && bank[ b, end, 9 ] == 0
+
+func fit [ row: Row, other: Row, col: i32 ]
+    c : row.picks[ col ]
+    w : span[ row, other, col ]
+    h : join_height[ c, other.picks[ col ] ]
+    x : -w * 0.5
+    sign : 1.0
+    if [ col > 0 ]
+        x = span[ row, other, 0 ] * 0.5
+        first : i32 1
+        if [ col < 7 ] sign = -1.0
+        el first = 7
+        for [ i: i32 first, i < col, i += 1 ]
+            x += span[ row, other, i ]
+    edge : panel_edge[ row, other, col ]
+    if [ c.slot == 'kerb' ]
+        x += w - c.width
+        w = c.width
+    if [ c.slot == 'side' || c.slot == 'road' ] w = c.width
+    pivot : 0.0
+    angle : 0.0
+    visible : 0.0
+    if [ (col >= 3 && col <= 6) || col >= 9 ]
+        lane : (col >= 9) ? 9 : 3
+        pivot = span[ row, other, 0 ] * 0.5
+        pivot += span[ row, other, lane - 2 ]
+        pivot += span[ row, other, lane - 1 ]
+        angle = bank[ row, other, lane ]
+        visible = panel_edge[ row, other, lane ]
+    printf[ "fit %.9f %.9f %.9f %.9f %.9f %.9f %.9f\n",
+        x * sign, sign * w / c.width, h, edge, pivot * sign,
+        angle, visible ]
+
+func arrange [ cars: vec Car, layout: string ] -> bool
+    sections : vec Row []
+    for [ record: string ] in layout.split[ ";" ]
+        cols : vec string record.split[ "," ]
+        n : sections.count + 1
+        if [ cols.count != 13 && cols.count != 15 ]
+            printf[ "error Section %d needs 13 parts and optionally two angles.\n",
+                i32[ n ] ]
+            return false
+        left : 0.0
+        right : 0.0
+        if [ cols.count == 15 ]
+            tail : cstr null
+            l : cols[ 13 ].trim[]
+            r : cols[ 14 ].trim[]
+            left = strtod[ l.chars, @tail ]
+            bad : l.count == 0 || tail[ 0 ] != 0
+            right = strtod[ r.chars, @tail ]
+            if [ bad || r.count == 0 || tail[ 0 ] != 0
+                || !(left >= -90 && left <= 90)
+                || !(right >= -90 && right <= 90) ]
+                printf[ "error Section %d needs L and R angles from -90 to 90 degrees.\n",
+                    i32[ n ] ]
+                return false
+        parts : vec Car []
+        for [ i: i32 0, i < 13, i += 1 ]
+            name : cols[ i ].trim[]
+            if [ i == 4 || i == 10 ]
+                name = side_kerb[ parts[ i - 1 ], name ]
+                if [ !name ]
+                    printf[ "error Section %d needs a side lane before its side kerb.\n",
+                        i32[ n ] ]
+                    return false
+            car : pick[ cars, name, i ]
+            if [ !car ]
+                role : slot_key[ i ]
+                printf[ "error Section %d, column %d (%s) cannot use %s.\n",
+                    i32[ n ], i + 1, role.chars, name.chars ]
+                return false
+            parts.push[ car ]
+        sections.push[ Row [ picks: parts, left: left,
+            right: right ] ]
+    n : sections.count
+    for [ i: i32 0, i < n, i += 1 ]
+        row : sections[ i ]
+        for [ col: i32 0, col < 13, col += 1 ]
+            c : row.picks[ col ]
+            printf[ "use %d %d %s\n", i, col, c.key.chars ]
+            fit[ row, sections[ (i + n - 1) % n ], col ]
+            fit[ row, row, col ]
+            fit[ row, sections[ (i + 1) % n ], col ]
+    return n > 0
+
+expect func t_slots [] -> bool
+    cars : inventory[]
+    return pick[ cars, 'Rumble', 10 ] == cars[ 5 ]
+        && !pick[ cars, 'Rumble', 9 ] && !pick[ cars, 'Off', 6 ]
+        && pick[ cars, 'Off', 0 ] == cars[ 0 ]
+
+expect func t_single_rail [] -> bool
+    n : i32 0
+    for [ car: Car ] in inventory[]
+        if [ car.slot == 'plasma' ] n += 1
+    return n == 1
+
+expect func t_kerb_transition [] -> bool
+    c : inventory[]
+    return join_height[ c[ 5 ], c[ 5 ] ] == 1.0
+        && join_height[ c[ 5 ], c[ 0 ] ] == 1.0
+        && join_width[ c[ 5 ], c[ 0 ] ] == c[ 5 ].width
+        && join_width[ c[ 4 ], c[ 3 ] ] == c[ 3 ].width
+
+expect func t_separate_kerbs [] -> bool
+    c : inventory[]
+    return !side_kerb[ c[ 0 ], 'Rumble' ]
+        && side_kerb[ c[ 0 ], 'Auto' ] == 'Off'
+        && side_kerb[ c[ 6 ], 'Auto' ] == 'Rumble'
+        && side_kerb[ c[ 7 ], 'Auto' ] == 'Rumble'
+
+app europatrack
+    func init []
+        cars : inventory[]
+        spec : getenv[ "EUROPA_ROWS" ]
+        if [ spec ]
+            if [ !arrange[ cars, string [ spec ] ] ] exit[ 2 ]
+        el
+            for [ car: Car ] in cars
+                emit_car[ car ]

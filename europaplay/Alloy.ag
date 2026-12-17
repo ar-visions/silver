@@ -1,0 +1,178 @@
+extend europaplay
+
+RaceLight Fittings
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib part : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        uv=a_uv;
+        part=a_normal;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+Fittings ScreenGlass
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    func fragment [] -> GLSL none {
+        vec3 view=normalize(ubo.eye.xyz-pos);
+        vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+        vec3 ray=reflect(-view,n);
+        float edge=pow(1.-min(abs(dot(n,view)),1.),4.);
+        float y=min(uv.y,1.-uv.y);
+        float seal=exp(-y*49.);
+        float strip=exp(-abs(y-.038)*240.);
+        float angle=ray.z+.21*ray.x-.05*ray.y;
+        float shine=exp(-18.*abs(angle-.32));
+        float reflection=exp(-125.*abs(angle+.11));
+        float haze=.085+.19*edge+.17*shine+.31*seal;
+        vec3 c=vec3(.13,.64,.84)*haze;
+        c+=vec3(.16,.54,.68)*strip+vec3(.33,.48,.6)*reflection;
+        c+=vec3(.58,.81,1.)*shine*.17;
+        if (part.y>1.5) {
+            vec4 clip=ubo.proj*ubo.view*vec4(pos,1.);
+            vec2 xy=.5+.5*clip.xy/clip.w;
+            vec3 water=texture(color,xy).rgb;
+            float frost=smoothstep(.0,.06,y);
+            float through=.969*frost*(1.-.32*edge);
+            c=c*.59+water*(1.19-.4*seal)*through;
+            haze=mix(haze,.978,frost);
+        }
+        fragColor=vec4(c,haze);
+    }
+
+Fittings Roadside
+    func fragment [] -> GLSL none {
+        int kind=int(part.x+.5);
+        float u=uv.x, v=uv.y;
+        float s=part.z+7.*u;
+        float dist=length(pos-ubo.eye.xyz);
+        vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+        vec3 ray=reflect(normalize(pos-ubo.eye.xyz),n);
+        float aa=clamp(fwidth(u)*.57,.001,.067);
+        float az=clamp(fwidth(v)*.55,.003,.22);
+        float fine=1.-smoothstep(36.,125.,dist);
+        float grain=noise(vec2(s*2.,v*107.))-.5;
+        float grainy=noise(pos.xy*7.+pos.z*41.)-.5;
+        float flow=.89+.11*sin(.38*s-4.*ubo.time);
+        vec3 chrome=alloy(ray,grain,ubo.strike.y);
+        vec3 night=vec3(.046,.055,.081)+.119*chrome;
+        night+=.035*grainy*fine;
+        vec3 amber=vec3(1.,.425,.018);
+        vec3 cold=vec3(.013,.75,1.);
+        vec3 ruby=vec3(1.,.015,.023);
+        vec3 c=night;
+        float trim=min(u,1.-u);
+        float h=abs(v-.5);
+        float face=step(h,.501);
+        float bolt=length(vec2(7.*(trim-.122),h-.372));
+        if (kind==1 || kind==3 || kind==7) {
+            float repeatN=kind==7 ? 6. : 3.;
+            float local=abs(fract(u*repeatN)-.5);
+            float seam=.5-local;
+            float gap=1.-smoothstep(.002,.011+repeatN*aa,seam);
+            float d=max(local-.233,h-.122);
+            vec3 hue=kind==1 ? ruby : cold;
+            if (kind==7) {
+                float white=mod(floor(u*repeatN),2.);
+                c=mix(night,chrome,white);
+                float groove=abs(fract(local*6.)-.5);
+                float tread=(1.-smoothstep(.05,.16+aa,groove));
+                c*=1.-.45*tread*(1.-smoothstep(.21,.34,h))*fine;
+            } else {
+                c=mix(c,vec3(.016,.013,.023),
+                    1.-smoothstep(.016,.061+aa,d));
+                c+=hue*(.26*exp(-8.*abs(d))+.07*exp(-4.*h));
+                c+=beacon(hue,d,aa+az*.32)*flow;
+            }
+            bolt=length(vec2(2.3*(seam-.068),h-.36));
+            c*=1.-.92*gap*fine;
+            c+=.23*chrome*exp(-102.*abs(seam-.019))*fine;
+            if (face<.5) c=kind==7 ? c*.62 : chrome*.54;
+        } else if (kind==2 || kind==12) {
+            float line=pow(abs(cos(6.283*v-.55)),10.);
+            c=chrome*(.5+.53*line)+.39*line;
+            if (kind==12) c=night*.69+.13*c;
+            bolt=10.;
+        } else if (kind==4 || kind==5 || kind==9) {
+            float wall=kind==5 ? 1. : 0.;
+            float group=kind==5 ? 2. : 1.;
+            float a=fract(u*group);
+            float mid=kind==4 ? .646 : .5;
+            float base=kind==9 ? .625 : .548;
+            float wide=kind==4 ? .114 : .164;
+            float fix=kind==4 ? .16*(v-.55) : 0.;
+            float across=(a+fix-mid)/wide;
+            float z=(v-base)*(kind==9 ? 3.4 : 3.17);
+            float tooth=across+.6*abs(z)-.2;
+            float bevel=abs(tooth-clamp(round(tooth),-1.,1.));
+            float arrow=max(bevel-.17,abs(z)-.88);
+            float room=(kind==4) ? .84 : .89;
+            float mask=1.-smoothstep(.0,.036+aa,
+                max(abs((a-mid)*2.)/room-1.,h*2.-.9));
+            if (kind==4) {
+                mask=step(.36,u)*step(u,.939)*face;
+                c=chrome*(.86+.2*v);
+                float vent=abs(fract((u-.09)*14.)-.5);
+                float slot=1.-smoothstep(.10,.2+6.*aa,vent);
+                slot*=step(.09,u)*step(u,.305)*step(h,.29);
+                c*=1.-.93*slot;
+                c=mix(c,night*.57,mask);
+            } else {
+                c*=.67+.32*smoothstep(.11,.22,v);
+                float seam=min(a,1.-a);
+                c*=.38+.62*smoothstep(.001,.01+aa,seam);
+                bolt=length(vec2(3.5*(seam-.041),2.*(h-.425)));
+                float slot=max(abs(a-.5)-.374,abs(v-.068)-.02);
+                c+=beacon(kind==9 ? amber : ruby,slot,aa+.008);
+                c+=chrome*exp(-113.*abs(v-.13))*.3;
+            }
+            float show=kind==5 && part.y<=0. ? 0. : face;
+            float ink=1.-smoothstep(-.04,.034+aa*group/wide,arrow);
+            float aura=exp(-4.*max(0.,arrow));
+            c+=show*flow*(amber*(ink*1.91+.34*aura)
+                +vec3(.68,.47,.124)*ink*ink);
+            c+=amber*.12*show*exp(-2.1*abs(z));
+            if (face<.5) c=chrome*(.82-.4*wall);
+        } else if (kind==11 || kind==14 || kind==8) {
+            float x=abs(u-.5);
+            float y=abs(v-.263);
+            float lamp=max(x-.221,y-.138);
+            vec3 hue=cold;
+            if (kind==8) {
+                float t=part.y<0. ? 1.-u : u;
+                float rim=step(.49+.46*(1.-v),t);
+                c=mix(night,chrome,max(rim,step(.902,v)));
+                lamp=max(abs(t-.94)-.036,abs(v-.35)-.154);
+                hue=amber;
+            }
+            if (kind==14) lamp=max(x-.35,h-.198);
+            if (kind==11 && (abs(part.y)>1.5
+                || mod(part.z,210.)>=140.)) hue=amber;
+            c=mix(c,vec3(.023),1.-smoothstep(.039,.069,lamp));
+            c+=beacon(hue,lamp,.013+.55*aa)*flow;
+            bolt=length(vec2(.35*(trim-.138),v-.898));
+            if (face<.5) c=chrome*.64;
+        } else if (kind==15) {
+            c=chrome*(.69+.25*face);
+            c+=.35*exp(-14.*abs(v-.92));
+            bolt=length(vec2(6.9*(trim-.042),.35*(h-.175)));
+        } else if (kind==13) {
+            c+=cold*.48;
+        } else {
+            c+=chrome*.16;
+            if (kind==6) c+=cold*.16;
+            bolt=length(vec2(.38*(trim-.24),5.*(h-.46)));
+        }
+        c+=fastener(bolt,.049,aa)*fine;
+        c*=.58+.42*smoothstep(-.12,.24,v);
+        float fog=smoothstep(95.,385.,dist);
+        c=mix(c,mix(vec3(.29,.35,.36),vec3(.036,.13,.17),
+            ubo.strike.y),fog);
+        fragColor=vec4(c,1.);
+    }

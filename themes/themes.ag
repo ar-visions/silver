@@ -1,0 +1,133 @@
+export 0.1.0
+
+import vec
+
+func theme_names [] -> vec string
+    return vec string [] [ 'Default', 'Deep space', 'Regolith',
+        'Tidewater', 'Amber', 'Rust', 'Blue Ocean', 'Rose quartz',
+        'Sandstone', 'Glacier', 'Verdigris' ]
+
+# Each palette follows the default colours in order.
+func theme_palette [ nm: string ] -> vec string
+    if [ nm == 'Deep space' ]
+        return vec string [] [
+            '100e26', '16142a', '5046b9', '373080', 'b4aacb',
+            '181539', '1f1b49', '252156', '2b2563', '262255',
+            '4e44b5', '9994d6', 'bdaee1', 'c2b4e3', 'b6a6dd',
+            'b8a9de', '5d4a8c' ]
+    if [ nm == 'Regolith' ]
+        return vec string [] [
+            '1d1917', '231e1b', '8f7a70', '63544d', 'c3bab2',
+            '2c2522', '38302c', '433934', '4c413c', '433934',
+            '8b776e', 'beb2ac', 'cec7c1', 'd2cbc5', 'c9c1ba',
+            'cbc3bc', '786a5e' ]
+    if [ nm == 'Tidewater' ]
+        return vec string [] [
+            '0c1528', '141b2a', '3b69c4', '284888', 'aab4cb',
+            '12203c', '1a2a4a', '1b315c', '223966', '223355',
+            '3d67bc', '8da8dd', 'aabce5', 'b0c1e7', 'a0b5e3',
+            'a3b7e4', '4a5e8c' ]
+    if [ nm == 'Amber' ]
+        return vec string [] [
+            '231b11', '292015', 'aa8555', '765c3a', 'cbbcaa',
+            '34291a', '433421', '503e27', '5b472d', '503e27',
+            'a68253', 'ceb89c', 'dacab5', 'ddcdba', 'd6c4ad',
+            'd8c6af', '8c6f4a' ]
+    if [ nm == 'Rust' ]
+        return vec string [] [
+            '2a100a', '2a1814', 'd04b2f', '8c3624', 'cbb0aa',
+            '3f170f', '4a221a', '662011', '662e22', '552b22',
+            'bc533d', 'f98971', 'fba794', 'fbae9c', 'fa9e89',
+            'faa18d', '8c564a' ]
+    if [ nm == 'Blue Ocean' ]
+        return vec string [] [
+            '0a142a', '141b2a', '2f5fd0', '24438c', 'aab5cb',
+            '0f1d3f', '1a284a', '112a66', '223666', '223155',
+            '3d63bc', '729af8', '95b6fa', '9dbcfa', '8aaef9',
+            '8eb1f9', '4a608c' ]
+    if [ nm == 'Rose quartz' ]
+        return vec string [] [
+            '231113', '291517', 'ab545f', '763a41', 'cbaabe',
+            '341a1d', '432125', '50272c', '5b2d33', '50272c',
+            'a7525d', 'ce9ca2', 'dab5cb', 'ddbacf', 'd6adc5',
+            'd8afc7', '8c4a71' ]
+    if [ nm == 'Sandstone' ]
+        return vec string [] [
+            '271a0d', '2a1f14', 'bd7e42', '83572d', 'cbbaaa',
+            '3a2714', '4a311a', '583b1f', '654323', '553b22',
+            'b97b40', 'd9b491', 'e2c7ad', 'e4cbb3', 'dfc1a4',
+            'e0c3a7', '8c6b4a' ]
+    if [ nm == 'Glacier' ]
+        return vec string [] [
+            '111e23', '14242a', '5295ad', '386778', 'aacacb',
+            '192e35', '203b44', '264651', '2c505c', '264651',
+            '5092a9', '9ac2d0', 'b4dadb', 'b9ddde', 'abd6d8',
+            'aed8d9', '4a8a8c' ]
+    if [ nm == 'Verdigris' ]
+        return vec string [] [
+            '0a2a24', '142a26', '2fd0b1', '248c78', 'aacbc6',
+            '0f3f36', '1a4a41', '116656', '226659', '22554b',
+            '3dbca4', '6bffe3', '90ffee', '98ffef', '84ffec',
+            '88ffec', '4a8c82' ]
+    return null
+
+func theme_map [ nm: string ] -> map string [string]
+    palette : theme_palette[ nm ]
+    if [ !palette ] return null
+    keys : vec string [] [
+        '140a2a', '17142a', '2f4fd0', '4a248c', 'b4aacb',
+        '1d0f3f', '2a1a4a', '221166', '662255', '442255',
+        '4d3dbc', '806bff', 'c890ff', 'd298ff', 'ff84ff',
+        '88aaff', '8c4a64' ]
+    out : map string [string] []
+    for [ i: i32 0, i < keys.count, i += 1 ]
+        out[ keys[ i ] ] = palette[ i ]
+    return out
+
+func theme_swatch [ nm: string ] -> vec string
+    ks : vec string [] [ '140a2a', '4d3dbc', '806bff', 'c890ff',
+                         'ff84ff' ]
+    tm : theme_map[ nm ]
+    out : vec string []
+    for [ k: string ] in ks
+        out.push[ (tm && tm.contains[ k ]) ? '#{tm[ k ]}' : '#{k}' ]
+    return out
+
+func hex_nib [ c: i32 ] -> i32
+    if [ c >= 97 ] return c - 87
+    if [ c >= 65 ] return c - 55
+    return c - 48
+
+func hex_channel [ h: string, at: i32 ] -> f32
+    hi : hex_nib[ h.chars[ at ] ]
+    lo : hex_nib[ h.chars[ at + 1 ] ]
+    return f32[ hi * 16 + lo ] / 255.0
+
+func hex_hue [ h: string ] -> f32
+    r : hex_channel[ h, 0 ]
+    g : hex_channel[ h, 2 ]
+    b : hex_channel[ h, 4 ]
+    mx : max[ r, max[ g, b ] ]
+    d : mx - min[ r, min[ g, b ] ]
+    if [ d <= 0.0 ] return 0.0
+    hh : f32 [ 0.0 ]
+    if [ mx == r ] hh = (g - b) / d
+    el [ mx == g ] hh = (b - r) / d + 2.0
+    el hh = (r - g) / d + 4.0
+    if [ hh < 0.0 ] hh += 6.0
+    return hh * 60.0
+
+# Hue shift in degrees from the default blue.
+func theme_turn [ nm: string ] -> f32
+    tm : theme_map[ nm ]
+    if [ !tm || !tm.contains[ '4d3dbc' ] ] return 0.0
+    return hex_hue[ tm[ '4d3dbc' ] ] - hex_hue[ '4d3dbc' ]
+
+expect func t_theme_colours [] -> bool
+    for [ nm: string ] in theme_names[]
+        if [ nm == 'Default' ] continue
+        if [ theme_palette[ nm ].count != 17 ] return false
+        if [ theme_swatch[ nm ].count != 5 ] return false
+    return !theme_map[ 'Default' ] && theme_turn[ 'Default' ] == 0.0
+        && theme_swatch[ 'Deep space' ][ 0 ] == '#100e26'
+        && hex_hue[ '00ff00' ] == 120.0

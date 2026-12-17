@@ -1,0 +1,1512 @@
+export software ['games']
+
+import vec
+import img
+import gltf
+import trinity
+import devices
+import leviathan
+import <stdio.h>
+import <stdlib.h>
+import <string.h>
+import <math.h>
+import <vulkan/vulkan.h>
+import Course
+import Network
+import Rails
+import Barriers
+import Glacier
+import Carve
+import Sight
+import Light
+import Alloy
+import Frozen
+import Items
+import ItemView
+import Jet
+import Ice
+import Showroom
+import View
+
+element europaplay : trinity
+    width : i32 [ 1280 ]
+    height : i32 [ 720 ]
+    public title : string [ 'Orion Europa' ]
+    mutable road : Course
+    persist racing : bool
+    persist choice : i32 [ 3 ]
+    persist azimuth : f32
+    persist show_time : f32
+    mutable screen_size : vec2f
+    persist last_mouse : vec2f
+    persist dragging : bool
+    persist pressed_car : i32 [ -1 ]
+    persist distance : f32
+    persist offset : f32 [ 2.6 ]
+    persist height_m : f32
+    persist climb : f32
+    persist speed : f32
+    persist sideways : f32
+    persist lean : f32
+    persist pitch : f32
+    persist lean_rate : f32
+    persist pitch_rate : f32
+    persist thrust : f32
+    persist elapsed : f64
+    persist best : f64
+    persist laps : i32
+    persist time_s : f32
+    persist swim_s : f32
+    persist started : bool
+    persist paused : bool
+    persist airborne : bool
+    persist free_drive : bool
+    persist world_x : f32
+    persist world_y : f32
+    persist vx : f32
+    persist vy : f32
+    persist heading : f32
+    persist yaw_rate : f32
+    persist camera : f32
+    persist camera_rate : f32
+    persist view_pitch : f32
+    persist view_rate : f32
+    persist zoom : f32
+    persist zoom_rate : f32
+    persist aimed : bool
+    persist drift : bool
+    persist slide : f32
+    persist charge : f32
+    persist boost : f32
+    persist surge : f32
+    persist spent : i64
+    persist shield : bool
+    persist turbo : bool
+    persist item_id : i32
+    persist signal_kind : i32
+    persist pulse : f32
+    persist grade : f32
+    persist gate : i32
+    persist landed : f32
+    persist contact : f32
+    persist lower : bool [ true ]
+    persist shock_side : f32
+    persist touching : bool
+    persist shocks : i32
+    persist ready : bool
+    persist throttle : bool
+    persist braking : bool
+    persist turn_left : bool
+    persist turn_right : bool
+    mutable tick : i64
+    persist debt : f64
+
+    func reset_run []
+        release_keys[]
+        end_slide[]
+        lower = true
+        road.choose[ lower ]
+        distance = 0
+        offset = (road.track) ? 0.0 : 2.6
+        height_m = road.height[ distance, offset ] + HOVER
+        climb = 0
+        speed = 0
+        sideways = 0
+        lean = 0
+        pitch = 0
+        thrust = 0
+        elapsed = 0
+        laps = 0
+        spent = 0
+        shield = false
+        turbo = false
+        pulse = 0
+        item_id = -1
+        signal_kind = 0
+        started = false
+        paused = false
+        airborne = false
+        gate = 0
+        place[]
+        landed = 0
+        contact = 0
+        shock_side = 0
+        touching = false
+        shocks = 0
+        ready = true
+        debt = 0
+
+    func release_keys []
+        throttle = false
+        braking = false
+        drift = false
+        turn_left = false
+        turn_right = false
+
+    func start_race []
+        if [ !ready ] return
+        dragging = false
+        pressed_car = -1
+        release_keys[]
+        racing = true
+
+    func under_mouse [ ev: Event ] -> i32
+        return dock_slot[ screen_size.x, screen_size.y,
+            ev.mouse.pos.x, ev.mouse.pos.y, choice ]
+
+    public func on_press [ ev: Event ]
+        if [ racing || ev.mouse.button != 0 ] return
+        pressed_car = under_mouse[ ev ]
+        if [ pressed_car >= 0 ] choice = pressed_car
+        dragging = pressed_car < 0
+        last_mouse = vec2f [ ev.mouse.pos.x, ev.mouse.pos.y ]
+
+    public func on_release [ ev: Event ]
+        if [ ev.mouse.button != 0 ] return
+        dragging = false
+        if [ !racing && pressed_car >= 0
+            && under_mouse[ ev ] == pressed_car ]
+            choice = pressed_car
+            start_race[]
+        pressed_car = -1
+
+    public func on_move [ ev: Event ]
+        if [ racing ] return
+        x : ev.mouse.pos.x
+        y : ev.mouse.pos.y
+        dx : x - last_mouse.x
+        if [ dx == 0 && y == last_mouse.y ] return
+        last_mouse = vec2f [ x, y ]
+        if [ dragging && ev.mouse.state == 0 ] dragging = false
+        if [ dragging ]
+            azimuth += dx * 6.283185 / max[ screen_size.x, 1.0 ]
+            return
+        slot : under_mouse[ ev ]
+        if [ slot >= 0 ] choice = slot
+
+    public func on_key [ ev: Event ]
+        k : i32 [ ev.key.unicode ]
+        down : ev.key.state != 0
+        if [ !racing ]
+            if [ ev.key.state != 1 ] return
+            if [ k == 65 || k == 263 ]
+                choice = (choice + FINISHES - 1) % FINISHES
+            if [ k == 68 || k == 262 ]
+                choice = (choice + 1) % FINISHES
+            if [ k == 257 || k == 335 ] start_race[]
+            return
+        if [ k == 87 || k == 265 ] throttle = down
+        if [ k == 83 || k == 264 ] braking = down
+        if [ k == 340 || k == 344 ] drift = down
+        if [ k == 65 || k == 263 ] turn_left = down
+        if [ k == 68 || k == 262 ] turn_right = down
+        if [ ev.key.state != 1 || !ready ] return
+        if [ k == 67 || k == 256 ]
+            reset_run[]
+            racing = false
+            return
+        if [ k == 80 ]
+            paused = !paused
+            release_keys[]
+        if [ k == 82 ]
+            reset_run[]
+        if [ k == 32 && !paused && !airborne ] jump[]
+        if [ k == 69 && !paused ] use_turbo[]
+
+    func kick [ x: f32, y: f32, push: f32, duration: f32 ]
+        vx += x*push
+        vy += y*push
+        speed = sqrt[ vx*vx + vy*vy ]
+        if [ speed > BOOST_SPEED ]
+            vx *= BOOST_SPEED/speed
+            vy *= BOOST_SPEED/speed
+            speed = BOOST_SPEED
+        boost = max[ boost, duration ]
+
+    func use_turbo []
+        if [ !turbo || airborne || contact > 0 || touching ] return
+        if [ !throttle || braking ] return
+        x : sin[ heading ]
+        y : cos[ heading ]
+        if [ vx*x + vy*y < 0 ] return
+        turbo = false
+        kick[ x, y, 18, BOOST_TIME ]
+        signal_kind = TURBO
+        item_id = -1
+        pulse = 0.85
+
+    # Map the start or a saved race to world coordinates.
+    func place []
+        axis : road.tangent[ distance ]
+        p : across[ road.point[ distance ], axis, offset, 0 ]
+        world_x = p.x
+        world_y = p.y
+        vx = speed*axis.x + sideways*axis.y
+        vy = speed*axis.y - sideways*axis.x
+        heading = atan2[ axis.x, axis.y ] + sideways*0.021
+        camera = heading
+        reset_view[]
+        lean_rate = 0
+        pitch_rate = 0
+        yaw_rate = 0
+        grade = speed*axis.z
+        free_drive = true
+
+    func steer [] -> f32
+        if [ turn_left == turn_right ] return 0
+        return (turn_left) ? -1.0 : 1.0
+
+    func jump []
+        climb = grade + JUMP_SPEED
+        airborne = true
+        if [ !road.track || steer[] == 0 ] return
+        # A side thruster can clear either rail in one jump.
+        extra : ease_in[ (speed - 65)/(BOOST_SPEED - 65) ]
+        kick : (15.5 + 4.0*extra)*steer[]
+        vx += kick*cos[ heading ]
+        vy -= kick*sin[ heading ]
+        climb += 1.4
+        started = true
+
+    func end_slide []
+        slide = 0
+        charge = 0
+        boost = 0
+        surge = 0
+
+    func slide_power [ dt: f32, along: f32, slip: f32 ]
+        boost = max[ 0.0, boost - dt ]
+        turn : steer[]
+        free : along > 14 && !airborne && !braking
+            && contact <= 0 && !touching
+        skid : f32 0
+        if [ !free ]
+            charge = 0
+            if [ braking || along <= 0 ] boost = 0
+        el [ drift && turn != 0 ]
+            ratio : (0.0 - turn)*slip/along
+            if [ ratio > 0.055 ]
+                charge = min[ FULL_SLIDE, charge + dt ]
+                skid = (0.0 - turn)*ease_in[ (ratio - 0.04)/0.095 ]
+            el charge = 0
+        el
+            if [ charge >= MIN_SLIDE && throttle ]
+                reward : between[ 0.6, BOOST_TIME, charge/FULL_SLIDE ]
+                boost = max[ boost, reward ]
+            charge = 0
+        slide += (skid - slide)*16*dt
+        target : (throttle && free) ? ease_in[ boost/0.24 ] : 0.0
+        surge += (target - surge)*16*dt
+
+    func powertrain [ dt: f32, slope: vec2f ] -> f32
+        rate : 2.42/(1 + min[ 60.0, speed ]*0.027)
+        sliding : drift && steer[] != 0
+        if [ sliding ] rate *= 1.55
+        if [ airborne ] rate *= 0.50
+        demand : steer[]*rate
+        response : (demand == 0) ? 15.0 : 9.0
+        yaw_rate += (demand - yaw_rate)*response*dt
+        heading += yaw_rate*dt
+        heading = wrap_angle[ heading ]
+        if [ sliding && !airborne && !braking && contact <= 0 ]
+            # Side thrust bends the path without drag.
+            forward : vx*sin[ heading ] + vy*cos[ heading ]
+            angle : yaw_rate*dt*0.62*ease_in[ (forward - 9)/16 ]
+            x : vx*cos[ angle ] + vy*sin[ angle ]
+            vy = vy*cos[ angle ] - vx*sin[ angle ]
+            vx = x
+        x : sin[ heading ]
+        y : cos[ heading ]
+        along : vx*x + vy*y
+        slip : vx*y - vy*x
+        slide_power[ dt, along, slip ]
+        power : (throttle && !braking) ? 1.0 : 0.0
+        if [ contact > 0 ] power *= 0.18
+        thrust += (power - thrust)*dt*8
+        force : 22.0 + 7.0*ease_in[ (speed - 10)/20 ]
+        drive : (force + 28.0*surge)*power
+        if [ braking ]
+            if [ throttle ] drive = clamp[ 0.0 - along/dt, -38, 38 ]
+            el [ along > 0 ] drive = -38
+            el drive = -13*clamp[ 1 + along/20, 0, 1 ]
+        el [ throttle && along < -1 ] drive = 38
+        grip : (sliding) ? 1.7 : 7.2
+        if [ airborne ]
+            grip = 0.08
+            drive *= 0.2
+        el
+            g : GRAVITY/(1 + slope.x*slope.x + slope.y*slope.y)
+            vx -= g*slope.x*dt
+            vy -= g*slope.y*dt
+        limit : max[ 68.0, speed*1.08 ]
+        side : clamp[ slip*grip, 0.0 - limit, limit ]
+        vx += (x*drive - y*side)*dt
+        vy += (y*drive + x*side)*dt
+        drag : (airborne) ? 0.001 : 0.0044
+        friction : (airborne) ? 0.0 : 2.0
+        if [ !airborne && !braking && !throttle && speed < 1 ]
+            friction = 6
+        length : sqrt[ vx*vx + vy*vy ]
+        loss : (friction + drag*length*length)*dt
+        scale : clamp[ length - loss, 0, BOOST_SPEED ]
+        scale /= max[ length, 0.00001 ]
+        vx *= scale
+        vy *= scale
+        return drive
+
+    func slope_at [ axis: vec3f ] -> vec2f
+        along : axis.z
+        bank : f32 0
+        if [ road.track ]
+            bank = road_bank[ road.track, distance ]
+            if [ abs[ offset ] <= RAIL_X*cos[ bank ] ]
+                v : road.direction[ distance, offset ]
+                rise : field_pull[ road.track, distance ]
+                across : cross_slope[ offset, bank, rise ]
+                return vec2f [ axis.x*v.z + axis.y*across,
+                    axis.y*v.z - axis.x*across ]
+            el
+                bank = 0
+                if [ road.ice ]
+                    ice : road.ice
+                    z : road.track.floor_z[ distance ]
+                    dx : ice.at[ world_x + 1, world_y, z ]
+                    dx -= ice.at[ world_x - 1, world_y, z ]
+                    dy : ice.at[ world_x, world_y + 1, z ]
+                    dy -= ice.at[ world_x, world_y - 1, z ]
+                    if [ abs[ dx ] + abs[ dy ] > 0.001 ]
+                        return vec2f [ dx*0.5, dy*0.5 ]
+        el
+            side : road.side[ distance, offset > 0 ]
+            if [ abs[ offset ] > side.y ]
+                bank = (offset > 0) ? side.z : 0.0 - side.z
+        across : tan[ bank ]
+        return vec2f [ axis.x*along + axis.y*across,
+            axis.y*along - axis.x*across ]
+
+    func rebound [ x: f32, y: f32, depth: f32, beam: bool ]
+        world_x += x*depth
+        world_y += y*depth
+        incoming : vx*x + vy*y
+        if [ incoming >= 0 ] return
+        end_slide[]
+        vx -= x*incoming
+        vy -= y*incoming
+        bounce : 0.26
+        if [ beam && !touching && contact <= 0 ]
+            contact = SHOCK_TIME
+            shocks += 1
+            vx *= 0.84
+            vy *= 0.84
+            bounce = 0.38
+            vx += x*5
+            vy += y*5
+        vx -= x*incoming*bounce
+        vy -= y*incoming*bounce
+
+    func barrier [ axis: vec3f, old_x: f32 ]
+        side : (offset > 0) ? 1.0 : -1.0
+        yaw : heading - atan2[ axis.x, axis.y ]
+        reach : hull_reach[ yaw, HULL_X ]
+        if [ road.classic ]
+            edge : road.side[ distance, offset > 0 ]
+            over : abs[ offset ] + reach - edge.x
+            if [ over > 0 ]
+                rebound[ 0.0 - axis.y*side, axis.x*side, over, false ]
+                offset -= over*side
+            return
+        lane : road.track
+        profile : lane.profile[ distance ]
+        bank : profile.x
+        c : cos[ bank ]
+        beam : RAIL_X*c
+        inside : abs[ old_x ] < beam
+        normal : (inside) ? 0.0 - side : side
+        depth : (reach + BEAM_HALF)*c
+        depth += (beam - abs[ offset ])*normal*side
+        hit : false
+        if [ depth >= 0 && has_beam[ road.canyon, lane,
+            distance, offset > 0 ] ]
+            z : height_m - lane.floor_z[ distance ]
+            z -= profile.y + field_pull[ lane, distance ]
+            tilt : lean*cos[ yaw ] + pitch*sin[ yaw ]
+            hit = hit_beam[ abs[ offset ], z, yaw, tilt*side,
+                bank*side ]
+            # A low hull can hit the rail backing.
+            if [ z < offset*tan[ bank ] ] hit = true
+            if [ hit ]
+                if [ !touching && contact <= 0 ] shock_side = side
+                rebound[ axis.y*normal, 0.0 - axis.x*normal,
+                    depth, true ]
+                offset += depth*normal
+        touching = hit
+
+    func obstacles [ axis: vec3f ]
+        if [ !road.track ] return
+        lane : road.track
+        if [ lane.landing > 0 && distance >= lane.lip
+            && distance < lane.lip + 2 ]
+            top : lane.point[ lane.lip ]
+            if [ height_m < top.z + 0.1 ]
+                depth : lane.lip + 2 - distance
+                rebound[ axis.x, axis.y, depth, false ]
+                distance += depth
+        if [ !road.ice ] return
+        ice : road.ice
+        left : ice.west + 3
+        right : ice.west + ice.width - 4
+        bottom : ice.south + 3
+        top : ice.south + ice.height - 4
+        if [ world_x < left ] rebound[ 1, 0, left - world_x, false ]
+        if [ world_x > right ] rebound[ -1, 0, world_x - right, false ]
+        if [ world_y < bottom ] rebound[ 0, 1, bottom - world_y, false ]
+        if [ world_y > top ] rebound[ 0, -1, world_y - top, false ]
+
+    func rocks [ dt: f32 ]
+        if [ !road.ice || abs[ offset ] < RAIL_X ] return
+        length : sqrt[ vx*vx + vy*vy ]
+        if [ length < 0.001 ] return
+        ice : road.ice
+        base : road.track.floor_z[ distance ]
+        reach : dt + 1.8/length
+        x : world_x + vx*reach
+        y : world_y + vy*reach
+        top : ice.at[ x, y, base ]
+        if [ top < height_m + 0.9 ] return
+        dx : ice.at[ x - 1, y, base ] - ice.at[ x + 1, y, base ]
+        dy : ice.at[ x, y - 1, base ] - ice.at[ x, y + 1, base ]
+        size : sqrt[ dx*dx + dy*dy ]
+        if [ size > 0.001 ] rebound[ dx/size, dy/size, 0, false ]
+
+    func ground [] -> f32
+        base : road.track.floor_z[ distance ]
+        if [ !road.ice || abs[ offset ] <= RAIL_X ] return base
+        return road.ice.at[ world_x, world_y, base ]
+
+    func support [] -> f32
+        if [ road.track && !road.field[ distance, offset ] ]
+            return ground[] + HOVER
+        z : road.height[ distance, offset ]
+        if [ road.track && road.track.landing > 0 ]
+            lane : road.track
+            # The rear pads stay on the lip for two metres.
+            if [ distance >= lane.lip && distance < lane.lip + 2 ]
+                z += lane.point[ lane.lip ].z - lane.bottom
+        return z + HOVER
+
+    func rail_view [ cross: f32, back: f32 ] -> f32
+        lane : road.track
+        if [ !lane.coil ] return back
+        d : distance
+        frame : lane.profile[ d ]
+        side : (offset > 0) ? 1.0 : -1.0
+        edge : RAIL_X*cos[ frame.x ]
+        gap : edge - abs[ offset ]
+        away : 0.0 - cross*side
+        if [ gap < 0 ] away = 0.0 - away
+        near : clamp[ abs[ gap ] - 0.68, CHASE_NEAR, back ]
+        pull : ease_in[ (away + 0.17)/0.87 ]
+        base : lane.floor_z[ d ] + frame.y + field_pull[ lane, d ]
+        top : base + side*RAIL_X*sin[ frame.x ] + BEAM_Z
+        over : height_m - top
+        pull *= 1.0 - ease_in[ (over + 0.35)/1.4 ]
+        if [ d > lane.fork && d < lane.merge ]
+            if [ (side > 0) != lower ]
+                room : road.canyon.divide[ lane, d ]
+                pull *= ease_in[ (room - RAIL_X + 4.0)/4.0 ]
+        return between[ back, near, pull ]
+
+    func view_goal [ slope: vec2f, yaw: f32 ] -> f32
+        grade : slope.x*sin[ yaw ] + slope.y*cos[ yaw ]
+        angle : atan[ clamp[ grade, -0.32, 0.32 ] ]
+        return angle*(1 - 0.2*ease_in[ zoom ])
+
+    func reset_view []
+        axis : road.tangent[ distance ]
+        camera_rate = 0
+        zoom = speed/CRUISE_SPEED
+        zoom_rate = 0
+        view_pitch = view_goal[ slope_at[ axis ], camera ]
+        view_rate = 0
+        aimed = true
+
+    func aim_view [ dt: f32, slope: vec2f ]
+        x : sin[ heading ]
+        y : cos[ heading ]
+        forward : vx*x + vy*y
+        slip : vx*y - vy*x
+        # Ease back to the nose at rest and in reverse.
+        carry : ease_in[ (speed - 3)/15 ]
+        carry *= ease_in[ 0.5 + forward/max[ 1.0, speed ] ]
+        ahead : max[ forward, 0.6*speed ]
+        offset_yaw : atan2[ slip, max[ ahead, 1.0 ] ]
+        direction : heading + carry*offset_yaw
+        lag : wrap_angle[ direction - camera ]
+        rate : between[ 20.0, 7.8, carry ]
+        camera_rate = damped_rate[ lag, camera_rate, rate, dt ]
+        camera = wrap_angle[ camera + camera_rate*dt ]
+        # The grade follows travel through a banked turn.
+        goal : view_goal[ slope, direction ]
+        view_rate = damped_rate[ goal - view_pitch, view_rate, 8, dt ]
+        view_pitch += view_rate*dt
+        goal_zoom : speed/CRUISE_SPEED
+        zoom_rate = damped_rate[ goal_zoom - zoom, zoom_rate, 14, dt ]
+        zoom += zoom_rate*dt
+
+    func suspension [ dt: f32, before: f32, slope: vec2f, drive: f32 ]
+        target : support[]
+        field : road.field[ distance, offset ]
+        reach : BEAM_Z + BEAM_HALF_Z - HOVER
+        release : (field) ? reach : 0.18
+        gap : height_m - target
+        rate : climb - grade
+        if [ !airborne && gap > release ] airborne = true
+        if [ airborne ]
+            grade = vx*slope.x + vy*slope.y
+            rate = climb - grade
+            if [ gap <= 0 && rate <= 0 ]
+                airborne = false
+                landed = 0.28
+        el
+            grade = (target - before)/dt
+            if [ !field ] grade = clamp[ grade, -18, 18 ]
+            climb = rate + grade
+            gap = height_m - before
+        force : 0.0 - GRAVITY
+        if [ field ]
+            if [ !airborne ] force = -110.0*gap - 6.3*rate
+            fast : max[ 0.0, -4.0 - rate ]
+            force += 0.62*fast*fast*ease_in[ 1.0 - gap/reach ]
+        el [ !airborne ] force = -225.0*gap - 21.0*rate
+        climb += force*dt
+        height_m += climb*dt
+        if [ !field && height_m < target - 0.29 ]
+            height_m = target - 0.29
+            climb = max[ climb, grade ]
+        x : sin[ heading ]
+        y : cos[ heading ]
+        roll : atan[ slope.x*y - slope.y*x ]
+        level : atan[ slope.x*x + slope.y*y ]
+        lean_to : roll - clamp[ yaw_rate*speed*0.0045, -0.34, 0.34 ]
+        lean_rate = damped_rate[ lean_to - lean, lean_rate, 13, dt ]
+        lean += lean_rate*dt
+        tilt : level + rate*0.025
+        if [ field && climb < 0 ]
+            tilt = between[ level, tilt, ease_in[ gap/8.0 ] ]
+        tilt += drive*0.002
+        pitch_rate = damped_rate[ tilt - pitch, pitch_rate, 14, dt ]
+        pitch += pitch_rate*dt
+        if [ field ]
+            base : ground[]
+            limit : max[ 0.0, (height_m - base)*0.4 ]
+            safe : clamp[ pitch, level - limit, level + limit ]
+            if [ safe != pitch ] pitch_rate = 0
+            pitch = safe
+
+    func use_items [ axis: vec3f ]
+        items : road.items
+        if [ !items ] return
+        flag : i64 1
+        for [ i: i32 0, i < items.count, i += 1 ]
+            bit : flag << i
+            if [ (spent & bit) != 0 ] continue
+            item : items[ i ]
+            if [ !item.overlaps[ a ] ] continue
+            hit : item.kind
+            if [ hit == ARROWS ]
+                if [ braking || contact > 0 ] continue
+                if [ vx*axis.x + vy*axis.y <= 0 ] continue
+                kick[ axis.x, axis.y, 12, 1.1 ]
+            el [ hit == MINE ]
+                if [ shield ]
+                    shield = false
+                    hit = BLOCKED
+                el
+                    end_slide[]
+                    vx *= 0.6
+                    vy *= 0.6
+            el [ hit == SHIELD ]
+                if [ shield ] continue
+                shield = true
+            el
+                if [ turbo ] continue
+                turbo = true
+            spent = spent | bit
+            item_id = i
+            signal_kind = hit
+            pulse = 0.85
+            break
+
+    func progress [ prev: f32 ]
+        sector : i32 [ distance*4/road.metres ]
+        if [ prev > 0.75 && sector == 0 ]
+            if [ gate == 3 && started ]
+                laps += 1
+                spent = 0
+                if [ best == 0 || best > elapsed ] best = elapsed
+                elapsed = 0
+            gate = 0
+        el [ prev < 0.25 && sector == 3 ] gate = 0
+        el [ sector == gate + 1 && prev*4 < sector ] gate = sector
+        el [ sector < gate ] gate = sector
+
+    func advance [ dt: f32 ]
+        time_s += dt
+        if [ road.track && road.track.coil ]
+            along : distance - road.track.merge
+            if [ along > GALLERY_IN - 88 && along < GALLERY_OUT + 88 ]
+                swim_s += dt
+            el swim_s = 0
+        pulse = max[ 0.0, pulse - dt ]
+        if [ throttle != braking ] started = true
+        if [ started ] elapsed += dt
+        contact = max[ 0.0, contact - dt ]
+        landed = max[ 0.0, landed - dt ]
+        prev : distance/road.metres
+        old_x : offset
+        before : support[]
+        slope : slope_at[ road.tangent[ distance ] ]
+        drive : powertrain[ dt, slope ]
+        rocks[ dt ]
+        world_x += vx*dt
+        world_y += vy*dt
+        location : road.locate[ world_x, world_y ]
+        distance = location.x
+        offset = location.y
+        if [ road.track ] lower = road.track == road.canyon.cave
+        axis : road.tangent[ distance ]
+        barrier[ axis, old_x ]
+        obstacles[ axis ]
+        use_items[ axis ]
+        speed = sqrt[ vx*vx + vy*vy ]
+        sideways = vx*axis.y - vy*axis.x
+        suspension[ dt, before, slope, drive ]
+        aim_view[ dt, slope ]
+        progress[ prev ]
+
+    func load_course []
+        old : getenv[ "EUROPA_CLASSIC" ]
+        road = Course [ classic: old != null ]
+        road.choose[ lower ]
+        # A longer straight can move the starting grid.
+        if [ ready && road.track && !started && !airborne ]
+            axis : road.tangent[ distance ]
+            p : across[ road.point[ distance ], axis, offset, 0 ]
+            world_x = p.x
+            world_y = p.y
+            height_m = support[]
+
+    public func on_frame [ w: Window ]
+        if [ !road ] load_course[]
+        if [ !ready ] reset_run[]
+        el [ !free_drive ]
+            gate = floor[ 4*distance/road.metres ]
+            place[]
+        if [ !aimed ] reset_view[]
+        now : epoch_micros[]
+        dt : (now - tick) / 1000000.0
+        if [ w.fixed_dt > 0 ] dt = w.fixed_dt
+        if [ !racing ]
+            screen_size = vec2f [ w.width, w.height ]
+            if [ tick > 0 ]
+                show_time += min[ 0.1, dt ]
+        el [ tick > 0 && !paused ]
+            debt += min[ 0.25, dt ]
+            while [ debt >= 1.0 / 120.0 ]
+                advance[ 1.0 / 120.0 ]
+                debt -= 1.0 / 120.0
+        tick = now
+
+    public readings : string
+
+    public func on_agent [ request: string ]
+        if [ request != 'telemetry' ] return
+        z : height_m - support[] + HOVER
+        readings = string {
+            Racing {racing}, car {choice + 1}, turn Z {azimuth} rad
+            Track Y {distance} m, speed {speed} m/s
+            Offset X {offset} m, height Z {z} m, climb {climb} m/s
+            Laps {laps}, elapsed {elapsed} s, paused {paused}
+            Airborne {airborne}, thrust {thrust}, contact {contact} s
+            Lower route {lower}, shocks {shocks}, side X {shock_side}
+            World X {world_x} m, Y {world_y} m, Z {height_m} m
+            Velocity X {vx} m/s, Y {vy} m/s
+            Heading {heading} rad, yaw rate {yaw_rate} rad/s
+            Camera {camera} rad, drift {charge > 0}, gate {gate}
+            Drift time {charge} s, boost remaining {boost} s
+            Shield {shield}, turbo {turbo}, item flags {spent}
+        }
+
+    public func render [] -> Elements
+        return Elements [ 'track': RaceView [ animated: true ] ]
+
+expect func t_lap_time [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.started = true
+    missed : i32 0
+    if [ lap_time[ game.elapsed ] != '0:00.00' ] return false
+    for [ i: i32 1, i <= 600, i += 1 ]
+        for [ step: i32 0, step < 12, step += 1 ]
+            game.advance[ 1.0 / 120.0 ]
+        seconds : digits[ (i / 10) % 60 ]
+        want : '{i / 600}:{seconds}.{i % 10}0'
+        got : lap_time[ game.elapsed ]
+        if [ got != want ]
+            if [ missed == 0 ] log 'Expected {want}, displayed {got}'
+            missed += 1
+    game.reset_run[]
+    log 'Incorrect tenths on the lap timer in the first minute {missed}'
+    return missed == 0 && lap_time[ 59.99 ] == '0:59.99'
+        && lap_time[ 59.999 ] == '1:00.00'
+        && lap_time[ 611.1 ] == '10:11.10'
+
+expect func t_reverse [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.braking = true
+    for [ i: i32 0, i < 120, i += 1 ]
+        game.advance[ 1.0/120 ]
+    back : game.road.metres - game.distance
+    log 'After holding S for one second, track Y {game.distance} m, speed {game.speed} m/s'
+    if [ !game.started || back < 3 || back > 12 ] return false
+    game.braking = false
+    game.throttle = true
+    for [ i: i32 0, i < 160, i += 1 ]
+        game.advance[ 1.0/120 ]
+    return game.laps == 0 && game.distance < 20 && game.elapsed > 2
+
+expect func t_turnaround [] -> bool
+    for [ side: i32 -1, side <= 1, side += 2 ]
+        game : europaplay [ road: Course [] ]
+        game.reset_run[]
+        game.turn_left = side < 0
+        game.turn_right = side > 0
+        for [ i: i32 0, i < 162, i += 1 ]
+            game.advance[ 1.0/120 ]
+        game.release_keys[]
+        game.throttle = true
+        for [ i: i32 0, i < 180, i += 1 ]
+            game.advance[ 1.0/120 ]
+        log 'Turn about Z {game.heading} rad, world X {game.world_x} m, Y {game.world_y} m, velocity Y {game.vy} m/s'
+        if [ abs[ wrap_angle[ game.camera - game.heading ] ] > 0.001 ]
+            return false
+        if [ abs[ game.heading ] < 3.06 || game.vy > -23
+            || game.world_y > -188 || game.laps != 0 ] return false
+    return true
+
+expect func t_drift_speed [] -> bool
+    game : europaplay [ road: Course [] ]
+    flat : vec2f [ 0, 0 ]
+    usual : f32 0
+    pace : f32 0
+    for [ pass: i32 0, pass < 4, pass += 1 ]
+        game.reset_run[]
+        game.throttle = true
+        game.speed = (pass == 0) ? 0.0 : 60.0
+        game.heading = 0
+        game.vy = game.speed
+        for [ i: i32 0, i < 1200, i += 1 ]
+            game.turn_right = (pass == 1 || pass == 2) && i < 54
+            game.turn_left = pass == 3 && i < 54
+            game.drift = pass >= 2 && i < 54
+            game.powertrain[ 1.0/120, flat ]
+            game.speed = sqrt[ game.vx*game.vx + game.vy*game.vy ]
+            if [ game.speed > BOOST_SPEED + 0.001 ] return false
+            if [ pass < 2 && game.boost > 0 ] return false
+            if [ i == 53 && pass != 0 ]
+                dir : atan2[ game.vx, game.vy ]
+                log 'After 0.45 s, path turned {dir} rad about Z, drift time {game.charge} s'
+                if [ pass == 1 ] usual = dir
+                if [ pass >= 2 && (abs[ dir ] < usual*1.35
+                    || dir*game.slide >= 0 || game.boost > 0) ]
+                    return false
+            if [ i == 179 ]
+                if [ pass == 1 ] pace = game.speed
+                if [ pass >= 2 && game.speed < pace + 12 ] return false
+                log 'Speed after 1.5 s {game.speed} m/s'
+        if [ game.boost > 0 || game.speed < 76 ] return false
+        if [ pass == 0 ] log 'Straight after 10 s {game.speed} m/s'
+    return true
+
+expect func t_drift_bonus [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.throttle = true
+    game.speed = CRUISE_SPEED
+    game.drift = true
+    dt : 1.0/120
+    for [ i: i32 0, i < 120, i += 1 ]
+        game.slide_power[ dt, game.speed, 0 ]
+    if [ game.charge > 0 || game.slide != 0 ] return false
+    game.turn_left = true
+    game.airborne = true
+    game.slide_power[ dt, game.speed, 15 ]
+    game.airborne = false
+    game.slide_power[ dt, -20, 15 ]
+    if [ game.charge > 0 ] return false
+    game.slide_power[ dt, game.speed, 15 ]
+    game.drift = false
+    game.slide_power[ dt, game.speed, 15 ]
+    if [ game.boost > 0 ] return false
+    game.drift = true
+    for [ i: i32 0, i < 120, i += 1 ]
+        game.slide_power[ dt, game.speed, 15 ]
+    if [ game.charge != FULL_SLIDE ] return false
+    game.turn_left = false
+    game.place[]
+    for [ i: i32 0, i < 120, i += 1 ]
+        game.powertrain[ dt, vec2f [ 0, 0 ] ]
+        game.speed = sqrt[ game.vx*game.vx + game.vy*game.vy ]
+    log 'Full boost after 1 s {game.speed} m/s, remaining {game.boost} s'
+    if [ game.speed < 94 || game.boost < 0.69 ] return false
+    game.rebound[ 0, -1, 0, true ]
+    if [ game.boost > 0 || game.surge > 0 ] return false
+    game.charge = FULL_SLIDE
+    game.reset_run[]
+    return game.charge == 0 && game.slide == 0 && game.boost == 0
+
+expect func t_tilt_response [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    dt : 1.0/120
+    game.heading = 0
+    game.camera = 0
+    slope : vec2f [ tan[ MAX_BANK ], tan[ 0.21 ] ]
+    goal : game.view_goal[ slope, game.camera ]
+    before : game.support[]
+    for [ i: i32 1, i <= 120, i += 1 ]
+        game.suspension[ dt, before, slope, 0 ]
+        game.aim_view[ dt, slope ]
+        if [ i == 12 || i == 60 ]
+            elapsed : i/120.0
+            log 'After {elapsed} s, car roll {game.lean} rad, car pitch {game.pitch} rad, camera pitch {game.view_pitch} rad'
+        if [ i == 1 && (game.lean > 0.005 || game.pitch > 0.003
+            || game.view_pitch > 0.002) ] return false
+        if [ game.lean > MAX_BANK + 0.0001 || game.pitch > goal + 0.001
+            || game.view_pitch > goal + 0.0001 ] return false
+    return game.lean > 0.417 && abs[ game.pitch - goal ] < 0.001
+        && abs[ game.view_pitch - goal ] < 0.001
+
+expect func t_chase [] -> bool
+    game : europaplay [ road: Course [] ]
+    dt : 1.0/120
+    flat : vec2f [ 0, 0 ]
+    for [ side: i32 -1, side <= 1, side += 2 ]
+        game.reset_run[]
+        game.heading = side*3.0
+        game.camera = game.heading
+        game.speed = 65
+        game.vx = game.speed*sin[ game.heading ]
+        game.vy = game.speed*cos[ game.heading ]
+        game.turn_left = side < 0
+        game.turn_right = side > 0
+        game.throttle = true
+        game.drift = true
+        for [ i: i32 0, i < 174, i += 1 ]
+            if [ i == 54 ]
+                game.turn_left = false
+                game.turn_right = false
+                game.drift = false
+            last : game.camera
+            game.powertrain[ dt, flat ]
+            game.speed = sqrt[ game.vx*game.vx + game.vy*game.vy ]
+            game.aim_view[ dt, flat ]
+            if [ abs[ wrap_angle[ game.camera - last ] ] > 0.018 ]
+                return false
+            if [ i == 53 ]
+                yaw : wrap_angle[ game.heading - game.camera ]
+                path_yaw : atan2[ game.vx, game.vy ]
+                lag : wrap_angle[ path_yaw - game.camera ]
+                log 'After 0.45 s about Z, nose ahead of camera {yaw} rad, direction of travel ahead {lag} rad'
+                if [ side*yaw < 0.31 || side*yaw > 0.54
+                    || side*lag < 0.13 ] return false
+        if [ abs[ wrap_angle[ game.heading - game.camera ] ] > 0.012 ]
+            return false
+    return true
+
+expect func t_view_direction [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.heading = 0
+    flat : vec2f [ 0, 0 ]
+    for [ pass: i32 0, pass < 3, pass += 1 ]
+        game.camera = -0.25
+        game.vx = (pass == 0) ? 30.0 : 0.0
+        game.vy = (pass == 0) ? 52.0 : -12.0
+        if [ pass == 2 ] game.vy = 0
+        game.speed = sqrt[ game.vx*game.vx + game.vy*game.vy ]
+        for [ i: i32 0, i < 180, i += 1 ]
+            game.aim_view[ 1.0/120, flat ]
+        goal : (pass == 0) ? atan2[ game.vx, game.vy ] : 0.0
+        log 'Velocity X {game.vx} m/s, Y {game.vy} m/s, camera about Z {game.camera} rad after 1.5 s'
+        if [ abs[ game.camera - goal ] > 0.001 ] return false
+    return true
+
+expect func t_turn_view [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    road : game.road
+    field : IceField [ net: road.canyon, mesh: IceMesh [ stride: 8 ] ]
+    field.carve[]
+    road.ice = field.ice
+    high : f32 0
+    near : chase_back[ 0 ]
+    for [ pass: i32 0, pass < 6, pass += 1 ]
+        game.distance = (pass % 3 == 0) ? 400.0 : 1400.0
+        game.offset = (pass % 3 == 0) ? -25.0 : -21.0
+        if [ pass % 3 == 2 ] game.offset = -28
+        game.speed = (pass < 3) ? 0.0 : BOOST_SPEED
+        game.place[]
+        p : vec3f [ game.world_x, game.world_y, game.support[] ]
+        slope : game.slope_at[ road.tangent[ game.distance ] ]
+        last : f32 0
+        for [ i: i32 0, i <= 240, i += 1 ]
+            yaw : radians[ i*1.5 ]
+            aim : tan[ game.view_goal[ slope, yaw ] ]
+            axis : vec3f [ sin[ yaw ], cos[ yaw ], aim ]
+            back : road.ice.clear_view[ p, axis,
+                chase_back[ game.zoom ], CHASE_LIFT ]
+            if [ i > 0 ] high = max[ high, abs[ back - last ] ]
+            near = min[ near, back ]
+            last = back
+    log 'Closest view {near} m behind the car, largest change {high} m per 1.5 degrees of yaw'
+    return near < 3 && high < 0.4
+
+func bank_pitch [ game: europaplay, speed: f32 ] -> f32
+    game.speed = speed
+    step : speed/120
+    high : f32 0
+    for [ pass: i32 0, pass < 2, pass += 1 ]
+        game.road.choose[ pass == 0 ]
+        lane : game.road.track
+        for [ side: i32 -1, side <= 1, side += 1 ]
+            game.offset = side*9.0
+            for [ sign: i32 -1, sign <= 1, sign += 2 ]
+                game.distance = 0
+                game.place[]
+                if [ sign < 0 ] game.camera += 3.14159265
+                for [ run: f32 0, run < lane.metres, run += 2*step ]
+                    last : game.view_pitch
+                    for [ i: i32 0, i < 2, i += 1 ]
+                        d : game.road.wrap[ sign*(run + i*step) ]
+                        game.distance = d
+                        v : game.road.tangent[ d ]
+                        game.vx = sign*v.x*game.speed
+                        game.vy = sign*v.y*game.speed
+                        game.heading = atan2[ game.vx, game.vy ]
+                        game.aim_view[ 1.0/120, game.slope_at[ v ] ]
+                    delta : abs[ game.view_pitch - last ]
+                    high = max[ high, delta ]
+    log 'Largest chase pitch change at {speed} m/s and 60 frames per second {high} rad per frame'
+    return high
+
+expect func t_bank_view [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    high : bank_pitch[ game, 60 ]
+    high = max[ high, bank_pitch[ game, CRUISE_SPEED ] ]
+    high = max[ high, bank_pitch[ game, BOOST_SPEED ] ]
+    return high < 0.007
+
+expect func t_drift [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.throttle = true
+    game.turn_left = true
+    game.drift = true
+    slip : f32 0
+    while [ game.heading > -2.97 && game.elapsed < 2 ]
+        game.advance[ 1.0/120 ]
+        slide : game.vx*cos[ game.heading ]
+        slide -= game.vy*sin[ game.heading ]
+        slip = max[ slip, abs[ slide ] ]
+    game.turn_left = false
+    game.drift = false
+    for [ i: i32 0, i < 132, i += 1 ]
+        game.advance[ 1.0/120 ]
+    log 'Moving U-turn in {game.elapsed} s, peak sideways speed {slip} m/s, world Y speed {game.vy} m/s, shocks {game.shocks}'
+    return slip > 6 && game.vy < -15 && game.shocks == 0
+        && abs[ game.heading ] > 3.05 && game.laps == 0
+
+expect func t_coast [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.throttle = true
+    for [ i: i32 0, i < 150, i += 1 ]
+        game.turn_right = i >= 138
+        game.advance[ 1.0/120 ]
+    game.release_keys[]
+    for [ i: i32 0, i < 80, i += 1 ]
+        game.advance[ 1.0/120 ]
+    angle : game.heading
+    start : game.world_x
+    for [ i: i32 0, i < 120, i += 1 ]
+        game.advance[ 1.0/120 ]
+    travel : game.world_x - start
+    log 'Coasting for one second at {angle} rad from world Y, travel along world X {travel} m'
+    if [ angle < 0.08 || abs[ game.heading - angle ] > 0.001
+        || travel < 1.4 || game.speed < 14 ] return false
+    game.braking = true
+    for [ i: i32 0, i < 120, i += 1 ]
+        game.advance[ 1.0/120 ]
+    return game.vy < -3
+
+# Brake for each bend within the next 96 m of a test lap.
+func test_pace [ road: Course, d: f32 ] -> f32
+    if [ road.classic ] return 31
+    if [ d <= road.track.merge ] return CRUISE_SPEED
+    pace : CRUISE_SPEED
+    for [ run: f32 8, run <= 96, run += 8 ]
+        at : d + run
+        start : road.tangent[ at - 12 ]
+        end : road.tangent[ at + 12 ]
+        bend : horizontal[ start, end ]/24
+        # Allow a turn at 0.86 rad/s and braking at 34 m/s².
+        safe : max[ 32.0, 0.86/max[ 0.001, bend ] ]
+        pace = min[ pace, sqrt[ safe*safe + 68*(run - 8) ] ]
+    return pace
+
+expect func t_canyon_drive [] -> bool
+    for [ i: i32 0, i < 3, i += 1 ]
+        road : Course [ classic: i == 2 ]
+        game : europaplay [ road: road ]
+        game.reset_run[]
+        game.best = 0
+        air : f32 0
+        far : f32 0
+        low : f32 100
+        rim_z : f32 100
+        glass_z : f32 100
+        high : f32 0
+        seconds : 30 + road.metres/50
+        step : i32 0
+        run : f32 0
+        total : f32 0
+        straights : i32 0
+        while [ game.laps == 0 && step < 120*seconds ]
+            # Test driver taps the normal keys at 15 Hz.
+            if [ step % 8 == 0 ]
+                look : 5 + game.speed*0.39
+                d : game.distance + look
+                p : road.point[ d ]
+                if [ road.track && game.distance < road.track.fork + 5 ]
+                    path : road.canyon.route[ i == 0 ]
+                    p = path.point[ d ]
+                yaw : atan2[ p.x - game.world_x, p.y - game.world_y ]
+                error : wrap_angle[ yaw - game.heading ]
+                error -= game.yaw_rate*0.066
+                game.turn_right = error > 0.016
+                game.turn_left = error < -0.016
+                pace : test_pace[ road, game.distance ]
+                game.braking = game.speed > pace + 2
+                game.throttle = game.speed < pace
+            game.advance[ 1.0/120 ]
+            if [ road.items && game.distance > road.track.fork ]
+                lane : road.track
+                a : lane.direction[ game.distance - 4 ]
+                b : lane.direction[ game.distance + 4 ]
+                if [ horizontal[ a, b ] < 0.00095 ]
+                    run += 1.0/120
+                el
+                    if [ run > 1.2 ]
+                        total += run
+                        straights += 1
+                    run = 0
+            if [ game.airborne ] air += 1.0/120
+            far = max[ far, abs[ game.offset ] ]
+            if [ road.track && gallery[ road.track, game.distance ] ]
+                glass_z = min[ glass_z, game.height_m ]
+            if [ road.track && (!road.track.coil
+                || game.distance < road.track.merge) ]
+                rim_z = min[ rim_z, game.height_m ]
+            low = min[ low, game.height_m ]
+            high = max[ high, game.height_m ]
+            step += 1
+        label : (i == 0) ? 'Cavern' : 'Rim'
+        if [ road.classic ] label = 'Circuit'
+        log '{label} lap in {game.best} s, airborne {air} s, shocks {game.shocks}, maximum track X distance {far} m, world Z {low} to {high} m'
+        if [ road.items ]
+            if [ straights != 14 ] return false
+            avg : total/straights
+            log '{label} average time on {straights} straights after the fork {avg} s'
+            if [ abs[ avg - 3.0 ] > 0.1 ] return false
+        if [ game.laps != 1 || game.shocks != 0 || far > 7 ]
+            return false
+        if [ i == 0 && (low > -18 || abs[ air - 1.825 ] > 0.02) ]
+            return false
+        if [ road.items && (glass_z > -10 || glass_z < -13) ]
+            return false
+        if [ i == 1 && (rim_z < -5 || high < 22 || air > 0) ]
+            return false
+    return true
+
+expect func t_shock [] -> bool
+    game : europaplay [ road: Course [] ]
+    for [ i: i32 0, i < 8, i += 1 ]
+        game.reset_run[]
+        sign : (i % 2 == 0) ? -1.0 : 1.0
+        if [ i % 4 > 1 ] game.distance = game.road.metres - 200
+        bank : road_bank[ game.road.track, game.distance ]
+        axis : game.road.tangent[ game.distance ]
+        edge : RAIL_X - HULL_X - BEAM_HALF + 0.13
+        game.offset = sign*edge*cos[ bank ]
+        game.height_m = game.support[]
+        game.lean = bank
+        game.speed = 50
+        game.sideways = sign*5
+        game.place[]
+        if [ i >= 4 ]
+            game.heading += 3.14159
+            game.lean = 0.0 - bank
+        game.barrier[ axis, game.offset ]
+        game.barrier[ axis, game.offset ]
+        along : game.vx*axis.x + game.vy*axis.y
+        side : game.vx*axis.y - game.vy*axis.x
+        if [ game.shocks != 1 || game.shock_side != sign
+            || abs[ along - 42.0 ] > 0.01 || side*sign >= 0 ]
+            log 'Contact {i}, shocks {game.shocks}, track X speed {side} m/s, Y speed {along} m/s'
+            return false
+        game.offset = 0
+        game.barrier[ axis, game.offset ]
+        if [ game.touching ] return false
+    return true
+
+expect func t_surface_jump [] -> bool
+    game : europaplay [ road: Course [] ]
+    field : IceField [ net: game.road.canyon,
+        mesh: IceMesh [ stride: 8 ] ]
+    field.carve[]
+    game.road.ice = field.ice
+    runs : i32 0
+    speeds : vec i32 [] [ 5, 15, 25, 35, 45, 55, 63, 65,
+        75, 78, 85, 95 ]
+    for [ speed: i32 ] in speeds
+        for [ i: i32 0, i < 8, i += 1 ]
+            game.reset_run[]
+            inward : i >= 4
+            game.lower = i % 4 < 2
+            game.road.choose[ game.lower ]
+            lane : game.road.track
+            left : lane.metres - lane.merge
+            game.distance = lane.metres - left*0.48
+            sign : (i % 2 == 0) ? -1.0 : 1.0
+            if [ inward ] game.offset = sign*21.5
+            game.speed = speed
+            game.place[]
+            game.height_m = game.support[]
+            game.climb = game.grade
+            game.turn_left = (sign < 0) != inward
+            game.turn_right = !game.turn_left
+            game.jump[]
+            game.release_keys[]
+            while [ game.airborne && game.elapsed < 2 ]
+                game.advance[ 1.0/120 ]
+            z : game.height_m - lane.floor_z[ game.distance ]
+            ok : game.offset*sign > SHELF_X && z > 1.6
+            if [ inward ] ok = abs[ game.offset ] < RAIL_X - HULL_X
+            if [ game.airborne || !ok || game.shocks > 0 ]
+                log 'Shelf jump at {speed} m/s, inward {inward}, X {game.offset} m, Z {z} m, shocks {game.shocks}'
+                return false
+            runs += 1
+    log 'Completed {runs} jumps across both beams at 5 to 95 m/s'
+    game.reset_run[]
+    lane : game.road.track
+    game.distance = lane.metres - (lane.metres - lane.merge)*0.48
+    game.offset = -30
+    game.place[]
+    game.height_m = game.support[]
+    game.heading -= radians[ 90.0 ]
+    game.throttle = true
+    for [ i: i32 0, i < 240, i += 1 ]
+        game.advance[ 1.0/120 ]
+    log 'Free drive on ice at track X {game.offset} m, world Z {game.height_m} m'
+    return game.offset < -60 && game.shocks == 0
+        && game.height_m > 8 && !game.airborne
+
+expect func t_field_landing [] -> bool
+    game : europaplay [ road: Course [] ]
+    for [ i: i32 0, i < 2, i += 1 ]
+        game.reset_run[]
+        game.speed = 63
+        game.throttle = true
+        if [ i == 1 ] game.distance = game.road.track.lip - 5
+        el [ game.road.items ] game.offset = -4.7
+        game.height_m = game.support[]
+        game.place[]
+        if [ i == 0 ] game.jump[]
+        while [ game.landed == 0 && game.elapsed < 3 ]
+            game.advance[ 1.0 / 120.0 ]
+        if [ game.landed == 0 || game.climb > -6 ] return false
+        low : f32 0
+        high : f32 0
+        gap : f32 0
+        for [ j: i32 0, j < 150, j += 1 ]
+            speed : game.climb
+            game.advance[ 1.0 / 120.0 ]
+            if [ game.airborne || abs[ game.climb - speed ] > 3 ]
+                return false
+            z : game.road.height[ game.distance, game.offset ]
+            gap = game.height_m - z - HOVER
+            low = min[ low, gap ]
+            high = max[ high, gap ]
+        log 'After landing at {game.speed} m/s, travel along world Z was {low} to {high} m, {gap} m from hover after 1.25 s'
+        if [ abs[ gap ] > 0.05 || game.speed < 60 ] return false
+        if [ low > -0.40 || high < 0.13 ] return false
+        if [ i == 1 && (low > -0.80 || high < 0.24) ] return false
+    return true
+
+expect func t_bank_exit [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.distance = game.road.track.fork + 80
+    game.speed = 65
+    game.lean = road_bank[ game.road.track, game.distance ]
+    game.height_m = game.road.height[ game.distance, 0 ] + HOVER
+    game.place[]
+    game.climb = game.grade
+    game.throttle = true
+    game.turn_left = true
+    while [ game.shocks == 0 && game.elapsed < 1.3 ]
+        before : game.zoom
+        game.advance[ 1.0 / 120.0 ]
+        if [ game.shocks > 0 ]
+            change : abs[ game.zoom - before ] * 0.135
+            log 'Field of view changed by {change} rad at impact'
+            if [ change > 0.002 ] return false
+    game.release_keys[]
+    log 'Steering left on the bank, elapsed {game.elapsed} s, track X {game.offset} m, speed across X {game.sideways} m/s, shocks {game.shocks}'
+    return game.shocks == 1 && game.shock_side < 0
+        && game.offset > HULL_X - RAIL_X && game.sideways > 0
+
+expect func t_jump_clearance [] -> bool
+    game : europaplay [ road: Course [] ]
+    lane : game.road.track
+    speeds : vec f32 [] [ 65, CRUISE_SPEED, BOOST_SPEED ]
+    for [ speed: f32 ] in speeds
+        game.reset_run[]
+        game.throttle = true
+        game.distance = lane.lip - 0.01
+        game.speed = speed
+        game.place[]
+        game.climb = JUMP_SPEED
+        if [ speed == BOOST_SPEED ] game.climb += 1.4
+        game.airborne = true
+        gap : f32 100.0
+        while [ game.airborne && game.elapsed < 4 ]
+            game.advance[ 1.0 / 120.0 ]
+            cap : opening[ lane, game.distance ]
+            gap = min[ gap, cap - game.height_m ]
+        log 'Jump at {speed} m/s, clearance along world Z from car origin to cavern ceiling {gap} m'
+        if [ gap < 6 || game.airborne ] return false
+    return true
+
+expect func t_edge [] -> bool
+    game : europaplay [ road: Course [] ]
+    lane : game.road.track
+    for [ i: i32 0, i < 2, i += 1 ]
+        game.reset_run[]
+        game.distance = lane.lip - 0.01
+        game.speed = (i == 0) ? 2.0 : 65.0
+        game.place[]
+        game.throttle = true
+        tail : f32 100.0
+        nose : f32 100.0
+        while [ game.elapsed < 2.5 ]
+            game.advance[ 1.0 / 120.0 ]
+            if [ game.height_m < 0 ]
+                behind : game.distance - lane.lip - 1.9
+                tail = min[ tail, behind ]
+            above : game.height_m - lane.bottom
+            nose = min[ nose, above + 1.9*sin[ game.pitch ] ]
+        log 'Drop clearance at the tail along track Y {tail} m and at the nose above the ice along Z {nose} m'
+        if [ tail < 0 || nose < 0 ] return false
+    return true
+
+expect func t_cliff_wall [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    lane : game.road.track
+    game.distance = lane.lip + 14
+    game.height_m = game.support[]
+    game.place[]
+    game.heading += radians[ 180.0 ]
+    game.throttle = true
+    for [ i: i32 0, i < 240, i += 1 ]
+        game.advance[ 1.0/120 ]
+        if [ game.distance < lane.lip + 1.99 || game.height_m > -17 ]
+            return false
+    return game.distance < lane.lip + 3 && game.speed < 1
+
+expect func t_coil_start [] -> bool
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    if [ !game.road.canyon.coil ] return true
+    game.throttle = true
+    while [ game.distance < 27 && game.elapsed < 3 ]
+        game.advance[ 1.0/120 ]
+    log 'At track Y {game.distance} m after {game.elapsed} s, speed {game.speed} m/s, boost remaining {game.boost} s'
+    return game.boost > 0 && game.speed > 40
+
+expect func t_coil_items [] -> bool
+    road : Course []
+    if [ !road.canyon.coil ] return !road.items
+    game : europaplay [ road: road ]
+    count : i32 0
+    flag : i64 1
+    for [ pass: i32 0, pass < 2, pass += 1 ]
+        game.reset_run[]
+        road.choose[ pass == 0 ]
+        for [ i: i32 0, i < road.items.count, i += 1 ]
+            item : road.items[ i ]
+            d : item.y
+            if [ item.lane != road.track ]
+                if [ d > item.lane.merge ]
+                    d += road.track.merge - item.lane.merge
+                el [ d > item.lane.fork ] continue
+            p : item.position[ 0, 0, 0 ]
+            hit : road.locate[ p.x, p.y ]
+            if [ abs[ hit.x - d ] > 0.05 ] return false
+            if [ abs[ road.height[ d, hit.y ] - p.z ] > 0.03 ]
+                return false
+            game.shield = false
+            game.turbo = false
+            game.distance = d
+            game.offset = hit.y
+            game.height_m = p.z + HOVER
+            game.speed = 60
+            game.place[]
+            axis : road.tangent[ d ]
+            game.use_items[ axis ]
+            if [ game.item_id != i || game.signal_kind != item.kind ]
+                log 'Missed Coil item {i} at track Y {d} m'
+                return false
+            if [ (game.spent & (flag << i)) == 0 ] return false
+            game.pulse = 0
+            game.use_items[ axis ]
+            if [ game.pulse != 0 ] return false
+            count += 1
+    log 'Checked {count} Coil item crossings on both routes'
+    return count > road.items.count
+
+expect func t_coil_choices [] -> bool
+    game : europaplay [ road: Course [] ]
+    if [ !game.road.items ] return true
+    for [ pass: i32 0, pass < 4, pass += 1 ]
+        game.reset_run[]
+        game.speed = 60
+        game.throttle = true
+        game.distance = 56
+        if [ pass == 1 ] game.offset = -4.7
+        if [ pass == 2 ] game.offset = 4.7
+        game.place[]
+        for [ i: i32 0, i < 16, i += 1 ]
+            game.advance[ 1.0/120 ]
+        if [ game.shield != (pass == 1) || game.turbo != (pass == 2) ]
+            return false
+        if [ pass == 2 ]
+            game.braking = true
+            game.use_turbo[]
+            if [ !game.turbo || game.boost > 0 ] return false
+            game.braking = false
+            game.use_turbo[]
+            if [ game.turbo || game.speed < 78 ] return false
+            if [ game.boost != BOOST_TIME ] return false
+            if [ game.item_id >= 0 ] return false
+        game.distance = 139
+        game.offset = -5
+        game.height_m = game.support[]
+        game.place[]
+        if [ pass == 3 ] game.jump[]
+        while [ game.distance < 184 && game.elapsed < 2 ]
+            game.advance[ 1.0/120 ]
+        log 'Mine pass {pass} at {game.speed} m/s, shield {game.shield}, boost remaining {game.boost} s'
+        if [ game.shield || game.boost > 0 ] return false
+        if [ pass == 1 && game.signal_kind != BLOCKED ]
+            return false
+        if [ pass == 1 || pass == 3 ]
+            if [ game.speed < 58 || game.signal_kind == MINE ]
+                return false
+        el [ game.speed > 59 || game.signal_kind != MINE ]
+            return false
+    return true
+
+expect func t_coil_lap [] -> bool
+    game : europaplay [ road: Course [] ]
+    if [ !game.road.items ] return true
+    game.reset_run[]
+    game.distance = 26
+    axis : game.road.tangent[ 26 ]
+    game.vy = -15
+    game.use_items[ axis ]
+    if [ game.spent != 0 || game.boost != 0 ] return false
+    game.vy = 50
+    game.airborne = true
+    game.use_items[ axis ]
+    if [ game.spent != 0 || game.boost != 0 ] return false
+    game.airborne = false
+    game.started = true
+    game.use_items[ axis ]
+    game.distance = 60
+    game.offset = 4.7
+    game.use_items[ game.road.tangent[ 60 ] ]
+    if [ !game.turbo || game.spent != 5 ] return false
+    game.distance = 1
+    game.progress[ 0.99 ]
+    if [ game.spent != 5 || game.laps != 0 ] return false
+    game.gate = 3
+    game.progress[ 0.99 ]
+    if [ game.spent != 0 || game.laps != 1 ] return false
+    if [ !game.turbo ] return false
+    game.reset_run[]
+    return !game.turbo && !game.shield && game.pulse == 0
+
+expect func t_launch_straight [] -> bool
+    game : europaplay [ road: Course [] ]
+    if [ !game.road.canyon.coil ] return true
+    game.reset_run[]
+    game.throttle = true
+    lane : game.road.track
+    while [ game.distance < lane.fork && game.elapsed < 10 ]
+        game.advance[ 1.0/120 ]
+    log 'At the fork {lane.fork} m along track Y, elapsed {game.elapsed} s, speed {game.speed} m/s, offset X {game.offset} m, shocks {game.shocks}'
+    if [ abs[ game.elapsed - 9 ] > 0.06 ] return false
+    if [ abs[ game.offset ] > 0.05 || game.shocks != 0 ] return false
+    return game.speed > 77 && game.signal_kind == ARROWS
+
+expect func t_coil_sides [] -> bool
+    road : Course []
+    if [ !road.canyon.coil ] return true
+    bottom : road.height[ 0, 0 ]
+    left : road.height[ 0, -12 ] - bottom
+    right : road.height[ 0, 12 ] - bottom
+    log 'At the start, road centre on world Z {bottom} m, left and right rises {left} m and {right} m'
+    if [ bottom > 1.2 || left < 2 || left != right ] return false
+    game : europaplay [ road: road ]
+    game.reset_run[]
+    axis : road.tangent[ 0 ]
+    for [ side: i32 -1, side <= 1, side += 2 ]
+        game.offset = side*6
+        y : road.height[ 0, game.offset ]
+        if [ abs[ y - bottom - left/16 ] > 0.001 ] return false
+        game.height_m = game.support[]
+        slope : game.slope_at[ axis ]
+        if [ abs[ slope.x*side - left/(2*RAIL_X) ] > 0.001 ]
+            return false
+        behind : game.rail_view[ 0 - side, chase_back[ 0 ] ]
+        if [ behind + abs[ game.offset ] >= RAIL_X ] return false
+    return true
+
+expect func t_grid_reload [] -> bool
+    game : europaplay [ ready: true, free_drive: true ]
+    game.offset = 0
+    game.world_y = -170
+    game.height_m = 2.63
+    game.heading = 0.12
+    game.paused = true
+    game.load_course[]
+    if [ !game.road.items ] return true
+    log 'Reload on grid at world Y {game.world_y} m, Z {game.height_m} m'
+    return abs[ game.world_y + 632 ] < 0.01 && game.paused
+        && abs[ game.height_m - 1.43 ] < 0.001
+        && abs[ game.heading - 0.12 ] < 0.001

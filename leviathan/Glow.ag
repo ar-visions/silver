@@ -1,0 +1,80 @@
+extend leviathan
+
+SeaLight SeaPass
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        uv=.5+.5*a_pos.xy;
+        gl_Position=vec4(a_pos.xy,0.,1.);
+    }
+
+# Reduce in linear light before the display conversion.
+SeaPass Scatter
+    mutable extract : f32
+    func fragment [] -> GLSL none {
+        vec2 d=fwidth(uv);
+        vec2 e=vec2(d.x,-d.y);
+        vec3 c=texture(color,uv).rgb*.125;
+        c+=.03125*(texture(color,uv+d).rgb+texture(color,uv-d).rgb);
+        c+=.03125*(texture(color,uv+e).rgb+texture(color,uv-e).rgb);
+        vec2 dx=vec2(d.x,0.), dy=vec2(0.,d.y);
+        c+=.0625*(texture(color,uv+dx).rgb+texture(color,uv-dx).rgb);
+        c+=.0625*(texture(color,uv+dy).rgb+texture(color,uv-dy).rgb);
+        d*=.5;
+        e*=.5;
+        c+=.125*(texture(color,uv+d).rgb+texture(color,uv-d).rgb);
+        c+=.125*(texture(color,uv+e).rgb+texture(color,uv-e).rgb);
+        float peak=max(max(c.x,c.y),c.z);
+        float weight=.074+.926*smoothstep(.055,.37,peak);
+        fragColor=vec4(c*mix(1.,weight,ubo.extract),1.);
+    }
+
+SeaPass Ocean
+    mutable glow : f32
+    attrib nearLight : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib softLight : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.height, count:1, format:typeid[ rgba8 ] ]
+    attrib farLight : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.ao, count:1, format:typeid[ rgba8 ] ]
+
+    func fragment [] -> GLSL none {
+        vec2 pixel=fwidth(uv);
+        vec2 p=(uv-.5)*vec2(pixel.y/pixel.x,1.);
+        float t=ubo.time;
+        vec3 water=vec3(p*3.-t*vec2(.049,.036),t*.047);
+        float low=mist(water+19.);
+        float middle=mist(2.27*water+.48*low);
+        float haze=.58*low+.31*middle+.11*mist(7.*water);
+        float shaft=mist(vec3(11.*(p.x+p.y*.42),.28*p.y,.04*t));
+        float top=.5-p.y;
+        vec3 sea=vec3(.0021,.0063,.012);
+        sea+=vec3(.003,.017,.024)*haze;
+        sea+=vec3(.002,.012,.017)*top*top*shaft*shaft;
+        sea*=1.-.68*dot(p,p);
+        float dust=plankton(p*60.-t*vec2(.64,.39),800.);
+        dust+=.57*plankton(p*97.-t*vec2(.47,.17),480.);
+        dust+=.31*plankton(p*24.-t*vec2(.93,.62),620.);
+        vec4 body=texture(color,uv);
+        vec3 plume=texture(nearLight,uv).rgb*.245;
+        vec2 a=.64/vec2(textureSize(softLight,0));
+        vec2 b=.81/vec2(textureSize(farLight,0));
+        for (int i=0;i<4;i++) {
+            plume+=texture(softLight,uv+a).rgb*.094;
+            plume+=texture(farLight,uv+b).rgb*.143;
+            a=vec2(-a.y,a.x);
+            b=vec2(-b.y,b.x);
+        }
+        vec3 c=body.rgb;
+        c+=sea*(1.-body.a*.85);
+        c+=vec3(.093,.25,.38)*dust*(1.-.83*body.a);
+        c+=ubo.glow*plume*vec3(.77,.96,1.);
+        vec3 exposed=c*(1.08+.16*c)/(1.+c);
+        vec3 outColor=pow(max(exposed,vec3(0.)),vec3(.5));
+        outColor+=(salt(vec3(gl_FragCoord.xy,7.))-.5)*.015;
+        fragColor=vec4(outColor,1.);
+    }

@@ -1,0 +1,255 @@
+extend properties
+
+func prop_font [ cv: Canvas, px: i32 ]
+    cv.set_font[ shared_font[ cv,
+        'fonts/BarlowCondensed-Regular.ttf', px ] ]
+    cv.font_size[ px ]
+
+element StatusLabel
+    no_cache : true
+    public word : string
+    public info : bool
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : w.screen
+        ins : f32 [ round[ bounds.h * 0.12 ] ]
+        top : f32 [ ins - round[ 1.5 * ux_unit[ w ] ] ]
+        bh : bounds.h - ins * 2.0
+        br : bh * 0.5
+        bw : bounds.w - ins * 2.0
+        cv.save[]
+        cv.rounded[ br, br, br, br ]
+        cv.fill_color[ rgba [ '#ffffff0c' ] ]
+        cv.stroke_width[ 1.0 ]
+        cv.stroke_offset[ -0.5 ]
+        cv.stroke_color[ rgba [ '#ffffff1c' ] ]
+        cv.rect_to[ ins, top, bw, bh ]
+        cv.paint[]
+        failed : word == 'failed'
+        if [ info || failed || word == 'installed' ]
+            cv.stroke_width[ 0.0 ]
+            cv.fill_color[ rgba [ (info) ? '#23446699'
+                : ((failed) ? '#a0303088' : '#3a8a5a99') ] ]
+            cv.rect_to[ ins, top, bw, bh ]
+            cv.paint[]
+        cv.restore[]
+        px : i32 [ round[ 17.0 * ux_unit[ w ] ] ]
+        prop_font[ cv, px ]
+        cv.fill_color[ rgba [ '#e8e8ee' ] ]
+        cv.draw_text[ word, rect [ x: ins, y: 0.0, w: bw,
+                                   h: bounds.h ],
+            vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.ellipsis,
+            null, true ]
+        cv.set_font[ null ]
+
+element SetGroup
+    animated : true
+    public title  : string
+    # The heading uses the row height in pixels.
+    public head_h : f32 [ 33.0 ]
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : w.screen
+        rr : f32 [ 20.0 ]
+        cv.save[]
+        cv.clip_rounded_rect[ 0.0, 0.0, bounds.w, bounds.h,
+                              rr, rr, rr, rr ]
+        w.draw_blur[ cv, a, BlurStage.blur ]
+        cv.restore[]
+        cv.save[]
+        cv.rounded[ rr, rr, rr, rr ]
+        cv.fill_color[ rgba [ '#4d3dbc2e' ] ]
+        cv.stroke_width[ 1.0 ]
+        cv.stroke_offset[ -0.5 ]
+        cv.stroke_color[ rgba [ '#ffffff24' ] ]
+        cv.rect_to[ 0.0, 0.0, bounds.w, bounds.h ]
+        cv.paint[]
+        cv.restore[]
+        px : i32 [ head_h * 0.5 ]
+        prop_font[ cv, px ]
+        cv.fill_color[ rgba [ '#b4aacb' ] ]
+        cv.draw_text[ title, rect [ x: 0.0, y: 0.0, w: bounds.w,
+                                    h: head_h ],
+            vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.clip,
+            BoxShadow [ '0 1px 2px #000b' ], true ]
+        cv.set_font[ null ]
+
+element PropChip
+    animated : true
+    public name  : string
+    value        : string
+    public open  : bool
+
+    func on_enter [ ev: Event ]
+        pristine = false
+    func on_leave [ ev: Event ]
+        pristine = false
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : w.screen
+        rr : bounds.h * 0.5
+        cv.save[]
+        cv.clip_rounded_rect[ 0.0, 0.0, bounds.w, bounds.h,
+                              rr, rr, rr, rr ]
+        w.draw_blur[ cv, a, BlurStage.blur ]
+        cv.fill_color[ rgba [ '#00000055' ] ]
+        cv.rect_to[ 0.0, 0.0, bounds.w, bounds.h ]
+        cv.paint[]
+        cv.restore[]
+        cv.save[]
+        cv.rounded[ rr, rr, rr, rr ]
+        cv.fill_color[ rgba [ (open) ? '#4d3dbc77'
+            : ((hovered) ? '#ffffff1c' : '#00000026') ] ]
+        cv.stroke_width[ 1.0 ]
+        cv.stroke_offset[ -0.5 ]
+        cv.stroke_color[ rgba [ (open) ? '#c890ffaa' : '#ffffff1c' ] ]
+        cv.rect_to[ 0.0, 0.0, bounds.w, bounds.h ]
+        cv.paint[]
+        cv.restore[]
+        px : i32 [ bounds.h * 0.5 ]
+        prop_font[ cv, px ]
+        nt : '{ui_word[ name, display_language ]}: '
+        nw : cv.measure_text[ nt ].w
+        vw : cv.measure_text[ value ].w
+        x : f32 [ round[ (bounds.w - nw - vw) * 0.5 ] ]
+        if [ x < rr * 0.6 ] x = rr * 0.6
+        cv.fill_color[ rgba [ '#b4aacb' ] ]
+        cv.draw_text[ nt, rect [ x: x, y: 0.0, w: nw + 2.0,
+                                 h: bounds.h ],
+            vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.clip,
+            BoxShadow [ '0 1px 2px #000b' ], true ]
+        cv.fill_color[ rgba [ '#e3c4ff' ] ]
+        cv.draw_text[ value, rect [ x: x + nw, y: 0.0,
+                                    w: bounds.w - x - nw - rr * 0.5,
+                                    h: bounds.h ],
+            vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.ellipsis,
+            BoxShadow [ '0 1px 2px #000b' ], true ]
+        cv.set_font[ null ]
+
+Button ThemeRow
+    public swatch : vec string
+    style : CSS {
+        layers.body:
+            fill_color: #0000
+            stroke_width: 0 0 1 0
+            stroke_color: #ffffff10
+            box_shadow: inset 0 0 10px #c890ff08
+            near_inset: 6.0
+            near_inset_color: #d298ffff
+        layers.face:
+            label_size: 18
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            label_color: #e8e8ee
+            label_align: 0.0 0.5
+            label_offset: 14 0
+        :hovered
+            layers.body:
+                fill_color: #ffffff10
+        :selected
+            layers.body:
+                fill_color: #4d3dbcaa
+    }
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds || !swatch ]
+            return
+        cv : w.screen
+        sz : f32 [ round[ bounds.h * 0.46 ] ]
+        gap : f32 [ round[ sz * 0.25 ] ]
+        x : bounds.w - 14.0 - (sz + gap) * swatch.count
+        y : f32 [ round[ (bounds.h - sz) * 0.5 ] ]
+        for [ c: string ] in swatch
+            cv.fill_color[ rgba [ c ] ]
+            cv.rounded[ 4.0, 4.0, 4.0, 4.0 ]
+            cv.rect_to[ x, y, sz, sz ]
+            cv.paint[]
+            x += sz + gap
+        cv.rounded[ 0.0, 0.0, 0.0, 0.0 ]
+
+Button BarBattery
+    style : CSS {
+        layers.body:
+            fill_color: #0000
+            box_shadow: inset 0 0 13px #8af2
+            stroke_width: 1
+            stroke_color: #ffffff01
+            near_border: true
+            near_reach: 0.5
+            near_inset: 4.0
+            near_inset_color: #c890ffff
+        layers.face:
+            label_color: #0000
+        :hovered
+            layers.body:
+                fill_color: #ffffff18
+    }
+    # Charge ranges from 0.0 to 1.0.
+    public level : f32
+    public power : bool
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : w.screen
+        u : ux_unit[ w ]
+        bh : f32 [ round[ bounds.h * 0.36 ] ]
+        bw : f32 [ round[ bh * 1.9 ] ]
+        t : f32 [ max[ 1.0, round[ 1.5 * u ] ] ]
+        x : f32 [ round[ 8.0 * u ] ]
+        y : f32 [ round[ (bounds.h - bh) * 0.5 ] ]
+        cv.stroke_width[ 0.0 ]
+        cv.fill_color[ rgba [ '#e8e8eecc' ] ]
+        cv.rect_to[ x, y, bw, t ]
+        cv.paint[]
+        cv.rect_to[ x, y + bh - t, bw, t ]
+        cv.paint[]
+        cv.rect_to[ x, y, t, bh ]
+        cv.paint[]
+        cv.rect_to[ x + bw - t, y, t, bh ]
+        cv.paint[]
+        cv.rect_to[ x + bw, y + round[ bh * 0.3 ], round[ t * 1.5 ],
+                    bh - 2.0 * round[ bh * 0.3 ] ]
+        cv.paint[]
+        lv : clamp[ level, 0.0, 1.0 ]
+        iw : bw - 4.0 * t
+        col : (lv < 0.15) ? '#ff5a5a' : '#6fdc8c'
+        cv.fill_color[ rgba [ col ] ]
+        cv.rect_to[ x + 2.0 * t, y + 2.0 * t, max[ t, iw * lv ],
+                    bh - 4.0 * t ]
+        cv.paint[]
+        if [ power ]
+            cv.fill_color[ rgba [ '#ffffff' ] ]
+            px : vec f32 [] [ 0.58, 0.22, 0.47, 0.40,
+                0.78, 0.53, 0.64 ]
+            py : vec f32 [] [ -0.1, 0.58, 0.58, 1.1,
+                0.42, 0.42, -0.1 ]
+            for [ i: i32 0, i < px.count, i += 1 ]
+                bx : x + bw * px[ i ]
+                by : y + bh * py[ i ]
+                if [ i == 0 ] cv.move_to[ bx, by ]
+                el cv.line_to[ bx, by ]
+            cv.close_path[]
+            cv.paint[]
+        fp : i32 [ round[ 17.0 * u ] ]
+        prop_font[ cv, fp ]
+        pc : i32 [ round[ lv * 100.0 ] ]
+        tx : f32 [ x + bw + round[ t * 1.5 ] + round[ 5.0 * u ] ]
+        cv.fill_color[ rgba [ '#e8e8ee' ] ]
+        cv.draw_text[ '{pc}%', rect [ x: tx, y: 0.0,
+            w: bounds.w - tx, h: bounds.h ], vec2f [ 0.0, 0.5 ],
+            vec2f [ 0.0, 0.0 ], Overflow.ellipsis, null, true ]
+        cv.set_font[ null ]
+
+expect func t_property_controls [] -> bool
+    status : StatusLabel [ word: 'Ready', info: true ]
+    group : SetGroup [ title: 'Display', head_h: 38.0 ]
+    chip : PropChip [ name: 'Size', value: 'Large', open: true ]
+    row : ThemeRow [ swatch: vec string [] [ '#123456' ] ]
+    battery : BarBattery [ level: 0.5, power: true ]
+    return status.info && status.word == 'Ready'
+        && group.title == 'Display' && group.head_h == 38.0
+        && chip.open && chip.value == 'Large'
+        && row.swatch[ 0 ] == '#123456'
+        && battery.power && battery.level == 0.5

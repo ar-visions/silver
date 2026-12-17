@@ -1,0 +1,256 @@
+extend leviathan
+
+ModelViewProject SeaLight
+    func salt [ p: vec3f ] -> FragGLSL float {
+        vec3 a = fract(p*vec3(.1031,.1030,.0973));
+        a += dot(a,a.yxz+33.33);
+        return fract((a.x+a.y)*a.z);
+    }
+
+    func mist [ p: vec3f ] -> FragGLSL float {
+        vec3 i=floor(p), w=fract(p);
+        w=w*w*(3.-2.*w);
+        vec3 x=vec3(1,0,0), y=x.yxz, z=x.yzx;
+        vec2 a=mix(vec2(salt(i),salt(i+z)),
+            vec2(salt(i+x),salt(i+x+z)),w.x);
+        vec2 b=mix(vec2(salt(i+y),salt(i+y+z)),
+            vec2(salt(i+x+y),salt(i+1.)),w.x);
+        vec2 c=mix(a,b,w.y);
+        return mix(c.x,c.y,w.z);
+    }
+
+    func plankton [ p: vec2f, size: float ] -> FragGLSL float {
+        vec2 cell=floor(p);
+        float f=salt(vec3(cell,1.));
+        vec2 away=fract(p)-.19-.62*fract(vec2(52.6,83.4)*f);
+        away*=vec2(.81,1.);
+        float r=dot(away,away)*size;
+        return pow(f,7.)*(exp(-r)+.069*exp(-.118*r));
+    }
+
+SeaLight Photophore
+    mutable eye : vec4f
+    mutable follow : f32
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_part : VertexInput [ type:typeid[ vec2f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib body : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib norm : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib part : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    # Four cubic arcs span 192 units on the Y axis.
+    func route [ s: float ] -> VertGLSL vec4f {
+        const vec2 knot[4]=vec2[4](vec2(-5.8,1.1),vec2(0.,-3.4),
+            vec2(5.8,-1.1),vec2(0.,3.4));
+        float leg=mod(s/48.,4.);
+        int i=int(leg);
+        vec2 a=knot[i], d=knot[(i+1)%4];
+        vec2 b=a+.25*(d-knot[(i+3)%4]);
+        vec2 c=d-.25*(knot[(i+2)%4]-a);
+        float f=fract(leg), g=1.-f;
+        vec2 bend=g*g*(g*a+3.*f*b)+f*f*(3.*g*c+f*d);
+        vec2 slope=g*g*(b-a)+2.*g*f*(c-b)+f*f*(d-c);
+        return vec4(bend,slope*(3./48.));
+    }
+
+    # Camera tracks forward at 12 units per second.
+    func swim [ p: vec3f ] -> VertGLSL vec3f {
+        float y=p.y, t=ubo.time;
+        vec4 arc=route(y+12.*t);
+        float u=clamp((y+76.)/129.,0.,1.);
+        float tail=1.-u*u*(3.-2.*u);
+        float phase=.071*y+1.57079633*t;
+        float sweep=.28+3.65*tail*tail;
+        float gain=-7.3*tail*6.*u*(1.-u)/129.;
+        vec2 beat=vec2(sin(phase),.38*cos(phase));
+        arc.xy+=sweep*beat;
+        arc.zw+=gain*beat+.071*sweep*vec2(cos(phase),-.38*beat.x);
+        float spine=8.35-14.7*smoothstep(-62.,-29.,y);
+        spine+=6.7*smoothstep(-28.,5.,y);
+        spine-=9.35*smoothstep(14.,87.,y);
+        vec2 base=vec2(spine,-2.6);
+        vec2 arm=p.xz-base;
+        float outer=smoothstep(2.1,10.,abs(arm.x));
+        float stroke=1.15*outer*sin(.134*y+3.14159265*t);
+        arm.y+=stroke;
+        float roll=.105*sin(phase-.65)+arc.z*.42;
+        float a=cos(roll), b=sin(roll);
+        arm=mat2(a,b,-b,a)*arm;
+        vec3 forward=normalize(vec3(arc.z,1.,arc.w));
+        vec3 side=normalize(vec3(1.,-arc.z,0.));
+        vec3 up=cross(side,forward);
+        vec2 center=base+arc.xy;
+        return vec3(center.x,y,center.y)+side*arm.x+up*arm.y;
+    }
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        body=swim(pos);
+        vec3 axis=abs(a_normal.y)<.9 ? vec3(0,1,0) : vec3(1,0,0);
+        vec3 tangent=normalize(cross(a_normal,axis));
+        vec3 across=cross(a_normal,tangent);
+        vec3 dx=swim(pos+.025*tangent)-body;
+        vec3 dy=swim(pos+.025*across)-body;
+        norm=normalize(cross(dx,dy));
+        part=a_part;
+        uv=a_uv;
+        mat4 camera=ubo.proj*ubo.view*ubo.model;
+        gl_Position=camera*vec4(body,1.);
+        if (ubo.follow>0.) {
+            vec3 nose=vec3(-9.,78.,3.8);
+            vec4 rest=camera*vec4(nose,1.);
+            vec4 live=camera*vec4(swim(nose),1.);
+            vec2 drift=rest.xy/rest.w-live.xy/live.w;
+            gl_Position.xy+=ubo.follow*drift*gl_Position.w;
+        }
+    }
+
+    func slope [ cell: vec3f, d: vec3f ] -> FragGLSL float {
+        vec3 a=fract(cell*vec3(.1031,.103,.0973));
+        a+=dot(a,a.yxz+33.33);
+        float h=floor(12.*fract((a.x+a.y)*a.z));
+        float u=h<8.?d.x:d.y;
+        float v=h<4.?d.y:d.z;
+        vec2 signum=step(vec2(.5),fract(h*vec2(.5,.25)));
+        return dot(vec2(u,v),signum*2.-1.);
+    }
+
+    func perlin [ p: vec3f ] -> FragGLSL float {
+        vec3 i=floor(p), d=fract(p);
+        vec3 w=d*d*d*(d*(d*6.-15.)+10.);
+        vec3 x=vec3(1,0,0), y=x.yxz, z=x.yzx;
+        float a=mix(slope(i,d),slope(i+x,d-x),w.x);
+        float b=mix(slope(i+y,d-y),slope(i+x+y,d-x-y),w.x);
+        float c=mix(slope(i+z,d-z),slope(i+x+z,d-x-z),w.x);
+        float e=mix(slope(i+y+z,d-y-z),slope(i+1.,d-1.),w.x);
+        return mix(mix(a,b,w.y),mix(c,e,w.y),w.z);
+    }
+
+    func band [ d: float, w: float ] -> FragGLSL float {
+        float x=d/w;
+        return exp(-x*x);
+    }
+
+    func fragment [] -> GLSL none {
+        const int shield=1, seam=2, horn=3, dorsal=4;
+        const int web=5, rib=6, paddle=7, spur=8, eyelet=9, hair=10;
+        int kind=int(part.x+.5);
+        float t=ubo.time;
+        float u=uv.x, v=uv.y;
+        vec3 V=normalize(ubo.eye.xyz-body);
+        vec3 N=normalize(norm);
+        float mu=min(1.,abs(dot(N,V)));
+        float rim=pow(1.-mu,2.65);
+        float edge=pow(1.-mu,7.);
+        float sky=clamp(.48+.5*N.z,0.,1.);
+        vec3 q=pos*vec3(.66,.38,.76);
+        float drift=mist(q+vec3(.04*t,0,0));
+        float cells=mist(q*3.6+drift);
+        float speck=mist(pos*5.7);
+        float facets=mist(pos*1.96+cells);
+        float pools=.56*drift+.28*cells+.16*speck;
+        float fiber=band(cells+.17*facets-.556,.047);
+        float sparkle=smoothstep(.735,.934,speck);
+        vec3 flow=pos*vec3(.45,.265,.45);
+        flow+=vec3(.18*t,.77*t,.08*t);
+        float curl=perlin(flow);
+        float fine=perlin(flow*2.18+vec3(curl,.16*t,drift));
+        float bloom=curl+.43*fine+.15*(speck-.5);
+        float spot=smoothstep(.16,.61,bloom);
+        float lace=band(bloom-.21,.048);
+        float glint=spot*spot+.18*lace;
+        float pulse=.5+.5*cos(.264*pos.y+1.52*t-1.37);
+        float wake=pulse*pulse*pulse;
+        float beat=.78+.22*cos(1.87*t+part.y*.48);
+        vec3 ice=vec3(.48,.87,1.);
+        vec3 blue=vec3(.047,.50,.86);
+        vec3 aqua=vec3(.025,.86,1.);
+        vec3 iris=vec3(.46,.16,1.);
+        vec3 light=mix(blue,ice,cells*cells);
+        vec3 coat=vec3(.0027,.009,.021);
+        vec3 fire=vec3(0.);
+        float veil=.83;
+        float wet=1.;
+        if (kind==shield || kind==dorsal || kind==seam) {
+            bool crown=kind==shield;
+            light=mix(iris,ice,.35+.61*v);
+            float centre=band(v,crown?.145:.19);
+            float thread=band(v,crown?.028:.054);
+            float joint=band(u,crown?.08:.12)
+                +band(u-(crown?.707:.673),.023);
+            float gland=band(pos.y-35.5,1.25);
+            float heat=.44+1.02*wake+8.6*gland;
+            float strength=crown?1.:.68;
+            fire=iris*strength*heat*(.068*centre+.18*thread);
+            fire+=light*joint*(.086+.6*rim+.47*spot)*(.4+cells);
+            fire+=mix(iris,ice,v)*glint*(.086+.82*centre);
+            fire+=iris*centre*gland*glint*1.6;
+            fire+=iris*centre*sparkle*.57;
+            coat+=vec3(.006,.002,.014)*centre;
+            if (kind==seam) {
+                fire=iris*(.36+.51*wake+3.11*gland);
+                fire+=vec3(5.,2.7,4.5)*band(pos.y-35.5,.37);
+            }
+        } else if (kind==web) {
+            float branch=sin(34.*v+6.*u+3.*cells+2.*drift);
+            float vein=band(branch,.132);
+            float lip=band(u-.919,.04);
+            float root=band(v-.07,.10)+band(v-.93,.1);
+            coat+=blue*(.008+.028*u)*(.3+drift);
+            fire=light*(.064*lip+.045*vein+.067*root);
+            fire+=aqua*glint*(.13+.23*u+.52*vein)*(.6+wake);
+            fire+=ice*spot*.57*(root+lip+fiber);
+            fire+=aqua*(.014+.095*fiber)*u*u*(.34+wake);
+            veil=.36+.39*rim;
+            wet=.62;
+        } else if (kind==rib || kind==paddle) {
+            float tip=smoothstep(.36,.88,u);
+            float bands=band(sin(29.*u+.55*sin(7.*v)),.149);
+            float seamLight=band(v-.09,.105)+band(v-.9,.12);
+            float node=band(u-.795,.064)+.65*band(u-.943,.027);
+            float rise=(.43+.81*tip)*(.37+.63*pools);
+            float ridge=band(v-.027,.045)+band(v-.965,.057);
+            coat+=aqua*(.007+.033*tip);
+            fire=aqua*rise*(.014+.073*seamLight+.25*rim);
+            fire+=ice*rise*(.37*ridge+1.51*glint+.76*rim);
+            fire+=aqua*spot*(.36+tip+2.*node);
+            fire+=ice*node*tip*(.15+.76*spot+1.61*rim);
+            fire+=ice*tip*(.43*bands+1.32*sparkle+.22*fiber);
+            fire+=aqua*tip*node*(.09+.33*seamLight);
+            fire*=.66+.58*wake+.44*beat;
+            veil=.56+.4*rim;
+        } else if (kind==eyelet) {
+            float pupil=band(u-.49,.19);
+            fire=aqua*(.42+3.7*pupil*beat)+ice*rim;
+        } else if (kind==hair) {
+            fire=ice*(.13+.23*beat)*(1.-u*.83);
+        } else if (kind==spur) {
+            fire=blue*(.033+.37*rim+.15*wake*u+.56*glint);
+        } else if (kind==horn) {
+            fire=light*.063*band(u-.78,.046);
+            fire+=iris*.26*band(v,.048)*wake;
+        } else {
+            fire=blue*.046*rim;
+            veil=.93;
+        }
+        vec3 dir=normalize(vec3(-.51,.19,.86));
+        vec3 H=reflect(-V,N);
+        float flash=pow(max(0.,dot(H,dir)),58.);
+        float arc=abs(H.z-.48+.34*H.x+.16*(cells-.5));
+        float gleam=band(arc,.055)*smoothstep(-.45,.64,H.y);
+        float reflected=.026*sky*sky+.29*gleam+2.*flash;
+        float grain=(.31+1.35*cells)*(.46+facets);
+        vec3 lit=coat*(.22+1.38*pools+.56*sky);
+        lit+=light*(.35*rim+1.23*edge)*(.21+.92*sky);
+        lit+=ice*wet*reflected*(.09+.91*pools);
+        lit+=light*(.024*fiber+.35*sparkle)*(.26+rim);
+        lit+=ice*glint*(.05+.27*rim)*(.62+wake);
+        lit=lit*grain+fire*(.44+1.08*facets);
+        float d=length(ubo.eye.xyz-body)*ubo.eye.w;
+        lit*=mix(vec3(1.),vec3(.29,.49,.6),smoothstep(.2,1.8,d));
+        fragColor=vec4(lit,veil);
+    }

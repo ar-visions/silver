@@ -1,0 +1,727 @@
+extend europaplay
+
+CELL : f32 [ 2.0 ]
+
+func canyon_width [ p: vec3f ] -> f32
+    w : 42.0 + 4.5*sin[ p.y*0.042 + p.x*0.021 ]
+    return w + 1.8*sin[ p.x*0.11 - p.y*0.094 ]
+
+func opening [ lane: RaceLine, d: f32 ] -> f32
+    roof : f32 1000.0
+    if [ lane.landing > 0 && d >= lane.lip ]
+        run : d - lane.lip
+        left : lane.merge - d
+        if [ run > 28 && left > 73 ]
+            # A boosted jump clears the lower straight.
+            slope : ease_in[ (run - 100) / 146 ]
+            h : 38.0 - slope * 26.0
+            h += 4.0 * ease_in[ (run - 165.0) / 75.0 ]
+            entry : (63.0 - run)*0.9
+            mouth : max[ 0.0, max[ entry, 95 - left ] ]
+            roof = lane.floor_z[ d ] + h + mouth*mouth*0.11
+    span : abs[ d - lane.merge - 31.0 ]
+    if [ span < 13.0 ]
+        roof = lane.floor_z[ d ] + 13.0 + 0.025 * span*span
+    if [ gallery[ lane, d ] ]
+        along : d - lane.merge
+        end : min[ along - GALLERY_IN, GALLERY_OUT - along ]
+        flare : max[ 0.0, 22 - end ]
+        roof = lane.floor_z[ d ] + 21.0 + 0.12*flare*flare
+    return roof
+
+# Breaks are fixed in the ice as the camera moves.
+func chip [ seed: f32 ] -> f32
+    v : sin[ seed * 39.73 ] * 8358.1
+    return v - floor[ v ]
+
+# Sample the snow and cliffs at one metre intervals.
+class IceMap
+    public west : f32
+    public south : f32
+    public width : i32
+    public height : i32
+    public levels : vec f32
+
+    func sample [ mesh: IceMesh, cap: @f32 ]
+        levels = vec f32 [ width*height ]
+        for [ i: i32 0, i < levels.count, i += 1 ]
+            levels[ i ] = -100
+        v : mesh.vertices
+        for [ i: i32 0, i < mesh.indices.count, i += 3 ]
+            a : mesh.indices[ i ]*mesh.stride
+            b : mesh.indices[ i+1 ]*mesh.stride
+            c : mesh.indices[ i+2 ]*mesh.stride
+            x : v[ a ] - west
+            y : v[ a+1 ] - south
+            bx : v[ b ] - v[ a ]
+            by : v[ b+1 ] - v[ a+1 ]
+            cx : v[ c ] - v[ a ]
+            cy : v[ c+1 ] - v[ a+1 ]
+            area : bx*cy - by*cx
+            if [ abs[ area ] < 0.00001 ] continue
+            left : i32 [ ceil[ x + min[ 0.0, min[ bx, cx ] ] ] ]
+            bot : i32 [ ceil[ y + min[ 0.0, min[ by, cy ] ] ] ]
+            right : x + max[ 0.0, max[ bx, cx ] ]
+            top : y + max[ 0.0, max[ by, cy ] ]
+            for [ row: i32 bot, row <= top, row += 1 ]
+                for [ col: i32 left, col <= right, col += 1 ]
+                    u : ((col - x)*cy - (row - y)*cx)/area
+                    t : ((row - y)*bx - (col - x)*by)/area
+                    if [ u < 0 || t < 0 || u + t > 1 ] continue
+                    z : v[ a+2 ]*(1 - u - t) + v[ b+2 ]*u + v[ c+2 ]*t
+                    # A steep roof crosses the cell.
+                    stride : width/2
+                    cell : (row/2)*stride + col/2
+                    next : cell + stride
+                    roof : min[ cap[ cell ], cap[ cell+1 ] ]
+                    far : min[ cap[ next ], cap[ next+1 ] ]
+                    roof = min[ roof, far ]
+                    if [ z >= roof - 3 ] continue
+                    k : row*width + col
+                    levels[ k ] = max[ levels[ k ], z ]
+
+    # Use the ice beside the sight line as it comes near.
+    func clear_view [ car: vec3f, axis: vec3f, back: f32,
+        lift: f32 ] -> f32
+        x : car.x - west
+        y : car.y - south
+        rise : lift/back - axis.z
+        limit : back
+        reach : back + 2.0
+        fade : max[ 2.8, back*0.36 ]
+        left : i32 [ max[ 0.0, x - reach ] ]
+        bot : i32 [ max[ 0.0, y - reach ] ]
+        right : min[ width - 1, x + reach ]
+        top : min[ height - 1, y + reach ]
+        for [ row: i32 bot, row <= top, row += 1 ]
+            for [ col: i32 left, col <= right, col += 1 ]
+                z : levels[ row*width + col ] - car.z
+                if [ z <= 0 ] continue
+                dx : x - col
+                dy : y - row
+                span : dx*axis.x + dy*axis.y
+                if [ span < -1 || span > back + 1 ] continue
+                side : abs[ dx*axis.y - dy*axis.x ]
+                if [ side >= 0.8 + fade ] continue
+                t : max[ 0.0, span ]
+                margin : 1.05 + 0.25*t
+                gap : rise*t - z
+                near : ease_in[ (margin - gap)/(margin - 0.15) ]
+                near *= ease_in[ z/0.75 ]
+                near *= ease_in[ (0.8 + fade - side)/fade ]
+                near *= ease_in[ (span + 1)/2 ]
+                close : max[ CHASE_NEAR, span - 1 ]
+                limit = min[ limit, between[ back, close, near ] ]
+        return limit
+
+    func at [ x: f32, y: f32, base: f32 ] -> f32
+        u : clamp[ x - west, 0, width - 2 ]
+        v : clamp[ y - south, 0, height - 2 ]
+        col : i32 [ u ]
+        row : i32 [ v ]
+        k : row*width + col
+        left : between[ max[ base, levels[ k ] ],
+            max[ base, levels[ k+width ] ], v - row ]
+        right : between[ max[ base, levels[ k+1 ] ],
+            max[ base, levels[ k+width+1 ] ], v - row ]
+        return between[ left, right, u - col ]
+
+class IceField
+    public ice : IceMap
+    public floor_ice : IceMesh
+    public net : Canyon
+    public mesh : IceMesh
+    public sun : Image
+    public grid : vec4f
+    mutable nearest : vec f32
+    mutable plain : vec f32
+    mutable station : vec f32
+    mutable west : f32
+    mutable south : f32
+    mutable base : f32
+    mutable nx : i32
+    mutable ny : i32
+    mutable nz : i32
+
+    func bounds []
+        a : net.rim.point[ 0 ]
+        b : a
+        for [ pass: i32 0, pass < 2, pass += 1 ]
+            lane : net.route[ pass == 1 ]
+            for [ leg: CanyonSpline ] in lane.legs
+                for [ p: vec3f ] in leg.points
+                    a.x = min[ a.x, p.x ]
+                    a.y = min[ a.y, p.y ]
+                    a.z = min[ a.z, p.z ]
+                    b.x = max[ b.x, p.x ]
+                    b.y = max[ b.y, p.y ]
+                    b.z = max[ b.z, p.z ]
+        margin : 128.0
+        west = floor[ a.x ] - margin
+        south = floor[ a.y ] - margin
+        base = floor[ a.z ] - 6
+        nx = ceil[ (b.x - west + margin) / CELL ]
+        ny = ceil[ (b.y - south + margin) / CELL ]
+        nz = ceil[ (b.z - base + 92) / CELL ]
+
+    # Compare projections on every section in world XY.
+    func cut [ lane: RaceLine, start: f32, end: f32,
+        radius: @f32, cap: @f32, bed: @f32 ]
+        d : start
+        extent : i32 [ ceil[ 116.0 / CELL ] ]
+        prev_x : f32 0
+        prev_y : f32 0
+        while [ d < end ]
+            stop : min[ d + CELL, end ]
+            if [ d < lane.lip ] stop = min[ stop, lane.lip ]
+            el [ d < lane.landing ] stop = min[ stop, lane.landing ]
+            p : lane.point[ d ]
+            q : lane.point[ stop ]
+            if [ d >= lane.lip && d < lane.landing ]
+                p.z = lane.bottom
+                q.z = lane.bottom
+            dx : q.x - p.x
+            dy : q.y - p.y
+            length : dx*dx + dy*dy
+            if [ length < 0.000001 ]
+                d = stop
+                continue
+            inv : 1.0/length
+            width : canyon_width[ p ]
+            far : canyon_width[ q ]
+            low : lane.plain[ d ]
+            roof : opening[ lane, d ]
+            last : stop == end || stop == lane.lip
+            cx : i32 [ (p.x - west) / CELL ]
+            cy : i32 [ (p.y - south) / CELL ]
+            for [ y: i32 cy - extent, y <= cy + extent, y += 1 ]
+                b : south + y*CELL - p.y
+                for [ x: i32 cx - extent, x <= cx + extent, x += 1 ]
+                    a : west + x*CELL - p.x
+                    along : a*dx + b*dy
+                    # The next segment takes the far end.
+                    if [ along > length && !last ] continue
+                    if [ along < 0 && a*prev_x + b*prev_y < 0 ]
+                        continue
+                    t : clamp[ along*inv, 0.0, 1.0 ]
+                    u : a - t*dx
+                    v : b - t*dy
+                    square : u*u + v*v
+                    i : y*nx + x
+                    dist : sqrt[ square ]
+                    room : between[ width, far, t ] - dist
+                    radius[ i ] = max[ radius[ i ], room ]
+                    if [ dist >= nearest[ i ] ] continue
+                    nearest[ i ] = dist
+                    bed[ i ] = between[ p.z, q.z, t ]
+                    cap[ i ] = roof - 0.004*square
+                    plain[ i ] = low
+                    at : between[ d, stop, t ]
+                    station[ i ] = (lane == net.cave) ? at : 0.0 - at
+            prev_x = dx
+            prev_y = dy
+            d = stop
+
+    func mass [ crest: @f32, seam: @f32, rib: @f32 ]
+        for [ y: i32 0, y < ny, y += 1 ]
+            b : south + y*CELL
+            for [ x: i32 0, x < nx, x += 1 ]
+                a : west + x*CELL
+                i : y*nx + x
+                fold : sin[ a*0.043 + b*0.024 ]
+                thrust : cos[ a*0.029 - b*0.054 + 1.36*fold ]
+                plate : a*0.048 + b*0.043 + 1.48*thrust
+                split : a*0.091 - b*0.074 + 0.76*sin[ plate ]
+                gully : 1.0 - abs[ cos[ split + 0.87*fold ] ]
+                faulted : sin[ plate + 0.24*gully ]
+                roof : 0.93 + 0.11*sin[ split + fold ] - 0.33*faulted
+                side : 1.21 - 1.66*abs[ faulted ]
+                slab : clamp[ side, 0.0, roof ]
+                shelf : clamp[ 1.66*gully - 0.42, 0.0,
+                    0.94 + 0.16*thrust ]
+                rib[ i ] = 1.7*fold + 2.8*thrust - 4.7*gully
+                fluting : a*0.39 + b*0.26 + 2.3*cos[ split ]
+                chip : sin[ a*5.312 + b*3.751 ] * 4162.71
+                grain : chip - floor[ chip ] - 0.5
+                seam[ i ] = 1.48*sin[ fluting ] + 0.94*grain
+                spur : 0.87*slab + 0.49*shelf
+                spine : 0.54 + 0.46*sin[ a*0.022 - b*0.027 ]
+                h : 22.0 + 7*fold + 5*thrust + 5*spine
+                crest[ i ] = h + (17 + 11*spine)*spur
+                crest[ i ] += 1.23*seam[ i ] + 1.05*grain
+
+        # Carry a broken shoulder beyond the highest block.
+        shoulder : new f32 [ nx*ny ]
+        memcpy[ shoulder, crest, nx*ny*4 ]
+        for [ y: i32 1, y < ny - 1, y += 1 ]
+            for [ x: i32 1, x < nx - 1, x += 1 ]
+                i : y*nx + x
+                ax : max[ shoulder[ i - 1 ], shoulder[ i + 1 ] ]
+                ay : max[ shoulder[ i - nx ], shoulder[ i + nx ] ]
+                near : max[ ax, ay ] - 2.1 + 0.78*seam[ i ]
+                crest[ i ] += 0.65*max[ 0.0, near - crest[ i ] ]
+
+    # The two paths share one shallow basin on the return.
+    func basin [ crest: @f32, seam: @f32, rib: @f32 ]
+        lane : net.cave
+        reach : i32 [ 160 / CELL ]
+        for [ d: f32 lane.merge, d < lane.metres, d += 4 ]
+            low : lane.plain[ d ]
+            if [ low <= 0 ] continue
+            p : lane.point[ d ]
+            level : lane.rim_z[ p, 0, low ] - 3.8
+            cx : i32 [ (p.x - west) / CELL ]
+            cy : i32 [ (p.y - south) / CELL ]
+            stop : min[ ny, cy + reach ]
+            end : min[ nx, cx + reach ]
+            for [ y: i32 max[ cy - reach, 0 ], y < stop, y += 1 ]
+                dy : south + y*CELL - p.y
+                for [ x: i32 max[ cx - reach, 0 ], x < end, x += 1 ]
+                    dx : west + x*CELL - p.x
+                    i : y*nx + x
+                    rough : 0.055*rib[ i ] + 0.12*seam[ i ]
+                    dist : dx*dx + dy*dy
+                    # Leave 70 m of smooth ice for side jumps.
+                    rise : dist + rough*max[ dist - 70*70, 0.0 ]
+                    z : level + rise*0.0026
+                    crest[ i ] = min[ crest[ i ], z ]
+
+    # Positive values are air. The zero surface is ice.
+    func layer [ out: @f32, z: f32, radius: @f32, cap: @f32,
+        bed: @f32, crest: @f32, seam: @f32, rib: @f32 ]
+        n : nx*ny
+        for [ i: i32 0, i < n, i += 1 ]
+            rise : z - bed[ i ]
+            base : max[ 0.0, 6 + rib[ i ]*0.57 - rise ]
+            apron : min[ 11.0, base*base*0.37 ]
+            rake : max[ 0.0, rise ]*(0.82 + rib[ i ]*0.043)
+            fold : min[ 1.0, max[ 0.0, rise ]*0.043 ]
+            ledge : rib[ i ]*(1.0 + 0.57*fold)
+            ledge += seam[ i ]*(1.0 + 0.62*fold)
+            if [ rise > 0 && radius[ i ] < 0 ]
+                band : z*0.097 + rib[ i ]*0.14 + seam[ i ]*0.072
+                t : band - floor[ band ]
+                ledge += fold*4.2*(clamp[ 4*t - 1.5, 0.0, 1.0 ] - t)
+            cut : clamp[ rake + ledge - apron, -16.0, 64.0 ]
+            wall : radius[ i ] + cut
+            top : z - crest[ i ]
+            if [ cap[ i ] < 100.0 ]
+                # Round the vault over three cells.
+                roof : cap[ i ] - z + seam[ i ]*0.85
+                curve : max[ 0.0, 6.0 - abs[ wall - roof ] ]
+                air : min[ wall, roof ] - curve*curve/24
+                lip : max[ 0.0, 6.0 - abs[ air - top ] ]
+                out[ i ] = max[ top, air ] + lip*lip/24
+            el out[ i ] = max[ top, wall ]
+
+    # Each component points from solid ice into open air.
+    func gradient [ f: @f32 ] -> vec3f
+        x : f[1] - f[0] + f[3] - f[2] + f[5] - f[4] + f[7] - f[6]
+        y : f[2] - f[0] + f[3] - f[1] + f[6] - f[4] + f[7] - f[5]
+        z : f[4] - f[0] + f[5] - f[1] + f[6] - f[2] + f[7] - f[3]
+        return vec3f [ x, y, z ]
+
+    # Average the crossings of each cell's twelve edges.
+    func crossing [ f: @f32 ] -> vec3f
+        x : f32 0
+        y : f32 0
+        z : f32 0
+        n : i32 0
+        for [ axis: i32 1, axis <= 4, axis *= 2 ]
+            for [ i: i32 0, i < 8, i += 1 ]
+                if [ (i & axis) != 0 ] continue
+                a : f[ i ]
+                b : f[ i + axis ]
+                if [ (a > 0) == (b > 0) ] continue
+                t : a / (a - b)
+                x += i & 1
+                y += (i >> 1) & 1
+                z += (i >> 2) & 1
+                if [ axis == 1 ] x += t
+                if [ axis == 2 ] y += t
+                if [ axis == 4 ] z += t
+                n += 1
+        return vec3f [ x/n, y/n, z/n ]
+
+    func surface [ low: @f32, high: @f32, prev: @i32,
+        ids: @i32, level: i32, crest: @f32, cap: @f32 ]
+        f : local f32 [ 8 ]
+        for [ y: i32 0, y < ny - 1, y += 1 ]
+            for [ x: i32 0, x < nx - 1, x += 1 ]
+                i : y*nx + x
+                j : i + nx
+                sign : low[ i ] > 0
+                if [ (low[ i+1 ] > 0) == sign
+                    && (low[ j ] > 0) == sign
+                    && (low[ j+1 ] > 0) == sign
+                    && (high[ i ] > 0) == sign
+                    && (high[ i+1 ] > 0) == sign
+                    && (high[ j ] > 0) == sign
+                    && (high[ j+1 ] > 0) == sign ] continue
+                f[ 0 ] = low[ i ]
+                f[ 1 ] = low[ i+1 ]
+                f[ 2 ] = low[ j ]
+                f[ 3 ] = low[ j+1 ]
+                f[ 4 ] = high[ i ]
+                f[ 5 ] = high[ i+1 ]
+                f[ 6 ] = high[ j ]
+                f[ 7 ] = high[ j+1 ]
+                q : crossing[ @f[ 0 ] ]
+                p : vec3f [ west + (x + q.x)*CELL,
+                    south + (y + q.y)*CELL,
+                    base + (level + q.z)*CELL ]
+                depth : max[ 0.0, crest[ i ] - p.z ]
+                shade : f32 0
+                if [ cap[ i ] < 100.0 ]
+                    shade = ease_in[ (cap[ i ] + 8.0 - p.z)/8 ]
+                k : mesh.ice[ p, depth, shade, gradient[ @f[ 0 ] ] ]
+                ids[ i ] = k
+                if [ x && y && (f[ 4 ] > 0) != sign ]
+                    mesh.quad[ k, ids[ i - 1 ], ids[ i - nx - 1 ],
+                        ids[ i - nx ] ]
+                if [ level && x && (f[ 2 ] > 0) != sign ]
+                    mesh.quad[ k, ids[ i - 1 ], prev[ i - 1 ],
+                        prev[ i ] ]
+                if [ level && y && (f[ 1 ] > 0) != sign ]
+                    mesh.quad[ k, ids[ i - nx ], prev[ i - nx ],
+                        prev[ i ] ]
+
+    func lake [ bed: @f32 ]
+        floor_ice = IceMesh []
+        lip : net.cave.point[ net.cave.lip ]
+        dir : net.cave.direction[ net.cave.lip + CELL ]
+        rows : new i32 [ nx*2 ]
+        for [ y: i32 0, y < ny, y += 1 ]
+            row : (y % 2)*nx
+            prev : nx - row
+            for [ x: i32 0, x < nx, x += 1 ]
+                i : y*nx + x
+                rows[ row+x ] = -1
+                if [ nearest[ i ] > 55 ] continue
+                p : vec3f [ west + x*CELL, south + y*CELL, bed[ i ] ]
+                # Both rows meet at the drop.
+                offset : station[ i ] - net.cave.lip
+                if [ net.cave.landing > 0 && abs[ offset ] < 3*CELL ]
+                    along : (p.x - lip.x)*dir.x + (p.y - lip.y)*dir.y
+                    if [ along > 0.0 - CELL && along <= CELL ]
+                        p.x -= along*dir.x
+                        p.y -= along*dir.y
+                        p.z = (along > 0) ? net.cave.bottom : lip.z
+                        bed[ i ] = p.z
+                id : floor_ice.vertex[ p, nearest[ i ], station[ i ] ]
+                rows[ row+x ] = id
+                left : rows[ row+x - 1 ]
+                bot : rows[ prev+x ]
+                corner : rows[ prev+x - 1 ]
+                if [ left < 0 || bot < 0 || corner < 0 ] continue
+                if [ abs[ bed[ i ] - bed[ i - nx - 1 ] ] > 6
+                    || abs[ bed[ i - nx ] - bed[ i - 1 ] ] > 6 ]
+                    a : floor_ice.position[ corner ]
+                    b : floor_ice.position[ bot ]
+                    c : floor_ice.position[ left ]
+                    mesh.face[ a, b, p, c, 0, 20, 0 ]
+                el floor_ice.quad[ corner, bot, id, left ]
+
+    # One height per metre of world XY, even inside a bend.
+    func relief [ p: vec3f, dist: f32, low: f32 ] -> f32
+        edge : shelf_edge[ p ]
+        snow : ease_in[ (dist - edge + 0.6)/1.3 ]
+        shelf : (1.55 + 0.08*sin[ p.x*0.12 + p.y*0.23 ])*snow
+        if [ low >= 1 ] return shelf
+        a : p.x
+        b : p.y
+        u : b*0.047 + a*0.038
+        v : a*0.093 - b*0.116
+        wave : sin[ u + 0.56*cos[ v ] ]
+        joints : sin[ v + wave*0.97 ]
+        cap : 0.89 + 0.19*joints + 0.12*wave
+        spur : clamp[ 1.26 - 1.6*abs[ joints ], 0.0, cap ]
+        split : sin[ b*0.43 + a*0.56 + spur*2 ]
+        cleft : min[ 1.0, 1.73*abs[ split ] ]
+        seed : chip[ b*0.37 + a*0.23 ] - 0.5
+        h : 4.6 + 4.8*wave + 10*spur + 3.4*cleft + 2.36*seed
+        h = max[ 2.2, h ]
+        face : canyon_width[ p ] - 5.7 + 3.4*cos[ u ] - 5.1*spur
+        face += 2.8*(1 - cleft) + 0.68*seed
+        reach : 6.2 + 4.3*(1.0 - spur) + 1.4*split
+        step : dist - face + 0.65*sin[ a*0.73 - b*0.83 ]
+        rise : 0.24*ease_in[ (step + reach + 4)/reach ]
+        rise += 0.46*ease_in[ (step + 4.5)/6 ]
+        rise += 0.30*ease_in[ (step + 0.5)/(2.4 + h*0.22) ]
+        back : 1 - ease_in[ (step - 2 - h*0.24)/10 ]
+        rock : h*rise*back*ease_in[ (dist - 15)/7 ]
+        return between[ rock, shelf, low ]
+
+    func apron [ bed: @f32, cap: @f32 ]
+        stride : nx*2
+        rows : new i32 [ stride*2 ]
+        raised : new bool [ stride*2 ]
+        for [ y: i32 0, y < ny*2 - 2, y += 1 ]
+            b : south + y
+            row : (y % 2)*stride
+            prev : stride - row
+            for [ x: i32 0, x < stride - 2, x += 1 ]
+                i : (y/2)*nx + x/2
+                j : i + x % 2
+                k : i + (y % 2)*nx
+                m : k + x % 2
+                rows[ row+x ] = -1
+                dist : nearest[ i ] + nearest[ j ]
+                dist = (dist + nearest[ k ] + nearest[ m ])/4
+                if [ dist < 13.5 || dist > 61 ] continue
+                level : (bed[ i ] + bed[ j ] + bed[ k ] + bed[ m ])/4
+                p : vec3f [ west + x, b, level ]
+                low : plain[ i ] + plain[ j ]
+                low = (low + plain[ k ] + plain[ m ])/4
+                h : relief[ p, dist, low ]
+                p.z += h - 0.32*(1 - ease_in[ h/0.5 ])
+                shade : (cap[ i ] < 100) ? 1.0 : 0.0
+                id : mesh.ice[ p, max[ 0.0, 12.0 - h ], shade,
+                    vec3f [ 0, 0, 0.001 ] ]
+                rows[ row+x ] = id
+                raised[ row+x ] = h > 0
+                if [ !raised[ row+x ] && !raised[ row+x - 1 ]
+                    && !raised[ prev+x ] && !raised[ prev+x - 1 ] ]
+                    continue
+                left : rows[ row+x - 1 ]
+                bot : rows[ prev+x ]
+                corner : rows[ prev+x - 1 ]
+                if [ left >= 0 && bot >= 0 && corner >= 0 ]
+                    mesh.ice_quad[ corner, bot, id, left ]
+
+    # Light travels a cell east and south per step.
+    func sunlight [ bed: @f32, radius: @f32, cap: @f32 ]
+        n : nx*ny
+        top : new f32 [ n ]
+        for [ i: i32 0, i < n, i += 1 ]
+            top[ i ] = base
+        for [ i: i32 0, i < mesh.vertices.count, i += mesh.stride ]
+            x : i32 [ (mesh.vertices[ i ] - west)/CELL + 0.5 ]
+            y : i32 [ (mesh.vertices[ i+1 ] - south)/CELL + 0.5 ]
+            k : y*nx + x
+            top[ k ] = max[ top[ k ], mesh.vertices[ i+2 ] ]
+        sun = Image [ width: nx, height: ny, format: Pixel.rgba8,
+            linear: true ]
+        grid = vec4f [ west, south, 1.0/(nx*CELL), 1.0/(ny*CELL) ]
+        data : @u8 [ sun.vdata[] ]
+        for [ y: i32 ny - 1, y >= 0, y -= 1 ]
+            for [ x: i32 0, x < nx, x += 1 ]
+                k : y*nx + x
+                shade : base
+                if [ x > 0 && y < ny - 1 ]
+                    shade = top[ k + nx - 1 ] - 0.62*CELL
+                top[ k ] = max[ top[ k ], shade ]
+                data[ k*4 ] = clamp[ 64 + 2*shade, 0, 255 ]
+                data[ k*4+1 ] = clamp[ 64 + 2*bed[ k ], 0, 255 ]
+                data[ k*4+2 ] = clamp[ 128 + 2*radius[ k ], 0, 255 ]
+                data[ k*4+3 ] = (cap[ k ] < 100.0) ? 255 : 0
+
+    func carve []
+        bounds[]
+        n : nx*ny
+        nearest = vec f32 [ n ]
+        plain = vec f32 [ n ]
+        station = vec f32 [ n ]
+        bed : new f32 [ n ]
+        radius : new f32 [ n ]
+        cap : new f32 [ n ]
+        crest : new f32 [ n ]
+        seam : new f32 [ n ]
+        rib : new f32 [ n ]
+        for [ i: i32 0, i < n, i += 1 ]
+            nearest[ i ] = 128.0
+            radius[ i ] = -80.0
+            cap[ i ] = 1000.0
+        cut[ net.cave, 0, net.cave.metres, radius, cap, bed ]
+        cut[ net.rim, net.rim.fork, net.rim.merge, radius, cap, bed ]
+        mass[ crest, seam, rib ]
+        basin[ crest, seam, rib ]
+        lake[ bed ]
+        apron[ bed, cap ]
+        size : n*2
+        values : new f32 [ size ]
+        slots : new i32 [ size ]
+        layer[ values, base, radius, cap, bed, crest, seam, rib ]
+        for [ i: i32 0, i < nz, i += 1 ]
+            a : (i % 2)*n
+            b : n - a
+            layer[ @values[ b ], base + (i+1)*CELL, radius, cap,
+                bed, crest, seam, rib ]
+            surface[ @values[ a ], @values[ b ], @slots[ a ],
+                @slots[ b ], i, crest, cap ]
+        sunlight[ bed, radius, cap ]
+        ice = IceMap [ west: west, south: south, width: nx*2,
+            height: ny*2 ]
+        ice.sample[ mesh, cap ]
+
+expect func t_summits [] -> bool
+    field : IceField [ net: Canyon [] ]
+    field.bounds[]
+    w : field.nx
+    n : w*field.ny
+    top : new f32 [ n ]
+    seam : new f32 [ n ]
+    rib : new f32 [ n ]
+    field.mass[ top, seam, rib ]
+    summits : i32 0
+    spires : i32 0
+    for [ i: i32 w, i < n - w, i += 1 ]
+        if [ top[ i ] < 45 || i % w == 0 || i % w == w - 1 ]
+            continue
+        x : max[ top[ i - 1 ], top[ i + 1 ] ]
+        y : max[ top[ i - w ], top[ i + w ] ]
+        if [ top[ i ] <= max[ x, y ] ] continue
+        summits += 1
+        if [ top[ i ] - min[ x, y ] > 5 ] spires += 1
+    log 'Of {summits} summits above 45 m along Z, {spires} fall over 5 m on both sides within {CELL} m along X or Y'
+    return summits > 50 && spires*20 < summits
+
+expect func t_carve [] -> bool
+    field : IceField [ net: Canyon [], mesh: IceMesh [ stride: 8 ] ]
+    lane : field.net.cave
+    start : Au.epoch_micros[]
+    field.carve[]
+    elapsed : Au.epoch_micros[] - start
+    lake : field.floor_ice.model[ 'ice' ]
+    if [ !lake.nodes[ 0 ].AF_query_name[ "mesh" ] ] return false
+    if [ lake.accessors[ 0 ].count < 10000 ] return false
+    mesh : field.mesh
+    n : mesh.vertices.count / mesh.stride
+    log 'Ice walls {n} vertices, {mesh.indices.count / 3} triangles, elapsed {elapsed} microseconds'
+    for [ offset: i32 0, offset < mesh.indices.count, offset += 1 ]
+        i : mesh.indices[ offset ]
+        if [ i >= n ] return false
+    high : f32 0
+    peaks : i32 0
+    for [ i: i32 0, i < n, i += 1 ]
+        k : i * mesh.stride
+        top : mesh.vertices[ k+2 ]
+        high = max[ high, top ]
+        if [ top > 55 ] peaks += 1
+        x : mesh.vertices[ k+5 ]
+        y : mesh.vertices[ k+6 ]
+        z : mesh.vertices[ k+7 ]
+        if [ !(x*x + y*y + z*z > 0) ] return false
+    tall : i32 0
+    for [ i: i32 0, i < mesh.indices.count, i += 6 ]
+        from : mesh.indices[ i ] * mesh.stride
+        to : mesh.indices[ i+2 ] * mesh.stride
+        h : mesh.vertices[ from+2 ] - mesh.vertices[ to+2 ]
+        if [ abs[ h ] > 6.0 ] tall += 1
+    log 'Ice faces spanning over 6 m along world Z {tall}'
+    log 'Highest ice on world Z {high} m, vertices above 55 m {peaks}'
+    # A ceiling must never read back as ground.
+    bump : f32 0
+    for [ route: RaceLine ] in vec RaceLine [] [ lane, field.net.rim ]
+        for [ d: f32 0, d < route.metres, d += 0.5 ]
+            p : route.point[ d ]
+            v : route.floor_direction[ d ]
+            base : route.floor_z[ d ]
+            for [ x: 0.0 - RAIL_X, x <= RAIL_X, x += 1 ]
+                q : across[ p, v, x, 0 ]
+                ground : field.ice.at[ q.x, q.y, base ]
+                bump = max[ bump, ground - base ]
+    log 'Highest ice above the floor between beams on world Z {bump} m'
+    if [ bump > 0.01 ] return false
+    return peaks > 2000 && tall > 500
+        && opening[ lane, lane.landing ] < 16
+        && opening[ lane, lane.landing + 70 ] < 5
+        && opening[ lane, lane.merge + 31 ] < 20
+
+expect func t_roof [] -> bool
+    net : Canyon []
+    rail : f32 100
+    camera : f32 100
+    at : f32 0
+    for [ i: i32 0, i < 2, i += 1 ]
+        lane : net.route[ i == 0 ]
+        for [ d: f32 0, d < lane.metres, d += 0.5 ]
+            cap : opening[ lane, d ]
+            if [ cap > 100 ] continue
+            profile : lane.profile[ d ]
+            bank : profile.x
+            lift : profile.y
+            tilt : RAIL_X*abs[ sin[ bank ] ]
+            edge : lane.floor_z[ d ] + lift + tilt
+            edge += field_pull[ lane, d ]
+            z : cap - 0.004*RAIL_X*RAIL_X
+            rail = min[ rail, z - edge - BEAM_Z - BEAM_HALF_Z ]
+            view : z - edge - HOVER - CHASE_LIFT
+            if [ view < camera ]
+                camera = view
+                at = d
+    log 'Nominal roof clearance on world Z above the high beam {rail} m and chase camera {camera} m at track Y {at} m'
+    return rail > 2 && camera > 2
+
+func check_hairpin [ radius: f32 ] -> bool
+    arc : radius*3.14159265
+    half : 128.0 + arc
+    leg : CanyonSpline [ points: vec vec3f [], metres: 2*half ]
+    for [ d: f32 0, d < leg.metres, d += 0.5 ]
+        side : (d < half) ? 1.0 : -1.0
+        run : (d < half) ? d : d - half
+        x : radius
+        y : run - 64
+        if [ run > 128 ]
+            angle : (run - 128)/radius
+            x = radius*cos[ angle ]
+            y = 64 + radius*sin[ angle ]
+        leg.points.push[ vec3f [ side*x, side*y, 0 ] ]
+    leg.first = leg.points[ 0 ]
+    leg.last = leg.first
+    lane : RaceLine [ legs: vec CanyonSpline [] [ leg ],
+        metres: leg.metres ]
+    net : Canyon []
+    net.cave = lane
+    net.rim = lane
+    field : IceField [ net: net, mesh: IceMesh [ stride: 8 ] ]
+    field.carve[]
+    high : f32 0
+    middle : f32 0
+    for [ y: i32 -94, y <= 94, y += 1 ]
+        for [ x: i32 -30, x <= 30, x += 1 ]
+            dy : max[ 0.0, abs[ y ] - 64 ]
+            delta : abs[ sqrt[ x*x + dy*dy ] - radius ]
+            z : field.ice.at[ x, y, 0 ]
+            if [ delta <= RAIL_X ] high = max[ high, z ]
+            el [ delta <= radius ] middle = max[ middle, z ]
+    log 'Hairpin with {2*radius} m between centres along world X. Highest rock above either road on Z {high} m, between them {middle} m'
+    if [ high > 0.01 || middle > 1.7 ] return false
+    lake : field.floor_ice
+    cells : i32 0
+    for [ i: i32 0, i < lake.vertices.count, i += lake.stride ]
+        x : lake.vertices[ i ]
+        y : lake.vertices[ i+1 ]
+        if [ x < -30 || x >= 30 || y < -60 || y >= 60 ] continue
+        dist : lake.vertices[ i+3 ]
+        if [ abs[ dist - abs[ abs[ x ] - radius ] ] > 0.01 ]
+            return false
+        cells += 1
+    return cells == (60/CELL)*(120/CELL)
+
+expect func t_hairpin [] -> bool
+    return check_hairpin[ 13 ] && check_hairpin[ 18 ]
+
+expect func t_gallery [] -> bool
+    net : Canyon []
+    if [ !net.coil ] return true
+    room : f32 1000
+    span : f32 0
+    for [ lane: RaceLine ] in vec RaceLine [] [ net.rim, net.cave ]
+        top : lane.floor_z[ lane.merge + 300 ]
+        bed : lane.floor_z[ lane.merge + 620 ]
+        enter : lane.direction[ lane.merge + 80 ]
+        leave : lane.direction[ lane.merge + 620 ]
+        forward : enter.x*leave.x + enter.y*leave.y
+        log 'Glass tunnel approach on world Z reaches {top} m and falls to {bed} m, heading change {acos[ forward ]} rad'
+        if [ top < 12 || bed > -10 || forward > -0.94 ] return false
+        for [ s: f32 GALLERY_IN, s < GALLERY_OUT, s += 0.5 ]
+            d : lane.merge + s
+            angle : lane.profile[ d ]
+            base : lane.floor_z[ d ] + angle.y + field_pull[ lane, d ]
+            high : base + RAIL_X*sin[ angle.x ] + 7.6*cos[ angle.x ]
+            roof : opening[ lane, d ] - 0.004*RAIL_X*RAIL_X
+            room = min[ room, roof - high ]
+            if [ roof < 100 ] span += 0.5
+    log 'Glass tunnel roof spans {span/2} m along track Y with {room} m above the glass on world Z'
+    return room > 2 && span == 2*(GALLERY_OUT - GALLERY_IN)

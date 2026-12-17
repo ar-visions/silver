@@ -1,0 +1,160 @@
+extend instancing
+
+func pip_aspect [ av: AppView ] -> f32
+    if [ av.aw > 0 && av.ah > 0 ] return f32[ av.aw ] / av.ah
+    return 1.6
+
+func pip_at [ av: AppView ] -> string
+    ar : pip_aspect[ av ]
+    h : f32 [ round[ av.pip_sw / ar ] ]
+    w : f32 [ round[ av.pip_sw ] ]
+    at : 'r{round[ av.pip_sr ]}px b{h + round[ av.pip_sb ]}px'
+    return '{at} w{w}px h{h}px'
+
+element PipView
+    animated : true
+    public inst : AppView
+    mutable grab : vec2f
+    mutable from_r : f32
+    mutable from_b : f32
+    mutable from_w : f32
+    # Left, top, right and bottom use bits 1, 2, 4, 8.
+    mutable side : i32
+    mutable dragging : bool
+    mutable moved : bool
+
+    func fit_width [ width: f32, pb: rect ] -> f32
+        top : min[ pb.w, pb.h * pip_aspect[ inst ] ]
+        return clamp[ width, min[ 120.0, top ], top ]
+
+    func keep_in [ pb: rect ]
+        ar : pip_aspect[ inst ]
+        if [ inst.pip_w <= 0.0 ]
+            inst.pip_w = min[ pb.w * 0.3, pb.h * 0.45 * ar ]
+        inst.pip_w = fit_width[ inst.pip_w, pb ]
+        h : inst.pip_w / ar
+        inst.pip_r = clamp[ inst.pip_r, 0.0,
+                            max[ pb.w - inst.pip_w, 0.0 ] ]
+        inst.pip_b = clamp[ inst.pip_b, 0.0, max[ pb.h - h, 0.0 ] ]
+
+    func on_state [ m: i32 ]
+        if [ inst && parent && parent.bounds ]
+            keep_in[ parent.bounds ]
+            if [ inst.pip_sw <= 0.0 ]
+                inst.pip_sr = inst.pip_r
+                inst.pip_sb = inst.pip_b
+                inst.pip_sw = inst.pip_w
+            el
+                ff : ux.frame_factor
+                inst.pip_sr = filter_n[ inst.pip_sr, inst.pip_r, 0.3,
+                                         ff ]
+                inst.pip_sb = filter_n[ inst.pip_sb, inst.pip_b, 0.3,
+                                         ff ]
+                inst.pip_sw = filter_n[ inst.pip_sw, inst.pip_w, 0.3,
+                                         ff ]
+            area = Region [ pip_at[ inst ] ]
+            pristine = false
+        super.on_state[ m ]
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds || !inst ]
+            return
+        cv : w.screen
+        inst.draw_fitted[ cv, rect [ x: 0.0, y: 0.0, w: bounds.w,
+                                     h: bounds.h ] ]
+        cv.fill_color[ rgba [ '#0000' ] ]
+        cv.stroke_color[ rgba [ '#ffffff30' ] ]
+        cv.stroke_width[ 1.0 ]
+        cv.stroke_offset[ -0.5 ]
+        cv.rounded_rect[ 0.0, 0.0, bounds.w, bounds.h, 0.0, 0.0, 0.0,
+                         0.0 ]
+        cv.paint[]
+        cv.stroke_width[ 0.0 ]
+        cv.stroke_offset[ 0.0 ]
+        ux.will_animate = true
+
+    func edges_at [ p: vec2f ] -> i32
+        if [ !bounds ] return 0
+        g : f32 [ 8.0 ]
+        s : i32 [ 0 ]
+        if [ p.x < g ] s |= 1
+        if [ p.y < g ] s |= 2
+        if [ p.x > bounds.w - g ] s |= 4
+        if [ p.y > bounds.h - g ] s |= 8
+        return s
+
+    func cursor_for [ s: i32 ]
+        kind : i32 [ 0 ]
+        if [ s == 1 || s == 4 ] kind = 1
+        if [ s == 2 || s == 8 ] kind = 2
+        if [ s == 3 || s == 12 ] kind = 5
+        if [ s == 6 || s == 9 ] kind = 6
+        ux.seam_cursor[ kind ]
+
+    func on_press [ ev: Event ]
+        ev.no_default = true
+        ev.stop[]
+        if [ !inst ] return
+        grab = vec2f [ ux.mouse.x, ux.mouse.y ]
+        from_r = inst.pip_r
+        from_b = inst.pip_b
+        from_w = inst.pip_w
+        side = edges_at[ ev.mouse.pos ]
+        dragging = true
+        moved = false
+        set_capture[]
+
+    func on_move [ ev: Event ]
+        if [ !dragging ]
+            cursor_for[ edges_at[ ev.mouse.pos ] ]
+            return
+        if [ !inst || !parent || !parent.bounds ] return
+        dx : ux.mouse.x - grab.x
+        dy : ux.mouse.y - grab.y
+        if [ !moved && abs[ dx ] + abs[ dy ] < 4.0 ] return
+        moved = true
+        pb : parent.bounds
+        ar : pip_aspect[ inst ]
+        old_h : from_w / ar
+        if [ side == 0 ]
+            inst.pip_r = from_r - dx
+            inst.pip_b = from_b - dy
+        el
+            left : pb.w - from_r - from_w
+            upper : pb.h - from_b - old_h
+            nw : f32 [ 0.0 ]
+            if [ (side & 4) != 0 ] nw = from_w + dx
+            if [ (side & 1) != 0 ] nw = from_w - dx
+            if [ (side & 8) != 0 ] nw = max[ nw, (old_h + dy) * ar ]
+            if [ (side & 2) != 0 ] nw = max[ nw, (old_h - dy) * ar ]
+            nw = fit_width[ nw, pb ]
+            nh : nw / ar
+            l : ((side & 1) != 0) ? left + from_w - nw : left
+            t : ((side & 2) != 0) ? upper + old_h - nh : upper
+            inst.pip_w = nw
+            inst.pip_r = pb.w - l - nw
+            inst.pip_b = pb.h - t - nh
+        keep_in[ pb ]
+        ux.will_animate = true
+
+    func on_release [ ev: Event ]
+        ev.no_default = true
+        ev.stop[]
+        dragging = false
+        ux.release_capture[ a ]
+        ux.seam_cursor[ 0 ]
+        if [ moved ] return
+        expand*[]
+
+    func expand []
+        return
+
+expect func t_preview [] -> bool
+    app : AppView [ aw: 1600, ah: 900,
+        pip_w: 800.0, pip_r: 700.0, pip_b: 300.0 ]
+    pv : PipView [ inst: app ]
+    pv.keep_in[ rect [ x: 0.0, y: 0.0, w: 640.0, h: 360.0 ] ]
+    if [ app.pip_w != 640.0 || app.pip_r != 0.0 ] return false
+    app.pip_w = 1.0
+    pv.keep_in[ rect [ x: 0.0, y: 0.0, w: 640.0, h: 360.0 ] ]
+    return app.pip_w == 120.0 && app.pip_b == 0.0

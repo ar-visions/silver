@@ -1,0 +1,4 @@
+extend imod
+
+func add_hits [ item: Named, amount: i64 ]
+    item.hits += amount

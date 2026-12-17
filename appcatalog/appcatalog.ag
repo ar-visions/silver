@@ -1,0 +1,112 @@
+export 0.1.0
+
+import vec
+
+class AppEntry
+    public name    : string
+    # Several entries can launch the same module.
+    public args    : string
+    public file    : path
+    public module  : bool
+    public agi     : path
+    public group   : string
+    public built   : path
+    public lib     : path
+    public needed  : string
+    # A store lists its apps under its own entry.
+    public apps    : vec AppEntry
+    public launch  : string
+    public share   : string
+    public host    : string
+    public service : string
+    public opens   : path
+    public widget  : string
+    public serves  : string
+    # Keep every capability in the exported list.
+    public provides : string
+    public startup : string
+    public daemon  : string
+    public store   : bool
+    public login   : string
+    public menus   : string
+    public panel   : string
+    public chords  : string
+    public contains : string
+    public more    : string
+    public form    : bool
+    public note    : bool
+    public sub     : string
+    public agent_pick : string
+    public agent_run  : string
+    # State reported by the selected device.
+    public remote       : bool
+    public remote_on    : bool
+    public remote_built : bool
+
+import Catalog
+
+# Keys start a line in the source or installed metadata.
+func catalog_value [ tx: string, key: string ] -> string
+    if [ !tx ] return ''
+    k : '{key} '
+    at : i32 [ 0 ]
+    if [ !tx.starts_with[ k ] ]
+        pos : tx.index_of[ '\n{k}' ]
+        if [ pos < 0 ] return ''
+        at = pos + 1
+    at += k.count
+    rest : tx.mid[ at, tx.count - at ]
+    stop : rest.index_of[ '\n' ]
+    if [ stop >= 0 ] return rest.mid[ 0, stop ].trim[]
+    return rest.trim[]
+
+func catalog_first [ value: string, bare: bool ] -> string
+    start : value.index_of[ "'" ]
+    if [ start < 0 ] return (bare) ? value : ''
+    tail : value.mid[ start + 1, value.count - start - 1 ]
+    stop : tail.index_of[ "'" ]
+    return (stop >= 0) ? tail.mid[ 0, stop ] : tail
+
+func agi_word [ tx: string, key: string ] -> string
+    return catalog_first[ catalog_value[ tx, '{key}:' ], true ]
+
+func source_word [ tx: string, key: string ] -> string
+    return catalog_first[ catalog_value[ tx, key ], false ]
+
+# A quoted command can contain commas.
+func source_words [ tx: string, key: string ] -> vec string
+    words : vec string []
+    parts : catalog_value[ tx, key ].split[ "'" ]
+    for [ i: i32 1, i < parts.count, i += 2 ]
+        words.push[ parts[ i ] ]
+    return words
+
+func export_words [ tx: string ] -> vec string
+    words : vec string []
+    if [ !tx ] return words
+    for [ part: string ] in tx.split[ "," ]
+        w : part.trim[]
+        if [ w.starts_with[ "[" ] ] w = w.mid[ 1, w.count - 1 ].trim[]
+        if [ w.ends_with[ "]" ] ] w = w.mid[ 0, w.count - 1 ].trim[]
+        if [ w.count >= 2
+            && w.starts_with[ "'" ] && w.ends_with[ "'" ] ]
+            w = w.mid[ 1, w.count - 2 ]
+        if [ w.count > 0 ] words.push[ w ]
+    return words
+
+expect func t_app_catalog [] -> bool
+    agi : string {
+        module: demo
+        provides: ['gaze', 'head']
+        jobs: ['show a,b', 'build']
+    }
+    app : AppEntry [ name: agi_word[ agi, 'module' ],
+        provides: catalog_value[ agi, 'provides:' ] ]
+    caps : export_words[ app.provides ]
+    jobs : source_words[ agi, 'jobs:' ]
+    src : "export software ['games']"
+    return app.name == 'demo' && agi_word[ agi, 'mode' ] == ''
+        && caps.count == 2 && caps[ 1 ] == 'head'
+        && jobs.count == 2 && jobs[ 0 ] == 'show a,b'
+        && source_word[ src, 'export software' ] == 'games'
+        && export_words[ '[]' ].count == 0

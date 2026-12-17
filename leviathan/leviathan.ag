@@ -1,0 +1,167 @@
+import vec
+import img
+import gltf
+import trinity
+import devices
+import <math.h>
+import Light
+import Glow
+
+func creature [] -> GltfModel
+    return GltfModel.open[ path 'models/leviathan.glb' ]
+
+# Both lenses use the 36 mm sensor in Leviathan.blend.
+func sea_lens [ close: bool, ratio: f32 ] -> mat4f
+    focal : (close) ? 28.899082 : 42.608334
+    span : min[ 872.0/607, ratio ]
+    # Leave 5% of the full view for the tail stroke.
+    if [ !close ] span *= 0.95
+    angle : 2*atan[ 18.0 / (span*focal) ]
+    lens : mat4f.perspective[ angle, ratio, 0.1, 320 ]
+    lens.m[ 5 ] = 0.0 - lens.m[ 5 ]
+    if [ !close ]
+        lens.m[ 8 ] = 0.25350636*span/ratio
+        lens.m[ 9 ] = 0.1315836*span
+    return lens
+
+class SeaRenderer
+    public skin : Photophore
+    mutable sea : Ocean
+    mutable passes : vec Render
+    public ocean_view : Render
+
+    func register_pass [ w: Window, host: element, layer: Render ]
+        # Shader inputs change after the automatic pass.
+        layer.skip = true
+        layer.owner = host
+        w.element_targets[ 'sea_{host.id}_{passes.count}' ] = layer
+        passes.push[ layer ]
+
+    public func setup [ w: Window, host: element, size: f32 ]
+        mesh : creature[]
+        expect mesh, 'Could not load models/leviathan.glb'
+        passes = vec Render []
+        skin = Photophore [ vk: w.vk, name: 'leviathan' ]
+        body : Model [ vk: w.vk, w: w, id: mesh, s: skin,
+            cull_none: true ]
+        body.blend = BlendState []
+        field : Render [ vk: w.vk, w: w, wscale: size, hdr: true,
+            use_depth: true, tag: 'body', models: [ body ],
+            clear_color: vec4f [ 0, 0, 0, 0 ] ]
+        register_pass[ w, host, field ]
+        source : field.color
+        scale : size*0.5
+        for [ i: i32 0, i < 5, i += 1 ]
+            blur : Scatter [ vk: w.vk, name: 'leviathan-scatter' ]
+            blur.extract = (i == 0) ? 1.0 : 0.0
+            tap : Model [ vk: w.vk, w: w, s: blur, cull_none: true,
+                samplers: map Au[string] [ 'color': source ] ]
+            layer : Render [ vk: w.vk, w: w, wscale: scale,
+                hdr: true, tag: 'scatter', models: [ tap ] ]
+            register_pass[ w, host, layer ]
+            source = layer.color
+            scale *= 0.5
+        sea = Ocean [ vk: w.vk, name: 'leviathan-ocean' ]
+        out : Model [ vk: w.vk, w: w, s: sea, cull_none: true,
+            samplers: map Au[string] [ 'color': field.color,
+                'normal': passes[ 2 ].color,
+                'height': passes[ 4 ].color, 'ao': source ] ]
+        ocean_view = Render [ vk: w.vk, w: w,
+            wscale: min[ size, 1.0 ], tag: 'water', models: [ out ] ]
+        register_pass[ w, host, ocean_view ]
+
+    public func paint [ seconds: f32, glow: f32 ]
+        skin.time = seconds
+        sea.time = seconds
+        sea.glow = glow
+        for [ layer: Render ] in passes
+            layer.update[]
+            layer.draw[]
+            layer.seal[]
+
+element DeepWater
+    public closeup : bool
+    public direct : bool
+    public seconds : f32
+    style : CSS {
+        area: l0 t0 r0 b0
+    }
+    mutable water : SeaRenderer
+
+    func camera [ close: bool ]
+        eye : vec3f [ -42.187027, -103.62719, 110.13928 ]
+        up : vec3f [ 0.5838592, 0.4676488, 0.6636362 ]
+        target : vec3f [ 0, 0, 0 ]
+        if [ close ]
+            eye = vec3f [ -12.545601, -30.694651, 36.787483 ]
+            up = vec3f [ 0.7479884, 0.4122115, 0.5201875 ]
+            target = vec3f [ -4.462243, 1.654995, -0.470534 ]
+        skin : water.skin
+        skin.follow = (close) ? 0.72 : 0.0
+        skin.model = mat4f.identity[]
+        skin.view = mat4f.look_at[ eye, target, up ]
+        skin.proj = sea_lens[ close, bounds.w/bounds.h ]
+        range : (close) ? 70.0 : 157.0
+        skin.eye = vec4f [ eye.x, eye.y, eye.z, 1.0/range ]
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen ] return
+        if [ bounds.w < 1 || bounds.h < 1 ] return
+        cv : Canvas [ w.screen ]
+        if [ !water ]
+            water = SeaRenderer []
+            water.setup[ w, a, 2.0 ]
+        camera[ closeup ]
+        water.paint[ seconds, (direct) ? 0.0 : 1.0 ]
+        cv.draw_image[ water.ocean_view.color, rect [ x: 0, y: 0,
+            w: bounds.w, h: bounds.h ] ]
+
+element leviathan : trinity
+    width : i32 [ 1308 ]
+    height : i32 [ 911 ]
+    public title : string [ 'Leviathan' ]
+    persist closeup : bool
+    persist direct : bool
+    persist paused : bool
+    persist seconds : f32
+    mutable tick : i64
+
+    public func on_frame [ w: Window ]
+        if [ !paused ] w.will_animate = true
+        now : epoch_micros[]
+        if [ tick > 0 && !paused ]
+            dt : (now - tick)/1000000.0
+            if [ w.fixed_dt > 0 ] dt = w.fixed_dt
+            seconds += min[ dt, 0.25 ]
+        tick = now
+
+    public func on_key [ ev: Event ]
+        if [ ev.key.state != 1 ] return
+        key : ev.key.unicode
+        if [ key == 'V' ] closeup = !closeup
+        if [ key == 'B' ] direct = !direct
+        if [ key == ' ' ]
+            paused = !paused
+            tick = 0
+
+    public func render [] -> Elements
+        return Elements [ 'sea': DeepWater [
+            animated: !paused, closeup: closeup,
+            direct: direct, seconds: seconds ] ]
+
+expect func t_creature [] -> bool
+    mesh : creature[]
+    if [ !mesh || mesh.meshes.count != 1 ] return false
+    prim : mesh.meshes[ 0 ].primitives[ 0 ]
+    count : mesh.accessors[ prim.indices ].count
+    if [ !count || count % 3 ] return false
+    for [ value: @i64, key: string ] in prim.attributes
+        data : mesh.accessors[ value[ 0 ] ]
+        if [ data.count != mesh.accessors[ 0 ].count ] return false
+    return prim.attributes.count == 4
+
+expect func t_lens [] -> bool
+    view : sea_lens[ true, 872.0/607 ]
+    p : view.mul_v4[ vec4f [ 436, 303.5, -700, 1 ] ]
+    return abs[ p.x/p.w - 1 ] < 0.0001
+        && abs[ p.y/p.w + 1 ] < 0.0001

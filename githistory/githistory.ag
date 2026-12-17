@@ -1,0 +1,188 @@
+export 0.1.0
+
+import vec
+import trinity
+import nodelist
+import <math.h>
+    -lm
+
+class GitRow
+    public is_branch : bool
+    public current   : bool
+    public hash      : string
+    public text      : string
+    public when      : string
+
+Layer GitLayer
+    label_size   : f32
+    public row_spacing  : f32
+    public sel_color    : string
+    public sel_grad     : string
+    public sel_glow     : string
+    public sel_text     : string
+    public branch_color : string
+    public text_color   : string
+    public hash_color   : string
+    public tag_color    : string
+
+    func draw [ cv: Canvas ]
+        gl : cast GitList [ parent ]
+        if [ !gl ] return
+        if [ !gl.rows ] gl.refresh*[]
+        cv.font_size[ i32[ round[ label_size * ux_unit[ gl.ux ] ] ] ]
+        spacing : (row_spacing > 0.0) ? row_spacing : 1.0
+        lh : cv.get_line_height[] * spacing
+        n : gl.row_count[]
+        gl.row_height   = lh
+        gl.content_y    = bounds.y
+        gl.content_h    = lh * n
+        gl.view_h       = bounds.h
+        gl.scroll_speed = lh * 2.0
+        left : bounds.x
+        top : bounds.y
+        wtx : cv.transform_tx[]
+        wty : cv.transform_ty[]
+        cv.set_crop[ wtx + bounds.x, wty + bounds.y,
+                     wtx + bounds.x + bounds.w,
+                     wty + bounds.y + bounds.h ]
+        cv.stroke_width[ 0.0 ]
+        hash_w : f32 [ 96.0 ]
+        tag_w : bounds.w * 0.30
+        if [ gl.hovered && gl.bounds ]
+            y_at : gl.cursor_pos.y * gl.bounds.h + gl.scroll.y
+            gl.hover = gl.row_at[ y_at ]
+        hi : (gl.hovered && gl.hover >= 0) ? gl.hover : gl.sel
+        for [ i: i32 0, i < n, i += 1 ]
+            y : top + lh * i - gl.scroll.y
+            if [ y + lh < bounds.y ] continue
+            if [ y > bounds.y + bounds.h ] break
+            r : gl.rows[ i ]
+            if [ i == hi ]
+                cv.save[]
+                cv.rounded[ 6.0, 6.0, 6.0, 6.0 ]
+                cv.stroke_width[ 0.0 ]
+                cv.fill_color[ (sel_color) ? sel_color : '#ff6a2e55' ]
+                if [ sel_grad ]
+                    cv.fill_grad[ sel_grad ]
+                    cv.fill_color_pos[ left + 1.0, y + 1.0 ]
+                    cv.fill_grad_pos[ left + 1.0, y + lh - 1.0 ]
+                if [ sel_glow ]
+                    cv.box_shadow[ sel_glow, 0.0, 0.0, 7.0, 0.0, true ]
+                cv.rect_to[ left + 1.0, y + 1.0, bounds.w - 2.0,
+                            lh - 2.0 ]
+                cv.paint[]
+                cv.restore[]
+            hot : i == hi && sel_text
+            if [ r.is_branch ]
+                cv.fill_color[
+                    (hot) ? sel_text
+                    : ((branch_color) ? branch_color : '#6fb3ff') ]
+                cv.draw_text[ r.text,
+                    rect [ x: left + 12.0, y: y, w: bounds.w * 0.62,
+                           h: lh ],
+                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.ellipsis, null, true ]
+                cv.fill_color[ (tag_color) ? tag_color : '#77708a' ]
+                cv.draw_text[ 'branch',
+                    rect [ x: left + bounds.w - tag_w - 12.0, y: y,
+                           w: tag_w, h: lh ],
+                    vec2f [ 1.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.clip, null, true ]
+            el
+                cv.fill_color[ (hash_color) ? hash_color : '#8f86a8' ]
+                cv.draw_text[ r.hash,
+                    rect [ x: left + 12.0, y: y, w: hash_w, h: lh ],
+                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.clip, null, true ]
+                cv.fill_color[
+                    (hot) ? sel_text
+                    : ((text_color) ? text_color : '#d8d4e8') ]
+                cv.draw_text[ r.text,
+                    rect [ x: left + 12.0 + hash_w, y: y,
+                           w: bounds.w - hash_w - tag_w - 36.0, h: lh ],
+                    vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.ellipsis, null, true ]
+                cv.fill_color[ (tag_color) ? tag_color : '#77708a' ]
+                cv.draw_text[ r.when,
+                    rect [ x: left + bounds.w - tag_w - 12.0, y: y,
+                           w: tag_w, h: lh ],
+                    vec2f [ 1.0, 0.5 ], vec2f [ 0.0, 0.0 ],
+                    Overflow.clip, null, true ]
+        cv.clear_crop[]
+
+NodeList GitList
+    style : CSS {
+        area: l0 t0 r0 b0
+        layers.content: GitLayer
+            area: l8px t6px r8px b6px
+            label_size: 16
+            row_spacing: 1.35
+            branch_color: #6fb3ff
+            text_color: #d8d4e8
+            hash_color: #8f86a8
+            tag_color: #77708a
+            sel_color: #ff6a2e55
+            sel_grad: #c0381844
+            sel_glow: #ff8a3a99
+            sel_text: #ffe6d2
+    }
+    mutable rows  : vec GitRow
+    mutable hover : i32 [ -1 ]
+
+    func on_move [ ev: Event ]
+        idx : row_at[ ev.mouse.pos.y ]
+        if [ idx == hover ] return
+        hover = idx
+        pristine = false
+        ux.will_animate = true
+
+    func row_count [] -> i32
+        return (rows) ? rows.count : 0
+
+    func row_label [ i: i32 ] -> string
+        if [ i < 0 || i >= row_count[] ] return ''
+        row : rows[ i ]
+        if [ row.is_branch ] return row.text
+        return '{row.hash} {row.text}'
+
+    func revision [ i: i32 ] -> string
+        if [ i < 0 || i >= row_count[] ] return ''
+        row : rows[ i ]
+        return (row.is_branch) ? row.text : row.hash
+
+    func refresh []
+        return
+
+    # Tabs separate hash, subject and age.
+    func populate [ branches: vec string, commits: vec string,
+                    chosen: string ]
+        rows = vec GitRow []
+        sel = -1
+        hover = -1
+        for [ branch: string ] in branches
+            nm : branch.trim[]
+            cur : nm.starts_with[ '* ' ]
+            if [ cur ] nm = nm.mid[ 2, nm.count - 2 ].trim[]
+            if [ nm.count == 0 ] continue
+            rows.push[ GitRow [ is_branch: true,
+                current: cur, text: nm ] ]
+        for [ entry: string ] in commits
+            f : entry.split[ '\t' ]
+            if [ f.count < 2 ] continue
+            rows.push[ GitRow [ hash: f[ 0 ], text: f[ 1 ],
+                when: (f.count > 2) ? f[ 2 ] : '' ] ]
+        for [ i: i32 0, i < rows.count, i += 1 ]
+            if [ revision[ i ] == chosen ]
+                sel = i
+                break
+        pristine = false
+
+expect func t_history_rows [] -> bool
+    rows : GitList [ row_height: 20.0, view_h: 40.0, content_y: 6.0 ]
+    rows.populate[ vec string [] [ '* main', 'topic' ],
+        vec string [] [ 'abc123\tExample\t1 day ago' ], 'topic' ]
+    if [ rows.sel != 1 || !rows.rows[ 0 ].current ] return false
+    rows.scroll.y = 40.0
+    return rows.row_at[ 48.0 ] == 2 && rows.row_at[ 8.0 ] == -1
+        && rows.revision[ 2 ] == 'abc123'
+        && rows.row_label[ 2 ] == 'abc123 Example'

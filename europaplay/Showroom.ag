@@ -1,0 +1,205 @@
+extend europaplay
+
+FINISHES : i32 [ 7 ]
+DOCK_PITCH : f32 [ 150.0 ]
+LIFT_SECONDS : f32 [ 0.23 ]
+
+func finish_for [ slot: i32, studio: f32 ] -> vec4f
+    if [ slot == 0 ] return vec4f [ 0.9, 0.94, 1.0, studio ]
+    if [ slot == 1 ] return vec4f [ 1.0, 0.61, 0.035, studio ]
+    if [ slot == 2 ] return vec4f [ 1.0, 0.108, 0.023, studio ]
+    if [ slot == 3 ] return vec4f [ 1.0, 0.046, 0.24, studio ]
+    if [ slot == 4 ] return vec4f [ 0.49, 0.104, 0.99, studio ]
+    if [ slot == 5 ] return vec4f [ 0.036, 0.3, 1.0, studio ]
+    return vec4f [ 0.02, 0.91, 0.72, studio ]
+
+func dock_slot [ wide: f32, high: f32, x: f32, y: f32,
+    chosen: i32 ] -> i32
+    u : min[ wide / 1280.0, high / 720.0 ]
+    if [ u <= 0.0 || y > high - 30*u ] return -1
+    t : (x - wide * 0.5) / (u * DOCK_PITCH) + FINISHES * 0.5
+    if [ t < 0 || t >= FINISHES ] return -1
+    slot : i32 [ t ]
+    top : (slot == chosen) ? 176.0 : 120.0
+    if [ y < high - top*u ] return -1
+    return slot
+
+func studio_lens [ angle: f32, aspect: f32 ] -> mat4f
+    lens : mat4f.perspective[ angle, aspect, 0.08, 140.0 ]
+    lens.m[ 5 ] = 0.0 - lens.m[ 5 ]
+    return lens
+
+func turn_car [ yaw: f32, roll: f32, z: f32 ] -> mat4f
+    pose : mat4f.identity[]
+    pose = pose.translate[ vec3f [ 0.0, 0.0, z ] ]
+    pose = pose.rotate[ quatf [ vec4f [ 0.0, 0.0, 1.0, yaw ] ] ]
+    return pose.rotate[ quatf [ vec4f [ 0.0, 1.0, 0.0, roll ] ] ]
+
+class DockCar
+    public coat : RosePaint
+    public preview : Render
+    public phase : f32
+    public lift : f32
+
+    func animate [ chosen: bool, dt: f32 ]
+        goal : (chosen) ? 1.0 : 0.0
+        preview.skip = phase == goal
+        if [ preview.skip ] return
+        if [ phase < 0.0 ]
+            phase = goal
+        el [ chosen ]
+            phase = min[ 1.0, phase + dt / LIFT_SECONDS ]
+        el
+            phase = max[ 0.0, phase - dt / LIFT_SECONDS ]
+        lift = ease_in[ phase ]
+        coat.model = turn_car[ 0.4*lift, -0.19*lift, 0.0 ]
+        preview.update[]
+
+func showroom_mesh [] -> GltfModel
+    mesh : GltfModel.open[ race_file[ 'rosewing-showroom.glb' ] ]
+    expect mesh, 'Run europatrack/play first'
+    return mesh
+
+class Showroom
+    public stage : Render
+    mutable mirror : Render
+    mutable ice : IceShelf
+    mutable hero : RosePaint
+    mutable reflected : RosePaint
+    mutable cars : vec DockCar
+    mutable last_time : f32
+    mutable marker : f32
+
+    # Share one geometry buffer across all nine views.
+    func share_car [ target: Render, paint: RosePaint ]
+        source : mirror.models[ 0 ]
+        shared : source.pipelines[ 0 ]
+        pipe : Pipeline [ w: target.w, vk: target.vk, r: target,
+            name: 'rosewing', s: paint, vbo: shared.vbo,
+            default_model: shared.default_model, cull_none: true,
+            samplers: source.samplers ]
+        model : Model [ w: target.w, vk: target.vk, s: paint,
+            id: source.id, samplers: source.samplers, cull_none: true ]
+        model.r = target
+        model.pipelines = vec Pipeline [] [ pipe ]
+        target.models.push[ model ]
+
+    func setup [ cv: Canvas, w: Window, host: element,
+        body: Rosewing ]
+        reflected = RosePaint [ vk: cv.vk, name: 'europa-car' ]
+        copy : body.model[ w, reflected, showroom_mesh[] ]
+        mirror = Render [ vk: cv.vk, w: w, width: 1152,
+            height: 648, use_depth: true, tag: 'reflection',
+            models: [ copy ] ]
+        mirror.owner = host
+        w.element_targets[ 'reflection_{host.id}' ] = mirror
+        ice = IceShelf [ vk: cv.vk, name: 'europa-ice' ]
+        hero = RosePaint [ vk: cv.vk, name: 'europa-car' ]
+        base : Model [ vk: cv.vk, w: w, s: ice, cull_none: true,
+            samplers: map Au[string] [ 'color': mirror.color ] ]
+        stage = Render [ vk: cv.vk, w: w, wscale: 2.0,
+            use_depth: true, tag: 'showroom', models: [ base ] ]
+        share_car[ stage, hero ]
+        stage.owner = host
+        w.element_targets[ 'showroom_{host.id}' ] = stage
+        cars = vec DockCar []
+        eye : vec3f [ -11.5, 5.9, 5.8 ]
+        aim : vec3f [ 0.0, -0.39, 1.02 ]
+        view : mat4f.look_at[ eye, aim, vec3f [ 0.0, 0.0, 1.0 ] ]
+        lens : studio_lens[ 0.38, 1.777778 ]
+        for [ i: i32 0, i < FINISHES, i += 1 ]
+            paint : RosePaint [ vk: cv.vk, name: 'europa-car' ]
+            paint.view = view
+            paint.proj = lens
+            paint.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
+            paint.finish = finish_for[ i, 1.0 ]
+            tex : Render [ vk: cv.vk, w: w, width: 448, height: 252,
+                use_depth: true, tag: 'dock', models: vec Model [] ]
+            share_car[ tex, paint ]
+            tex.owner = host
+            w.element_targets[ 'dock_{host.id}_{i}' ] = tex
+            cars.push[ DockCar [ coat: paint, preview: tex,
+                phase: -1.0 ] ]
+
+    func hide []
+        stage.skip = true
+        mirror.skip = true
+        for [ item: DockCar ] in cars
+            item.preview.skip = true
+
+    func display_car [ game: europaplay, aspect: f32 ]
+        clock : game.show_time
+        z : 0.42 + 0.04*sin[ clock*1.55 ]
+        spin : game.azimuth - 0.39 + 0.18*sin[ clock*0.34 ]
+        pose : turn_car[ spin, 0.0, z ]
+        pose = pose.translate[ vec3f [ 0.0, 0.59, 0.0 ] ]
+        eye : vec3f [ -10.0, -8.0, 3.0 ]
+        aim : vec3f [ 0.085, -0.16, 0.42 ]
+        up : vec3f [ 0.0, 0.0, 1.0 ]
+        view : mat4f.look_at[ eye, aim, up ]
+        fov : 2.0 * atan[ 0.273 * max[ 1.0, 1.777778 / aspect ] ]
+        lens : studio_lens[ fov, aspect ]
+        hero.view = view
+        hero.model = pose
+        hero.proj = lens
+        hero.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
+        hero.finish = finish_for[ game.choice, 1.0 ]
+        reflected.view = view.scale[ vec3f [ 1.0, 1.0, -1.0 ] ]
+        reflected.eye = vec4f [ eye.x, eye.y, 0.0 - eye.z, 1.0 ]
+        reflected.model = pose
+        reflected.proj = lens
+        reflected.finish = hero.finish
+        ice.view = view
+        ice.proj = lens
+        ice.eye = hero.eye
+        ice.car = pose
+        ice.tint = hero.finish
+        ice.time = clock
+
+    func draw [ cv: Canvas, game: europaplay, wide: f32, high: f32 ]
+        stage.skip = false
+        mirror.skip = false
+        display_car[ game, wide / high ]
+        u : min[ wide / 1280.0, high / 720.0 ]
+        dt : clamp[ game.show_time - last_time, 0.0, 0.1 ]
+        pos : (game.choice - FINISHES / 2) * DOCK_PITCH
+        if [ last_time == 0.0 ] marker = pos
+        marker += (pos - marker) * (1.0 - exp[ -19.0*dt ])
+        last_time = game.show_time
+        ice.flight = vec4f [ wide / u, high / u, marker, DOCK_PITCH ]
+        mirror.update[]
+        stage.update[]
+        cv.draw_image[ stage.color, rect [ x: 0.0, y: 0.0,
+            w: wide, h: high ] ]
+        for [ i: i32 0, i < FINISHES, i += 1 ]
+            item : cars[ i ]
+            item.animate[ i == game.choice, dt ]
+            x : wide * 0.5 + (i - FINISHES / 2) * DOCK_PITCH * u
+            x -= 5.4 * item.lift * u
+            y : high - (90.0 + 31.0*item.lift)*u
+            width : (143.0 + 96.0*item.lift)*u
+            height : width * 0.5625
+            cv.draw_image[ item.preview.color,
+                rect [ x: x - width*0.5, y: y - height*0.5,
+                    w: width, h: height ] ]
+
+expect func t_showroom_mesh [] -> bool
+    mesh : showroom_mesh[]
+    if [ mesh.meshes.count != 1 ] return false
+    parts : mesh.meshes[ 0 ].primitives
+    if [ parts.count != 1 ] return false
+    count : mesh.accessors[ parts[ 0 ].indices ].count
+    return count % 3 == 0 && count >= 2000000*3
+
+expect func t_dock [] -> bool
+    for [ i: i32 0, i < FINISHES, i += 1 ]
+        x : 640.0 + (i - FINISHES / 2)*DOCK_PITCH
+        if [ dock_slot[ 1280, 720, x, 620, 3 ] != i ] return false
+        if [ dock_slot[ 640, 360, x/2, 305, 3 ] != i ] return false
+        if [ dock_slot[ 1920, 720, x+320, 620, 3 ] != i ]
+            return false
+    return dock_slot[ 1280, 720, 15, 640, 3 ] < 0
+        && dock_slot[ 1280, 720, 640, 408, 3 ] < 0
+        && dock_slot[ 1280, 720, 640, 712, 3 ] < 0
+        && dock_slot[ 1280, 720, 1090, 555, 3 ] < 0
+        && dock_slot[ 1280, 720, 1090, 555, 6 ] == 6

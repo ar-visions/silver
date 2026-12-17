@@ -1,0 +1,583 @@
+extend europaplay
+
+ModelViewProject RaceLight
+    mutable eye : vec4f
+    mutable flight : vec4f
+    mutable strike : vec4f
+    mutable drift : vec2f
+
+    func alloy [ ray: vec3f, mill: float, cave: float ]
+        -> FragGLSL vec3f {
+        float sky=clamp(.53+.56*ray.z,0.,1.);
+        vec3 low=vec3(.173,.18,.219);
+        vec3 high=vec3(.726,.789,.87);
+        vec3 c=mix(low,high,sky);
+        float ridge=ray.z+.18*ray.y-.12*ray.x+.016*mill;
+        float sun=max(0.,dot(ray,normalize(vec3(-.8,.25,.62))));
+        float streak=exp(-17.*abs(ridge-.31));
+        streak+=.8*exp(-34.*abs(ridge+.24));
+        c+=vec3(.96,.74,.54)*pow(sun,11.);
+        c+=vec3(.58,.64,.72)*streak;
+        c*=.94+.18*mill+.083*cos(8.*ray.y+4.*ray.x);
+        return c*mix(vec3(1.),vec3(.31,.48,.57),cave);
+    }
+
+    func fastener [ d: float, radius: float, blur: float ]
+        -> FragGLSL vec3f {
+        float edge=abs(d-radius);
+        float f=.01+min(.025,blur);
+        float ring=exp(-edge/f);
+        float core=1.-smoothstep(.0,radius+f,d);
+        return vec3(.89,.93,1.)*(.43*ring-.52*core);
+    }
+
+    func beacon [ hue: vec3f, d: float, blur: float ]
+        -> FragGLSL vec3f {
+        float core=1.-smoothstep(-.012,.01+blur,d);
+        float aura=exp(-10.*max(d,0.));
+        return hue*(.55*aura+core*.92)+vec3(.42)*core*core;
+    }
+
+    func marker_span [ d: f32 ] -> FragGLSL float {
+        return mod(d,56.)<14. ? 2.46 : 1.14;
+    }
+
+    # W measures distance past a red bar in metres.
+    func rail_lamps [ d: f32, turn: f32, t: f32 ] -> FragGLSL vec4f {
+        float stripe=mod(d+11.*t+7.,14.)-7.;
+        float size=mix(5.55,2.86,abs(turn));
+        float tip=max(0.,abs(stripe)-size);
+        float span=abs(mod(d,14.)-7.);
+        float end=turn>0. ? 3.42 : marker_span(d);
+        float fade=exp(-1.45*max(0.,span-end));
+        vec3 hue=vec3(1.,.46,.064);
+        if (turn<0. && end>2.) hue=vec3(.04,.7,1.);
+        float cycle=.78+.22*cos(.45*d-6.*t);
+        return vec4(hue*fade*abs(turn)*cycle,tip);
+    }
+
+    func rail_gloss [ at: vec4f, axis: vec4f, side: f32,
+        p: vec3f, n: vec3f, ray: vec3f, t: f32 ] -> FragGLSL vec3f {
+        if (at.w<=0.) return vec3(0.);
+        vec3 y=vec3(axis.xy,0.);
+        vec3 v=at.xyz-p;
+        float offset=dot(v,y);
+        v-=y*offset;
+        float dist=max(.25,length(v));
+        float along=dot(ray,y);
+        vec3 across=ray-y*along;
+        float reach=max(.07,length(across));
+        vec3 dir=across/reach;
+        float slope=clamp(along/reach,-2.4,2.4);
+        float d=axis.z-offset;
+        float turn=axis.w>1.5 ? 0. : side*axis.w;
+        vec4 red=rail_lamps(d+dist*slope,turn,t);
+        vec4 hot=rail_lamps(d,turn,t);
+        float facing=max(0.,dot(n,v)/dist);
+        float spec=clamp(dot(dir,v)/dist,0.,1.);
+        float blur=.52*pow(spec,21.)+.98*pow(spec,246.);
+        float shine=blur*exp(-1.18*red.w);
+        float fall=1./(1.+.013*dist*dist);
+        vec3 c=vec3(1.,.038,.012)*(.15+shine);
+        c+=vec3(1.,.092,.045)*.26*exp(-.51*hot.w);
+        float core=pow(spec,720.)+.82*pow(spec,245.);
+        c+=vec3(1.,.62,.48)*core*exp(-2.*red.w);
+        vec3 sign=v+vec3(side*vec2(y.y,-y.x)*.96,at.w);
+        float width=max(.25,length(sign));
+        float gleam=clamp(dot(dir,sign)/width,0.,1.);
+        vec3 lit=rail_lamps(d+width*slope,turn,t).rgb;
+        c+=lit*(.71*pow(gleam,32.)+1.74*pow(gleam,226.));
+        c+=hot.rgb*.43;
+        if (axis.w>1.5 || turn<0.) c=c.bgr*vec3(.44,1.7,1.)
+            +vec3(.0,.56,.21)*c.r;
+        return c*fall*(.09+.91*sqrt(facing));
+    }
+
+    func seed [ v: vec2f ] -> FragGLSL float {
+        vec3 p = fract(v.xyx * vec3(.1031, .1030, .0973));
+        p += dot(p, p.yzx + 33.33);
+        return fract((p.x + p.y) * p.z);
+    }
+
+    func noise [ v: vec2f ] -> FragGLSL float {
+        vec2 a = floor(v), f = fract(v);
+        f = f*f*(3.-2.*f);
+        return mix(mix(seed(a),seed(a+vec2(1,0)),f.x),
+            mix(seed(a+vec2(0,1)),seed(a+1.),f.x),f.y);
+    }
+
+    func clouds [ p: vec2f ] -> FragGLSL float {
+        float sum = 0.;
+        for (int i=0; i<5; i++) {
+            sum += exp2(-1.-float(i))*noise(p);
+            p = mat2(1.65,1.28,-1.28,1.65)*p + 7.3;
+        }
+        return sum;
+    }
+
+    func stars [ p: vec2f ] -> FragGLSL float {
+        float f = seed(floor(p));
+        vec2 centre = .18 + .64*fract(vec2(43.7,92.4)*f);
+        float r = length(fract(p) - centre);
+        return pow(f, 28.) * (exp(-175.*r*r)+.16*exp(-8.*r));
+    }
+
+    func fracture [ p: vec2f ] -> FragGLSL float {
+        vec2 q = floor(p);
+        vec2 f = fract(p);
+        vec2 pair = vec2(9.);
+        for (int y=-1; y<=1; y++) {
+            for (int x=-1; x<=1; x++) {
+                vec2 k = vec2(x,y);
+                vec3 h = fract((q+k).xyx*vec3(.1031,.103,.0973));
+                h += dot(h,h.yzx+33.33);
+                vec2 r = fract((h.xx+h.yz)*h.zy);
+                vec2 d = k+.12+.76*r-f;
+                float a = dot(d,d);
+                pair = vec2(min(pair.x,a),min(pair.y,max(pair.x,a)));
+            }
+        }
+        return sqrt(pair.y)-sqrt(pair.x);
+    }
+
+    func paper [] -> FragGLSL float {
+        return (seed(floor(gl_FragCoord.xy))-.5)*.039;
+    }
+
+    func planet [ normal: vec3f ] -> FragGLSL vec3f {
+        vec3 n = normal;
+        if (ubo.strike.z>0.) n.xz=mat2(.95,-.31,.31,.95)*n.xz;
+        float h = n.z + .17*n.x;
+        vec2 p = vec2(n.x, h);
+        vec2 vortex = (p-vec2(.32, -.24))*vec2(1.,2.);
+        float d = length(vortex);
+        float spin = 5.*exp(-30.*d*d);
+        p.y += sin(spin)*vortex.x*.43;
+        p.x -= sin(spin)*vortex.y*.6;
+        vec2 q = vec2(p.x*4.,p.y*13.);
+        q.y += .65*clouds(q)+.18*clouds(q*4.);
+        float fine = clouds(q*vec2(5.,13.));
+        float band = noise(vec2(q.y*1.4,0.))*.45;
+        band += .3*noise(vec2(q.y*4. + fine,11.));
+        band += .14*sin(q.y*2.45) + .39*fine;
+        vec3 sand = vec3(.98,.82,.65);
+        vec3 rust = vec3(.46,.20,.14);
+        vec3 c = mix(rust, sand, smoothstep(.26,.81,band));
+        c += vec3(.12,.1,.13)*smoothstep(.6,.8,fine);
+        c = mix(c, rust*vec3(1.63,1.55,1.),
+            (1.-smoothstep(.09,.16,d))*(.7+.3*fine));
+        vec3 sun = normalize(vec3(-.7,-.1,.55));
+        if (ubo.strike.z>0.) {
+            float facing=dot(n,normalize(vec3(.92,.29,.37)));
+            float lit=smoothstep(-.33,.56,facing);
+            vec3 night=vec3(.132,.174,.164)+.075*band;
+            vec3 ochre=mix(vec3(.49,.37,.22),vec3(1.,.92,.69),
+                smoothstep(.08,.76,band));
+            return mix(night,ochre,lit);
+        }
+        float day = smoothstep(-.24,.74,dot(sun,n));
+        return c*(.09+.91*day)+vec3(.016,.022,.055);
+    }
+
+RaceLight EuropaSky
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        vec2 xy = a_pos.xy;
+        vec4 v = inverse(ubo.proj) * vec4(xy, .5, 1.);
+        ray = transpose(mat3(ubo.view)) * v.xyz;
+        gl_Position = vec4(xy, .999999, 1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v = normalize(ray);
+        vec2 p = vec2(atan(v.x,v.y),asin(v.z));
+        if (ubo.strike.z>0.) {
+            float air=exp(-9.*abs(v.z));
+            float dust=clouds(p*9.);
+            vec3 sky=mix(vec3(.174,.16,.111),vec3(.12,.16,.155),
+                exp(-47.*v.z*v.z));
+            sky+=vec3(.216,.39,.443)*air*(.85+.3*dust);
+            sky+=vec3(1.,.9,.68)*(.12*stars(42.*p)+.2*stars(79.*p));
+            vec3 axis=normalize(vec3(-.164,1.,.24));
+            float r=.05;
+            float mu=dot(v,axis);
+            vec3 limb=v*mu-axis;
+            float d=length(limb)/r;
+            if (mu>0. && d<1.15) {
+                float z=sqrt(max(0.,1.-d*d));
+                vec3 n=limb/r-v*z;
+                vec3 c=planet(n);
+                float edge=exp(-38.*abs(1.-d));
+                float gleam=clamp(.54+.41*n.z+.3*n.x,.04,1.);
+                c+=vec3(1.,.96,.74)*edge*gleam;
+                sky+=vec3(.34,.33,.24)*edge*gleam;
+                sky=mix(sky,c,1.-smoothstep(.984,1.016,d));
+            }
+            fragColor=vec4(sky+paper(),1.);
+            return;
+        }
+        vec3 sky = vec3(.008,.012,.04);
+        float span = v.z-.22-.22*v.x+.15*v.y;
+        float f = clouds(p*6.);
+        float veil = exp(-28.*pow(abs(span+.46*(f-.5)),2.));
+        sky += mix(vec3(.085,.13,.38),vec3(.38,.075,.38),f)
+             * veil*pow(clouds(p*17.)*1.22,2.);
+        sky += vec3(.86,.9,1.)*(stars(46.*p)+.55*stars(93.*p));
+        vec3 axis = normalize(vec3(.54,1.,.12));
+        float mu = dot(v, axis);
+        float r = .377;
+        float hh = mu*mu-1.+r*r;
+        if (mu>0.) {
+            sky += vec3(.68,.38,.22)*exp(-110.*abs(hh))*.32;
+            if (hh>0.) {
+                vec3 n = (v*(mu-sqrt(hh))-axis)/r;
+                vec3 c = planet(n);
+                float rim = exp(-8.*sqrt(hh));
+                c += vec3(.85,.66,.47)*rim*clamp(c.r, .06,.8);
+                sky = mix(sky,c,smoothstep(0.,.0011,hh));
+            }
+        }
+        float haze = exp(-20.*abs(v.z));
+        sky += vec3(.125,.128,.25)*haze;
+        vec2 uv = (ubo.proj*vec4(mat3(ubo.view)*v,0.)).xy;
+        float side = smoothstep(.2, .8, abs(uv.x));
+        float edge = smoothstep(.48, .98, -uv.y);
+        fragColor = vec4(sky*(1.-.69*side*edge),1.);
+    }
+
+RaceLight EuropaRoad
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib bodySpace : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos = a_pos;
+        uv = a_uv;
+        bodySpace = (inverse(ubo.model) * vec4(pos,1.)).xyz;
+        gl_Position = ubo.proj * ubo.view * vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v = normalize(ubo.eye.xyz-pos);
+        vec3 n = normalize(cross(dFdx(pos),dFdy(pos)));
+        if (dot(v,n)<0.) n=-n;
+        float dist = length(ubo.eye.xyz-pos);
+        float facing = abs(dot(n,v));
+        float gloss = pow(1.-facing,3.);
+        float x = mod(uv.x,16.)-1.;
+        float y = uv.y;
+        int id = int(floor(uv.x/16.));
+        vec2 tile = vec2(x,y);
+        float line = abs(fract(x/1.92+.5)-.5)*1.92;
+        float aa = max(fwidth(x),.001);
+        float seam = 1.-smoothstep(.002,.022+aa,line);
+        float stripe = sin(y*1.570796);
+        float streak = noise(tile*vec2(43.,.7));
+        float grain = noise(tile*26.)-.5;
+        float steel = .6+.27*streak+.21*grain+.09*stripe;
+        float edge = .42*gloss+.3*pow(1.-abs(n.z),.5);
+        vec3 blue = vec3(.26,.39,.66);
+        vec3 light = normalize(vec3(-.69,.25,.67));
+        vec3 refl = reflect(-v,n);
+        float sun = pow(max(0.,dot(refl,light)),34.);
+        vec3 c = vec3(.045,.052,.085)*steel;
+        vec3 glow = vec3(.86,.08,.42);
+        if (id==1 || id==5) {
+            c = vec3(.125,.145,.20)*steel + blue*edge*.50;
+            c += vec3(.53,.32,.21)*sun*steel;
+            c += vec3(.09,.05,.11)*streak*gloss;
+            c = mix(c,vec3(.026,.021,.05),.88*seam);
+            c += .13*blue*exp(-120.*abs(line-.03));
+            c += .33*glow*exp(-x*3.)*gloss;
+            if (id==5) c *= vec3(1.22,1.,1.19);
+            if (y<1. || y>767.) {
+                float check = mod(floor(x*2.)+floor(y*2.),2.);
+                c = mix(c,vec3(.8),.77*check);
+            }
+        }
+        if (id==2 || id==7)
+            c = vec3(.21,.24,.34)*steel + blue*edge + sun*.42;
+        if (id==3 || id==4) {
+            vec3 kerb = id==3 ? vec3(.78,.072,.115)
+                              : vec3(.84,.86,.94);
+            float grooves = smoothstep(.1,.3,fract(y*9.));
+            c = kerb*(.79+.12*grooves+.14*grain);
+            c *= .45+.55*abs(n.z);
+            c += blue*edge*.53;
+        }
+        if (id==6) {
+            float wave = noise(tile*6.-vec2(0,ubo.time*1.6));
+            c = mix(vec3(.34,.15,1.),vec3(1.,.18,.63),wave);
+            c += vec3(.52,.52,.7)*smoothstep(.45,.7,wave);
+            c += vec3(.48,.44,.76)*gloss;
+        }
+        if (id==8) {
+            c = vec3(.18,.185,.28)*steel+edge*blue*.46;
+            c += vec3(.42,.04,.28)*exp(-3.4*abs(pos.z-
+                 ubo.model[3].z+.38));
+            c += vec3(.5,.21,.17)*sun;
+            float strip = 1.-smoothstep(.02,.038,abs(x-.071));
+            strip *= 1.-smoothstep(.3,.54,abs(mod(y,4.)-2.));
+            c += glow*strip*(.35+.65*gloss);
+        }
+        vec2 shadow = bodySpace.xy/vec2(2.05,3.52);
+        c *= 1.-.91*exp(-dot(shadow,shadow)-.15*abs(bodySpace.z));
+        float trail = abs(abs(bodySpace.x)-.70);
+        float delta = abs(bodySpace.y+3.5);
+        float heat = exp(-1.5*trail*trail-.4*delta);
+        c += glow*heat*(.32+ubo.flight.x)*exp(-.4*abs(bodySpace.z));
+        c += ubo.flight.y*vec3(.56,.09,.035)*exp(-dist*.09);
+        c *= .78+.22*max(0.,dot(n,light));
+        c = mix(c, vec3(.08,.089,.17),smoothstep(40.,182.,dist));
+        fragColor = vec4(c,1.);
+    }
+
+RaceLight RosePaint
+    mutable finish : vec4f
+    mutable store_depth : f32
+    mutable rail_axis : vec4f
+    mutable rail_left : vec4f
+    mutable rail_right : vec4f
+    attrib relief : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib a_detail : VertexInput [ type:typeid[ vec2f ] ]
+    attrib point : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib coat : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib detail : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        point = a_pos;
+        normal = a_normal;
+        pos = (ubo.model*vec4(point,1.)).xyz;
+        coat = a_uv;
+        detail = a_detail;
+        gl_Position = ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 base = normalize(normal);
+        vec4 texel = vec4(0.);
+        if (ubo.finish.w==0.) texel = texture(relief,detail);
+        vec3 baked = texel.rgb*2.-1.;
+        float weight = smoothstep(.55,.95,dot(base,baked));
+        weight *= 1.-smoothstep(1.02,1.2,length(baked));
+        if (detail==vec2(0.)) weight=0.;
+        vec3 n = normalize(mat3(ubo.model)*mix(base,baked,weight));
+        vec3 v = normalize(ubo.eye.xyz-pos);
+        vec3 h = reflect(-v,n);
+        vec3 sun = normalize(vec3(-.8,.25,.62));
+        vec3 moon = normalize(vec3(.7,-.26,.46));
+        float rim = pow(1.-abs(dot(v,n)),3.5);
+        float d = .19+.42*max(0.,n.z)+.5*max(0.,dot(n,sun));
+        int id = int(coat.x+.5);
+        vec3 paint = vec3(.055,.059,.093);
+        float mask = detail==vec2(0.) ? 0. : texel.a;
+        if (id==1) {
+            float layer = mask>.01 ? min(mask/.7,1.) : 1.;
+            paint = mix(paint,ubo.finish.rgb,layer);
+        }
+        if (id==2) paint = ubo.finish.rgb*vec3(.44,.413,.283);
+        if (id==3) paint = vec3(.035,.055,.084);
+        if (id==4) paint = vec3(.67,.66,.7);
+        if (id==5) {
+            float metal = mask>.01 ? clamp(mask,.06,.66) : .16;
+            paint = vec3(metal,metal*.88,metal+.04);
+        }
+        vec3 c = paint*d;
+        float spec = 1.-.67*coat.y;
+        float key = max(0.,dot(h,sun));
+        float fill = max(0.,dot(h,moon));
+        c += vec3(1.,.72,.61)*pow(key,36.)*spec;
+        c += vec3(.49,.65,1.)*pow(fill,46.)*spec;
+        c += rim*vec3(.64,.73,1.)*(.28+max(0.,n.z));
+        float line = abs(h.z-.08-.13*h.y);
+        c += vec3(.8,.87,1.)*exp(-23.*line)*spec;
+        c += vec3(.64,.03,.38)*exp(-9.*abs(h.z+.42))*spec;
+        c += vec3(.24,.45,.85)*pow(max(h.z,0.),12.)*.44;
+        if (ubo.finish.w>0.) {
+            vec3 shine = c-paint*d;
+            float facing = max(dot(n,vec3(-.54,-.52,.66)),0.);
+            float diffuse = .23+.36*max(0.,n.z)+.25*facing;
+            diffuse += .14*max(0.,dot(sun,n));
+            c = paint*diffuse+shine*vec3(.67,.69,.72);
+            float strip = abs(h.z-.53+.32*h.x);
+            float gloss = exp(-strip*12.)*smoothstep(-.65,.38,h.y);
+            c += vec3(.58,.73,.94)*gloss*spec;
+            c += vec3(.12,.24,.41)*rim;
+            if (id==3) c *= vec3(.63,.7,.74);
+        }
+        if (ubo.strike.z>0.) {
+            vec3 wall=vec3(.13,.46,.72);
+            float ice=clouds(h.xy*9.+ubo.eye.xy*.02);
+            float glint=smoothstep(.39,.74,ice)*.43;
+            c+=wall*(glint+.17)*(.24+rim);
+            c+=vec3(.96,.63,.44)*pow(key,98.);
+            c*=mix(vec3(1.),vec3(.62,.73,.88),ubo.strike.y);
+            if (id==3) c+=wall*ice*.45;
+        }
+        if (ubo.rail_left.w>0. || ubo.rail_right.w>0.) {
+            vec4 axis=ubo.rail_axis;
+            vec3 rail=rail_gloss(ubo.rail_left,axis,-1.,pos,n,h,
+                ubo.time);
+            rail+=rail_gloss(ubo.rail_right,axis,1.,pos,n,h,
+                ubo.time);
+            c*=.72+.13*max(0.,n.z);
+            c+=rail*(.84+.38*spec);
+        }
+        float r = length(vec2(abs(point.x)-.698,point.z-.655));
+        float tail = smoothstep(2.5,3.17,-point.y);
+        float hot = .34+.31*ubo.flight.x;
+        c += vec3(1.,.085,.39)*exp(-8.*r)*tail*hot*2.;
+        float lamp = id==6 ? 1. : 0.;
+        if (id==1 || id==5) lamp = smoothstep(.71,.97,mask);
+        vec3 light = vec3(1.,.36,.61)+ubo.flight.z*.33;
+        light += vec3(.2,.49,.28)*tail*(1.-smoothstep(.07,.12,r));
+        c=mix(c,light,lamp);
+        float skid=abs(ubo.drift.x);
+        float boost=ubo.drift.y;
+        float edge=smoothstep(-.2,.2,point.x*ubo.drift.x);
+        vec3 cyan=vec3(.02,.92,1.);
+        vec3 gold=vec3(1.,.46,.055);
+        float wing=smoothstep(1.3,2.25,abs(point.x))*tail;
+        c+=cyan*wing*skid*(.8+edge);
+        c=mix(c,cyan,.92*skid*lamp);
+        c=mix(c,gold,.94*boost*lamp);
+        c+=gold*boost*tail*exp(-3.*r);
+        if (id==3) c += vec3(.09,.13,.22)*max(h.z,0.);
+        if (ubo.finish.w>0. || id==1) {
+            vec3 excess = max(c-.67,vec3(0.));
+            c += .33*(1.-exp(-excess/.33))-excess;
+        }
+        c *= .63+.37*smoothstep(0.,.56,point.z);
+        if (ubo.strike.x!=0. && ubo.flight.y>0.) {
+            float side=point.x*ubo.strike.x;
+            float amp=smoothstep(0.,.16,ubo.flight.y);
+            float t=floor(ubo.time*36.);
+            vec2 p=vec2(side+point.z*.44,point.y);
+            float z=abs(p.x-1.73-.42*sin(p.y*2.8)
+                -.85*(noise(p*6.+t)-.5)-.33*noise(p*23.+t));
+            float lit=smoothstep(-.8,1.6,side)*amp;
+            z=min(z,abs(p.x-.86+.42*cos(p.y*3.1)
+                +.41*(noise(p*13.-t)-.5)));
+            c+=lit*vec3(.15,.63,1.4)*(.6+exp(-9.*z)*2.);
+            c+=lit*vec3(.86,1.,1.)*exp(-41.*z)*3.;
+        }
+        float alpha = ubo.store_depth>0. ? 1.-gl_FragCoord.z : 1.;
+        fragColor = vec4(clamp(c,0.,1.)*alpha,alpha);
+    }
+
+# Keep the nearest surface at the centre of each sample.
+RaceLight RoseBody
+    mutable crop : vec4f
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        uv=.5+.5*a_pos.xy;
+        vec2 p=ubo.crop.xy+a_pos.xy/ubo.crop.zw;
+        gl_Position=vec4(p,0.,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec2 d=.24*fwidth(uv);
+        vec2 e=vec2(d.x,-d.y);
+        ivec2 size=textureSize(color,0);
+        float depth=texelFetch(color,ivec2(uv*size),0).a;
+        if (depth<=0.) discard;
+        gl_FragDepth=1.-depth;
+        vec4 c=texture(color,uv+d)+texture(color,uv-d)
+            +texture(color,uv+e)+texture(color,uv-e);
+        fragColor=vec4(c.rgb/max(c.a,.000001),1.);
+    }
+
+class Rosewing
+    mutable mesh : GltfModel
+    mutable mirror : GltfModel
+    mutable maps : map Au[string]
+
+    func init []
+        mesh = GltfModel.open[ race_file[ 'rosewing.glb' ] ]
+        mirror = GltfModel.open[ race_file[ 'rosewing-ice.glb' ] ]
+        expect mesh && mirror, 'Run europatrack/play first'
+
+    func normals [] -> Image
+        file : race_file[ 'rosewing-normal.png' ]
+        return Image [ uri: file, linear: true ]
+
+    func model [ w: Window, paint: RosePaint,
+        source: GltfModel ] -> Model
+        if [ !maps ]
+            surface : normals[]
+            expect surface.width > 0, 'Run europatrack/play first'
+            # Eight pixels of padding protect four mip levels.
+            relief : Texture [ vk: w.vk, w: w, sampler: surface,
+                linear: true, mip_levels: 4 ]
+            maps = map Au[string] [ 'normal': relief ]
+        return Model [ vk: w.vk, w: w, s: paint, id: source,
+            samplers: maps, cull_none: true ]
+
+    func frame [ camera: mat4f ] -> vec4f
+        box : mesh.accessors[ 0 ]
+        lo : vec2f [ 1, 1 ]
+        hi : vec2f [ -1, -1 ]
+        for [ i: i32 0, i < 8, i += 1 ]
+            x : ((i & 1) == 0) ? box.min.x : box.max.x
+            y : ((i & 2) == 0) ? box.min.y : box.max.y
+            z : ((i & 4) == 0) ? box.min.z : box.max.z
+            p : camera.mul_v4[ vec4f [ x, y, z, 1 ] ]
+            if [ p.w <= 0.08 ] return vec4f [ 0, 0, 1, 1 ]
+            lo.x = min[ lo.x, p.x/p.w ]
+            lo.y = min[ lo.y, p.y/p.w ]
+            hi.x = max[ hi.x, p.x/p.w ]
+            hi.y = max[ hi.y, p.y/p.w ]
+        # Leave 1% clear at each edge of the car image.
+        return vec4f [ (lo.x+hi.x)*0.5, (lo.y+hi.y)*0.5,
+            1.96/max[ 0.4, hi.x - lo.x ],
+            1.96/max[ 0.4, hi.y - lo.y ] ]
+
+expect func t_rosewing [] -> bool
+    car : Rosewing []
+    image : car.normals[]
+    if [ image.width != 2048 || image.height != 2048 ] return false
+    prim : car.mesh.meshes[ 0 ].primitives[ 0 ]
+    data : car.mesh.accessors
+    box : data[ 0 ]
+    count : data[ prim.indices ].count
+    reflection : car.mirror.meshes[ 0 ].primitives[ 0 ]
+    extra : car.mirror.accessors[ reflection.indices ].count
+    if [ !count || !extra || count % 3 || extra % 3 ] return false
+    # Two triangles for the car image and two for the jets.
+    if [ count + extra + 4*3 > 8000*3 ] return false
+    mapped : false
+    for [ value: @i64, key: string ] in prim.attributes
+        if [ key == 'TEXCOORD_1' ]
+            mapped = data[ value[ 0 ] ].count == box.count
+    if [ !mapped ] return false
+    eye : vec3f [ 0, 0 - chase_back[ 0 ], CHASE_LIFT ]
+    view : mat4f.look_at[ eye, vec3f [ 0, 7, 1.61 ],
+        vec3f [ 0, 0, 1 ] ]
+    lens : mat4f.perspective[ 1.02, 1280.0/720, 0.08, 520.0 ]
+    lens.m[ 5 ] = 0.0 - lens.m[ 5 ]
+    pose : mat4f.identity[].scale[ vec3f [ 0.56, 0.56, 0.56 ] ]
+    camera : lens.mul[ view ].mul[ pose ]
+    crop : car.frame[ camera ]
+    if [ crop.z < 3 || crop.w < 3 ] return false
+    tip : camera.mul_v4[ vec4f [ box.max.x, box.min.y, box.max.z, 1 ] ]
+    return abs[ (tip.x/tip.w - crop.x)*crop.z ] < 1
+        && abs[ (tip.y/tip.w - crop.y)*crop.w ] < 1

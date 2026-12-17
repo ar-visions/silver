@@ -1,0 +1,155 @@
+extend europaplay
+
+RaceLight IceShelf
+    mutable car : mat4f
+    mutable tint : vec4f
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        uv = a_pos.xy*.5+.5;
+        vec4 v = inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray = transpose(mat3(ubo.view))*v.xyz;
+        gl_Position = vec4(a_pos.xy,.999999,1.);
+    }
+
+    func frost [ p: vec2f, radius: f32 ] -> FragGLSL vec4f {
+        vec4 c = texture(color,p)*2.;
+        for (int i=1; i<=14; i++) {
+            float a = float(i)*2.39996;
+            vec2 d = vec2(.42*cos(a),sin(a))*sqrt(float(i));
+            c += texture(color,p+d*radius);
+        }
+        return c/16.;
+    }
+
+    func dock [ rgb: vec3f, p: vec2f ] -> FragGLSL vec3f {
+        vec3 c = rgb;
+        float x = abs(p.x);
+        float y = p.y-75.;
+        float pitch = ubo.flight.w;
+        float span = pitch*3.66;
+        float dx = p.x-ubo.flight.z;
+        float focus = exp(-.00017*dx*dx);
+        float d = max(x-span,abs(y)-45.);
+        d = max(d,(x-span+abs(y)-19.)*.707);
+        float aa = max(.55,fwidth(d));
+        float a = 1.-smoothstep(-aa,aa,d);
+        vec3 glow = ubo.tint.rgb*.69+vec3(.15,.21,.31);
+        c *= 1.-.63*exp(-.065*abs(d+6.));
+        vec3 glass = .19*c+vec3(.015,.04,.096);
+        glass += vec3(.045,.074,.11)*smoothstep(-30.,44.,y);
+        glass += vec3(.028,.044,.06)*smoothstep(34.,38.,y);
+        glass += .39*glow*focus*exp(-.019*abs(y+30.));
+        float rim = exp(-.8*abs(d+1.2));
+        glass += vec3(.34,.55,.73)*rim*(.65+.005*y);
+        glass += vec3(.08,.17,.26)*exp(-.9*abs(y+39.));
+        float cell = mod(p.x+pitch*.5,pitch)-pitch*.5;
+        float s = dot(vec2(cell,y+14.)/vec2(55.,6.),
+                     vec2(cell,y+14.)/vec2(55.,6.));
+        if (x<span-32.) glass *= 1.-.69*exp(-s);
+        float led = abs(y+29.);
+        float strip = 1.-smoothstep(45.,48.,abs(dx));
+        glass += glow*focus*(exp(-.14*led)+.26*exp(-.044*led));
+        glass += vec3(.88)*strip*(1.-smoothstep(1.,2.,led));
+        if (x<span-38.) {
+            float pip = length(vec2(cell,y+29.));
+            glass += vec3(.51,.7,.89)*(1.-smoothstep(1.2,2.6,pip));
+        }
+        return mix(c,glass,a);
+    }
+
+    func fragment [] -> GLSL none {
+        vec2 frame = ubo.flight.xy;
+        vec2 p = vec2((uv.x-.5)*frame.x, (1.-uv.y)*frame.y);
+        vec2 sky = vec2(p.x,(.327-uv.y)*frame.y)/720.;
+        float x = sky.x;
+        float y = sky.y;
+        vec3 c = vec3(.026,.047,.124);
+        vec3 blue = vec3(.22,.54,.91);
+        float light = exp(-3.*abs(x-.51));
+        float evening = exp(-4.*abs(x+.52));
+        if (y>-.014) {
+            float dust = clouds(sky*vec2(3.,9.));
+            float wisp = y-.23-.15*x+.19*(dust-.5);
+            float nebula = exp(-66.*wisp*wisp)*dust;
+            c += vec3(.11,.15,.33)*nebula*clouds(sky*21.);
+            c += vec3(.2,.45,.73)*exp(-9.*abs(y));
+            c += vec3(.86,.93,1.)*(stars(sky*64.)+.6*stars(sky*129.));
+            vec2 a = (sky-vec2(-.53,-.055))/.359;
+            float r = length(a);
+            c += vec3(.8,.48,.32)*exp(-20.*abs(1.-r))*.28;
+            if (r<1.) {
+                vec3 n = vec3(a.x,-sqrt(1.-r*r),a.y);
+                vec3 j = planet(vec3(-n.x,n.y,n.z));
+                float glow = pow(r,31.);
+                j = mix(j,vec3(.08,.145,.29),.35);
+                j += vec3(.71,.63,.54)*glow*(.7+.35*a.x);
+                c = mix(c,j,smoothstep(0.,.004,1.-r));
+            }
+            c += vec3(.36,.55,.69)*exp(-11.*abs(y))*(.37+light);
+            c += vec3(.85,.66,.52)*exp(-23.*abs(y))*evening;
+            for (int i=0; i<3; i++) {
+                float f = float(i);
+                vec2 k = vec2(x*(7.+4.*f),f*8.51);
+                float mass = clouds(k);
+                float crest = abs(mass-.39)*.17;
+                crest += .014*clouds(k*7. + 3.1)-f*.009;
+                crest *= .44+smoothstep(.16,.8,abs(x));
+                float snow = clouds(k*vec2(6.,1.)+vec2(y*31.,y*50.));
+                float ridge = smoothstep(.0,.0025,crest-y);
+                vec3 rock = vec3(.12,.24,.42)+blue*snow*.68;
+                rock += vec3(.51,.71,.84)*exp(-200.*abs(y-crest));
+                rock += vec3(.28,.19,.17)*evening;
+                c = mix(c,rock*(1.03-.25*f),ridge);
+            }
+        }
+        if (y<0.) {
+            vec3 v = normalize(ray);
+            vec3 hit = ubo.eye.xyz - v*ubo.eye.z/min(-.02,v.z);
+            vec2 q = hit.xy;
+            float haze = exp(12.*y);
+            float grain = noise(q*150.);
+            float rough = clouds(q*5.);
+            float snow = clouds(q*.61+rough*.32);
+            vec2 ripple = vec2(rough-.5,clouds(q*3.5+9.)-.5);
+            float fissure = fracture(q*.29+ripple*.043);
+            float crack = exp(-240.*fissure)+.2*exp(-35.*fissure);
+            float sliver = fracture(q*1.12+ripple*.1);
+            crack += .34*exp(-170.*sliver)*smoothstep(.33,.63,snow);
+            float sheen = .38 + snow*.51+.21*rough+.09*grain;
+            vec3 ice = vec3(.062,.147,.24)*sheen;
+            ice += blue*exp(y*4.3)*sheen*.75;
+            ice += vec3(.25,.53,.65)*light*exp(y*2.6);
+            ice += vec3(.51,.24,.2)*evening*exp(y*3.9);
+            ice *= .59+.66*snow+.4*(rough-.5)+.16*(grain-.5);
+            vec3 localHit = hit-ubo.car[3].xyz;
+            vec2 car = (transpose(mat3(ubo.car))*localHit).xy;
+            vec2 shade = car/vec2(2.15,3.16);
+            ice *= 1.-.87*exp(-dot(shade,shade));
+            float strength = smoothstep(.0,.34,-y);
+            vec2 wobble = ripple*vec2(.004,.014)*strength;
+            float blur = .00045+.0019*strength*rough;
+            vec4 ghost = frost(uv+wobble,blur);
+            float fade = .84-.14*strength+.24*(snow-.5);
+            fade *= smoothstep(0.,114.,p.y);
+            ice *= 1.-ghost.a*fade*.65;
+            ice += ghost.rgb*fade*vec3(.89,.96,1.);
+            vec2 exhaust = (abs(car)-vec2(.7,3.1))/vec2(.46,.8);
+            if (car.y<0.) {
+                float heat = exp(-dot(exhaust,exhaust));
+                ice += vec3(.41,.02,.12)*heat*sheen;
+            }
+            ice += vec3(.41,.76,1.)*crack*(.07+.42*snow);
+            ice += vec3(.3,.61,.77)*pow(snow,5.)*rough;
+            ice += vec3(.15,.35,.56)*haze;
+            c = mix(c,ice,smoothstep(0.,.004,-y));
+        }
+        c *= 1.-.33*smoothstep(.65,1.08,length(sky));
+        if (p.y<175.) c = dock(c,p);
+        fragColor = vec4(c,1.);
+    }

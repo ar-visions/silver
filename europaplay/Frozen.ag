@@ -1,0 +1,847 @@
+extend europaplay
+
+RaceLight IceLight
+    mutable grid : vec4f
+    attrib relief : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib sunmap : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.height, count:1, format:typeid[ rgba8 ] ]
+
+    func horizon [ p: vec3f ] -> FragGLSL vec4f {
+        vec2 uv=(p.xy-ubo.grid.xy)*ubo.grid.zw;
+        uv+=.5/vec2(textureSize(sunmap,0));
+        vec4 map=texture(sunmap,uv);
+        vec3 level=map.rgb*127.5-vec3(32.,32.,64.);
+        return vec4(p.z-level.xy,level.z,map.a);
+    }
+
+    func daylight [ p: vec3f, h: float ] -> FragGLSL float {
+        float drift=texture(relief,p.xy*.089).b;
+        return smoothstep(-.8,1.25,h+drift);
+    }
+
+    func snowpack [ p: vec3f, sun: float ] -> FragGLSL vec3f {
+        vec2 q=mat2(.8,.6,-.6,.8)*p.xy;
+        vec3 s=texture(relief,q*vec2(.044,.084)).rgb;
+        vec3 chip=texture(relief,p.xy*.43).rgb;
+        float h=.7*s.b+.3*chip.b;
+        float dune=texture(relief,q*.021+.07*h).b;
+        float ice=smoothstep(.5,.84,dune+.4*(.5-h));
+        float silt=(1.-smoothstep(.12,.33,h))*smoothstep(.41,.7,dune);
+        float ridge=.21*(s.y-.5)+.29*(chip.x-.5)+.17*(h-.5);
+        vec3 shade=vec3(.222,.308,.328)+vec3(.018,.082,.09)*ice;
+        vec3 chalk=mix(vec3(.94,.909,.747),vec3(.548,.692,.637),ice);
+        vec3 c=mix(shade,chalk,sun);
+        c*=.96+ridge+.24*(dune-.4)-.52*silt;
+        return c;
+    }
+
+    func mist [ c: vec3f, range: float, cave: float ]
+        -> FragGLSL vec3f {
+        float vault=cave*(1.-smoothstep(80.,260.,range));
+        vec3 air=mix(vec3(.58,.72,.707),vec3(.032,.14,.19),vault);
+        float depth=max(0.,range-31.);
+        return mix(c,air,1.-exp(-depth*.0037));
+    }
+
+IceLight CanyonWall
+    attrib blocks : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos = a_pos;
+        normal = normalize(a_normal);
+        uv = a_uv;
+        gl_Position = ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    # Refine the first crossing between samples.
+    func stone [ q: vec2f, ray: vec2f, up: vec2f, weight: float,
+        slope: float ] -> FragGLSL vec4f {
+        vec2 dx=dFdx(q),dy=dFdy(q);
+        if (weight<.003) return textureGrad(blocks,q,dx,dy);
+        float fade=smoothstep(.003,.07,weight);
+        vec2 stepUV=ray*(.1*fade);
+        vec2 at=q+stepUV*5.;
+        float gap=1.-textureGrad(blocks,at,dx,dy).b;
+        for (int i=1;i<=10;++i) {
+            at-=stepUV;
+            float z=1.-float(i)*.1;
+            float next=z-textureGrad(blocks,at,dx,dy).b;
+            if (next<=0.) {
+                at+=stepUV*(-next/max(.0001,gap-next));
+                break;
+            }
+            gap=next;
+        }
+        vec4 slab=textureGrad(blocks,at,dx,dy);
+        if (slope>.01) {
+            float shade=0.;
+            for (int i=1;i<=4;++i) {
+                float t=.04*float(i*i);
+                float h=textureGrad(blocks,at+t*up,dx,dy).b;
+                shade=max(shade,h-slab.b-t*slope);
+            }
+            float occlusion=fade*smoothstep(.01,.16,slope);
+            slab.a*=1.-.84*occlusion*smoothstep(.018,.13,shade);
+        }
+        return slab;
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 p=pos;
+        vec3 v=normalize(ubo.eye.xyz-p);
+        vec3 n=normalize(normal);
+        float range=length(ubo.eye.xyz-p);
+        float depth=abs(uv.x);
+        vec4 level=horizon(p);
+        float cave=mix(level.a,uv.y,smoothstep(.1,4.,abs(level.y)));
+        float outside=smoothstep(11.,34.,level.y);
+        cave*=1.-outside*smoothstep(-.72,-.09,n.z);
+        float light=daylight(p,level.x);
+        vec3 sun=normalize(vec3(-1.,1.,.62));
+        float face=dot(n,sun);
+        vec3 w=n*n;
+        w*=w;
+        w/=w.x+w.y+w.z;
+        float fold=clouds(p.xy*.055+p.z*.019);
+        vec3 scale=vec3(1./32.,1./32.,-1./40.);
+        vec3 q=p*scale;
+        q.xy+=p.z*vec2(.0033,-.004)+.054*fold;
+        q.z+=.049*noise(p.xy*.13);
+        float close=1.-smoothstep(85.,195.,range);
+        float view=dot(n,v);
+        vec3 ray=(v-n*view)/max(.42,view)*scale*(2.9*close);
+        vec3 up=(sun-n*face)*scale*2.9;
+        vec3 weight=close*w;
+        vec4 a=stone(q.yz,ray.yz,up.yz,weight.x,face);
+        vec4 b=stone(q.xz,ray.xz,up.xz,weight.y,face);
+        vec4 d=stone(q.xy,ray.xy,up.xy,weight.z,face);
+        vec4 tile=a*w.x+b*w.y+d*w.z;
+        vec3 cut=vec3(0.,a.x-.5,.5-a.y)*w.x;
+        cut+=vec3(b.x-.5,0.,.5-b.y)*w.y;
+        cut+=vec3(d.xy-.5,0.)*w.z;
+        vec3 chips=p*vec3(.106,.124,-.094);
+        chips.xy+=vec2(-.031,.018)*p.z+.08*fold;
+        vec3 u=texture(relief,chips.yz).rgb;
+        vec3 t=texture(relief,chips.xz).rgb;
+        vec3 e=texture(relief,chips.xy).rgb;
+        vec3 detail=vec3(0.,u.x-.5,.5-u.y)*w.x;
+        detail+=vec3(t.x-.5,0.,.5-t.y)*w.y;
+        detail+=vec3(e.xy-.5,0.)*w.z;
+        float chip=dot(vec3(u.b,t.b,e.b),w);
+        float ridge=.78*tile.b+.22*chip;
+        float shelf=smoothstep(.5,.92,n.z);
+        float drift=smoothstep(.18,.79,chip+.6*(ridge-.46));
+        float foot=1.-smoothstep(.07,.58+2.7*drift,abs(level.y));
+        foot*=smoothstep(0.,5.,level.z);
+        vec3 tilt=cut*3.05+detail*.94;
+        tilt-=n*dot(n,tilt);
+        vec3 m=normalize(n+tilt*(1.-.66*shelf));
+        float lit=dot(m,sun);
+        float cavity=tile.a*smoothstep(.02,.54,ridge);
+        float high=smoothstep(3.,22.,level.y);
+        float mantle=.6*m.z+.18*n.z+.45*ridge+.3*fold;
+        float frost=smoothstep(.48,.87,mantle+.16*high);
+        float sunlit=light*smoothstep(-.16,.24,face);
+        float key=sunlit*smoothstep(.1,.61,lit);
+        key*=smoothstep(.09,.86,tile.a);
+        vec3 rock=mix(vec3(.092,.088,.082),vec3(.225,.28,.29),
+            .25+.59*high+.16*fold);
+        vec3 snow=vec3(.253,.341,.354)+.054*m.z;
+        vec3 shade=mix(rock,snow,frost);
+        float bounce=clamp(.5+.5*m.z+.29*lit,.12,1.);
+        shade*=.14+.45*cavity+.29*ridge+.34*(chip-.5)+.42*bounce;
+        vec3 shale=vec3(.375,.35,.284)*(.61+.53*ridge);
+        vec3 chalk=vec3(.97,.928,.759);
+        vec3 c=mix(shade,mix(shale,chalk,frost),key);
+        float edge=max(0.,dot(tilt,sun));
+        c+=vec3(.24,.204,.141)*light*edge*(.2+.8*frost);
+        vec2 r=vec2(dot(p.xy,vec2(.67,-.74))+.13*p.z,
+            p.z+.14*p.y);
+        c*=.885+.21*chip+.134*(noise(r*8.)-.5);
+        float exposed=(1.-shelf)*(1.-high);
+        c*=1.-.41*exposed*(1.-smoothstep(.15,.5,chip));
+        vec3 powder=snowpack(p,light);
+        c=mix(c,powder,shelf*shelf*.68);
+        float split=0.;
+        if (cave>0.) {
+            float shaft=clouds(p.xy*.45+.05*p.z+.28*fold);
+            float glass=smoothstep(.42,.75,shaft+.26*ridge-.13*fold);
+            glass*=(1.-shelf)*smoothstep(.08,.61,mantle);
+            float crack=fracture(r*vec2(.27,.12)+.14*shaft+.06*ridge);
+            split=exp(-54.*crack);
+            c*=mix(vec3(1.),vec3(.48,.81,.91),cave);
+            c+=vec3(.012,.123,.155)*cave*(glass+.22*split);
+        }
+        float vault=cave*smoothstep(.03,.74,-n.z);
+        vault*=smoothstep(4.,9.,depth);
+        if (vault>0.) {
+            vec2 cell=p.xy*vec2(.21,.25)+.12*p.z;
+            vec2 wave=vec2(noise(cell),noise(cell+16.1))-.5;
+            vec2 bend=cell*2.4+.83*wave;
+            vec2 curl=vec2(noise(bend),noise(bend+7.2))-.5;
+            vec2 tilt=wave*.84+curl*.39+.075*(ridge-.5);
+            vec3 ray=reflect(-v,normalize(n+vec3(tilt,0.)));
+            float ring=abs(ray.z-.04+.12*sin(4.*ray.x));
+            float fog=clouds(cell*.38+.47*wave);
+            float glow=smoothstep(.28,.74,fog+.15*ray.y);
+            float gleam=exp(-8.*ring);
+            vec3 pool=mix(vec3(.006,.055,.11),vec3(.025,.54,.6),
+                          glow*glow);
+            pool+=vec3(.1,.38,.48)*(.25+glow)*gleam;
+            pool+=vec3(.23,.39,.41)*smoothstep(.5,.86,ray.z)*fog;
+            pool+=vec3(.69,.94,1.)*exp(-55.*ring)*(.28+ridge);
+            pool+=vec3(.08,.21,.32)*split*ridge;
+            pool+=vec3(.15,.23,.27)*(ridge-.43);
+            c=mix(c,pool,vault*.93);
+        }
+        vec3 base=powder*mix(vec3(1.),vec3(.44,.72,.83),
+            cave);
+        c=mix(c,base,foot);
+        vec3 car=(inverse(ubo.model)*vec4(p,1.)).xyz;
+        vec3 local=car/vec3(2.1,3.,2.);
+        c*=1.-shelf*.88*exp(-dot(local,local));
+        fragColor=vec4(mist(c,range,cave)+paper(),1.);
+    }
+
+IceLight FrozenLake
+    mutable half_width : f32
+    mutable start : vec4f
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib clip : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        uv=a_uv;
+        clip=ubo.proj*ubo.view*vec4(pos,1.);
+        gl_Position=clip;
+    }
+
+    func stones [ p: vec2f, bed: vec3f, cover: f32 ] -> FragGLSL vec3f {
+        vec3 h=fract(floor(p).xyx*vec3(.1031,.103,.0973));
+        h+=dot(h,h.yzx+33.33);
+        vec3 stone=fract((h.xxy+h.yzz)*h.zyx);
+        float size=stone.x;
+        vec2 u=fract(p)-.5;
+        vec2 dye=stone.yz;
+        u+=(dye-.5)*(.65-.42*size);
+        u.y+=u.x*(size-.5);
+        u.x*=1.+.63*dye.y;
+        float r=.042+.28*size*size;
+        float d=max(length(u)*.85,max(abs(u.x),abs(u.y)));
+        float shade=length(u-vec2(.045,-.08));
+        float shadow=1.-smoothstep(.49,1.37,shade/r);
+        float edge=1.-smoothstep(.79,1.04,d/r);
+        edge*=smoothstep(.03,.31,size);
+        float sun=clamp((u.y-u.x)*.84/r+.32,0.,1.);
+        vec3 rock=mix(vec3(.055,.08,.12),vec3(.29,.23,.2),dye.x);
+        rock+=vec3(.38,.48,.53)*sun*(.25+dye.y);
+        rock+=vec3(.43,.58,.64)*sun*smoothstep(.57,.93,d/r);
+        return mix(bed*(1.-shadow*cover*.78),rock,edge*cover);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=normalize(ubo.eye.xyz-pos);
+        float dist=length(ubo.eye.xyz-pos);
+        vec2 q=pos.xy;
+        float grain=noise(q*78.);
+        float snow=clouds(q*.33);
+        float scuff=noise(uv*vec2(73.,1.6));
+        vec2 waves=vec2(clouds(q*3.1),clouds(q*6.3+7.))-.5;
+        float frost=smoothstep(.42,.75,snow+waves.y*.16);
+        float aa=1.-smoothstep(20.,105.,dist);
+        float fissure=fracture(q*.26+.045*waves);
+        float splinter=fracture(q*1.35+.14*waves);
+        float crack=exp(-196.*fissure)+.3*exp(-33.*fissure);
+        crack+=.58*exp(-110.*splinter)*snow;
+        float edge=pow(1.-abs(v.z),3.);
+        vec2 screen=.5+.5*clip.xy/clip.w;
+        vec2 ripple=waves*vec2(.012,.045)*(.8+.6*frost);
+        float blur=.0013+.0035*frost;
+        vec2 hit=screen+ripple;
+        vec3 ice=texture(color,hit).rgb*2.;
+        ice+=texture(color,hit+vec2(blur,2.*blur)).rgb;
+        ice+=texture(color,hit-vec2(blur,2.*blur)).rgb;
+        ice+=texture(color,hit+vec2(-blur,3.*blur)).rgb;
+        ice+=texture(color,hit-vec2(-blur,3.*blur)).rgb;
+        ice/=6.;
+        float across=abs(uv.x);
+        vec4 level=horizon(pos);
+        float light=daylight(pos,level.x);
+        vec3 powder=snowpack(pos,light);
+        float span=across-ubo.half_width;
+        float gust=clouds(q*vec2(.095,.18))-.5;
+        float cover=span+8.*gust+5.*(snow-.5)+1.6*waves.x;
+        float drift=smoothstep(-1.,6.,cover);
+        drift=max(drift,smoothstep(.0,3.35,span));
+        vec3 c=vec3(.08,.202,.216)*(.62+snow);
+        c+=vec3(.19,.32,.31)*(.16+edge*.32);
+        c=mix(c,ice*vec3(.84,.94,.928),.58-.23*frost+.27*edge);
+        c+=powder*frost*(.24+.28*grain);
+        c+=vec3(.57,.77,.73)*crack*aa*(.09+.39*snow);
+        c+=aa*(.043*(scuff-.5)+.059*(grain-.5));
+        c=mix(c,powder,.12+.22*frost+.09*gust);
+        if (span>-.85 && span<4.4) {
+            float shale=clouds(q*.64+waves);
+            float gravel=smoothstep(.37,.72,shale);
+            gravel*=1.-smoothstep(1.6,4.3,abs(span));
+            c=stones(q*4.2+waves*.17,c,gravel*drift);
+        }
+        c=mix(c,powder,drift);
+        c*=mix(vec3(1.),vec3(.44,.72,.83),level.a);
+        vec3 car=(inverse(ubo.model)*vec4(pos,1.)).xyz;
+        vec2 xy=car.xy/vec2(2.,2.93);
+        float down=exp(-.24*max(0.,abs(car.z)-.86));
+        c*=1.-.89*exp(-dot(xy,xy))*down;
+        vec2 wash=vec2(abs(car.x)-.7,(car.y+4.)*.24);
+        float fire=exp(-dot(wash,wash)*2.);
+        vec3 plume=mix(vec3(1.,.035,.28),vec3(.03,.69,1.),
+            abs(ubo.drift.x));
+        plume=mix(plume,vec3(1.,.56,.08),ubo.drift.y);
+        c+=plume*down*fire*(.33+ubo.flight.x);
+        c+=vec3(.12,.73,1.)*ubo.flight.y*down
+            *exp(-.25*dot(xy,xy))*3.;
+        vec2 rel=q-ubo.start.xy;
+        float y=dot(rel,ubo.start.zw);
+        float x=dot(rel,vec2(ubo.start.w,-ubo.start.z));
+        if (y>=0. && y<1.5 && abs(x)<ubo.half_width) {
+            float flag=mod(floor(x*2.)+floor(y*2.),2.);
+            c=mix(c,vec3(.72,.95,1.),.45*flag);
+        }
+        fragColor=vec4(mist(c,dist,level.a)+paper(),1.);
+    }
+
+RaceLight RailMount
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib deck : VertexOutput [ type:typeid[ f32 ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        float code=max(0.,floor((a_uv.x+1.)/10.));
+        deck=code-4.;
+        uv=vec2(a_uv.x-10.*code,a_uv.y);
+        gl_Position=ubo.proj*ubo.view*vec4(a_pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        float x=uv.x, y=uv.y;
+        float brushed=noise(uv*vec2(178.,1.5));
+        vec3 metal=vec3(.32,.43,.55)*(.83+.28*brushed);
+        vec3 slate=vec3(.045,.069,.115)+.036*brushed;
+        if (deck>.5) {
+            int kind=int(deck+.5);
+            float dist=length(ubo.eye.xyz-pos);
+            float a=clamp(.49*fwidth(x),.004,.12);
+            float b=clamp(.49*fwidth(y),.005,.6);
+            float fine=1.-smoothstep(.09,.41,b);
+            float mill=noise(vec2(x*49.,y*.54))-.5;
+            float rough=(brushed-.5)*fine+mill*.28;
+            vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+            vec3 ray=reflect(normalize(pos-ubo.eye.xyz),n);
+            vec3 chrome=alloy(ray,rough,ubo.strike.y);
+            vec3 red=vec3(1.,.012,.026);
+            vec3 ice=vec3(.004,.69,1.);
+            vec3 gold=vec3(1.,.48,.025);
+            vec3 night=vec3(.046,.053,.078)+.12*chrome;
+            night+=rough*.035;
+            float power=.905+.095*sin(.48*y-5.5*ubo.time);
+            float gap=abs(x-3.1);
+            float path=y;
+            if (kind==1 || kind==2)
+                path+=clamp((x-.75)*.86,0.,.41);
+            float local=mod(path,7.)-3.5;
+            float seam=3.5-abs(local);
+            float joint=1.-smoothstep(.012,.028+b,seam);
+            float rim=abs(x-1.76);
+            float drill=min(abs(x-.356),abs(x-1.51));
+            float bolt=length(vec2(drill,seam-.174));
+            float ring=abs(gap-.189);
+            float edge=min(rim,abs(x-.11));
+            vec3 c=chrome*(.458+.18*rough);
+            if (kind==2 || kind==8 || kind==7) {
+                c=chrome*(kind==2 ? 1.04 : .78);
+                if (kind==2 && x>2.) {
+                    float white=mod(floor(y/1.75),2.);
+                    c=mix(night,chrome,white);
+                    float cut=abs(mod(y+.875,1.75)-.875);
+                    c*=.42+.58*smoothstep(.0,.03+b,cut);
+                }
+                float d=max(abs(local)-.214,abs(x-3.64)-.108);
+                if (kind==2) c+=beacon(ice,d,a+b*.33);
+                if (kind==7) c+=beacon(gold,gap-.055,a);
+            } else if (kind==5 || kind==4) {
+                if (kind==5) {
+                    c=vec3(.009,.033,.076)+chrome*.215;
+                    float bar=clamp(round(local/.48),-1.,1.);
+                    float d=abs(local-bar*.48)-.119;
+                    d=max(d,abs(x-.967)-.496);
+                    c*=.46+.54*smoothstep(.028,.068+b,d);
+                    c+=beacon(ice,d,a+.42*b)*power;
+                    c+=ice*.39*exp(-2.3*max(0.,d));
+                } else {
+                    vec2 p=vec2(x-y,x+y)*4.2;
+                    float cell=mod(floor(p.x)+floor(p.y),2.);
+                    vec2 uvp=fract(p)-.5;
+                    if (cell>.5) uvp=uvp.yx;
+                    float bump=length(uvp*vec2(2.7,1.));
+                    float ridge=1.-smoothstep(.2,.43,bump);
+                    float relief=1.-smoothstep(.018,.09,b);
+                    c*=.79+relief*ridge*(.35+uvp.x*5.);
+                }
+                if (x>2.02 && x<2.86) {
+                    float slot=abs(mod(y+.135,.27)-.135);
+                    float grate=1.-smoothstep(.056,.088+b,slot);
+                    c=mix(night,.46*chrome,step(2.11,x));
+                    c*=1.-.91*grate*step(x,2.75);
+                    c+=chrome*.27*exp(-39.*abs(slot-.085))*fine;
+                }
+                if (x>=2.86) c=night+chrome*.082;
+                float dotY=max(abs(local)-.19,gap-.064);
+                if (kind==5) c+=beacon(ice,dotY,a+.4*b);
+            } else if (kind==6) {
+                if (x>2.06 && x<2.86) {
+                    float t=fract((y-.8*x)/1.33);
+                    float mark=smoothstep(.0,.04+b,t);
+                    mark*=1.-smoothstep(.46,.53+b,t);
+                    c=mix(night,gold*1.18,mark);
+                }
+                float tip=local+1.14*abs(x-.983);
+                float mark=max(abs(abs(tip)-.429)-.215,
+                    abs(x-.983)-.52);
+                c=mix(c,vec3(.96,.928,.878),
+                    1.-smoothstep(-.016,.017+a+.44*b,mark));
+                c+=gold*.29*exp(-.9*abs(local))*x*.26;
+            } else {
+                c=night+chrome*.087;
+                float light=rail_lamps(y,0.,ubo.time).w;
+                float bar=gap-.049;
+                if (kind==1) {
+                    float d=abs(mod(local,3.5)-1.75)-.79;
+                    bar=max(bar,d);
+                    float line=local-.69*(x-.9);
+                    float repeatX=clamp(round(line/.52),-1.,1.);
+                    float slash=max(abs(line-.52*repeatX)-.136,
+                        abs(x-.97)-.51);
+                    if (mod(floor(path/7.),3.)==0.)
+                        c=mix(c,vec3(.92),
+                            1.-smoothstep(-.013,.027+b,slash));
+                } else {
+                    c*=.7;
+                    c+=gold*.23*exp(-1.3*abs(x-1.24+.3*mill))
+                        *exp(-.77*abs(local-1.3));
+                }
+                c*=.34+.66*smoothstep(.14,.194+a,gap);
+                c+=red*.44*exp(-2.7*max(bar,0.));
+                c+=beacon(red,bar,a)*(.73+.45*exp(-light));
+                c+=red*.21*exp(-13.*ring);
+            }
+            c*=.34+.66*smoothstep(.043,.096+a,abs(x-1.973));
+            c+=chrome*.45*exp(-38.*ring);
+            c+=.06*vec3(.14,.67,1.)*exp(-x);
+            if (x<.23 || rim<.062 || x>4.) c=chrome*.96;
+            if (x<0.) {
+                float lip=min(-x-.092,x+.457);
+                float wall=smoothstep(-.012-a,.008+a,lip);
+                float h=abs(x+.337);
+                float core=1.-smoothstep(.043-a,.068+a,h);
+                c=mix(chrome*.92,night*.42,wall);
+                c+=chrome*.38*exp(-86.*abs(lip+.018));
+                c+=ice*.38*exp(-26.*abs(lip));
+                c+=power*(vec3(.082,.47,1.3)*exp(-10.*h)
+                    +vec3(.57,1.,1.)*core);
+            }
+            c+=.45*chrome*exp(-92.*abs(edge-.052));
+            c*=1.-.89*joint*fine;
+            c+=chrome*.26*exp(-58.*abs(seam-.049))*fine;
+            c+=fastener(bolt,.056,a+.15*b)*fine;
+            float fog=smoothstep(85.,370.,dist);
+            vec3 haze=mix(vec3(.29,.35,.36),vec3(.035,.12,.15),
+                ubo.strike.y);
+            fragColor=vec4(mix(c,haze,fog),1.);
+            return;
+        }
+        if (x>=3.) {
+            fragColor=vec4(slate*.74,1.);
+            return;
+        }
+        if (x<0.) {
+            float t=-x-1.;
+            vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+            if (dot(n,ubo.eye.xyz-pos)<0.) n=-n;
+            float light=.72+max(0.,dot(n,vec3(.39,-.51,.76)));
+            float face=abs(fract(uv.y*.5+.5)-.5)*2.;
+            float rim=smoothstep(.38,.58,face);
+            float neck=smoothstep(.24,.27,t)-smoothstep(.69,.72,t);
+            float plate=smoothstep(.12,.15,t)-smoothstep(.82,.85,t);
+            float slot=neck*(1.-smoothstep(.19,.26,face));
+            vec3 c=mix(slate,metal,plate*(1.-slot));
+            c*=light*(.92-.58*rim*neck);
+            c+=vec3(.25,.33,.44)*exp(-48.*abs(t-.24));
+            c+=vec3(.36,.88,1.)*slot*(1.-smoothstep(.05,.14,face));
+            c+=vec3(.53,.04,.21)*smoothstep(.65,1.,t);
+            fragColor=vec4(c,1.);
+            return;
+        }
+        float gasket=smoothstep(.68,.71,x)-smoothstep(.89,.91,x);
+        float cap=smoothstep(.98,1.,x)-smoothstep(1.19,1.25,x);
+        vec3 c=mix(slate,metal,.63*gasket+.93*cap);
+        c+=vec3(.48,.59,.7)*exp(-58.*abs(x-1.));
+        c+=vec3(.14,.21,.29)*exp(-72.*abs(x-.24));
+        float panel=abs(fract((uv.y+x*.41)/8.)-.5);
+        float aa=min(.12,fwidth(uv.y)*.125);
+        float join=1.-smoothstep(.003,.007+aa,panel);
+        c*=1.-.85*join*(1.-smoothstep(.01,.07,aa));
+        c+=vec3(.65,.024,.17)*exp(-9.*abs(x-.5));
+        fragColor=vec4(c,1.);
+    }
+
+RaceLight Plasma
+    mutable coil : f32
+    mutable wake : vec4f
+    mutable road : vec4f
+    # XY is speed over cruise. ZW is offset and rise in m.
+    mutable motion : vec4f
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib hull : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib lane : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib swell : VertexOutput [ type:typeid[ f32 ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func gradient [ cell: vec2f ] -> GLSL vec2f {
+        vec3 h=fract(cell.xyx*vec3(.1031,.11369,.13787));
+        h+=dot(h,h.yzx+19.19);
+        float angle=6.2831853*fract((h.x+h.y)*h.z);
+        return vec2(cos(angle),sin(angle));
+    }
+
+    func perlin [ p: vec2f ] -> GLSL float {
+        vec2 i=floor(p),f=fract(p);
+        vec2 w=f*f*f*(f*(f*6.-15.)+10.);
+        vec2 x=vec2(1.,0.),y=x.yx;
+        float a=dot(gradient(i),f);
+        float b=dot(gradient(i+x),f-x);
+        float c=dot(gradient(i+y),f-y);
+        float d=dot(gradient(i+1.),f-1.);
+        return mix(mix(a,b,w.x),mix(c,d,w.x),w.y);
+    }
+
+    func vertex [] -> GLSL none {
+        uv=a_uv;
+        if (uv.x>ubo.wake.x+.5) {
+            vec2 dir=a_pos.xy;
+            float v=uv.y;
+            float rush=ubo.strike.w;
+            float rear=smoothstep(.1,1.,-dir.y);
+            float wing=rear*smoothstep(.13,.53,abs(dir.x));
+            float side=dir.x*dir.x;
+            float foot=(1.-v)*(1.-v);
+            float t=ubo.time;
+            float curl=perlin(dir*3.7+vec2(v,1.54*t));
+            float lap=sin(8.*dir.y+3.*t+dir.x+2.*v);
+            float fan=1.23*foot-.43*smoothstep(.58,1.,v);
+            vec2 p=dir*vec2(1.58-.28*dir.y,1.97);
+            p+=dir*vec2(1.38,1.)*(fan+curl*.15);
+            p.y-=.08+rush*(.14+4.8*foot)*rear;
+            p.x+=dir.x*rush*rear*(.12+2.25*foot);
+            float high=.79+.34*side+.31*rush;
+            high+=wing*(.28+.21*rush);
+            high+=.32*curl+.105*lap+.62*ubo.flight.w;
+            float z=high*v-.34-max(0.,ubo.motion.w);
+            mat3 body=mat3(normalize(ubo.model[0].xyz),
+                normalize(ubo.model[1].xyz),
+                normalize(ubo.model[2].xyz));
+            vec3 delta=body*vec3(p,z);
+            float bank=ubo.road.z;
+            vec2 axis=vec2(cos(ubo.road.x),sin(ubo.road.x));
+            float x=ubo.motion.z+dot(delta.xy,axis)/cos(bank);
+            swell=ubo.wake.x-abs(x);
+            hull=dir;
+            lane=p;
+            pos=ubo.model[3].xyz+delta;
+            gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+            return;
+        }
+        pos=a_pos;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+        if (uv.y<0. && distance(pos,ubo.eye.xyz)>295.) {
+            gl_Position.z=-1.;
+            return;
+        }
+        vec3 q=pos-ubo.model[3].xyz;
+        vec3 c=cos(ubo.road.xyz),s=sin(ubo.road.xyz);
+        vec3 side=vec3(c.x,s.x,0.);
+        vec3 ahead=vec3(-s.x*c.y,c.x*c.y,s.y);
+        vec3 right=side*c.z+cross(side,ahead)*s.z;
+        lane=vec2(dot(q,right),dot(q,ahead));
+        hull=vec2(dot(q,normalize(ubo.model[0].xyz)),
+            dot(q,normalize(ubo.model[1].xyz)));
+        vec2 flow=vec2(0.,1.5*ubo.time);
+        swell=clamp(1.4*perlin((pos.xy-flow)/24.),-1.,1.);
+    }
+
+    func trail [ share: f32 ] -> FragGLSL vec2f {
+        float speed=length(ubo.motion.xy);
+        vec2 dir=ubo.motion.xy/max(.001,speed);
+        vec2 side=vec2(dir.y,-dir.x);
+        vec2 motion=vec2(dot(lane,side),dot(lane,dir));
+        vec2 p=mix(lane,motion,smoothstep(0.,.18,speed));
+        p=mix(p,hull,share);
+        float bend=p.x*p.x;
+        float front=max(0.,p.y-1.5+.18*bend)/(1.+.045*bend);
+        p.y+=speed*(12.*front+.55*max(0.,-p.y));
+        return p;
+    }
+
+    func contact [] -> FragGLSL float {
+        return 1.-smoothstep(.04,1.08,ubo.motion.w);
+    }
+
+    func volume [ dist: f32, drift: f32,
+        wisp: f32 ] -> FragGLSL vec4f {
+        float edge=max(0.,ubo.wake.x-abs(uv.x));
+        float share=ubo.road.w*smoothstep(0.,2.1,edge);
+        vec2 p=trail(share);
+        float y=p.y;
+        float speed=smoothstep(0.,.55,length(ubo.motion.xy));
+        float bow=length(vec2(p.x,1.35))-1.35;
+        bow+=(y-1.85)*.34*speed;
+        float bias=exp(-.16*bow*bow-.005*y*y);
+        float core=exp(-.135*p.x*p.x-.007*y*y);
+        float taper=smoothstep(0.,6.,-p.y)*speed;
+        float charge=ubo.wake.w*exp(-.003*y*y-.02*taper*p.x*p.x);
+        float pressure=charge*(.65*bias+.50*core);
+        if (ubo.flight.w>0.) {
+            float age=1.-ubo.flight.w/.28;
+            float front=length(p)-7.*age;
+            float pulse=age*(1.-age)*exp(-.14*front*front);
+            pressure+=2.1*pulse*charge;
+        }
+        float h=uv.y+ubo.wake.x-drift;
+        float arch=edge-.82*(1.-4.*h*h);
+        float wall=exp(-.31*arch*arch);
+        float drive=ubo.time*1.4+ubo.wake.z*.047;
+        float phase=1.32*(edge+drift)+.016*lane.y*lane.y-drive;
+        float wave=.5+.5*cos(phase+1.1*pressure);
+        float level=h+.19-.11*wall-.12*pressure;
+        float density=exp(-6.2*level*level);
+        float power=.04+.18*wall+charge*(.14+.17*wave+.13*wall);
+        power+=pressure*(.29+.18*wave)*(1.-.64*wall);
+        power*=1.-smoothstep(16.,45.,dist);
+        float fold=.21*swell+.37*(wisp-.5)+.18*h;
+        float u=clamp(1.-edge/ubo.wake.x,0.,1.);
+        float curve=(exp2(2.5*u)-1.)/(exp2(2.5)-1.);
+        float side=smoothstep(0.,1.,lane.x*ubo.strike.x);
+        float hit=side*min(1.,4.*ubo.flight.y)*exp(-.05*lane.y*lane.y);
+        vec3 pink=vec3(1.,.055,.48);
+        vec3 violet=vec3(.46,.11,1.);
+        float tint=clamp(.08+.68*wall+.32*pressure,0.,1.);
+        vec3 c=mix(violet,pink,tint);
+        c+=vec3(.025,.09,.12)*pressure;
+        float heat=min(1.,pressure*1.65);
+        c=mix(c,vec3(.005,.65,.97),heat*abs(ubo.drift.x));
+        float jet=exp(-.38*p.x*p.x)*(1.-smoothstep(-1.,2.,hull.y));
+        c=mix(c,vec3(1.,.41,.02),heat*ubo.drift.y*jet);
+        c*=2.*power*density*ubo.wake.y;
+        float aa=min(.8,fwidth(edge));
+        float fil=exp(-6.*abs(edge-.95+fold));
+        fil+=.82*exp(-7.*abs(edge-2.65-.9*fold));
+        fil+=.58*exp(-8.*abs(edge-4.55+1.3*fold));
+        fil*=1.-smoothstep(.16,.75,aa);
+        float field=mix(.46,.68,curve)+.08*(wisp-.5);
+        float alpha=1.-pow(1.-field,ubo.wake.y);
+        vec3 blue=vec3(.025,.34,.71);
+        vec3 ink=mix(blue,vec3(.32,.048,1.),min(1.,curve*1.7));
+        ink=mix(ink,pink,max(0.,(curve-.59)/.41));
+        ink*=.75+.28*wisp+.14*swell+.18*wave;
+        float glow=.06+.58*smoothstep(.13,.38,h);
+        vec3 light=c*(1.-.48*curve)+vec3(1.,.32,.91)*fil*glow;
+        c=ink*alpha+light*(ubo.coil>.5 ? .21 : 1.);
+        c=mix(c,vec3(.18,1.2,2.),hit);
+        if (ubo.coil>.5) {
+            float rim=smoothstep(.66,1.,u);
+            c=mix(c,vec3(.068,.065,.24)*alpha,.63*rim);
+            vec3 spill=vec3(.21,.11,.62)*exp(-1.55*edge);
+            spill+=vec3(.02,.60,1.12)*exp(-4.1*edge);
+            spill+=vec3(.48,.8,1.)*exp(-22.*edge);
+            c+=spill*alpha*(.8+.38*wisp+.18*wave);
+        }
+        vec3 delta=pos-ubo.model[3].xyz;
+        if (dot(delta,delta)<25.) {
+            float r=length(hull*vec2(.66+.046*hull.y,.51));
+            float bowLight=exp(-2.8*abs(r-1.02+.21*(wisp-.5)));
+            float wash=contact()*smoothstep(.0,.54,edge)*bowLight;
+            wash*=1.-smoothstep(9.,25.,dot(delta,delta));
+            c+=vec3(.14,.43,1.)*wash*ubo.wake.y*(.77+.44*wave);
+        }
+        return vec4(c,alpha);
+    }
+
+    func crest [] -> FragGLSL vec4f {
+        float v=uv.y;
+        float t=ubo.time;
+        float rush=ubo.strike.w;
+        float touch=contact()*smoothstep(.0,.46,swell);
+        float side=abs(hull.x);
+        float aft=smoothstep(0.,1.,-hull.y);
+        float slide=hull.x*ubo.drift.x;
+        float flow=lane.y+1.38*t+.48*hull.x;
+        vec2 p=vec2(flow*1.8,v*4.-t)+.42*hull;
+        float twist=perlin(p);
+        float roll=perlin(p*2.3+twist);
+        float lace=clamp(.5+.8*perlin(p*vec2(4.,5.)+roll),0.,1.);
+        float lift=.62+.11*side+.04*slide+.09*aft*side;
+        lift+=.13*twist+.08*roll+.055*(lace-.5);
+        float w=v-lift;
+        float fringe=exp(-35.*abs(w));
+        float fold=abs(w+.2+.1*twist+.06*sin(4.*flow));
+        float thread=exp(-47.*fold)*(.42+.78*lace);
+        float mist=exp(-8.*abs(w));
+        float body=smoothstep(0.,.42,v)*(1.-smoothstep(-.1,.1,w));
+        float energy=touch*(.88+.24*rush+.14*slide);
+        energy*=.72+.28*side-.17*aft;
+        vec3 blue=vec3(.035,.36,1.);
+        vec3 pink=vec3(.71,.055,1.);
+        vec3 tint=mix(blue,pink,clamp(.48+.9*twist-.3*slide,0.,1.));
+        vec3 c=tint*(body*(.36+.32*roll)+mist*.47);
+        float sweep=abs(lane.x)-1.35+.18*(lane.y+1.7);
+        float vein=abs(sweep+.28*twist+.14*roll);
+        float tail=rush*aft*body*exp(-9.*vein);
+        c+=vec3(.18,.81,1.)*(thread*.92+tail*.84);
+        c+=mix(vec3(.35,.84,1.),vec3(.95,.88,1.),lace)*fringe;
+        float alpha=.45*body+.32*mist+.26*fringe+.22*thread;
+        return vec4(c,min(.9,alpha))*energy;
+    }
+
+    func fragment [] -> GLSL none {
+        if (uv.x>ubo.wake.x+.5) {
+            fragColor=crest();
+            return;
+        }
+        float d=uv.y;
+        float t=ubo.time;
+        float dist=length(ubo.eye.xyz-pos);
+        float reach=1.-smoothstep(84.,280.,dist);
+        float drift=.02*swell;
+        if (d<0.) {
+            float wisp=noise(pos.xy*.46-vec2(.6,.9)*t);
+            fragColor=volume(dist,drift,wisp)*reach;
+            return;
+        }
+        float side=smoothstep(0.,1.,lane.x*ubo.strike.x);
+        float surge=side*ubo.flight.y*exp(-.19*length(lane))*9.;
+        float along=trail(0.).y;
+        float ripple=ubo.wake.w*exp(-.032*along*along);
+        float h=uv.x-drift;
+        float z=abs(h);
+        float aa=max(.016,fwidth(h)*.64);
+        float beam=1.-smoothstep(.029,.038+aa,z);
+        if (ubo.coil>.5) {
+            vec3 flash=vec3(.14,.87,1.)*surge*exp(-7.*z);
+            fragColor=vec4(flash*reach,0.);
+            return;
+        }
+        vec3 hue=vec3(1.,.035,.48);
+        vec3 c=vec3(.98,.76,.86)*beam;
+        c+=hue*(1.35*exp(-9.*z)+.43*exp(-3.*z));
+        c+=ripple*vec3(.6,.21,.74)*exp(-5.*z);
+        float power=noise(vec2(d*1.7-t*14.,uv.x*7.));
+        float bolt=abs(h+.26*(power-.5));
+        c+=vec3(.15,.57,1.)*surge*exp(-32.*bolt)*4.;
+        float shell=1.-smoothstep(.31,.5,abs(uv.x));
+        c+=vec3(.28,.015,.41)*shell;
+        c*=shell;
+        c=mix(c,vec3(.16,.61,1.)*length(c),min(1.,surge));
+        c*=1.+.025*sin(d*.7-t*3.)+surge;
+        fragColor=vec4(c,.55*shell)*reach;
+    }
+
+RaceLight IceSpray
+    mutable ground : vec4f
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib glint : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        vec3 seed=fract(a_pos*vec3(.618034,49.23,56.41));
+        float side=mod(a_pos.x,2.)*2.-1.;
+        vec3 car=ubo.model[3].xyz;
+        float nearIce=1.-smoothstep(.6,1.6,car.z-ubo.ground.w);
+        float rush=ubo.strike.w;
+        float spray=nearIce*(rush*rush+ubo.flight.w*3.);
+        float t=fract(seed.x+ubo.time*(7.+3.*seed.y));
+        if (a_pos.x<0.) {
+            float slip=ubo.drift.x;
+            float charge=abs(slip);
+            if (charge<.005) {
+                gl_Position=vec4(0.,0.,-1.,1.);
+                return;
+            }
+            float edge=smoothstep(-.4,.4,side*slip);
+            vec3 tip=vec3(side*2.26,-3.24,.59);
+            vec3 p=(ubo.model*vec4(tip,1.)).xyz;
+            vec3 right=normalize(ubo.model[0].xyz);
+            vec3 up=normalize(ubo.model[2].xyz);
+            float life=t*(.075+.055*seed.z);
+            vec3 jet=right*side*(5.+seed.y*18.+edge*7.);
+            jet-=ubo.ground.xyz*(14.+rush*42.);
+            jet+=up*(seed.z*seed.z*13.-2.);
+            p+=life*(jet-up*life*18.);
+            vec4 eye=ubo.view*vec4(p,1.);
+            vec3 dir=mat3(ubo.view)*(jet-36.*life*up);
+            vec2 v=dir.xy+dir.z*eye.xy/max(.1,-eye.z);
+            vec2 n=v/max(length(v),.01);
+            float w=.008+.019*seed.z;
+            eye.xy+=vec2(-n.y,n.x)*a_uv.x*w;
+            eye.xy+=v*a_uv.y*(.001+.004*seed.y);
+            gl_Position=ubo.proj*eye;
+            uv=a_uv;
+            float fade=(1.-t*t)*charge*(.35+edge);
+            vec3 spark=mix(vec3(.01,.62,1.),vec3(.6,1.,1.),seed.z);
+            glint=spark*fade*(.35+1.9*pow(seed.y,5.));
+            return;
+        }
+        float age=t*.12;
+        float rear=.19+age*(9.+50.*rush)+seed.z*.9;
+        float x=side*(1.+.33*seed.y+age*(5.+19.*seed.z));
+        vec3 forward=ubo.ground.xyz;
+        vec3 p=vec3(car.xy,ubo.ground.w)-rear*forward;
+        p.xy+=x*vec2(forward.y,-forward.x);
+        float lift=(1.3+8.*seed.y*seed.y)*spray;
+        p.z+=.025+age*(lift-6.*age);
+        vec4 eye=ubo.view*vec4(p,1.);
+        float grain=fract(a_pos.x*.38742);
+        float size=.007+.018*grain;
+        eye.xy+=size*vec2(a_uv.x+side*.9*a_uv.y,a_uv.y*1.5);
+        gl_Position=ubo.proj*eye;
+        uv=a_uv;
+        float fade=smoothstep(0.,.12,t)*(1.-t)*spray;
+        vec3 ice=mix(vec3(1.,.46,.69),vec3(.59,.92,1.),seed.y);
+        glint=ice*fade*(.33+2.8*pow(grain,8.));
+    }
+
+    func fragment [] -> GLSL none {
+        fragColor=vec4(glint*exp(-3.4*dot(uv,uv)),0.);
+    }

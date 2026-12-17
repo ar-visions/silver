@@ -1,0 +1,89 @@
+export 0.1.0
+
+import vec
+
+class DeviceEntry
+    public name     : string
+    public platform : string [ '' ]
+    public host     : string [ '' ]
+    public run      : string [ '' ]
+    public file     : path
+
+func find_device [ items: vec DeviceEntry, name: string ] -> DeviceEntry
+    for [ item: DeviceEntry ] in items
+        if [ item.name == name ] return item
+    return null
+
+# A quoted name may contain an IPv6 address.
+func device_name [ ln: string ] -> string
+    c : ln.index_of[ ':' ]
+    if [ ln.starts_with[ "'" ] && ln.count > 1 ]
+        end : ln.mid[ 1, ln.count - 1 ].index_of[ "'" ]
+        if [ end < 1 ] return ''
+        c = end + 2
+    if [ c <= 0 || c >= ln.count || ln[ c ] != ':' ] return ''
+    tag : ln.mid[ c + 1, ln.count - c - 1 ].trim[]
+    if [ tag != 'Device' && !tag.starts_with[ 'Device ' ] ] return ''
+    if [ ln.starts_with[ "'" ] ] return ln.mid[ 1, c - 2 ]
+    return ln.mid[ 0, c ].trim[]
+
+func read_devices [ tx: string, file: path, out: vec DeviceEntry ]
+    if [ !tx || tx.index_of[ 'Device' ] < 0 ] return
+    item : DeviceEntry null
+    for [ ln: string ] in tx.split[ '\n' ]
+        if [ !ln.count || ln.starts_with[ '#' ] ] continue
+        if [ ln[ 0 ] != '\t' && ln[ 0 ] != ' ' ]
+            item = null
+            name : device_name[ ln ]
+            if [ !name.count || find_device[ out, name ] ] continue
+            item = DeviceEntry [ name: name, file: file ]
+            out.push[ item ]
+            continue
+        if [ !item ] continue
+        t : ln.trim[]
+        if [ t.starts_with[ 'host:' ] ]
+            item.host = t.mid[ 5, t.count - 5 ].trim[]
+        el [ t.starts_with[ 'platform:' ] ]
+            item.platform = t.mid[ 9, t.count - 9 ].trim[]
+        el [ t.starts_with[ 'run:' ] ]
+            item.run = t.mid[ 4, t.count - 4 ].trim[]
+
+# The first definition wins, starting with devices.agi.
+func device_catalog [ root: path ] -> vec DeviceEntry
+    out : vec DeviceEntry []
+    main : path '{root}/devices.agi'
+    if [ main.exists[] ]
+        read_devices[ main.load[ typeid[ string ], null ], main, out ]
+    for [ d: path ] in root.ls[ null, false ]
+        if [ !d.is_dir[] || d.filename[].starts_with[ '.' ] ] continue
+        for [ f: path ] in d.ls[ '.agi', false ]
+            read_devices[ f.load[ typeid[ string ], null ], f, out ]
+    return out
+
+func device_named [ name: string ] -> DeviceEntry
+    if [ !name || !name.count ] return null
+    return find_device[ device_catalog[ path.path_startup[] ], name ]
+
+func device_host [ name: string ] -> string
+    item : device_named[ name ]
+    return (item) ? item.host : name
+
+expect func t_devices [] -> bool
+    tx : string {
+        'fe80::1%eth0': Device
+            host: local
+        phone: Device
+            platform: test
+            run: app
+        other: DeviceInfo
+            host: ignored
+        phone: Device
+            host: ignored
+    }
+    items : vec DeviceEntry []
+    read_devices[ tx, null, items ]
+    read_devices[ tx, null, items ]
+    phone : find_device[ items, 'phone' ]
+    return items.count == 2 && items[ 0 ].name == 'fe80::1%eth0'
+        && items[ 0 ].host == 'local' && phone && phone.host == ''
+        && phone.run == 'app' && phone.platform == 'test'

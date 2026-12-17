@@ -1,0 +1,218 @@
+extend europatrack
+
+class Car
+    public key : string
+    public width : f64
+    public slot : string
+
+func shell_grid [ role: string, sides: i32, rings: i32 ]
+    printf[ "solid %s %d %d\n", role.chars, sides, rings ]
+
+func vertex [ x: f64, y: f64, z: f64 ]
+    printf[ "%.6f %.6f %.6f\n", x, y, z ]
+
+func beam [ role: string, x: f64, r: f64, floor: f64,
+    h: f64, edge: f64, a: f64, b: f64, steps: i32 ]
+    shell_grid[ role, 8, steps + 1 ]
+    for [ i: i32 0, i <= steps, i += 1 ]
+        y : a + (b - a) * i / steps
+        vertex[ x, y, floor ]
+        vertex[ r, y, floor ]
+        vertex[ r, y, h - edge ]
+        vertex[ r - edge * 0.35, y, h - edge * 0.35 ]
+        vertex[ r - edge, y, h ]
+        vertex[ x + edge, y, h ]
+        vertex[ x + edge * 0.35, y, h - edge * 0.35 ]
+        vertex[ x, y, h - edge ]
+
+func rail [ role: string, a: f64, b: f64, lo: f64, hi: f64,
+    bevel: f64 ]
+    beam[ role, a, b, lo, hi, bevel, 0, 32, 32 ]
+
+func deck [ w: f64, top: f64 ]
+    rail[ 'base', 0, w, -0.36, top, 0.004 ]
+
+func road [ w: f64, lines: i32 ]
+    deck[ w, -0.048 ]
+    stride : 1.92
+    for [ i: i32 0, i < lines, i += 1 ]
+        x : stride * i
+        end : x + stride
+        if [ end > w ] end = w
+        rail[ 'road', x + 0.005, end - 0.005,
+            -0.048, 0, 0.009 ]
+
+func bump [ w: f64, y: f64, h: f64 ]
+    vertex[ 0.012, y, 0 ]
+    vertex[ w - 0.012, y, 0 ]
+    vertex[ w - 0.012, y, h * 0.34 ]
+    vertex[ w * 0.88, y, h * 0.86 ]
+    vertex[ w * 0.82, y, h ]
+    vertex[ w * 0.42, y, h ]
+    vertex[ w * 0.32, y, h * 0.86 ]
+    vertex[ 0.012, y, h * 0.09 ]
+
+func rumble [ w: f64 ]
+    deck[ w, 0 ]
+    for [ j: i32 0, j < 32, j += 1 ]
+        kind : (j % 2 == 0) ? 'kerb' : 'alternate'
+        shell_grid[ kind, 8, 4 ]
+        bump[ w, j + 0.009, 0.060 ]
+        bump[ w, j + 0.055, 0.09 ]
+        bump[ w, j + 0.945, 0.09 ]
+        bump[ w, j + 0.991, 0.060 ]
+
+func arrow_tip [ x: f64, width: f64, i: i32 ] -> f64
+    middle : width * 0.5
+    d : x - middle
+    if [ d < 0 ] d = -d
+    return i * 4.0 + 3.02 - 1.22 * d / middle
+
+func blade [ w: f64, index: i32, light: bool ]
+    role : (light) ? 'plasma' : 'plate'
+    top : (light) ? -0.032 : 0.006
+    bevel : (light) ? 0.016 : 0.036
+    shell_grid[ role, 14, 13 ]
+    for [ i: i32 0, i <= 12, i += 1 ]
+        x : 0.14 + (w - 0.28) * i / 12
+        tip : arrow_tip[ x, w, index ]
+        a : tip - 3.72
+        b : tip - 0.28
+        if [ light ]
+            a = tip - 0.264
+            b = tip + 0.264
+        el
+            if [ index == 0 ] a = 0
+            if [ index == 8 ] b = 32
+        vertex[ x, a, -0.092 ]
+        for [ j: i32 1, j < 5, j += 1 ]
+            vertex[ x, a + (b - a) * j / 5, -0.092 ]
+        vertex[ x, b, -0.092 ]
+        vertex[ x, b, top - bevel ]
+        for [ j: i32 0, j <= 5, j += 1 ]
+            y : b - bevel - (b - a - 2 * bevel) * j / 5
+            vertex[ x, y, top ]
+        vertex[ x, a, top - bevel ]
+
+func arrows [ w: f64 ]
+    deck[ w, -0.092 ]
+    rail[ 'lip', 0.004, 0.117, -0.092, 0.003, 0.015 ]
+    rail[ 'lip', w - 0.117, w - 0.004, -0.092, 0.003, 0.015 ]
+    for [ i: i32 0, i < 8, i += 1 ]
+        blade[ w, i, false ]
+        blade[ w, i, true ]
+    blade[ w, 8, false ]
+
+func shoulder [ w: f64, y: f64 ] -> f64
+    if [ w < 2 || y <= 20 || y >= 30 ] return 0.108
+    t : (y - 20) / 2
+    if [ y > 28 ] t = (30 - y) / 2
+    if [ t > 1 ] t = 1
+    return 0.108 + 0.092 * t * t * (3 - 2 * t)
+
+func cheek [ w: f64, origin: f64, scale: f64 ]
+    shell_grid[ 'lip', 11, 129 ]
+    for [ i: i32 0, i <= 128, i += 1 ]
+        y : i * 0.25
+        x : origin + scale * shoulder[ w, y ]
+        vertex[ origin, y, -0.316 ]
+        vertex[ x - scale * 0.019, y, -0.316 ]
+        vertex[ x - scale * 0.019, y, -0.088 ]
+        vertex[ x, y, -0.074 ]
+        vertex[ x, y, 0.008 ]
+        vertex[ x - scale * 0.014, y, 0.025 ]
+        vertex[ x - scale * 0.052, y, 0.025 ]
+        vertex[ x - scale * 0.064, y, 0.012 ]
+        vertex[ x - scale * 0.067, y, 0 ]
+        vertex[ origin + scale * 0.008, y, 0 ]
+        vertex[ origin, y, -0.008 ]
+
+func strut [ w: f64, x: f64, scale: f64, y: f64 ]
+    shell_grid[ 'brace', 8, 2 ]
+    for [ i: i32 0, i <= 1, i += 1 ]
+        u : y + (1 - i) * 0.136
+        a : x + scale * (w * 0.5 - 0.28)
+        b : a
+        if [ i == 0 ]
+            a = x + scale * (shoulder[ w, u - 0.06 ] - 0.019)
+            b = x + scale * (shoulder[ w, u + 0.06 ] - 0.019)
+        z : -0.214 + 0.041 * i
+        vertex[ a, u - 0.06, z - 0.056 ]
+        vertex[ b, u + 0.06, z - 0.056 ]
+        vertex[ b, u + 0.06, z - 0.01 ]
+        vertex[ b, u + 0.05, z ]
+        vertex[ b, u + 0.035, z ]
+        vertex[ a, u - 0.035, z ]
+        vertex[ a, u - 0.05, z ]
+        vertex[ a, u - 0.06, z - 0.01 ]
+
+func plasma [ c: f64 ]
+    rail[ 'plasma', c - 0.276, c + 0.276, -0.134, -0.041, 0.026 ]
+
+func middle [ w: f64 ]
+    deck[ w, -0.316 ]
+    c : w * 0.5
+    for [ i: i32 0, i < 2, i += 1 ]
+        origin : i * w
+        scale : 1.0 - i * 2
+        cheek[ w, origin, scale ]
+        for [ j: i32 0, j < 32, j += 1 ]
+            strut[ w, origin, scale, j + 0.44 ]
+        p : c + 0.625 * i - 0.345
+        rail[ 'lip', p, p + 0.065, -0.173, -0.007, 0.012 ]
+    rail[ 'base', c - 0.28, c + 0.28, -0.316, -0.134, 0.01 ]
+    plasma[ c ]
+
+expect func t_shoulder [] -> bool
+    return shoulder[ 2.28, 20 ] == shoulder[ 1.12, 20 ]
+        && shoulder[ 2.28, 24 ] > shoulder[ 1.12, 24 ]
+        && shoulder[ 2.28, 29 ] == shoulder[ 2.28, 21 ]
+        && shoulder[ 2.28, 32 ] == shoulder[ 1.12, 0 ]
+
+func power [ w: f64 ]
+    deck[ w, -0.134 ]
+    rail[ 'lip', 0, 0.084, -0.134, 0.012, 0.017 ]
+    rail[ 'lip', w - 0.084, w, -0.134, 0.012, 0.017 ]
+    plasma[ w * 0.5 ]
+    for [ j: i32 0, j < 16, j += 1 ]
+        y : 2.0 * j + 1
+        beam[ 'brace', 0.083, w - 0.083, -0.041, -0.004,
+            0.016, y - 0.064, y + 0.064, 1 ]
+
+func wall [ w: f64, h: f64 ]
+    rail[ 'base', 0, w, -0.36, 0.078, 0.046 ]
+    rail[ 'wall', 0.21, w - 0.046, 0.078, h, 0.05 ]
+    rail[ 'lip', 0.112, w, h, h + 0.12, 0.036 ]
+    for [ i: i32 0, i < 8, i += 1 ]
+        shell_grid[ 'wall', 10, 7 ]
+        for [ j: i32 0, j <= 6, j += 1 ]
+            y : i * 4.0 + 0.016 + 3.968 * j / 6
+            vertex[ 0.21, y, 0.092 ]
+            vertex[ 0.21, y, h - 0.01 ]
+            vertex[ 0.133, y, h - 0.01 ]
+            vertex[ 0.071, y, h * 0.87 ]
+            vertex[ 0.071, y, h * 0.57 ]
+            vertex[ 0.168, y, h * 0.48 ]
+            vertex[ 0.166, y, h * 0.429 ]
+            vertex[ 0.027, y, h * 0.34 ]
+            vertex[ 0.027, y, h * 0.19 ]
+            vertex[ 0.103, y, 0.092 ]
+
+func emit_car [ car: Car ]
+    k : car.key
+    w : car.width
+    printf[ "car %s %f %s\n", k.chars, w, car.slot.chars ]
+    if [ k == 'Off' ] deck[ w, 0 ]
+    el [ car.slot == 'middle' ] middle[ w ]
+    el [ car.slot == 'road' ] road[ w, (k == 'Lane') ? 3 : 4 ]
+    el [ car.slot == 'kerb' ] rumble[ w ]
+    el [ k == 'Arrow' ] arrows[ w ]
+    el [ k == 'Apron' ] road[ w, 2 ]
+    el [ car.slot == 'plasma' ] power[ w ]
+    el [ car.slot == 'wall' ] wall[ w, (k == 'Wall') ? 1.34 : 0.72 ]
+
+expect func t_arrow_step [] -> bool
+    a : arrow_tip[ 1.92, 3.84, 0 ]
+    b : arrow_tip[ 1.92, 3.84, 1 ]
+    return b - a > 3.999999 && b - a < 4.000001
+        && arrow_tip[ 0, 3.84, 0 ] < a

@@ -1,0 +1,121 @@
+extend europaplay
+
+ARROWS : i32 [ 1 ]
+MINE : i32 [ 2 ]
+SHIELD : i32 [ 3 ]
+TURBO : i32 [ 4 ]
+BLOCKED : i32 [ 5 ]
+PAD_HALF : f32 [ 3.8 ]
+PAD_RUN : f32 [ 8.0 ]
+
+class TrackItem
+    public kind : i32
+    public x : f32
+    public y : f32
+    public lane : RaceLine
+
+    func position [ side: f32, along: f32, up: f32 ] -> vec3f
+        d : y + along
+        frame : lane.profile[ d ]
+        p : lane.point[ d ]
+        p.z = lane.floor_z[ d ] + frame.y
+        right : x + side
+        p.z += field_rise[ right, field_pull[ lane, d ] ]
+        return across[ p, lane.floor_direction[ d ],
+            right*cos[ frame.x ], right*sin[ frame.x ] + up ]
+
+    func overlaps [ game: europaplay ] -> bool
+        lane_now : game.road.track
+        at : game.distance
+        if [ lane_now != lane ]
+            if [ y >= lane.merge ]
+                at += lane.merge - lane_now.merge
+            el [ y > lane.fork ] return false
+        along : abs[ at - y ]
+        if [ along > PAD_RUN ] return false
+        if [ !game.road.field[ game.distance, game.offset ] ]
+            return false
+        angle : road_bank[ lane_now, game.distance ]
+        side : abs[ game.offset/cos[ angle ] - x ]
+        if [ kind == ARROWS ]
+            return side <= PAD_HALF && !game.airborne
+        if [ side > 2.65 || along > 2.95 ] return false
+        z : game.height_m - game.road.height[ game.distance,
+            game.offset ]
+        if [ kind == MINE ] return z < 1.86
+        return z < 3.1
+
+func mark [ lane: RaceLine, y: f32, x: f32, kind: i32 ] -> TrackItem
+    return TrackItem [ kind: kind, lane: lane, x: x, y: y ]
+
+func coil_items [ net: Canyon ] -> vec TrackItem
+    items : vec TrackItem []
+    low : net.cave
+    high : net.rim
+    items += mark[ low, 26, 0, ARROWS ]
+    items += mark[ low, 60, -4.7, SHIELD ]
+    items += mark[ low, 60, 4.7, TURBO ]
+    items += mark[ low, 180, -5, MINE ]
+    items += mark[ low, 286, 5, MINE ]
+    items += mark[ low, 380, 0, ARROWS ]
+    items += mark[ low, 510, -4.7, TURBO ]
+    items += mark[ low, 510, 4.7, SHIELD ]
+
+    fork : low.fork
+    items += mark[ high, fork + 96, -4, ARROWS ]
+    items += mark[ high, fork + 215, 5, MINE ]
+    items += mark[ high, fork + 292, -4, SHIELD ]
+    items += mark[ high, fork + 373, -4, MINE ]
+    items += mark[ high, fork + 470, 4, ARROWS ]
+    items += mark[ low, fork + 114, 4, ARROWS ]
+    items += mark[ low, low.landing + 92, -4, TURBO ]
+    items += mark[ low, low.landing + 92, 4, SHIELD ]
+    items += mark[ low, low.merge - 100, -4, MINE ]
+
+    # Both routes use metres from the arch junction.
+    join : low.merge
+    items += mark[ low, join + 92, 5, MINE ]
+    items += mark[ low, join + 160, -4, SHIELD ]
+    items += mark[ low, join + 376, -4, MINE ]
+    items += mark[ low, join + 552, 2, ARROWS ]
+    items += mark[ low, join + 678, 5, MINE ]
+    items += mark[ low, join + 678, -5, MINE ]
+    items += mark[ low, join + 838, 3, SHIELD ]
+    items += mark[ low, join + 993, 0, ARROWS ]
+    items += mark[ low, join + 1124, 5, TURBO ]
+    items += mark[ low, join + 1320, -5, MINE ]
+    items += mark[ low, join + 1495, 4, ARROWS ]
+    items += mark[ low, join + 1634, 4, MINE ]
+    items += mark[ low, join + 1794, -4, SHIELD ]
+    items += mark[ low, join + 1860, -4, ARROWS ]
+    items += mark[ low, join + 1980, 5, MINE ]
+    items += mark[ low, join + 2160, -4, TURBO ]
+    items += mark[ low, join + 2318, 0, ARROWS ]
+    items += mark[ low, join + 2450, 5, MINE ]
+    items += mark[ low, join + 2450, -5, MINE ]
+    items += mark[ low, join + 2570, 4, TURBO ]
+
+    items += mark[ low, join + 2680, -4, SHIELD ]
+    items += mark[ low, join + 2740, 3, ARROWS ]
+    items += mark[ low, join + 3102, 0, MINE ]
+    items += mark[ low, join + 3360, 5, ARROWS ]
+    items += mark[ low, join + 3488, 4, MINE ]
+    items += mark[ low, join + 3598, -4, MINE ]
+    items += mark[ low, join + 3724, -4, TURBO ]
+    items += mark[ low, join + 3724, 4, SHIELD ]
+    items += mark[ low, join + 3850, 3, MINE ]
+    items += mark[ low, join + 3960, -4, MINE ]
+    items += mark[ low, join + 4092, 0, ARROWS ]
+    items += mark[ low, join + 4228, -5, MINE ]
+    items += mark[ low, join + 4388, 0, MINE ]
+
+    items += mark[ low, join + 4478, 5, SHIELD ]
+    items += mark[ low, join + 4603, -5, MINE ]
+    items += mark[ low, join + 4710, 4, TURBO ]
+    items += mark[ low, join + 4858, 3, ARROWS ]
+    items += mark[ low, join + 4990, -5, MINE ]
+    items += mark[ low, join + 5077, -4, SHIELD ]
+    items += mark[ low, join + 5218, 3, MINE ]
+    items += mark[ low, join + 5322, -4, TURBO ]
+    expect items.count <= 63, 'Too many Coil items for one lap'
+    return items

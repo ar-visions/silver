@@ -1,0 +1,217 @@
+extend properties
+
+TButtons StatusTab
+    lit_fill : rgba [ '#c890ff40' ]
+    rest_alpha : f32 [ 0.7 ]
+    off_alpha  : f32 [ 0.0 ]
+    public unavailable : bool
+    public second : bool
+    style : CSS {
+        layers.edge:
+            fill_color: #0000
+            box_shadow: inset 0 0 13px #8af0
+            stroke_width: 1
+            stroke_color: #fff1
+            near_border: true
+            near_inset: 2.0
+            near_reach: 0.5
+            near_inset_color: #c890ffff
+        :second
+            layers.edge:
+                box_shadow: inset 0 0 13px #ffd84a66
+                near_inset: 4.0
+                near_inset_color: #ffd84aff
+        :unavailable
+            layers.edge:
+                near_border: false
+                near_inset: 0.0
+    }
+
+TButtons AltTab
+    public second : bool
+    style : CSS {
+        layers.edge:
+            fill_color: #0000
+            box_shadow: inset 0 0 13px #8af2
+            stroke_width: 1
+            stroke_color: #ffffff01
+            near_border: true
+            near_reach: 0.5
+            near_inset: 4.0
+            near_inset_color: #c890ffff
+        :second
+            layers.edge:
+                box_shadow: inset 0 0 13px #ffd84a66
+                near_inset_color: #ffd84aff
+    }
+    func on_press [ ev: Event ]
+        super.on_press[ ev ]
+        if [ ev.key.meta || ev.key.ctrl ] ev.no_default = true
+
+TButtons BarIcon
+    style : CSS {
+        layers.edge:
+            fill_color: #0000
+            stroke_width: 0
+            box_shadow: none
+            near_border: false
+            near_inset: 0.0
+    }
+
+AltTab RoundTab
+    style : CSS {
+        layers.edge:
+            radius: 999
+    }
+
+StatusTab StatusButton
+    outline : rgba [ '#0000' ]
+    style : CSS {
+        layers.edge:
+            stroke_color: #ffffff08
+    }
+
+VolumeSlider BarLevel
+    animated : true
+    public icon : string
+    mutable icon_svg : SVGModel
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen || !bounds ] return
+        cv : w.screen
+        h : bounds.h
+        kd : f32 [ round[ h * 0.8 ] ]
+        kr : kd * 0.5
+        th : f32 [ round[ kd * 0.5 ] ]
+        ty : f32 [ round[ (h - th) * 0.5 ] ]
+        tr : th * 0.5
+        cv.save[]
+        cv.save[]
+        cv.clip_rounded_rect[ pad_l, ty, bounds.w - pad_l - pad_r, th,
+                              tr, tr, tr, tr ]
+        w.draw_blur[ cv, a, BlurStage.blur ]
+        cv.restore[]
+        cv.save[]
+        w.near_light_reach[ cv, a, 0.0, 0.0, 0.5 ]
+        cv.near_style[ 1.0, 2.0, rgba [ '#c890ffff' ], w.near_y_fade ]
+        cv.rounded[ tr, tr, tr, tr ]
+        cv.fill_color[ rgba [ '#ffffff08' ] ]
+        cv.stroke_width[ 1.0 ]
+        cv.stroke_offset[ -0.5 ]
+        cv.stroke_color[ rgba [ '#ffffff1c' ] ]
+        cv.rect_to[ pad_l, ty, bounds.w - pad_l - pad_r, th ]
+        cv.paint[]
+        cv.restore[]
+        if [ icon && pad_l > 0.0 ]
+            if [ !icon_svg ] icon_svg = SVGModel [ 'images/{icon}.svg' ]
+            ic : f32 [ round[ min[ pad_l, h ] * 0.7 ] ]
+            cv.draw_svg[ icon_svg, round[ (pad_l - ic) * 0.5 ],
+                         round[ (h - ic) * 0.5 ], ic, ic ]
+        # Match the 7 pixel inset in VolumeSlider.
+        tx : 7.0 + pad_l
+        tw : bounds.w - 14.0 - pad_l - pad_r
+        kx : tx + tw * clamp[ value, 0.0, 1.0 ]
+        ins : f32 [ 4.0 ]
+        lh : th - ins * 2.0
+        lw : f32 [ round[ kx - pad_l - ins ] ]
+        if [ lh > 0.5 && lw > 1.0 ]
+            if [ lw < lh ] lw = lh
+            cv.stroke_width[ 0.0 ]
+            cv.rounded[ lh * 0.5, lh * 0.5, lh * 0.5, lh * 0.5 ]
+            cv.fill_color[ rgba [ '#ffffffdd' ] ]
+            cv.rect_to[ pad_l + ins, ty + ins, lw, lh ]
+            cv.paint[]
+        ky : f32 [ round[ (h - kd) * 0.5 ] ]
+        cv.rounded[ kr, kr, kr, kr ]
+        cv.stroke_width[ 0.0 ]
+        cv.fill_color[ rgba [ '#211a33' ] ]
+        cv.rect_to[ kx - kr, ky, kd, kd ]
+        cv.paint[]
+        cv.save[]
+        w.near_light_reach[ cv, a, 0.0, 0.0, 0.5 ]
+        cv.near_style[ 1.0, 4.0, rgba [ '#c890ffff' ], w.near_y_fade ]
+        cv.box_shadow[ rgba [ '#8af2' ], 0.0, 0.0, 13.0, 0.0, true ]
+        cv.rounded[ kr, kr, kr, kr ]
+        cv.fill_color[ rgba [ (hovered) ? '#ffffff1c' : '#ffffff10' ] ]
+        cv.stroke_width[ 1.0 ]
+        cv.stroke_offset[ -0.5 ]
+        cv.stroke_color[ rgba [ '#ffffff10' ] ]
+        cv.rect_to[ kx - kr, ky, kd, kd ]
+        cv.paint[]
+        cv.no_shadows[]
+        cv.restore[]
+        cv.restore[]
+
+StatusButton StatusSegs
+    seg_near  : rgba [ '#ffffff08' ]
+    seg_reach : f32 [ 0.5 ]
+    style : CSS {
+        layers.edge:
+            stroke_width: 0
+            near_border: false
+            near_inset: 0.0
+    }
+
+TButtons SectionTabs
+    style : CSS {
+        layers.edge:
+            fill_color: #0000
+            stroke_width: 1
+            stroke_color: #fff1
+            near_border: true
+            near_inset: 1.0
+            near_inset_color: #c890ffaa
+    }
+
+Button BarClock
+    style : CSS {
+        layers.body:
+            fill_color: #0000
+            box_shadow: inset 0 0 13px #8af2
+            stroke_width: 1
+            stroke_color: #ffffff01
+            near_border: true
+            near_reach: 0.5
+            near_inset: 4.0
+            near_inset_color: #c890ffff
+        layers.face:
+            label_color: #e8e8ee
+            label_size: 17
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            label_align: 0.5 0.5
+        :hovered
+            layers.body:
+                fill_color: #ffffff18
+        :selected
+            layers.body:
+                fill_color: #4d3dbcaa
+    }
+
+Button DeskClock
+    style : CSS {
+        layers.body:
+            fill_color: #0000
+        layers.face:
+            label_color: #e8e8ee
+            label_size: 17
+            label_font: 'fonts/BarlowCondensed-Regular.ttf'
+            label_align: 1.0 0.5
+            label_offset: -12 0
+    }
+    public main : string
+    public alt  : string
+
+    public func tick [ w: Window ]
+        base : (main) ? main : ''
+        want : (hovered && alt && alt.count > 0) ? alt : base
+        if [ label == want ] return
+        label    = want
+        pristine = false
+
+expect func t_bar_controls [] -> bool
+    level : BarLevel [ value: 0.5 ]
+    clock : DeskClock [ main: 'Monday', alt: 'Noon' ]
+    bar : BarClock [ label: 'Monday' ]
+    tab : RoundTab [ second: true ]
+    segs : StatusSegs [ unavailable: true ]
+    return level.value == 0.5 && tab.second && segs.unavailable
+        && clock.main == bar.label
