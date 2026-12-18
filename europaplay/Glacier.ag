@@ -136,13 +136,15 @@ struct RailEnd
     metal : i32
 
 FIELD_STEPS : i32 [ 12 ]
+FIELD_DEPTH : f32 [ 0.42 ]
 
 # Keep 46.5 mm of clearance above and below the lens.
 CHANNEL_TOP : f32 [ 0.212 ]
 CHANNEL_DEPTH : f32 [ 0.291 ]
-CHANNEL_BASE : f32 [ -0.48 ]
-LENS_Z : f32 [ -0.1305 ]
-LENS_SPAN : f32 [ 0.408 ]
+LENS_SPAN : f32 [ 0.408*MARKER_SCALE ]
+LENS_Z : f32 [ 0.0735 - 0.5*LENS_SPAN ]
+CHANNEL_FLOOR : f32 [ LENS_Z - 0.5*LENS_SPAN - 0.0465 ]
+CHANNEL_BASE : f32 [ CHANNEL_FLOOR - 0.099 ]
 
 CHANNEL_RIM : i32 [ 12 ]
 END_INSET : f32 [ 0.40 ]
@@ -150,10 +152,10 @@ END_INSET : f32 [ 0.40 ]
 func road_section [] -> vec vec2f
     # Distance across X and relief along Z in metres.
     return vec vec2f [] [
-        vec2f [ 0, CHANNEL_BASE ], vec2f [ 0, -0.381 ],
-        vec2f [ CHANNEL_DEPTH, -0.381 ],
-        vec2f [ CHANNEL_DEPTH, -0.351 ],
-        vec2f [ 0.045, -0.351 ],
+        vec2f [ 0, CHANNEL_BASE ], vec2f [ 0, CHANNEL_FLOOR ],
+        vec2f [ CHANNEL_DEPTH, CHANNEL_FLOOR ],
+        vec2f [ CHANNEL_DEPTH, CHANNEL_FLOOR + 0.03 ],
+        vec2f [ 0.045, CHANNEL_FLOOR + 0.03 ],
         vec2f [ 0, LENS_Z - 0.5*LENS_SPAN ],
         vec2f [ 0, LENS_Z + 0.5*LENS_SPAN ],
         vec2f [ 0.046, 0.09 ], vec2f [ 0.128, 0.102 ],
@@ -245,6 +247,17 @@ func light_run [ net: Canyon, lane: RaceLine, d: f32 ] -> f32
     end : 14*round[ net.cave.metres/pair ]
     return between[ join, end,
         (d - lane.merge)/(lane.metres - lane.merge) ]
+
+# Signed track Y distance to the nearest lit join.
+func lens_join [ lane: RaceLine, d: f32, deck: f32 ] -> f32
+    gap : (deck < 0) ? deck + pad_deck_run[] : deck - pad_deck_run[]
+    if [ lane.rift ]
+        tube : rift_ribs[ lane ]
+        if [ abs[ d - tube.x ] < abs[ gap ] ] gap = d - tube.x
+        if [ abs[ d - tube.y ] < abs[ gap ] ] gap = d - tube.y
+        if [ abs[ d - RIFT_MOUTH ] < abs[ gap ] ] gap = d - RIFT_MOUTH
+        if [ abs[ d - RIFT_EXIT ] < abs[ gap ] ] gap = d - RIFT_EXIT
+    return gap
 
 # Banking starts before a corner. Signs follow the bend.
 func turn_side [ lane: RaceLine, d: f32 ] -> f32
@@ -397,7 +410,7 @@ class Glacier
                     join : ease_in[ abs[ x ]/width ]
                     join = max[ dock, join*channel_scale[ span ] ]
                     seat : LENS_Z + h*LENS_SPAN
-                    level = between[ h*0.42, seat, join ]
+                    level = between[ h*FIELD_DEPTH, seat, join ]
                     shift = 0
                 q : across[ p, v, x*c - shift, z + level ]
                 k : rails.vertex[ q, x, h - width ]
@@ -524,8 +537,6 @@ class Glacier
         slab : i32 -1
         half : (end - start)/(2*count)
         cuts : road_section[]
-        tube : vec2f [ 0, 0 ]
-        if [ lane.rift ] tube = rift_ribs[ lane ]
         panel_l : i32 -1
         panel_r : i32 -1
         prev_l : i32 0
@@ -556,17 +567,12 @@ class Glacier
             bank : profile.x
             pull : field_pull[ lane, d ]
             lift : profile.y + pull
-            gap_y : f32 100
+            at : f32 100
             if [ pad != -1 ]
-                at : deck_gap[ lane, d, pad ]
-                gap_y = abs[ abs[ at ] - pad_deck_run[] ]
+                at = deck_gap[ lane, d, pad ]
                 if [ abs[ at + half ] > pad_deck_run[] ] pad = -1
+            gap_y : abs[ lens_join[ lane, d, at ] ]
             outside : lane.rift && (d < RIFT_MOUTH || d >= RIFT_EXIT)
-            if [ lane.rift ]
-                gap_y = min[ gap_y, abs[ d - tube.x ] ]
-                gap_y = min[ gap_y, abs[ d - tube.y ] ]
-                gap_y = min[ gap_y, abs[ d - RIFT_MOUTH ] ]
-                gap_y = min[ gap_y, abs[ d - RIFT_EXIT ] ]
             if [ i == 0 && pad == GRID_DECK ] last_pad = pad
             way : f32 0
             if [ pad != last_pad ] way = (pad == -1) ? -1.0 : 1.0
@@ -729,14 +735,14 @@ expect func t_sheets [] -> bool
         slot : upper.z - lower.z
         log 'Coil channel across X {depth} m and opening on Z {slot} m'
         if [ abs[ depth - 0.291 ] > 0.001 ] return false
-        if [ abs[ slot - 0.501 ] > 0.001 ] return false
+        if [ abs[ slot - 0.909 ] > 0.001 ] return false
         thick : edge.z - lip.z
         cut : horizontal[ edge, bevel ]
-        if [ abs[ thick - 0.692 ] > 0.001 ] return false
+        if [ abs[ thick - 1.10 ] > 0.001 ] return false
         if [ abs[ cut - 0.11 ] > 0.001 ] return false
         if [ abs[ edge.x - field[ first ] ] > 0.001 ] return false
         height : lens.z - emitter.z
-        if [ abs[ height - 0.408 ] > 0.001 ] return false
+        if [ abs[ height - 0.816 ] > 0.001 ] return false
         space : upper.z - lens.z
         if [ abs[ space - 0.0465 ] > 0.001 ] return false
         if [ abs[ emitter.z - lower.z - space ] > 0.001 ]
@@ -899,6 +905,16 @@ expect func t_banks [] -> bool
         x : beam[ j ] - beam[ i ]
         y : beam[ j+1 ] - beam[ i+1 ]
         z : beam[ j+2 ] - beam[ i+2 ]
+        if [ cols == FIELD_STEPS ]
+            # Layer spacing gives the lens taper at each fork.
+            h : beam[ i+4 ] + width
+            other : (h < 0) ? row : 0 - row
+            gap : beam[ i+other+4 ] - beam[ i+4 ]
+            left : beam[ i+other+2 ] - beam[ i+2 ]
+            right : beam[ j+other+2 ] - beam[ j+2 ]
+            change : LENS_SPAN - FIELD_DEPTH
+            taper : (right - left)/(gap*change)
+            z -= taper*(LENS_Z + h*change)
         span : sqrt[ x*x + y*y + z*z ]
         if [ beam[ i+4 ] < 0 ]
             if [ beam[ j+3 ] - beam[ i+3 ] > 2*width - 0.001 ]
@@ -950,15 +966,15 @@ func count_ends [ mesh: IceMesh, cols: i32 ] -> i32
         for [ j: i32 0, j <= cols, j += 1 ]
             a : i + j*pitch + 1
             z : data[ (a + CHANNEL_RIM)*step+2 ] - data[ a*step+2 ]
-            if [ abs[ z - 0.692 ] > 0.001 ] return -1
+            if [ abs[ z - 1.10 ] > 0.001 ] return -1
             lens : (a + 5)*step
             h : data[ lens+step+2 ] - data[ lens+2 ]
-            if [ abs[ h - 0.408 ] > 0.001 ] return -1
+            if [ abs[ h - 0.816 ] > 0.001 ] return -1
             if [ data[ lens+4 ] <= run ] return -1
             run = data[ lens+4 ]
         if [ abs[ run - 10.5 ] > 0.001 ] return -1
         total += 1
-    log '{total} lit ends, steel 69.2 cm, light 40.8 cm on Z'
+    log '{total} lit ends, steel 110 cm, light 81.6 cm on Z'
     return total
 
 expect func t_boost_decks [] -> bool

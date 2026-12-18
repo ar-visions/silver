@@ -509,7 +509,7 @@ expect func t_io_lava [] -> bool
                 game.started = true
                 game.spent = 7
                 game.laps = 1
-                game.gate = floor[ 4*game.distance/game.road.metres ]
+                game.gate = floor[ 4*game.lap_fraction[] ]
                 game.place[]
                 if [ run != 0 && run != 4 ]
                     # Line up with the landing before takeoff.

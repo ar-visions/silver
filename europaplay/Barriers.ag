@@ -174,6 +174,11 @@ class TrackLamps
 func block_steps [ length: f32 ] -> i32
     return ceil[ length/3.3 ]
 
+func sign_scale [ kind: i32 ] -> f32
+    if [ kind == RIM_FIN || kind == CAVE_WALL || kind == DIVIDER ]
+        return MARKER_SCALE
+    return 1
+
 class Barrier
     public metal : IceMesh
     public panes : IceMesh
@@ -230,25 +235,27 @@ class Barrier
         tag.x = part
         length : end - start
         count : block_steps[ length ]
+        scale : sign_scale[ part ]
         bevel : min[ width*0.19, min[ 0.078,
             0.22*(min[ high, finish ] - base) ] ]
+        bevel_z : bevel*scale
         for [ i: i32 0, i <= count, i += 1 ]
             f : 1.0*i/count
-            h : between[ high, finish, f ]
+            h : base + (between[ high, finish, f ] - base)*scale
             d : between[ start, end, f ]
             frame[ d ]
-            k : row[ x, base+bevel, f, 0 ]
+            k : row[ x, base+bevel_z, f, 0 ]
             row[ x+bevel, base, f, -0.13 ]
             row[ x+width - bevel, base, f, -0.25 ]
-            row[ x+width, base+bevel, f, 0 ]
+            row[ x+width, base+bevel_z, f, 0 ]
             shift : (part == 11) ? 0.11 : 0.0
             slope : (part == RUNWAY || part == RUMBLE) ? 0.34 : 0.0
             if [ rake != 0 || shift != 0 ]
                 frame[ d+rake+shift*(1.0 - 2.0*f) ]
-            row[ x+width - shift, h - bevel, f, 1 ]
+            row[ x+width - shift, h - bevel_z, f, 1 ]
             row[ x+width - shift - bevel, h, f, 1.25 ]
             row[ x+shift+slope+bevel, h, f, 1.13 ]
-            row[ x+shift+slope, h - bevel, f, 1 ]
+            row[ x+shift+slope, h - bevel_z, f, 1 ]
             if [ i > 0 ] connect[ k, 8, true ]
             if [ i == 0 || i == count ] end_plate[ k ]
 
@@ -410,6 +417,7 @@ class Barrier
         el [ kind == SCREEN || kind == OPEN_RAIL ]
             at = start + 0.37
             if [ kind == OPEN_RAIL ]
+                h = 0.62
                 phase : start/BAY_SCALE
                 if [ phase - 210*floor[ phase/210 ] >= 140 ]
                     source = ADAPTER
@@ -417,7 +425,7 @@ class Barrier
                 && i32[ round[ start/(end - start) ] ] % 3 == 0 ]
                 source = RIM_FIN
                 at = mid
-                h = 1.42
+                h = 0.32 + 1.10*MARKER_SCALE
         el [ kind == ADAPTER ]
             reach : min[ (end - start)*0.5, 3.32*BAY_SCALE ]
             at = (bend < 0) ? start+reach : end - reach
@@ -429,7 +437,7 @@ class Barrier
         el [ kind == RUNWAY ] h = 0.26
         el [ kind == DIVIDER ] h = 0.86
         if [ kind != RUMBLE ]
-            rail : emitter[ at, 0, h, source ]
+            rail : emitter[ at, 0, h*sign_scale[ kind ], source ]
             if [ side < 0 ] bulbs.left.push[ rail ]
             el bulbs.right.push[ rail ]
         if [ deck == GRATING || deck == TURN_DECK || deck == PAIR ]

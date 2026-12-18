@@ -74,11 +74,11 @@ Fittings ScreenGlass
             float run=p.x+drift.x*path;
             float lamp=abs(mod(run+halfBay,pitch)-halfBay)-.27*pitch;
             float spread=.22+.022*path+.32*wear;
-            float blue=exp(-abs(x-ubo.sizes.x)/spread);
+            float beam=exp(-abs(x-ubo.sizes.x)/spread);
             float red=exp(-max(abs(x-ubo.sizes.y+1.2),lamp)/spread);
             float edge=smoothstep(.625,1.125,x/ubo.sizes.x);
-            vec3 road=vec3(.12,.14,.45)*(1.-edge);
-            road+=vec3(.24,.88,1.)*blue+vec3(1.,.21,.08)*red;
+            vec3 road=(.045+.4*ubo.plasma_rgb)*(1.-edge);
+            road+=ubo.plasma_rgb*beam+vec3(1.,.21,.08)*red;
             float bounce=2.*radius*facing/max(.02,1.-drift.x*drift.x);
             float arch=p.x+drift.x*bounce;
             float echo=abs(mod(arch+halfBay,pitch)-halfBay);
@@ -123,6 +123,7 @@ Fittings ScreenGlass
 
 Fittings Roadside
     mutable used : vec4f
+    mutable grid_y : f32 [ GRID_LINE ]
 
     # The vertical and horizontal edges share a rounded cut.
     func recess [ delta: vec2f, halfSize: vec2f, radius: float ]
@@ -249,7 +250,7 @@ Fittings Roadside
                 bay+=beacon(tint,pip,aa.y)*.86;
                 bay+=beacon(cyan,stripe,aa.x)*.59;
                 c=mix(c,bay,1.-smoothstep(-w,w,d));
-                vec2 flag=vec2(uv.x,uv.y-4.72);
+                vec2 flag=vec2(uv.x,uv.y-ubo.grid_y);
                 vec2 edge=abs(flag)-vec2(ubo.sizes.x-.8,1.6);
                 float border=max(edge.x,edge.y);
                 vec2 tile=flag/.8;
@@ -373,7 +374,7 @@ Fittings Roadside
             float local=abs(fract(u*repeatN)-.5);
             float seam=.5-local;
             float gap=1.-smoothstep(.002,.011+repeatN*aa,seam);
-            float d=max(local-.233,h-.122);
+            float d=max(local-.233,h-.244);
             vec3 hue=kind==1 ? ruby : cold;
             if (kind==7) {
                 float white=mod(floor(u*repeatN),2.);
@@ -409,8 +410,7 @@ Fittings Roadside
             vec3 n=normalize(cross(x,y));
             vec3 up=cross(n,along)*sign(det);
             float rise=abs(dot(y*dx.x-x*dy.x,up));
-            float height=rise>2.24*abs(det) ? 2.63 : 1.81;
-            if (kind==9) height=1.24;
+            float height=clamp(rise/max(abs(det),1.e-9),.1,6.);
             vec3 view=normalize(ubo.eye.xyz-pos);
             vec2 sight=vec2(dot(view,along),dot(view,up));
             vec2 span=vec2(ubo.sizes.z-(fin ? 1.48 : 0.),height);
@@ -482,17 +482,17 @@ Fittings Roadside
             if (face<.5) c=chrome*(.82-.4*wall);
         } else if (kind==11 || kind==14 || kind==8) {
             float x=abs(u-.5);
-            float y=abs(v-.263);
-            float lamp=max(x-.221,y-.138);
+            float y=abs(v-.333);
+            float lamp=max(x-.221,y-.276);
             vec3 hue=cold;
             if (kind==8) {
                 float t=part.y<0. ? 1.-u : u;
                 float rim=step(.49+.46*(1.-v),t);
                 c=mix(night,chrome,max(rim,step(.902,v)));
-                lamp=max(abs(t-.94)-.036,abs(v-.35)-.154);
+                lamp=max(abs(t-.94)-.036,abs(v-.35)-.308);
                 hue=amber;
             }
-            if (kind==14) lamp=max(x-.35,h-.198);
+            if (kind==14) lamp=max(x-.35,h-.396);
             if (kind==11 && (abs(part.y)>1.5
                 || mod(part.z,210.)>=140.)) hue=amber;
             c=mix(c,vec3(.023),1.-smoothstep(.039,.069,lamp));

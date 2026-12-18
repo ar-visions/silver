@@ -28,9 +28,9 @@ arrows. The first pad is 54 m along track Y from the line and
 either side of centre. The pattern mirrors on the way back.
 
 Each straight has 18 purple pads spaced 218 m along track Y.
-They double your speed up to 684 km/h. The first turn begins
+They double your speed. The first turn begins
 4,080 m along track Y from the start. Each turn has four yellow
-pads that add 50% to your speed up to 513 km/h. Both boosts last
+pads that add 50% to your speed. Both boosts last
 1.65 s. Braking ends the boost. Jumping over a pad or braking
 as you cross it leaves it unused.
 
@@ -70,14 +70,16 @@ Rift is generated in [Rift.ag](../europaplay/Rift.ag). Its terrain
 and underwater scene are in [RiftView.ag](../europaplay/RiftView.ag).
 The Blender export commands below apply to the other courses.
 
-## Drive Rosewing, Vesper or Scarab
+## Drive Rosewing, Vesper, Scarab or Hornet
 
 The game opens with Rosewing selected. Press **V** to cycle through
-**Rosewing**, **Vesper** and **Scarab**, or click a name at the top
-left. Scarab starts in green with yellow slats and an orange fin.
+**Rosewing**, **Vesper**, **Scarab** and **Hornet**, or click a name
+at the top left. Scarab starts in green with yellow slats and an
+orange fin. Hornet starts in gold with navy stripes and four jets.
 Each remembers its own paint until you close the game.
-All three cars use glossy metallic paint. Scarab's two lamps
-under the yellow ribs glow amber at idle and brighten with thrust.
+All four cars use glossy metallic paint. The lamps under Scarab's
+yellow ribs and behind Hornet's two rear grilles glow amber at
+idle and brighten with thrust. Boost turns the centres warm white.
 Vesper has a ruby light behind the slats between its engines.
 Hover over one of the seven cars or press Left and Right to
 preview the paint.
@@ -95,11 +97,36 @@ way about the car's vertical Z axis. The plume starts in the throat
 of each jet, expands at the rim and trails with the airflow.
 Release the steering key to keep that heading. The car can slide
 while its grip pulls it into the turn. S brakes and then backs up.
-On level ice the car reaches about 280 km/h under normal thrust.
+
+On level ground the car accelerates to each lap's higher speed
+when you hold the throttle. Crossing the line keeps your current
+velocity. The table shows speeds in km/h.
+
+| Lap | Cruise | Turbo or drift limit | Yellow limit | Purple limit |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 281 | 342 | 513 | 684 |
+| 2 | 351 | 427.5 | 641.25 | 855 |
+| 3 | 422 | 513 | 769.5 | 1,026 |
+
+Lap 2 adds 25% to lap 1 speed and lap 3 adds 50%. As your
+speed rises above 78 m/s, the steering rate about Z and
+sideways grip increase by half the speed bonus. They top
+out at 12.5% extra on lap 2 and 25% extra on lap 3. Boosts
+can push your speed higher without adding more steering.
+
+Moving onto a metal shoulder adds up to 10% to your steering
+rate. The effect builds with the fraction of the hull over the
+shoulder. It works under power and during a lift-off drift.
+At first the touching wing kicks up, rolling the car about
+its local Y axis. Fully on the shoulder, the car pivots at
+the nose about its local X axis. The rear rises and falls
+about 8.3 cm along car Z. At cruising speed the car rocks
+3.4 times a second on lap 1 and 3.8 times a second on laps
+2 and 3. The motion stops at rest and during jumps.
+Canyon has plasma across the full width between the rails.
 
 To drift, let go of W or Up and steer into the turn. The car
 turns more sharply and grips harder across the whole road.
-The centre and both extensions use the same steering and grip.
 At a forward speed of 14 m/s or more the steering rate rises
 by 55% and the sideways grip by 50%. Both ease in at low speed.
 
@@ -111,19 +138,18 @@ brake, leave the ground, hit an obstacle or slow to 14 m/s.
 
 The gold jets and BOOST meter show the bonus. A full charge
 takes 0.75 s of sliding and gives 1.7 s of extra thrust.
-You can reach 342 km/h. Braking or hitting a rail or rock
-cancels the bonus.
+Braking or hitting a rail or rock cancels the bonus.
 
 Coil has gold arrows, red mines and two kinds of power-up.
 The first arrows are 26 m along track Y. Cross them forwards
-on the road to add 50% to your speed up to 513 km/h. The boost lasts
+on the road to add 50% to your speed. The boost lasts
 1.65 s. Braking or jumping over the arrows leaves them unused.
 
 At 60 m along track Y, take the cyan shield on the left or
 the green lightning bolt on the right. The shield blocks one
 mine automatically. The bolt stores a turbo. Hold W or Up
 and tap E while driving forwards on the ground for an extra
-18 m/s and 1.7 s of boost. A turbo alone tops out at 342 km/h.
+18, 22.5 or 27 m/s on laps 1, 2 or 3. The boost lasts 1.7 s.
 
 The first two mines sit 5 m off centre along track X, one on
 the left at 180 m along track Y and one on the right at 286 m.
@@ -159,9 +185,23 @@ To return, build speed towards the road and jump the beam.
 You can stay outside as long as you like. Watch for rocks and
 steep banks.
 
+Every race lasts three laps. The beam, plasma, wake and light
+on the car follow the colours from Hyper Race. Lap 1 is purple,
+lap 2 is green and lap 3 is orange. Classic uses those colours
+on its strips and walls. Boost pads keep their own colours.
+
 The timer records a lap after you pass all three quarter marks
 in order and cross the line in the forward direction. Backing
 over the line and driving forward again keeps the clock running.
+On Coil, Rift, Caldera and Orbit the centre of the checkered
+stripe is 4.72 m ahead of the grid centre along track Y.
+
+After lap 3 the car holds at the finish. The display shows
+the total time and fastest lap of this race. The camera circles
+the car once every 12 seconds. Q cycles through chase, hood,
+high and orbit views. R starts a new race. C returns to
+selection. Your best lap on the course stays saved for the
+session.
 
 The plasma road banks into each turn by up to 24° about track Y.
 The road takes its tilt and height from the bends ahead and
@@ -188,10 +228,18 @@ The road rises 5.33 m from the centre to each rail. The curve
 flattens where the two routes meet and gets shallower near
 the open ice for jumps.
 
-The silver inner channel stands 69.2 cm along road Z with an
-11 cm bevel across road X. The opening is 50.1 cm high along
+The silver inner channel stands 110 cm along road Z with an
+11 cm bevel across road X. The opening is 90.9 cm high along
 Z and reaches 29.1 cm into the deck along X. All four plasma
-layers meet the 40.8 cm cyan lens on each side of the road.
+layers meet the 81.6 cm lens on each side of the road. The
+light spreads from the lens onto the edge of the deck.
+
+As the car passes a gap in the strip, the light fades from
+nose to tail. The nearer side catches the stronger highlight.
+On Rift a strip repeats every 41.9 m along track Y. Its long
+gap spans about 10.5 m, or 0.14 seconds at 265 km/h. The
+short joints soften at speed. The metal shoulder blocks the
+light behind the strip.
 
 At the grid, each side has twin rails and cyan light tiles.
 Follow the red sills to the tapered divider at the fork. On
@@ -205,8 +253,9 @@ merge on track Y and runs for 340 m. Look through the glass
 on the right for the Leviathan. It uses the same model and
 glow as the standalone viewer. P pauses the swim and the race.
 
-On Canyon, the plasma spans the full 36 m along road X. The
-centre starts 2.15 m above the ice along world Z and lowers to
+On Canyon, the plasma spans the full 36 m along road X.
+A continuous strip glows along the centre of each beam face. The
+road starts 2.15 m above the ice along world Z and lowers to
 95 cm for surface jumps. On both courses the anchors lean
 forward 45° in side view, about 48 m apart along track Y.
 
@@ -224,12 +273,12 @@ speed and in reverse it eases back behind the nose. It sits
 speed, measured in the world XY plane. It moves closer near
 rock and looks down over the drop at low speed. The car and
 camera adjust 120 times a second.
-The road blur reaches its normal maximum at 78 m/s. A boost
-adds stronger streaks that fade in its last 0.24 seconds.
+The road blur reaches its normal maximum at each lap's cruising
+speed. A boost adds stronger streaks that fade in its last 0.24 s.
 
-The plasma blends from ice blue at the centre through violet
-to pink near the edges. An exponential curve makes the colour
-change faster near each edge. Together the four layers have
+The plasma brightens from the centre towards the edges.
+An exponential curve makes the change faster near each
+edge. Together the four layers have
 about 46% opacity at the centre and 68% near the edges.
 You can see the ice and finish line through the glow.
 Its 24 m Perlin pattern drifts at 1.5 m/s along world Y even
@@ -249,10 +298,10 @@ touch either side of a beam. Clearing it avoids the shock.
 
 | Action | Keys |
 | --- | --- |
-| Switch between Rosewing, Vesper and Scarab | V on the car screen |
+| Switch between Rosewing, Vesper, Scarab and Hornet | V on the car screen |
 | Switch between Europa, Io and Jupiter | M on the car screen |
 | Choose Coil or Rift on Europa | 1 or 2, or Up and Down |
-| Change the racing camera | Q |
+| Change the camera during the race or at the finish | Q |
 | Choose a paint finish | A and D or Left and Right |
 | Take the selected car to the start | Enter |
 | Leave the run and return to the dock | C or Escape |
@@ -392,10 +441,10 @@ inside rails leave the fork and merge open.
 
 Run `EUROPA_CLASSIC=1 ./europatrack/play` to drive the 768 m
 banked circuit. The launcher also tracks changes to its palette,
-spreadsheet and all three cars. It builds both Silver modules and
+spreadsheet and all four cars. It builds both Silver modules and
 exports the game files to `install/share/europa`. On all three
 axes X, Y and Z, Rosewing and Scarab race at 56% of the exported
-size and Vesper at 67.2%.
+size, Vesper at 67.2% and Hornet at 64.4%.
 
 The game export keeps all 24 layout rows and the 768 m centre
 line. It widens the road by 50% along local X and doubles the
@@ -492,6 +541,13 @@ levels for 2,567,728 triangles. The racer keeps all 30 vanes in
 each engine and uses 129,614 triangles, plus 8,234 for the ice
 reflection and 4 for screen effects. The second set of UV coordinates
 stores the fin and jet pivots in metres along local X and Y.
+
+After a change to `Hornet/Hornet.blend` or `europatrack/hornet.py`,
+the launcher exports `hornet-showroom.glb` (2,502,208 triangles),
+`hornet.glb` (142,620) and `hornet-ice.glb` (12,782). Each pair of
+jets shares one oval opening. Their centres are 609.5 mm apart on
+local Z in the exported models. A change to the shared exporter
+`europatrack/subdivision.py` updates both Scarab and Hornet.
 
 Rosewing and Vesper each use up to 8,000 triangles per race frame.
 This includes the car, its softer reflection in the ice and four

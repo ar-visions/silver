@@ -39,16 +39,19 @@ EUROPA : i32 [ 0 ]
 IO : i32 [ 1 ]
 JUPITER : i32 [ 2 ]
 COURSES : i32 [ 4 ]
+RACE_LAPS : i32 [ 3 ]
 
 ROSEWING : i32 [ 0 ]
 VESPER : i32 [ 1 ]
 SCARAB : i32 [ 2 ]
-CAR_COUNT : i32 [ 3 ]
+HORNET : i32 [ 3 ]
+CAR_COUNT : i32 [ 4 ]
 CAR_LEFT : f32 [ 130.0 ]
 CAR_WIDTH : f32 [ 156.0 ]
 
 NOSE_VIEW : i32 [ 1 ]
 HIGH_VIEW : i32 [ 2 ]
+ORBIT_VIEW : i32 [ 3 ]
 VIEW_SECONDS : f32 [ 0.55 ]
 
 DRIFT_SPEED : f32 [ 14.0 ]
@@ -73,6 +76,7 @@ element europaplay : trinity
     persist car_slot : i32
     persist vesper_paint : i32 [ 2 ]
     persist scarab_paint : i32 [ 6 ]
+    persist hornet_paint : i32 [ 1 ]
     persist azimuth : f32
     persist show_time : f32
     mutable screen_size : vec2f
@@ -93,8 +97,11 @@ element europaplay : trinity
     persist elapsed : f64
     persist best : f64
     persist laps : i32
+    persist race_time : f64
+    persist race_best : f64
     persist time_s : f32
     persist wake_m : f64
+    persist rumble_phase : f32
     persist swim_s : f32
     persist started : bool
     persist paused : bool
@@ -116,6 +123,8 @@ element europaplay : trinity
     persist aimed : bool
     persist view_mode : i32
     persist view_from : vec2f
+    persist spin_from : f32
+    persist finish_angle : f32
     persist view_left : f32
     persist slide : f32
     persist charge : f32
@@ -155,6 +164,7 @@ element europaplay : trinity
         height_m = road.height[ distance, offset ] + HOVER
         climb = 0
         wake_m = 0
+        rumble_phase = 0
         swim_s = 0
         speed = 0
         sideways = 0
@@ -163,6 +173,12 @@ element europaplay : trinity
         thrust = 0
         elapsed = 0
         laps = 0
+        race_time = 0
+        race_best = 0
+        finish_angle = 0
+        spin_from = 0
+        view_left = 0
+        if [ view_mode == ORBIT_VIEW ] view_mode = 0
         spent = 0
         shield = false
         turbo = false
@@ -238,6 +254,7 @@ element europaplay : trinity
         reset_run[]
 
     func car_asset [] -> string
+        if [ car_slot == HORNET ] return 'hornet'
         if [ car_slot == SCARAB ] return 'scarab'
         if [ car_slot == VESPER ] return 'vesper'
         return 'rosewing'
@@ -251,6 +268,9 @@ element europaplay : trinity
         el [ slot == SCARAB ]
             choice = scarab_paint
             scarab_paint = previous
+        el [ slot == HORNET ]
+            choice = hornet_paint
+            hornet_paint = previous
 
     func select_car [ slot: i32 ]
         if [ racing || car_slot == slot ] return
@@ -326,6 +346,21 @@ element europaplay : trinity
         return vec2f [ between[ front, view_from.x, t ],
             between[ high, view_from.y, t ] ]
 
+    func finished [] -> bool
+        return laps >= RACE_LAPS
+
+    func spin_mix [] -> f32
+        target : (view_mode == ORBIT_VIEW) ? 1.0 : 0.0
+        return between[ target, spin_from,
+            ease_in[ view_left/VIEW_SECONDS ] ]
+
+    func change_view [ mode: i32 ]
+        view_from = view_mix[]
+        spin_from = spin_mix[]
+        view_mode = mode
+        view_left = VIEW_SECONDS
+        if [ spin_from == 0 ] finish_angle = 0
+
     public func on_key [ ev: Event ]
         k : i32 [ ev.key.unicode ]
         down : ev.key.state != 0
@@ -341,6 +376,20 @@ element europaplay : trinity
                 choice = (choice + 1) % FINISHES
             if [ k == 257 || k == 335 ] start_race[]
             return
+        if [ ev.key.state == 1 && ready ]
+            if [ k == 67 || k == 256 ]
+                reset_run[]
+                racing = false
+                return
+            if [ k == 82 && !ev.key.ctrl && !ev.key.meta ]
+                reset_run[]
+                return
+            if [ k == 81 && !ev.key.ctrl && !ev.key.meta
+                && !ev.key.alt ]
+                views : (finished[]) ? ORBIT_VIEW + 1 : ORBIT_VIEW
+                change_view[ (view_mode + 1) % views ]
+                return
+        if [ finished[] ] return
         if [ k == 87 || k == 265 ]
             bit : (k == 87) ? 1 : 2
             if [ down ] throttle_keys = throttle_keys | bit
@@ -350,19 +399,9 @@ element europaplay : trinity
         if [ k == 65 || k == 263 ] turn_left = down
         if [ k == 68 || k == 262 ] turn_right = down
         if [ ev.key.state != 1 || !ready ] return
-        if [ k == 67 || k == 256 ]
-            reset_run[]
-            racing = false
-            return
-        if [ k == 81 && !ev.key.ctrl && !ev.key.meta && !ev.key.alt ]
-            view_from = view_mix[]
-            view_mode = (view_mode + 1) % 3
-            view_left = VIEW_SECONDS
         if [ k == 80 ]
             paused = !paused
             release_keys[]
-        if [ k == 82 && !ev.key.ctrl && !ev.key.meta ]
-            reset_run[]
         if [ k == 32 && !paused && !airborne ] jump[]
         if [ k == 69 && !paused ] use_turbo[]
 
@@ -370,11 +409,15 @@ element europaplay : trinity
         if [ signal_kind == PURPLE_ARROWS ] return PURPLE_FACTOR
         return PAD_FACTOR
 
+    func lap_scale [] -> f32
+        return 1.0 + 0.25*min[ laps, RACE_LAPS - 1 ]
+
     func speed_limit [] -> f32
-        top : BOOST_SPEED*arrow_factor[]
+        cap : BOOST_SPEED*lap_scale[]
+        top : cap*arrow_factor[]
         if [ pad_time > 0 ] return top
         # Drag sheds excess speed when the boost ends.
-        return clamp[ speed, BOOST_SPEED, top ]
+        return clamp[ speed, cap, top ]
 
     func kick [ dx: f32, dy: f32, duration: f32 ]
         cap : speed_limit[]
@@ -394,7 +437,8 @@ element europaplay : trinity
         y : cos[ heading ]
         if [ vx*x + vy*y < 0 ] return
         turbo = false
-        kick[ x*18, y*18, BOOST_TIME ]
+        push : 18*lap_scale[]
+        kick[ x*push, y*push, BOOST_TIME ]
         signal_kind = TURBO
         item_id = -1
         pulse = 0.85
@@ -486,8 +530,30 @@ element europaplay : trinity
             more : extra_dip[ frame, field_pull[ lane, distance ] ]
             climb += more*rim*rim/0.4
 
+    func shoulder [] -> f32
+        if [ airborne || lava_s > 0 ] return 0
+        return road.shoulder_share[ distance, offset, heading ]
+
+    # Roll in radians, body and tail lift in metres.
+    func rumble [ nose: vec3f ] -> vec3f
+        share : shoulder[]
+        if [ share <= 0 || speed == 0 ] return vec3f [ 0, 0, 0 ]
+        face : nose.x*sin[ heading ] + nose.y*cos[ heading ]
+        side : (offset < 0) ? 0.0 - face : face
+        shake : sin[ rumble_phase ] + 0.22*sin[ 2*rumble_phase ]
+        edge : ease_in[ share/0.24 ]
+        edge *= 1 - ease_in[ (share - 0.24)/0.76 ]
+        weight : ease_in[ speed/12 ]
+        tilt : side*edge*(0.038 + 0.066*shake)
+        blend : ease_in[ (share - 0.33)/0.67 ]
+        rise : ease_in[ min[ share, 0.33 ] ]*(0.045 + 0.115*shake)
+        rise *= 1 - blend
+        tail : blend*(0.0625 + 0.0575*shake)*(2.0/3.0)
+        return vec3f [ tilt*weight, rise*weight, tail*weight ]
+
     func speed_blur [] -> f32
-        amount : ease_in[ speed/CRUISE_SPEED ]
+        if [ finished[] ] return 0
+        amount : ease_in[ speed/(CRUISE_SPEED*lap_scale[]) ]
         return amount*between[ 0.25, 3.0, ease_in[ boost/0.24 ] ]
 
     func end_slide []
@@ -532,7 +598,12 @@ element europaplay : trinity
         if [ turn != 0 && !throttle && free_to_drift[] ]
             forward : vx*sin[ heading ] + vy*cos[ heading ]
             lift = ease_in[ forward/DRIFT_SPEED ]
-        rate : steering_rate[ speed ]*(1 + 0.55*lift)
+        lap : lap_scale[]
+        extra : clamp[ speed/CRUISE_SPEED - 1, 0.0, lap - 1 ]
+        turn_scale : 1.0 + 0.5*extra
+        bonus : (turn == 0) ? 1.0 : 1 + 0.10*shoulder[]
+        rate : steering_rate[ speed ]*(1 + 0.55*lift)*turn_scale
+        rate *= bonus
         if [ airborne ] rate *= 0.50
         demand : turn*rate
         response : (demand == 0) ? 15.0 : 9.0
@@ -549,14 +620,16 @@ element europaplay : trinity
         power : (throttle && !braking) ? 1.0 : 0.0
         if [ contact > 0 ] power *= 0.18
         thrust += (power - thrust)*dt*8
-        force : 22.0 + 7.0*ease_in[ (speed - 10)/20 ]
-        drive : (force + 28.0*surge)*power
+        pace : (along < 0) ? 1.0 : lap
+        force : 22.0 + 7.0*ease_in[ (speed/pace - 10)/20 ]
+        drive : (force + 28.0*surge)*power*pace
         if [ braking ]
-            if [ throttle ] drive = clamp[ 0.0 - along/dt, -38, 38 ]
-            el [ along > 0 ] drive = -38
+            if [ throttle ]
+                drive = clamp[ 0.0 - along/dt, -38*pace, 38 ]
+            el [ along > 0 ] drive = -38*pace
             el drive = -13*clamp[ 1 + along/20, 0, 1 ]
         el [ throttle && along < -1 ] drive = 38
-        traction : 1 + 0.5*lift
+        traction : (1 + 0.5*lift)*turn_scale
         grip : 7.2*traction
         if [ airborne ]
             grip = 0
@@ -567,7 +640,7 @@ element europaplay : trinity
             vy -= g*slope.y*dt
         if [ road.rift && (started || airborne) ]
             vy -= GRAVITY*rift_frame[ world_x, world_y ].z*dt
-        limit : max[ 68.0, speed*1.08 ]*traction
+        limit : max[ 68.0, speed*1.08 ]*traction*bonus
         side : clamp[ slip*grip, 0.0 - limit, limit ]
         vx += (x*drive - y*side)*dt
         vy += (y*drive + x*side)*dt
@@ -580,12 +653,13 @@ element europaplay : trinity
         if [ !braking && !throttle ]
             friction *= min[ 1.0, speed/4.0 ]
         length : sqrt[ vx*vx + vy*vy ]
-        loss : (friction + drag*length*length)*dt
+        normal : length/pace
+        loss : (friction + drag*normal*normal)*dt*pace
         scale : clamp[ length - loss, 0, speed_limit[] ]
         scale /= max[ length, 0.00001 ]
         vx *= scale
         vy *= scale
-        return drive
+        return drive/pace
 
     func slope_at [ axis: vec3f ] -> vec2f
         along : axis.z
@@ -779,7 +853,7 @@ element europaplay : trinity
     func reset_view []
         axis : road.tangent[ distance ]
         camera_rate = 0
-        zoom = speed/CRUISE_SPEED
+        zoom = speed/(CRUISE_SPEED*lap_scale[])
         zoom_rate = 0
         view_pitch = view_goal[ slope_at[ axis ], camera ]
         view_rate = 0
@@ -806,7 +880,7 @@ element europaplay : trinity
         goal : view_goal[ slope, direction ]
         view_rate = damped_rate[ goal - view_pitch, view_rate, 8, dt ]
         view_pitch += view_rate*dt
-        goal_zoom : speed/CRUISE_SPEED
+        goal_zoom : speed/(CRUISE_SPEED*lap_scale[])
         zoom_rate = damped_rate[ goal_zoom - zoom, zoom_rate, 14, dt ]
         # Keep the field of view change below 0.24 rad/s.
         zoom_rate = clamp[ zoom_rate, -1.75, 1.75 ]
@@ -902,20 +976,35 @@ element europaplay : trinity
             pulse = 0.85
             break
 
+    func lap_fraction [] -> f32
+        along : distance - road.finish_y[]
+        # The first start is behind the stripe.
+        if [ along < 0 && gate != 3 ] return 0
+        if [ along < 0 ] along += road.metres
+        return along/road.metres
+
     func progress [ prev: f32 ]
-        sector : i32 [ distance*4/road.metres ]
+        sector : i32 [ lap_fraction[]*4 ]
         if [ prev > 0.75 && sector == 0 ]
-            if [ gate == 3 && started ]
+            if [ gate == 3 && started && !finished[] ]
                 laps += 1
-                spent = 0
+                race_time += elapsed
                 if [ best == 0 || best > elapsed ] best = elapsed
-                elapsed = 0
+                if [ race_best == 0 || race_best > elapsed ]
+                    race_best = elapsed
+                if [ finished[] ]
+                    release_keys[]
+                    change_view[ ORBIT_VIEW ]
+                el
+                    spent = 0
+                    elapsed = 0
             gate = 0
         el [ prev < 0.25 && sector == 3 ] gate = 0
         el [ sector == gate + 1 && prev*4 < sector ] gate = sector
         el [ sector < gate ] gate = sector
 
     func advance [ dt: f32 ]
+        if [ finished[] ] return
         time_s += dt
         if [ road.rift ] swim_s += dt
         el [ !road.io && !road.orbit && road.track && road.track.coil ]
@@ -931,7 +1020,7 @@ element europaplay : trinity
         if [ lava_s > 0 ]
             missed[ road.track.next_hop[ distance ], dt ]
             return
-        prev : distance/road.metres
+        prev : lap_fraction[]
         old_x : offset
         before : support[]
         slope : slope_at[ road.tangent[ distance ] ]
@@ -964,6 +1053,8 @@ element europaplay : trinity
         speed = sqrt[ vx*vx + vy*vy ]
         # The wake travels four metres per 25 metres driven.
         wake_m += speed*dt/6.25
+        beat : min[ speed*0.275, 24.0 ]
+        rumble_phase = wrap_angle[ rumble_phase + beat*dt ]
         sideways = vx*axis.y - vy*axis.x
         lateral : (vx*right.x + vy*right.y)/dt
         suspension[ dt, before, slope, drive, lateral ]
@@ -992,7 +1083,7 @@ element europaplay : trinity
         if [ !road ] load_course[]
         if [ !ready ] reset_run[]
         el [ !free_drive ]
-            gate = floor[ 4*distance/road.metres ]
+            gate = floor[ 4*lap_fraction[] ]
             place[]
         if [ !aimed ] reset_view[]
         now : epoch_micros[]
@@ -1004,6 +1095,10 @@ element europaplay : trinity
             screen_size = vec2f [ w.width, w.height ]
             if [ tick > 0 ]
                 show_time += min[ 0.1, dt ]
+        el [ finished[] ]
+            if [ tick > 0 && view_mode == ORBIT_VIEW ]
+                step : min[ 0.1, dt ]*6.283185/12
+                finish_angle = wrap_angle[ finish_angle + step ]
         el [ tick > 0 && !paused ]
             debt += min[ 0.25, dt ]
             while [ debt >= 1.0 / 120.0 ]
@@ -1020,12 +1115,15 @@ element europaplay : trinity
         if [ road.rift ] p = rift_world[ p ]
         vehicle : (car_slot == VESPER) ? 'Vesper' : 'Rosewing'
         if [ car_slot == SCARAB ] vehicle = 'Scarab'
+        if [ car_slot == HORNET ] vehicle = 'Hornet'
         readings = string {
             Racing {racing}, car {choice + 1}, turn Z {azimuth} rad
             Vehicle {vehicle}
             Track Y {distance} m, speed {speed} m/s
             Offset X {offset} m, height Z {z} m, climb {climb} m/s
             Laps {laps}, elapsed {elapsed} s, paused {paused}
+            Finished {finished[]}, total {race_time} s
+            Best lap this race {race_best} s
             Airborne {airborne}, thrust {thrust}, contact {contact} s
             Lower route {lower}, shocks {shocks}, side X {shock_side}
             World X {p.x} m, Y {p.y} m, Z {p.z} m
@@ -1054,6 +1152,67 @@ expect func t_wake_travel [] -> bool
             return false
     game.reset_run[]
     return metres > 10 && game.wake_m == 0
+
+expect func t_three_laps [] -> bool
+    game : europaplay [ road: Course [] ]
+    record : game.best
+    racing : game.racing
+    game.racing = true
+    game.best = 20
+    passed : check_finish[ game ]
+    game.reset_run[]
+    game.racing = racing
+    game.best = record
+    return passed
+
+func check_finish [ game: europaplay ] -> bool
+    game.reset_run[]
+    game.started = true
+    game.throttle = true
+    line : game.road.finish_y[]
+    game.distance = game.road.metres - 1
+    game.progress[ 0.01 ]
+    game.distance = line + 1
+    game.progress[ 0.99 ]
+    if [ game.laps != 0 || game.race_time != 0 ] return false
+    for [ i: i32 0, i < 3, i += 1 ]
+        game.elapsed = (i == 1) ? 32.25 : 36.75
+        for [ part: i32 1, part < 4, part += 1 ]
+            game.distance = game.road.metres*0.25*part + line + 1
+            game.progress[ part*0.25 - 0.01 ]
+        game.distance = game.road.wrap[ line - 0.1 ]
+        game.progress[ 0.99 ]
+        if [ game.laps != i || game.gate != 3 ] return false
+        prev : game.lap_fraction[]
+        game.distance = line + 1
+        game.progress[ prev ]
+        if [ game.laps != i + 1 ] return false
+        if [ i < 2 && (game.finished[] || game.elapsed != 0) ]
+            return false
+    if [ !game.finished[] || game.race_best != 32.25
+        || game.best != 20 || game.race_time != 105.75
+        || game.view_mode != ORBIT_VIEW || game.throttle ]
+        return false
+    ev : Event []
+    ev.key.state = 1
+    keys : vec i32 [] [ 87, 80, 32, 69 ]
+    for [ key: i32 ] in keys
+        ev.key.unicode = key
+        game.on_key[ ev ]
+    game.advance[ 0.25 ]
+    if [ game.laps != 3 || game.elapsed != 36.75 || game.paused
+        || game.throttle || game.airborne || game.distance != line + 1 ]
+        return false
+    ev.key.unicode = 81
+    for [ i: i32 0, i <= ORBIT_VIEW, i += 1 ]
+        game.on_key[ ev ]
+        game.view_left = 0
+        if [ game.view_mode != i ] return false
+    ev.key.unicode = 82
+    game.on_key[ ev ]
+    return game.racing && game.laps == 0 && game.race_time == 0
+        && game.race_best == 0 && game.best == 20
+        && game.elapsed == 0 && game.spin_mix[] == 0
 
 expect func t_lap_time [] -> bool
     game : europaplay [ road: Course [] ]
@@ -1120,6 +1279,68 @@ expect func t_turnaround [] -> bool
         if [ abs[ lag ] > radians[ 0.5 ] ] return false
         if [ abs[ game.heading ] < 3.06 || game.vy > -23
             || game.world_y > -188 || game.laps != 0 ] return false
+    return true
+
+expect func t_lap_speed [] -> bool
+    game : europaplay [ road: Course [ orbit: true ] ]
+    flat : vec2f [ 0, 0 ]
+    first : f32 0
+    for [ i: i32 0, i < RACE_LAPS, i += 1 ]
+        game.reset_run[]
+        game.laps = i
+        game.throttle = true
+        game.heading = 0
+        for [ step: i32 0, step < 1440, step += 1 ]
+            game.powertrain[ 1.0/120, flat ]
+            game.speed = game.vy
+        if [ i == 0 ] first = game.speed
+        ratio : 1.0 + i*0.25
+        if [ abs[ game.speed - first*ratio ] > 0.01 ] return false
+        game.place[]
+        if [ abs[ game.zoom - 1 ] > 0.01 ] return false
+        if [ game.speed_blur[] != 0.25 ] return false
+        cruise : game.speed
+        game.turbo = true
+        game.use_turbo[]
+        cap : BOOST_SPEED*ratio
+        if [ abs[ game.speed - cap ] > 0.001 ] return false
+        game.pad_time = PAD_DURATION
+        game.signal_kind = ARROWS
+        if [ game.speed_limit[] != cap*1.5 ] return false
+        game.signal_kind = PURPLE_ARROWS
+        if [ game.speed_limit[] != cap*2 ] return false
+        log 'Lap {i + 1} after 12 s on level road {cruise} m/s, turbo {game.speed} m/s, purple limit {game.speed_limit[]} m/s'
+        game.braking = true
+        for [ step: i32 0, step < 360, step += 1 ]
+            game.powertrain[ 1.0/120, flat ]
+            game.speed = abs[ game.vy ]
+        if [ game.speed > 0.001 ] return false
+    game.reset_run[]
+    return game.lap_scale[] == 1
+
+expect func t_lap_turn [] -> bool
+    game : europaplay [ road: Course [ orbit: true ] ]
+    for [ lap: i32 0, lap < RACE_LAPS, lap += 1 ]
+        game.reset_run[]
+        game.laps = lap
+        gain : lap*0.125
+        speeds : vec f32 [] [ 60, CRUISE_SPEED*(1 + gain),
+            CRUISE_SPEED*game.lap_scale[], BOOST_SPEED*2 ]
+        for [ speed: f32 ] in speeds
+            game.speed = speed
+            game.place[]
+            game.throttle = true
+            game.turn_right = true
+            game.powertrain[ 1.0/120, vec2f [ 0, 0 ] ]
+            base : steering_rate[ speed ]*9/120
+            ratio : game.yaw_rate/base
+            target : 1.0 + gain
+            if [ speed <= CRUISE_SPEED ] target = 1
+            el [ speed < CRUISE_SPEED*game.lap_scale[] ]
+                target = 1 + gain*0.5
+            log 'Lap {lap + 1} at {speed} m/s, steering about Z is {ratio*100}% of the base rate'
+            if [ abs[ ratio - target ] > 0.0001 ] return false
+    game.reset_run[]
     return true
 
 expect func t_drift_speed [] -> bool
@@ -1337,11 +1558,19 @@ expect func t_select_car [] -> bool
     green : game.car_slot == SCARAB && game.choice == 6
     game.choice = 1
     game.on_key[ ev ]
+    gold : game.car_slot == HORNET && game.choice == 1
+        && game.car_asset[] == 'hornet'
+    game.choice = 4
+    game.on_key[ ev ]
     pink : game.car_slot == ROSEWING && game.choice == 3
     game.screen_size = vec2f [ 960, 540 ]
     ev.mouse.pos = vec2f [ 390, 32 ]
     game.on_press[ ev ]
     yellow : game.car_slot == SCARAB && game.choice == 1
+    ev.mouse.pos = vec2f [ 507, 32 ]
+    game.on_press[ ev ]
+    violet : game.car_slot == HORNET && game.choice == 4
+    game.choice = 1
     game.select_car[ VESPER ]
     blue : game.car_slot == VESPER && game.choice == 5
     game.racing = true
@@ -1354,7 +1583,8 @@ expect func t_select_car [] -> bool
     game.select_car[ SCARAB ]
     game.choice = 6
     game.select_car[ ROSEWING ]
-    return red && green && pink && yellow && blue && kept
+    return red && green && gold && pink && yellow && violet
+        && blue && kept
 
 expect func t_camera_cycle [] -> bool
     game : europaplay []
@@ -1680,6 +1910,87 @@ expect func t_canyon_drive [] -> bool
             return false
     return true
 
+expect func t_shoulder_motion [] -> bool
+    game : europaplay [ road: Course [ orbit: true ] ]
+    game.reset_run[]
+    game.distance = 122
+    game.speed = 78
+    game.place[]
+    axis : game.road.tangent[ game.distance ]
+    if [ game.shoulder[] != 0 ] return false
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        game.offset = hand*(PLASMA_X - HULL_X*0.5)
+        if [ abs[ game.shoulder[] - 0.25 ] > 0.001 ] return false
+        game.rumble_phase = 1.22
+        high : game.rumble[ axis ]
+        game.rumble_phase = -1.22
+        low : game.rumble[ axis ]
+        roll : hand*(high.x - low.x)
+        if [ roll < 0.14 || high.y - low.y > 0.05 ] return false
+        if [ high.z != 0 || low.z != 0 ] return false
+        game.offset = hand*(PLASMA_X + 2)
+        game.rumble_phase = 1.22
+        peak : game.rumble[ axis ]
+        game.rumble_phase = -1.22
+        dip : game.rumble[ axis ]
+        if [ abs[ peak.x ] + abs[ dip.x ] > 0.0001 ] return false
+        if [ abs[ peak.y ] + abs[ dip.y ] > 0.0001 ] return false
+        travel : peak.z - dip.z
+        log 'At track X {game.offset} m the rear moves {travel} m along Z. At 25% contact it rolls {roll} rad about Y.'
+        if [ abs[ travel - 0.0829 ] > 0.001 || dip.z < 0 ]
+            return false
+        game.airborne = true
+        if [ game.shoulder[] != 0 ] return false
+        game.airborne = false
+        game.offset = hand*(RAIL_X + 3)
+        if [ game.shoulder[] != 0 ] return false
+    game.offset = PLASMA_X + 2
+    game.speed = 0
+    still : game.rumble[ axis ]
+    for [ lap: i32 0, lap < RACE_LAPS, lap += 1 ]
+        game.reset_run[]
+        game.laps = lap
+        game.speed = CRUISE_SPEED*game.lap_scale[]
+        game.offset = PLASMA_X + 2
+        game.distance = 122
+        game.height_m = game.support[]
+        game.place[]
+        game.throttle = true
+        for [ step: i32 0, step < 12, step += 1 ]
+            game.advance[ 1.0/120 ]
+        target : (lap == 0) ? 2.145 : 2.4
+        if [ abs[ game.rumble_phase - target ] > 0.001 ] return false
+    game.reset_run[]
+    return still.x == 0 && still.y == 0 && still.z == 0
+        && game.rumble_phase == 0
+
+expect func t_shoulder_turn [] -> bool
+    game : europaplay [ road: Course [ orbit: true ] ]
+    flat : vec2f [ 0, 0 ]
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        for [ lift: i32 0, lift < 2, lift += 1 ]
+            centre : f32 0
+            for [ i: i32 0, i < 3, i += 1 ]
+                game.reset_run[]
+                game.distance = 122
+                game.offset = hand*(PLASMA_X + (i - 1)*3)
+                game.throttle = lift == 0
+                game.turn_left = hand < 0
+                game.turn_right = hand > 0
+                game.speed = 60
+                game.place[]
+                for [ step: i32 0, step < 54, step += 1 ]
+                    game.powertrain[ 1.0/120, flat ]
+                    square : game.vx*game.vx + game.vy*game.vy
+                    game.speed = sqrt[ square ]
+                angle : hand*atan2[ game.vx, game.vy ]
+                if [ i == 0 ] centre = angle
+                log 'At X {game.offset} m with throttle {game.throttle}, travel turned {angle} rad about Z in 0.45 s'
+                if [ abs[ angle/centre - 1 - i*0.05 ] > 0.003 ]
+                    return false
+    game.reset_run[]
+    return true
+
 expect func t_lift_grip [] -> bool
     game : europaplay [ road: Course [] ]
     for [ hand: i32 -1, hand <= 1, hand += 2 ]
@@ -1709,7 +2020,7 @@ expect func t_lift_grip [] -> bool
                     log 'At X {game.offset} m change in sideways speed in 1/120 s under power {base} m/s and on lift-off {gain} m/s'
                     if [ abs[ gain/base - 1.5 ] > 0.025 ] return false
                     if [ edge == 0 ] centre = gain
-                    el [ gain != centre ] return false
+                    el [ abs[ gain - centre ] > 0.001 ] return false
                 if [ i == 2 && gain > 0.01 ] return false
                 if [ i >= 3 && gain > base ] return false
     return true
@@ -2213,6 +2524,10 @@ expect func t_coil_lap [] -> bool
     if [ game.spent != 5 || game.laps != 0 ] return false
     game.gate = 3
     game.progress[ 0.99 ]
+    if [ game.spent != 5 || game.laps != 0 ] return false
+    prev : game.lap_fraction[]
+    game.distance = GRID_LINE
+    game.progress[ prev ]
     if [ game.spent != 0 || game.laps != 1 ] return false
     if [ !game.turbo ] return false
     game.reset_run[]

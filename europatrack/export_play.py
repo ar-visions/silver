@@ -269,6 +269,9 @@ if "--vesper" in sys.argv:
 elif "--scarab" in sys.argv:
     import scarab
     scarab.export(Mesh, here.parent / "Scarab" / "Scarab.blend")
+elif "--hornet" in sys.argv:
+    import hornet
+    hornet.export(Mesh, here.parent / "Hornet" / "Hornet.blend")
 else:
     if "--rosewing" not in sys.argv:
         circuit()

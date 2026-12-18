@@ -315,7 +315,8 @@ IceLight FrozenLake
     }
 
 RaceLight RailMount
-    mutable panel : vec2f [ SIDE_SCALE, BAY_SCALE ]
+    mutable panel : vec4f [ SIDE_SCALE, BAY_SCALE,
+        CHANNEL_TOP - LENS_Z, 0.5*LENS_SPAN ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
     attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
@@ -326,7 +327,7 @@ RaceLight RailMount
 
     func vertex [] -> GLSL none {
         pos=a_pos;
-        float code=max(0.,floor((a_uv.x+1.)/10.));
+        float code=max(0.,floor((a_uv.x+2.)/10.));
         deck=code-4.;
         corner=a_uv.y<0. ? 1. : 0.;
         uv=vec2(a_uv.x-10.*code,abs(a_uv.y));
@@ -390,7 +391,7 @@ RaceLight RailMount
             vec3 red=vec3(1.,.012,.026);
             vec3 ice=vec3(.004,.69,1.);
             vec3 gold=vec3(1.,.48,.025);
-            float power=.905+.095*sin(.48*y-5.5*ubo.time);
+            float power=lens_power(y);
             float gap=abs(x-3.1);
             float path=y;
             if (kind==1 || kind==2)
@@ -406,7 +407,7 @@ RaceLight RailMount
             vec2 plate=vec2(floor(path/7.),step(1.97,x));
             float cut=-.009*(1.-smoothstep(.0,.055,seam));
             cut-=.006*(1.-smoothstep(.038,.084,bolt));
-            vec4 finish=alloy(pos,uv*ubo.panel,plate,cut*fine);
+            vec4 finish=alloy(pos,uv*ubo.panel.xy,plate,cut*fine);
             vec3 chrome=finish.rgb;
             vec3 night=vec3(.046,.053,.078)+.12*chrome;
             night+=finish.a*.21;
@@ -495,21 +496,17 @@ RaceLight RailMount
             }
             c*=.34+.66*smoothstep(.043,.096+a,abs(x-1.973));
             c+=chrome*.45*exp(-38.*ring);
-            c+=.06*vec3(.14,.67,1.)*exp(-x);
+            c+=.06*ubo.plasma_rgb*exp(-x);
             bool trim=x<.23 || rim<.062 || x>4.;
             if (trim) c=chrome*.96;
             if (x<0.) {
-                float h=abs(x+.3425);
-                float lip=.2505-h;
+                float h=abs(x+ubo.panel.z);
+                float lens=ubo.panel.w;
+                float lip=lens+.0465-h;
                 float wall=smoothstep(-.012-a,.008+a,lip);
-                float core=1.-smoothstep(.145-a,.204+a,h);
+                float core=1.-smoothstep(.71*lens-a,lens+a,h);
                 float r=clamp(width.y/3.5,.006,4.);
-                vec2 ends=mod(y,14.)/1.75+vec2(-r,r);
-                float count=corner>.5 ? 8. : 6.;
-                vec2 cells=min(mod(ends,8.),count);
-                vec2 bars=count*floor(ends/8.)+floor(cells);
-                vec2 lit=.88*bars+clamp(fract(cells)-.06,0.,.88);
-                float on=clamp((lit.y-lit.x)/(2.*r),0.,1.);
+                float on=lens_cover(y,r,corner);
                 float jointY=abs(mod(y+.875,1.75)-.875);
                 float rib=1.-smoothstep(.025,.048+b,jointY);
                 vec3 car=ubo.model[3].xyz-pos;
@@ -519,18 +516,20 @@ RaceLight RailMount
                 c=mix(chrome*.92,night*.42,wall);
                 c+=chrome*.38*exp(-86.*abs(lip+.018));
                 c+=wall*chrome*.39*rib*fine;
-                c+=vec3(.017,.074,.121)*core;
+                vec3 hue=ubo.plasma_rgb;
+                hue*=.31+.69*hue;
+                c+=(.012+.093*hue)*core;
                 if (ubo.strike.z==.5) {
-                    float hot=1.-smoothstep(.047-a,.153+a,h);
-                    c+=plasma_violet()*light*(.42*core+.65*wall);
-                    c+=vec3(.78,1.32,1.34)*flux*hot;
+                    float hot=1.-smoothstep(.23*lens-a,.75*lens+a,h);
+                    c+=1.58*hue*light*(.42*core+.65*wall);
+                    c+=(.68+.52*hue)*flux*hot;
                     mask=wall*on;
                 } else {
-                    c+=ice*.42*flux*exp(-21.*abs(lip));
-                    c+=flux*vec3(.005,.18,.92)*exp(-6.*h);
-                    c+=flux*core*(vec3(.008,.88,1.46)
-                        +vec3(.54,.46,.08)*exp(-105.*h*h));
-                    mask=core*light*min(1.,.27+1.05*charge);
+                    c+=hue*.44*flux*exp(-21.*abs(lip));
+                    c+=flux*hue*.79*exp(-6.*h);
+                    c+=flux*core*(1.58*hue
+                        +.42*exp(-26.25*h*h));
+                    mask=core*light*min(1.,.94+.4*charge);
                 }
             }
             c+=.45*chrome*exp(-92.*abs(edge-.052));
@@ -583,8 +582,10 @@ RaceLight RailMount
         float aa=min(.12,fwidth(uv.y)*.125);
         float join=1.-smoothstep(.003,.007+aa,panel);
         c*=1.-.85*join*(1.-smoothstep(.01,.07,aa));
-        c+=vec3(.65,.024,.17)*exp(-9.*abs(x-.5));
-        fragColor=vec4(c,1.);
+        float emitter=abs(x-.5);
+        c+=ubo.plasma_rgb*.64*exp(-9.*emitter);
+        float mask=1.-smoothstep(.065,.19,emitter);
+        fragColor=vec4(c,1.-mask);
     }
 
 RaceLight Plasma
@@ -657,7 +658,7 @@ RaceLight Plasma
     }
 
     func volume [ dist: f32, drift: f32,
-        wisp: f32, violet: vec3f ] -> FragGLSL vec4f {
+        wisp: f32 ] -> FragGLSL vec4f {
         float edge=max(0.,ubo.wake.x-abs(uv.x));
         float h=uv.y+ubo.wake.x-drift;
         float arch=edge-.82*(1.-4.*h*h);
@@ -672,9 +673,9 @@ RaceLight Plasma
         float side=smoothstep(0.,1.,lane.x*ubo.strike.x);
         float hit=side*min(1.,4.*ubo.flight.y)*exp(-.05*lane.y*lane.y);
         bool io=ubo.track.y>.5;
-        vec3 outer=io?vec3(.94,.068,.16):vec3(1.,.055,.48);
-        vec3 haze=io?vec3(.74,.034,.22):vec3(.46,.11,1.);
-        vec3 c=mix(haze,outer,.08+.68*wall);
+        vec3 hue=ubo.plasma_rgb;
+        vec3 outer=hue*1.18+.045;
+        vec3 c=mix(hue,outer,.08+.68*wall);
         c*=2.*power*density*ubo.wake.y;
         float aa=min(.8,fwidth(edge));
         float fil=exp(-6.*abs(edge-.95+fold));
@@ -683,26 +684,25 @@ RaceLight Plasma
         fil*=1.-smoothstep(.16,.75,aa);
         float field=mix(.46,.68,curve)+.08*(wisp-.5);
         float alpha=1.-pow(1.-field,ubo.wake.y);
-        vec3 core=io?vec3(.38,.048,.34):vec3(.025,.34,.71);
-        vec3 band=io?vec3(.88,.018,.158):vec3(.32,.048,1.);
+        vec3 core=.012+.76*hue;
+        vec3 band=hue*(.74+.18*hue);
         vec3 ink=mix(core,band,min(1.,curve*1.7));
         ink=mix(ink,outer,max(0.,(curve-.59)/.41));
         if (ubo.strike.z>1.5) {
-            vec3 sunlit=mix(vec3(.012,.41,.82),vec3(.0,.92,1.),curve);
-            ink=mix(sunlit,ink,ubo.strike.y*.76);
-            alpha*=.53-.17*ubo.strike.y;
+            ink*=1.31-.22*ubo.strike.y;
+            alpha*=.66-.18*ubo.strike.y;
         }
         ink*=.84+.28*wisp+.14*swell;
         float glow=.06+.58*smoothstep(.13,.38,h);
-        vec3 thread=io?vec3(1.,.25,.37):vec3(1.,.32,.91);
+        vec3 thread=.21+.79*hue;
         vec3 light=c*(1.-.48*curve)+thread*fil*glow;
         c=ink*alpha+light*(ubo.track.x>.5 ? .21 : 1.);
         c=mix(c,vec3(.18,1.2,2.),hit);
         if (ubo.track.x>.5) {
             float rim=smoothstep(.66,1.,u);
-            vec3 rail=io?vec3(.16,.019,.104):vec3(.068,.065,.24);
+            vec3 rail=.025+.18*hue;
             c=mix(c,rail*alpha,.63*rim);
-            vec3 spill=io?vec3(.43,.042,.15):vec3(.18,.095,.51);
+            vec3 spill=.024+.47*hue;
             spill*=exp(-1.55*edge);
             float cover=.24+.76*smoothstep(0.,.46,edge);
             alpha*=cover;
@@ -712,8 +712,8 @@ RaceLight Plasma
                 float rim=1.-smoothstep(.24,1.25+.5*wisp,edge);
                 float arc=abs(edge-.42+fold);
                 float hot=1.-smoothstep(.04,.20+.4*aa,arc);
-                vec3 jet=violet*(1.1+.84*wisp+.28*swell+fil);
-                jet+=vec3(.91,1.58,1.34)*hot;
+                vec3 jet=hue*(1.7+1.12*wisp+.39*swell+1.37*fil);
+                jet+=(.84+.61*hue)*hot;
                 c=mix(c,jet*ubo.wake.y,rim*(1.-hit));
             }
         }
@@ -728,7 +728,7 @@ RaceLight Plasma
         float drift=.02*swell;
         if (d<0.) {
             float wisp=noise(pos.xy*.46-vec2(.6,.9)*t);
-            fragColor=volume(dist,drift,wisp,plasma_violet())*reach;
+            fragColor=volume(dist,drift,wisp)*reach;
             vec3 q=pos-ubo.model[3].xyz;
             if (ubo.motion.z>=1.08 || dot(q,q)>81.) return;
             vec2 st=.5+(gl_FragCoord.xy-ubo.car_uv.xy)*ubo.car_uv.zw;
@@ -744,21 +744,22 @@ RaceLight Plasma
         float h=uv.x-drift;
         float z=abs(h);
         float aa=max(.016,fwidth(h)*.64);
-        float beam=1.-smoothstep(.029,.038+aa,z);
+        float beam=1.-smoothstep(.058,.076+aa,z);
         if (ubo.track.x>.5) {
             vec3 flash=vec3(.14,.87,1.)*surge*exp(-7.*z);
             fragColor=vec4(flash*reach,0.);
             return;
         }
-        vec3 hue=vec3(1.,.035,.48);
-        vec3 c=vec3(.98,.76,.86)*beam;
+        vec3 hue=ubo.plasma_rgb;
+        hue*=.31+.69*hue;
+        vec3 c=(.67+.29*hue)*beam;
         c+=hue*(1.35*exp(-9.*z)+.43*exp(-3.*z));
-        c+=ripple*vec3(.6,.21,.74)*exp(-5.*z);
+        c+=ripple*(.09+.68*hue)*exp(-5.*z);
         float power=noise(vec2(d*1.7-t*14.,uv.x*7.));
         float bolt=abs(h+.26*(power-.5));
         c+=vec3(.15,.57,1.)*surge*exp(-32.*bolt)*4.;
         float shell=1.-smoothstep(.31,.5,abs(uv.x));
-        c+=vec3(.28,.015,.41)*shell;
+        c+=.33*hue*shell;
         c*=shell;
         c=mix(c,vec3(.16,.61,1.)*length(c),min(1.,surge));
         c*=1.+.025*sin(d*.7-t*3.)+surge;

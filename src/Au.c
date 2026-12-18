@@ -6577,26 +6577,15 @@ AU_EXPORT none map_set(map m, Au k, Au v) {
         vtype->ident, m->last_type->ident, info->source, info->line);
     m->last_type = vtype;
     
-    Au info2 = header(v);
-    if (i->value) {
-        if (i->value != v) {
-            if (!m->unmanaged) drop(i->value);
-            i->value = m->unmanaged ? v : Au_hold(v);
-            item ref = (item)i->ref; // keep the FIFO value in sync on overwrite
-            if (ref) {
-                if (!m->unmanaged) drop(ref->value);
-                ref->value = m->unmanaged ? v : Au_hold(v);
-            }
-        } else {
-            return;
-        }
+    item ref = (item)i->ref;
+    if (ref && i->value == v) return;
+    if (!m->unmanaged && i->value) drop(i->value);
+    i->value = m->unmanaged ? v : Au_hold(v);
+    if (ref) {
+        if (!m->unmanaged && ref->value) drop(ref->value);
+        ref->value = m->unmanaged ? v : Au_hold(v);
     } else {
-        i->value = m->unmanaged ? v : Au_hold(v);
-    }
-
-    bool in_fifo = i->ref != null;
-    if (!in_fifo) {
-        item ref = (item)list_push((list)m, v);
+        ref = (item)list_push((list)m, v);
         ref->key = Au_hold(k);
         ref->ref = (Au)i; // these reference each other
         i->ref = (Au)ref;

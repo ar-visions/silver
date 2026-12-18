@@ -1,5 +1,114 @@
 # Orion Europa track (Dec 15 2026)
 
+## Hornet in EuropaPlay (Dec 18 2026)
+
+1. CHECKED all four jet centres in the showroom, race and
+   ice meshes. The shared exporter kept Scarab identical.
+2. CHECKED selection by mouse and V, all seven paints and
+   C to return. The first dock view cut 41 pixels off the
+   bottom of the selected car on image Y.
+3. CHECKED the four cameras, dark intake blades and 15 pixels
+   clear below the selected car on image Y. A full turn at
+   1280 by 720 pixels fits above the dock.
+4. CHECKED two banks of four blades. Between the rear glass
+   and Y 2542 mm the centre drops 15 mm on Blender Z.
+5. CHECKED the smooth rear shoulders above the upper jets.
+6. CHECKED the inner cheeks and outside corners follow the
+   two wing mounts. No crossings in 190 panel pairs.
+7. CHECKED both jet stacks, back plates and oval openings
+   moved up 100 mm on Blender Z before scaling. Each lip
+   grew from 19 to 119 mm and measures 137 mm after scaling.
+8. CHECKED the 15% increase on X, Y and Z. The Blender model
+   is 5560 by 6667 by 2511 mm. The race model is 3580 by
+   4294 by 1615 mm. All four cameras fit.
+9. CHECKED both radiators use Scarab's amber lighting.
+   Trimming the underbody cleared all 124 blocked samples
+   in the lower grille. At 1280 by 720 pixels, upper and
+   lower green levels out of 255 averaged 113 and 104 at
+   idle, 204 and 200 on throttle and 227 and 232 on boost.
+   Reset restored 113 and 104. All three modes passed 98/98.
+
+## Lap speeds and extension rumble (Dec 18 2026)
+
+1. CHECKED Orbit reached 281, 422 and 562 km/h on laps 1,
+   2 and 3. R reset the speed and lap at the finish.
+2. CHECKED 25% contact rolls the hull 8.17° around car Y.
+   The original 24.9 cm bounce along Z moved the whole car.
+3. CHECKED With power at 60 m/s, the path turned 12.6°,
+   13.2° and 13.8° around Z in 0.45 s at 0%, 50% and
+   100% contact. Lift-off gave 22.7°, 23.8° and 25.0°.
+4. CHECKED The first side kick matched all 18 samples on
+   both sides at 1,280 by 720 pixels. At full contact the
+   pivot about local X kept the nose at 0 cm of lift and
+   raised the tail 12.43 cm along Z on all four cars.
+5. CHECKED All 97 tests passed in the default, Canyon
+   and Classic launch modes. The hood camera stayed steady.
+6. CHECKED The rear now travels 8.29 cm along car Z,
+   one third less. The nose stayed level on all four cars.
+7. CHECKED Half the previous rate. On Orbit the car rocked
+   3.41 times per second on lap 1 and 3.82 on laps 2 and 3.
+   All 36 first-contact poses matched the previous side kick.
+   All 97 tests passed in each of the three launch modes.
+8. CHECKED The new lap gains of 25% and 50% gave 281,
+   351 and 422 km/h at cruise on Orbit. The road stayed
+   purple, green and orange on laps 1, 2 and 3.
+9. CHECKED The lap bonus to steering about Z and sideways
+   grip is halved. Steering rose by 12.5% and 25% at cruise
+   and stayed capped at 190 m/s. All 98 tests passed in
+   the default, Canyon and Classic launch modes.
+
+## Plasma light on the cars (Dec 18 2026)
+
+1. CHECKED Light follows the gaps on both wings of all
+   three cars. At track X 8 m on Rift the right wing
+   gained 96 green levels out of 255 beside the cyan
+   strip and zero at the middle of the gap.
+2. CHECKED Returning to Coil left its mirror out of the
+   draw list. Refilling a cleared Silver map entry now
+   updates the list too. Three 1280 by 720 pixel views
+   matched exactly after switching to Rift and back.
+3. CHECKED Only the light cast on the car mixes 50% white
+   with the lap colour. On Rift at track X 8 m and Y
+   4,007.3 m, green on Scarab's right wing rose from 51
+   to 96 out of 255 on lap 1. The strip and road samples
+   matched on all three laps. Checked Rosewing and Vesper.
+
+## Three laps in Europa (Dec 18 2026)
+
+1. CHECKED Purple, green and orange on the beams, plasma
+   and car. On Rift at track X 8 m, Scarab's right wing
+   reached 242/56/165, 240/105/111 and 245/69/109 in RGB
+   levels out of 255. At the gap all three read 238/52/106.
+   Classic uses its existing wall lights and strips.
+2. CHECKED All six courses end on lap three. Coil, Rift,
+   Caldera and Orbit time the checkered stripe at track Y
+   4.72 m. At 64 m/s the car held within 54 cm of centre.
+3. CHECKED Three staged crossings on Rift gave 3:47.15
+   total and 1:14.72 best. R reset both times and kept the
+   course record. C returned to selection on all courses.
+4. CHECKED The finish camera circles about world Z every
+   12 s. Q cycles through chase, hood, high and orbit.
+   On Rift the orbit ran at 60 frames per second.
+5. CHECKED All 92 checks in each of the three launch
+   modes passed. Nine full lap tests had zero rail hits.
+
+## Europa side lighting (Dec 18 2026)
+
+1. CHECKED Light spreads from the plasma strips. At 20 m
+   the peak weight for cyan glow rose from 30% to 95%.
+   Just above the right strip in the Rift tunnel, green
+   rose from 89 to 179 out of 255. Canyon's pink beam also
+   casts a glow. Classic has no road plasma strip.
+2. CHECKED Doubled the turn arrows and side markers along
+   road Z. At track Y 4,010 m on Rift, the right arrow went
+   from 26 to 52 pixels on image Y at 1,280 by 720 pixels.
+   All four plasma layers meet the 81.6 cm lens. Checked
+   144 lit ends. No extra road triangles.
+3. CHECKED The bank test now measures the rise along Z
+   separately from the lens taper at a fork. It keeps the
+   2 mm tolerance. All 90 checks passed in each of the
+   three launch modes. All nine lap tests had no rail hits.
+
 ## Europa lift-off drift (Dec 18 2026)
 
 1. CHECKED In 0.45 s from 60 m/s, the path turned 12.6°

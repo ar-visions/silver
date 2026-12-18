@@ -4,6 +4,7 @@ GRAVITY : f32 [ 36.0 ]
 JUMP_SPEED : f32 [ 14.0 ]
 SIDE_LIFT : f32 [ 2.4 ]
 HOVER : f32 [ 0.48 ]
+GRID_LINE : f32 [ 4.72 ]
 CRUISE_SPEED : f32 [ 78.0 ]
 BOOST_SPEED : f32 [ 95.0 ]
 MIN_SLIDE : f32 [ 0.15 ]
@@ -101,6 +102,10 @@ class Course
         for [ i: i32 0, i < sections * 30, i += 1 ]
             joints.push[ read_float[ fp ] ]
         fclose[ fp ]
+
+    func finish_y [] -> f32
+        if [ track && track.coil ] return GRID_LINE
+        return 0
 
     func wrap [ d: f32 ] -> f32
         return d - floor[ d / metres ] * metres
@@ -223,6 +228,28 @@ class Course
         wall : part[ k, t ]
         width : pivot + (wall - pivot) * cos[ angle ]
         return vec4f [ width, pivot, angle, part[ k + 4, t ] ]
+
+    func shoulder_share [ d: f32, x: f32, yaw: f32 ] -> f32
+        side_x : abs[ x ]
+        inner : PLASMA_X
+        outer : RAIL_X
+        if [ classic ]
+            edge : side[ d, x > 0 ]
+            inner = edge.w
+            outer = edge.x
+        el
+            if [ !track.coil || track.gap_at[ d ] ] return 0
+            side_x /= cos[ road_bank[ track, d ] ]
+            # The inside shoulder narrows at the fork.
+            if [ d > track.fork && d < track.merge
+                && (x < 0) == (track == canyon.cave) ]
+                outer = min[ outer, canyon.divide[ track, d ] + 0.02 ]
+        axis : tangent[ d ]
+        angle : yaw - atan2[ axis.x, axis.y ]
+        reach : hull_reach[ angle, HULL_X ]
+        left : max[ inner, side_x - reach ]
+        right : min[ outer, side_x + reach ]
+        return clamp[ (right - left)/(2*reach), 0, 1 ]
 
     func field [ d: f32, offset: f32 ] -> bool
         if [ !track || track.gap_at[ d ] ] return false

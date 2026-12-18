@@ -6,6 +6,8 @@ LIFT_SECONDS : f32 [ 0.23 ]
 
 func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
     if [ slot == 0 ] return vec4f [ 0.9, 0.94, 1.0, studio ]
+    if [ slot == 1 && body.asset == 'hornet' ]
+        return vec4f [ 1.0, 0.465, 0.012, studio ]
     if [ slot == 1 ] return vec4f [ 1.0, 0.61, 0.035, studio ]
     if [ slot == 2 ] return vec4f [ 1.0, 0.108, 0.023, studio ]
     if [ slot == 3 ] return vec4f [ 1.0, 0.046, 0.24, studio ]
@@ -125,7 +127,10 @@ class Showroom
         eye : vec3f [ -11.5, 5.9, 5.8 ]
         aim : vec3f [ 0.0, -0.39, 1.02 ]
         field : f32 0.38
-        if [ active.asset == 'scarab' ]
+        if [ active.asset == 'hornet' ]
+            aim = vec3f [ 0, 0, 0.5 ]
+            field = 0.455
+        el [ active.asset == 'scarab' ]
             aim.z = 1.36
             field = 0.403
         view : mat4f.look_at[ eye, aim, vec3f [ 0.0, 0.0, 1.0 ] ]
@@ -133,6 +138,7 @@ class Showroom
         for [ i: i32 0, i < FINISHES, i += 1 ]
             item : cars[ i ]
             item.coat.exhaust = active.exhaust[]
+            item.coat.jet_gap = active.jet_gap[]
             item.coat.view = view
             item.coat.proj = lens
             item.coat.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
@@ -173,20 +179,27 @@ class Showroom
         clock : game.show_time
         z : 0.42 + 0.04*sin[ clock*1.55 ]
         spin : game.azimuth - 0.39 + 0.18*sin[ clock*0.34 ]
-        pose : turn_car[ spin, 0.0, z ]
-        pose = pose.translate[ vec3f [ 0.0, 0.59, 0.0 ] ]
         eye : vec3f [ -10.0, -8.0, 3.0 ]
         aim : vec3f [ 0.085, -0.16, 0.42 ]
-        if [ active.asset == 'scarab' ]
+        if [ active.asset == 'hornet' ]
+            spin += 3.141593
+            eye.z = 4.0
+            aim.z = 0.92
+        el [ active.asset == 'scarab' ]
             eye.z = 5.01
             aim.z = 1.05
+        pose : turn_car[ spin, 0.0, z ]
+        if [ active.asset != 'hornet' ]
+            pose = pose.translate[ vec3f [ 0.0, 0.59, 0.0 ] ]
         up : vec3f [ 0.0, 0.0, 1.0 ]
         view : mat4f.look_at[ eye, aim, up ]
         fov : 2.0 * atan[ 0.273 * max[ 1.0, 1.777778 / aspect ] ]
         lens : studio_lens[ fov, aspect ]
         hero.exhaust = active.exhaust[]
+        hero.jet_gap = active.jet_gap[]
         ice.exhaust = hero.exhaust
         reflected.exhaust = hero.exhaust
+        reflected.jet_gap = hero.jet_gap
         hero.view = view
         hero.model = pose
         hero.proj = lens
@@ -235,7 +248,7 @@ class Showroom
 
 expect func t_showroom_mesh [] -> bool
     return check_showroom[ 'rosewing' ] && check_showroom[ 'vesper' ]
-        && check_showroom[ 'scarab' ]
+        && check_showroom[ 'scarab' ] && check_showroom[ 'hornet' ]
 
 func check_showroom [ asset: string ] -> bool
     mesh : showroom_mesh[ asset ]

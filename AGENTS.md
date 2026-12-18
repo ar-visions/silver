@@ -431,6 +431,27 @@ is still the user's word alone.
 
 ---
 
+## Hornet in Blender (Dec 18 2026)
+
+1. CHECKED the creases on all three noses, both sides of the
+   pods, the short tail and the wing mounts. The wing has
+   0 mm of overhang on X. The four jets stayed in place.
+2. CHECKED the glass at Y 0 mm. Its turn from 12 to 48 degrees
+   spans 102 mm on X, down from 274 mm.
+3. CHECKED both inner nose creases moved toward X 0 mm.
+   The lines meet the glass within 0.6 mm on X on each side.
+4. CHECKED Blender 4.0.2 and 4.5.14. All 408 meshes keep
+   editable subdivision. No crossings among 20 body panels.
+5. CHECKED both marked edges on each wing mount. The inner
+   edge continues onto the striped panel. One fastener on
+   each side moved 30 mm toward X 0 mm to clear the crease.
+6. CHECKED the two nose creases on each side run from the
+   glass to the intake corners in the 1198 by 560 pixel crop.
+   The glass stayed fixed. The inner lines meet it within
+   0.6 mm on X. All 190 body panel pairs cleared each other.
+
+---
+
 ## Fourth Europa car (Dec 18 2026)
 
 1. CHECKED the F1 nose, short canards and chamfered shoulders.
