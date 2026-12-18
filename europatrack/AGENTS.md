@@ -1,5 +1,126 @@
 # Orion Europa track (Dec 15 2026)
 
+## Europa paint, lighting, handling and cameras (Dec 18 2026)
+
+1. CONFIRMED All three exports gave both surfaces roughness
+   0.26. Blender has 0.152 on the enamel, 0.25 inside the
+   vents and 0.108 on the canopy.
+2. CHECKED All three exports carry the Blender finish values.
+   The showroom and race use both enamel finishes. The ice
+   reflection omits the inner vents.
+3. CHECKED Scarab's preview used metallic paint and smoked
+   glass. The race ran at 60 frames per second on Coil.
+4. CHECKED The shared finish changed all seven dock images
+   for Rosewing and Vesper. In the 1280 by 720 pixel chase
+   view 8,273 and 4,138 pixels changed by over 12 of 255.
+   The Scarab canopy sample matched. All 89 tests passed.
+5. CHECKED Both wells under the ten yellow ribs light up.
+   At 1280 by 720 pixels the two wells had 828 pixels below
+   40 of 255 in all channels. At idle they now have 158.
+   Throttle, boost, coast and reset passed. All 89 tests passed.
+6. CHECKED Keep the close car image at screen size. Its
+   depth stops the road blur at the hood. At 1280 by 720
+   pixels near 270 km/h the left yellow rib's edge at Y 673
+   narrowed from 27 to 2 pixels along X. All 89 tests passed.
+7. CHECKED Vesper's opaque light box clears the hatch and floor.
+   All 13,455 rays hit in Blender and each of the three exports.
+   The ruby light shows through the top and rear slats at rest.
+   The Coil test ran at 57 frames per second. All 89 tests passed.
+8. CHECKED Yellow adds 50% and purple adds 100% for 1.65 s.
+   At 78 m/s a yellow pad gave 117 m/s. All 44 Orbit pads
+   registered. Peak speed fell from 285 to 190 m/s.
+9. CHECKED Car tilt follows sideways acceleration. In a
+   straight jump at 45 m/s after 0.25 s, roll about car Y
+   fell from 3.48 degrees to zero with either arrow held.
+   The two ground turns each tilted 2.83 degrees. All 90
+   tests passed, including grip without a steering key.
+10. CHECKED At normal top speed the road blur covers 25% of
+    its former distance. Boost keeps the full effect. Checked
+    all three close views at 303 to 304 km/h and 57 to 58
+    frames per second. All 90 player and 8 track tests passed.
+
+## Scarab in EuropaPlay (Dec 17 2026)
+
+1. CONFIRMED V went from Rosewing to Vesper and back.
+   At 1280 by 720 pixels, clicking X 507, Y 43 pixels kept
+   Rosewing selected. The launcher exported only two cars.
+2. CHECKED The three Scarab exports had zero empty or
+   backward triangles. All 8 track tests passed.
+3. CHECKED Clicking X 507, Y 43 pixels now chose green
+   Scarab. The V key test passed. Coil reached 18.2 m/s.
+4. CHECKED the lamps, slats, fin and both jets in the player.
+   Scarab's nose camera now clears the fin on turns.
+5. CHECKED The car test left blue Vesper selected for the
+   track test. Restoring the starting paints fixed it.
+6. CHECKED All three cars showed bright cores at rest and
+   plumes starting inside both nozzles at 85 to 88 km/h.
+   Two drives ran at 57 and 58 frames per second at 1280 by
+   720 pixels.
+7. CHECKED Scarab uses 2,567,728 triangles in the showroom,
+   129,614 in the race and 8,234 for the ice reflection.
+8. CHECKED The shorter fin and divider share a front pivot.
+9. CHECKED The plume turns with each nozzle at the opening
+   and bends with the airflow as it leaves.
+10. CHECKED At 22.5 m/s on Coil, Space with either arrow
+    redirected the car by 49.9 degrees. At rest the right arrow
+    and Space added 26.36 m/s on world X. Caldera also changed
+    the direction at takeoff. All 24 checks now keep X and Y
+    velocity. Aiming before takeoff passed all 36 Io landings.
+    Both arrow tests in the player stayed within 0.04 degrees
+    of the original direction around world Z.
+11. CHECKED Holding the left arrow at rest for 1.2 s gave
+    0 rad of heading change and 0 rad/s about Z in the player.
+    Right held for 1.25 s also kept the heading fixed. After
+    0.4 s in reverse the car had turned 0.67 rad around Z.
+12. CHECKED The pivot moved forward to Y 0.887 m in Blender.
+    At 9 degrees about Z, the back of the fin and divider
+    moved 359 and 254 mm along X. The front moved 29 mm.
+    The 92 moving jet parts cleared the divider on both turns.
+13. CHECKED All 89 player tests passed in 19.276 s. The
+    selector, nose camera and both turns passed in the game.
+
+## Vesper in EuropaPlay (Dec 17 2026)
+
+1. CHECKED Vesper and Rosewing share the seven paint options.
+   Press V or select a car by name. Each keeps its own paint.
+2. CHECKED Vesper uses 6,028 triangles on the road, 924 on
+   ice and 4 for effects. The showroom uses 32,888. Neither
+   export includes the tubes, fittings or hidden cockpit.
+3. CHECKED The first return to Rosewing lost its mesh. Keeping
+   each car's mesh fixed switching in both directions. All 87
+   player tests passed. Coil reached 26.4 m/s with both jets.
+4. CHECKED All seven paints, three cameras and both jets in
+   EuropaPlay at 1280 by 720 pixels. Checked the car selector
+   at 960 by 540 pixels. Drove Coil, Rift, Caldera and Orbit.
+5. CHECKED The first race export had 1,138 reversed triangles.
+   All three meshes now have zero reversed or empty triangles.
+   The front seals no longer cross the fenders in the nose view.
+6. CHECKED Classic and Canyon ran at 60 frames per second.
+   The launcher took 0.80 s after a Vesper edit and 0.22 s
+   on the next run. All 8 track tests passed.
+7. CHECKED After 12 car swaps on Coil, graphics memory rose
+   to 826 MB. With both race buffers reused it held at 822 MB
+   and 60 frames per second after both cars loaded. Switching
+   courses briefly dropped below 60 frames per second.
+8. CHECKED The 17:00:19 panel edits in Vesper/Vesper.blend
+   changed all three exports at 17:00:54. Export took 0.21 s.
+   Checked front and rear in the showroom and drove on Coil.
+9. CHECKED Vesper is 20% larger on X, Y and Z in races.
+   In the 1280 by 720 pixel chase view its width on image X
+   grew from 168 to 210 pixels. Rosewing stayed at 218.
+   Moving the nose camera with the glass put the hood at
+   image Y 613 pixels from the top, close to the original 609.
+   Both jets stayed centred. All 87 player tests passed.
+10. CHECKED Caldera's side lamps use Vesper's violet. At 234 km/h
+    in the 1280 by 720 pixel bend view, mean brightness just below
+    the left lens rose from 119 to 148 out of 255 (image X 425–504,
+    Y 285–308 pixels). All 34,200 road centre pixels sampled matched
+    in four views. The plasma colour and opacity are unchanged.
+    Coil's side lamps matched. Near the car 360 pixels differed by
+    one level out of 255. Both runs passed all 87 player tests.
+11. IN PROGRESS Make the violet emission visible on the plasma
+    at both sides of Caldera. Check the road at racing speed.
+
 The Silver module is `europatrack`. The Blender file and section
 sheet are in [outputs/europa](outputs/europa). See [README.md](README.md)
 for editing and refresh steps. Local X measures distance across the
@@ -538,7 +659,7 @@ Reference for both the glass and the ice
     Checked both bevels and the glass tunnel. The game ran
     at 60 frames per second on the return. All 54 tests
     passed on Coil and all 54 passed on Canyon.
-89. DONE The plasma shader curls a sheet over the wings.
+89. SUPERSEDED The plasma shader curled a sheet over the wings.
     The crest fades from 4 cm to 1.08 m above hover along Z.
     Checked both slide directions, both course edges and a
     526 m drive along track Y at 60 frames per second, with
@@ -548,3 +669,590 @@ Reference for both the glass and the ice
     Using the local Perlin function fixed it. A hidden reload
     kept 69 saved values and the same race readings. All 55
     tests passed on Coil and all 55 passed on Canyon.
+90. DONE Draw the track edges, then the car, then plasma.
+    Removed 1,377 vertices and 2,560 triangles. The original
+    road fragment shader uses the saved car depth and the
+    car transform to shade the lower body. The wake shortens
+    at rest. At 4.48 m above the track along Z the 1280 by
+    720 pixel jump view matches the original in every pixel.
+    Checked both shoulders, pause, a live reload and all 54
+    tests per course. A 496 m drive along track Y including
+    a jump and landing held 60 frames per second.
+91. DONE On Coil both shoulders now span 6 m across road X.
+    The plasma stays 16 m wide. Deck panels and rail sections
+    run about 10.5 m along road Y, 10.53 m on the approach.
+    The emitter channel and its bevel keep their dimensions.
+    Checked the return at track Y 5654.86 m and drove over
+    65 m along track Y on each shoulder with zero shocks.
+    The 249 m centre drive ran at 60 frames per second.
+92. DONE Raised the glass tunnel roof 2 m on world Z to leave
+    2.51 m above the glass. Reset the starting grid test's
+    saved race values. It passes after drift, drop and landing.
+    All 54 tests passed on Coil and all 54 passed on Canyon.
+93. DONE The racing sky keeps half the blue-green haze to
+    15.1 degrees above the horizon, up from 4.4 degrees.
+    In the 1280 by 720 pixel banked view at image Y 290 px
+    the blue level rose from 35 to 73 out of 255. Checked
+    the return, Jupiter, the glass tunnel and race reload.
+    All 54 tests passed on Coil and all 54 passed on Canyon.
+94. DONE The shoulder and fins use a different grain per plate.
+    In the 1280 by 720 pixel return view at track Y 6662.48 m,
+    the ratio of strongest to weakest grain across the lower
+    plate fell from 3.93 to 1.45. Angled light picks out seams
+    and bolt seats. The fin ends use both surface axes.
+95. DONE The caution film has reflective cells about 48 mm
+    apart across track X. In a patch of 5360 amber pixels,
+    0 reached full red, down from 5360. The 201 m drive along
+    track Y held 60 frames per second through the bend with
+    zero shocks. All 54 tests passed on both Coil and Canyon.
+96. DONE The amber arrows have recessed lenses and the fins
+    have inset vents. At track Y 6651 m on Coil, full red fell
+    from 99.3% to 6.5% of 6351 arrow pixels. The next panel
+    kept 769 bright pixels versus 763 at 1280 by 720 pixels.
+    Checked both sides, the fork and Rift above and below ice.
+    The drive reached 69.7 m/s with no shocks. All 57 tests
+    passed on both the default and Canyon settings.
+97. DONE Side panels, posts, deck lights and the large Rift
+    arches light the car. At track Y 1258 m in Rift the change
+    between dim and bright arches went from 4 to 42 levels
+    out of 255 on the wings. The cycle lasts 2.4 seconds.
+98. DONE Pads, mines, shields and turbo pickups light the car.
+    At 9 m ahead along track Y, the shield and turbo changed
+    the left and right wings by 25 and 43 levels out of 255.
+    Both were zero before. Checked all seven finishes, pickup
+    flashes and a blocked mine. The Coil and Rift drives held
+    60 frames per second with no rail hits at 1280 by 720
+    pixels. All 60 tests passed on default and Canyon.
+99. DONE The centre of Coil's 16 m plasma surface now sits
+    62 cm lower on track Z. The dip eases to 16 cm at the
+    drop. The nose cleared the ice by at least 22 cm. Both
+    directions across the lap line kept 48 cm of hover.
+100. DONE Stored turn sharpness controls the inside climb.
+     At 4 m across track X, the rise above the bank went from
+     29 cm on the straight to 7 cm inside the right bend
+     at track Y 6680 m. The opposite side rose 24 cm.
+     The difference changed by at most 2.1 mm per 0.5 m
+     along Y. The Coil and Rift drives ran at 60 frames
+     per second with no impacts. All 62 tests passed on
+     the default and Canyon settings.
+101. DONE All 14 Coil pads and four Rift pads sit in steel
+     spanning 16 m across track X and about 19 m along Y.
+     Each span interrupts all four plasma layers. One pad
+     moved 1 m toward the center on X to fit. At 60 frames
+     per second, both a center pad and the right pad at Y
+     6062 m gave a boost with no impact or jump.
+102. DONE Plasma sag on Z grew from 62 cm to 1.55 m. At Y 81 m
+     the rise from center to X 8 m grew from 0.92 to 1.85 m.
+     The center stays 33 cm above the ice on the straight.
+     Eased camera turns below 0.5 m/s of sideways slip.
+     Both turns and all 65 tests passed on default and Canyon.
+103. DONE Doubled the cyan lens from 13.6 to 27.2 cm along
+     track Z, then enlarged it again in item 106.
+104. DONE Each pair of panels along Y has six lit bars, then
+     two dark slots. Lit faces cover 66% of the run. Checked
+     both sides, the fork, the merge, the lap line and Rift.
+105. DONE Lit bars feed the lamp blur. Dark slots stay off.
+     Verified in two 1280 by 720 pixel drives at 60 frames
+     per second, one in daylight and one under the glass.
+106. DONE The lens now spans 40.8 cm along Z. All four plasma
+     layers meet it. Lowering the bottom of the steel channel
+     by 13.6 cm kept the top and both shoulders in place.
+107. DONE The car brightens nearby bars. At track Y 3164 m
+     their blur raised a color channel by 30 out of 255 or
+     more in 39,169 pixels, up from 12,163 with the car's
+     effect off. All 65 tests passed on default and Canyon.
+
+## EuropaPlay — Rift (Dec 17 2026)
+
+1. DONE A left turn climbs past the ice cliffs. Silver shoulders,
+   amber signs on the right and cyan lights on the left frame
+   the 16 m blue center across track X.
+2. DONE Two bends with a 100 m radius and a 220 m vertical dive
+   reach the ocean at world Z −420 m. Ice walls, glass sides
+   and a glass roof surround the road. Five leviathans swim by.
+3. DONE The showroom switches between Coil and Rift by click,
+   1 and 2, or Up and Down. Each keeps its own best time.
+4. CHECKED The 4193.4 m lap took 57.41 s with no rail hits.
+   The largest error at 1 m intervals was 0.42 mm. All 57 tests
+   passed on both the default and Canyon settings.
+5. CHECKED The first frame shows the road on both tracks.
+   Eight samples at 1280 by 720 pixels showed 60 frames per
+   second without screenshot commands. During capture one
+   sample fell to 54. Two paused images were identical.
+   Reloading the isolated preview at track Y 1681 m kept
+   the selected track, car and paused image.
+
+## Rift — glass tube (Dec 17 2026)
+
+1. CHECKED Replace the roof and sides with one round tube.
+2. CHECKED Add depth to the ribs and the glass, with fine
+   scratches and reflections that move with the view.
+3. CHECKED Rift ran 4193.4 m in 57.375 s with zero impacts.
+4. CHECKED Smooth ice meets rough, dull rock at the sides.
+   The ice curves under the glass where the floor opens.
+5. CHECKED Ice backs 49.98% of the glass across 1008 rings.
+   The nearest ice vertex is 0.72 m from the tube.
+6. CHECKED The median spacing of the ice folds along track Y
+   on covered stretches is 67 m.
+7. CHECKED Selected arches pulse every 2.4 s. Nearby lamps
+   glow across adjacent surfaces in the racing view.
+8. CHECKED Arrow lights and some markers have a softer glow
+   than the tunnel lights.
+9. CHECKED Both engines light up inside the nozzles. Under
+   power, bright pixels in the two rings went from 342 to
+   2150 of 2712 in a close view, red above 200 out of 255.
+10. CHECKED Both fins move farther than the body as it banks.
+    At 14.3 degrees of roll about car Y and zero pitch, the
+    current hinges turn 20.8 degrees each about car X.
+11. CHECKED Across 16 ocean views, visible side rock grew
+    2.26 times overall and up to 2.96 times in one view.
+    Its height varies along the walls, below the roof.
+12. CHECKED Plasma parts around the hull with no travelling
+    ripples. Lifting the car clear takes the light away.
+13. CHECKED The round tube closes under the see-through lane.
+    Cyan lights run above, amber below. A creature swims
+    beneath the car near 2250 m along track Y.
+14. CHECKED Ice stays on the surface road. The solid road
+    under the ice uses the steel shoulder panels.
+15. CHECKED The bright ring lasts from the shield pickup to
+    the mine that consumes it, while the car skims plasma.
+16. CHECKED In the 1280 by 720 pixel view at track Y 1065 m
+    the pulse is still 338 pixels wide on image X at rest.
+    Side glow is 3.7 times rear glow. At 78 m/s the tail
+    reaches image Y 719 px, up from 592 px. It swings
+    opposite to the direction of travel in both slides.
+17. CHECKED The rear fins turn about car X. At 14.3 degrees
+    of right bank, the right rear edge rose 13.8 cm on car Z
+    and the left dropped 14.2 cm. At 8.6 degrees nose up,
+    both rose 7.9 cm. No sideways motion on car X in 466
+    poses of the car and its ice reflection. The two level
+    views matched the old frames pixel for pixel. All 62
+    tests passed on default and Canyon. Coil ran at 60 frames
+    per second. Rift measured 57, then 60 on five checks.
+
+## EuropaPlay — speed arrows and hills (Dec 17 2026)
+
+1. CHECKED An arrow blurs the edges of the racing image. At
+   1280 by 720 pixels, the blur reaches 179 pixels along X
+   at each side. Four 320 by 294 pixel centre samples and
+   the car stayed sharp. A paused reload matched exactly.
+2. CHECKED Arrows add 18 m/s along track Y and 1.65 s of
+   boost. The speed limit stays at 95 m/s. Coil reached the
+   fork at 632 m in 8.57 s. Braking clears the blur.
+3. CHECKED Gravity is 36 m/s². On Rift at track Y 360 m
+   a stopped car rolled back 1.16 m in 1 s. The grid and
+   level ground stayed still. The jump thrusters and plasma
+   cushion clear all 96 rail jumps. At 60 m/s a jump 30 m
+   before the first Coil mine clears it, 41 m is too early.
+   All 65 tests passed on default and Canyon. Full blur
+   measured 60 frames per second in three samples.
+
+## EuropaPlay — jets and road plasma (Dec 17 2026)
+
+1. IN PROGRESS Integrate both jets and the road glow in one
+   ray march. Wrap a curved saucer around the lower hull.
+   Favour the sides and follow the force from the plasma.
+
+## EuropaPlay — plasma beside the car (Dec 17 2026)
+
+1. CHECKED Keep the broad plasma from the reference. In the
+   matched 1280 by 720 view, the boost glow at half brightness
+   spans 41 pixels along image X. The reference spans 28.
+2. CHECKED Clouds move through the glow toward the tail at
+   1.25 m/s. The measured cycle was 1.78 s over 21 frames.
+3. CHECKED With 0.255 rad of roll about the car's Y axis,
+   the lower and upper trails span 51 and 34 pixels on a left
+   lean, 48 and 41 on a right lean. Tilt follows road height
+   under the two wings. The jets stay separate.
+4. CHECKED A shield adds one blue bubble. The pink ring under
+   the car is gone. All 10 checked views matched the installed
+   game. Standard and Canyon passed 65 tests each. A full
+   second of boost ran at 60 frames per second.
+
+## EuropaPlay — road connections (Dec 17 2026)
+
+1. CHECKED Both ends of 14 Coil pads, four Rift pads and
+   two Rift steel decks have 69.2 cm of steel and a 40.8 cm
+   cyan lens along road Z. All four plasma layers meet the
+   lens. At track Y 323 m on Rift, both corners have 17 lit
+   pixels on image Y at X 404 and 877 of 1280 pixels.
+2. CHECKED The outdoor ice is at least 6.33 m below the
+   centre of the Rift road on local Z. The ice rolls under
+   the steel at each cave opening. The start line stays on
+   the road. All 65 tests passed on default and Canyon.
+   Both drives held 60 frames per second at 1280 by 720.
+
+## EuropaPlay — carving through plasma (Dec 17 2026)
+
+1. CHECKED At 78 m/s and 0.18 rad of roll to the right
+   relative to the road, the left wing glow was 37% dimmer
+   and the right 12% brighter than before at 1280 by 720.
+2. CHECKED Wisps move through the space under the two jets.
+   The original frames at rest, in the air, on a steel
+   shoulder and on a speed pad matched pixel for pixel.
+3. CHECKED At 0, 0.10, 0.18 and 0.34 rad of roll about car Y,
+   the wake at the centre added 7, 10, 11 and 14 out of 255
+   in average brightness turning right, 7, 9, 11 and 15 left.
+   Both colours and turn directions passed. The installed game
+   matched 21 views. Standard and Canyon each passed 65 tests.
+   Boost ran at 60 frames per second.
+
+## EuropaPlay — wave speed and radial blur (Dec 17 2026)
+
+1. CHECKED The wing and centre waves now travel 2 m towards
+   the tail along car Y for every 25 m driven. At 78 m/s
+   on Coil they moved at 6.24 m/s, up from 3.12 m/s.
+   The boost run measured 10.67 m of wake in 133.32 m.
+   Pause held the waves. R reset them. Both configurations
+   passed all 72 tests.
+2. CHECKED Side blur is zero at rest, half at 39 m/s and
+   full at 78 m/s. In a 1280 by 720 pixel image, the outer
+   edge samples 0, 90 and 179 pixels along X. Boost reaches
+   538 pixels and fades over the last 0.24 s. All 94,080
+   pixels in the centre stayed identical during boost.
+3. CHECKED Forward arrows doubled 42, 78 and 95 m/s to 84,
+   156 and 190 m/s. Coil reached the 632 m fork in 6.825 s.
+   Both installed suites passed 71 of 71 checks. The camera
+   moved 0.00179 rad on impact after a right turn on boost.
+4. CHECKED With a game already open, another instance recording
+   live ran at 50 to 55 frames per second on Rift and 23 to 29
+   on Coil. Both drives finished with zero rail hits.
+
+## EuropaPlay — deeper road curve (Dec 17 2026)
+
+1. CHECKED From the centre to X 8 m the plasma rises 50%
+   more on Z. Coil rises 2.781 m and Rift rises 2.386 m on
+   the straight. The landing stays shallow. All 112 Coil
+   side jumps cleared the rails at 5 through 190 m/s.
+2. CHECKED Cars can leave over low cyan curbs. In motion
+   the car crossed X -14 m, landed and settled to 0.481 m
+   over the ice on Z without a shock. The wall still rebounds.
+3. CHECKED Shoulder grip rises by up to 50% while turning
+   and 20% in a drift. At 60 m/s the change in speed on X
+   in one step was 0.314 m/s at centre and 0.464 m/s on steel.
+4. CHECKED Only plasma gained depth. The original steel
+   profile on both sides matched the car's 0.48 m hover
+   setting on Z within 0.02 mm after panel relief.
+5. CHECKED The sides use the land's shadow and jet light.
+   Matching land and centre frames were unchanged by the
+   shader edit. Checked Coil and Rift in the installed game.
+
+## EuropaPlay — Q camera views (Dec 17 2026)
+
+1. CHECKED Q cycles from chase to canopy to high and back
+   in 0.55 s per press. A held key switches once. A second
+   tap in motion reached the same high view in every pixel.
+   Pause, restart, car selection and live reload kept the view.
+2. CHECKED On level ground at rest the high camera sits
+   8.8 m up the car's Z axis and looks down 32 degrees.
+   It clears the ice roof and the glass on Coil and Rift.
+   Checked both edges, the cavern drop and the vertical dive.
+3. CHECKED The top of the glass is 147 pixels above the
+   bottom on the image Y axis at 158 km/h in a 1280 by 720
+   frame. All 70 tests passed on Coil and on Canyon.
+
+## EuropaPlay — Rift leviathans (Dec 17 2026)
+
+1. CHECKED Pairs swim on staggered loops over seven sections
+   of glass. A separate animal still swims under the tube.
+   All paths depend on swim time, independent of car position.
+2. CHECKED At track Y 1340 m the car stayed parked while
+   swim time went from 19.79 s to 24.26 s. Two paused frames
+   matched in all 921,600 pixels. Checked eight views with
+   a second arrival 61 s later. Both builds passed 72 tests.
+
+## EuropaPlay — Rift surface canyons (Dec 17 2026)
+
+1. CHECKED The summit and ridge cross a U-shaped valley.
+   Across 716 sections the bed is 32.5 to 60.0 m under
+   the centre on road Z. All 368 corners of the 46 pier
+   feet lie at least 1.08 m into the ice on local Z.
+   Both shoes follow the bank. At track Y 92 m the car
+   and ice both drop 44.66 cm on Z over 1 m on X beyond
+   the low curb. The test lap stayed at 59.35 s, zero shocks.
+2. CHECKED The outdoor cliffs blend blue-green ice, exposed
+   rock and snow with 50 clusters of embedded crystals.
+   The ice pattern on the plasma stops at the steel.
+   Six 1280 by 720 pixel frames matched the preview exactly.
+   The ocean frame at track Y 1065 m was unchanged. Both
+   installed configurations passed all 74 checks.
+
+## EuropaPlay — shoulder drift (Dec 17 2026)
+
+1. CHECKED On steel at 0.92 rad/s steering, the hull turns
+   an extra 2.4 degrees about its Z axis at 20 m/s and 19.4
+   degrees at 78 m/s. Steering eased out in a live turn.
+   At 78 m/s the jets moved out 32.5 pixels on image X in
+   both directions in 1280 by 720 pixel chase views. The
+   centre, straight and cockpit frames matched exactly.
+   Checked Coil and Rift. Both suites passed all 75 tests.
+
+## EuropaPlay — white plasma wake (Dec 17 2026)
+
+1. CHECKED Both waves travel 4 m towards the tail along car Y
+   per 25 m driven. The drive measured 4.889 m over 30.555 m.
+   Paused frames matched exactly and restart reset travel.
+2. CHECKED One eighth of the ripple variation moves through
+   a smooth white centre. In seven 1280 by 720 frames at
+   78 m/s, the extra green at image X 625 to 654 averaged
+   40 out of 255 at Y 500 to 549 and 1 at Y 625 to 651.
+   Both configurations passed 75 tests.
+
+## EuropaPlay — Rift outdoor plasma (Dec 17 2026)
+
+1. CHECKED Removed the cracked ice from the plasma surface.
+   At track Y 3860 m, the canyon floor and piers show through
+   the plasma. The ice on the floor keeps its cracks.
+   At track Y 342 m and 1065 m, all 921,600 pixels matched
+   the original cave and ocean views. Both suites passed
+   75 tests. The Rift lap took 59.35 s with zero rail hits.
+
+## EuropaPlay — four-car starting grids (Dec 17 2026)
+
+1. CHECKED The deck spans 16 m across X and 18.99 m along Y
+   on Coil, 19.00 m on Rift. Steel depth on Z is 48 cm in
+   the centre and 69.2 cm at each lit end. The grid has no
+   boost. Both configurations passed 75 tests. The Rift lap
+   stayed at 59.35 s with zero rail hits.
+2. CHECKED All four brackets fit the player car on each track.
+   Front centre stays at X and Y zero. The side bays are
+   4.92 m to either side on deck X and 1.62 m back on Y.
+   Rear centre is 5.5 m back on Y. Checked each spot
+   separately with the car hovering 48 cm above the deck.
+
+## EuropaPlay — Io (Dec 17 2026)
+
+1. CHECKED M switches moons. 1 and 2 select Coil and Rift on
+   Europa. Io has Caldera. Each course keeps its lap record.
+2. CHECKED Moving arcs and stars in the lava tube and gallery.
+3. CHECKED All 25 volcanoes clear the rails by at least 13.1 m
+   across world XY. Each vent has a ray-marched plume.
+4. CHECKED Moon and Track have separate controls. Returning
+   to Europa restores Coil or Rift and keeps the car.
+5. CHECKED The car selection shows the actual sky and terrain
+   for the chosen track. The summary uses its lap length.
+6. CHECKED In the lava tube the glow mask lifted mean red
+   from 39 to 123 out of 255 at 3 to 8 pixels from the seams.
+7. CHECKED Orange crust and dark rocks with gold highlights.
+   In the eastern plain, 132713 of 150000 samples were below
+   1 m along world Z. Both edges of the approach are clear.
+8. CHECKED On the 3093 m approach to the fork the road
+   switches turn direction six times and banks up to 24
+   degrees. Caldera's lava tube lap took 111.23 s and its
+   rim lap 111.84 s. Both finished with zero rail hits.
+9. CHECKED Both configurations passed 79 tests. At 1280 by
+   720 pixels the RTX 3060 reported 60 frames per second
+   driving from the grid on all three courses. Integrated
+   AMD graphics reported 12 on Io and 11 on Coil.
+
+## Orion Europa — Jupiter orbit (Dec 17 2026)
+
+1. CHECKED Jupiter opens Orbit by click or M twice from Europa.
+   The 10.60 km circuit sits about 400 km above the clouds.
+   Hot reload kept all 13 values checked, including the car,
+   camera, lap record and pause. The paused images matched
+   at all 1280 by 720 pixels. The switch took 1 ms.
+2. CHECKED The first selection renders eight 360° views of
+   8192 by 2048 pixels each. The clouds blend over 32 s.
+   At all eight changes the mean colour difference over
+   1/60 s stayed below 1.2 out of 255 in the cloud image
+   from X 10 to 269 pixels and Y 108 to 229 pixels.
+3. CHECKED Each 4200 m straight has 18 pads spaced 218 m
+   along track Y. The test driver took all 36 in 78.25 s
+   with no rail hits and reached 684 km/h. In the game,
+   driving over pad 36 dimmed its arrows from 151 to 64 out
+   of 255 in the image from X 576 to 703 pixels and Y 362
+   to 389 pixels. Jumping over it left it unused.
+4. CHECKED One mesh carries 200 blue laser arcs spaced 53 m
+   along track Y. The lamp mask controls their glow. Road and
+   scenery vertices used 24.79 MB on Orbit and 135.69 MB on
+   Coil. At 1280 by 720 pixels the RTX 3060 reported 59 to
+   60 frames per second while driving and 56 during capture.
+   All 80 game tests passed both normally and with Canyon.
+   All eight track tests passed.
+5. CHECKED All 200 arches are solid metal rings. Blue lights
+   sit 14 cm inside each face along track Y and 18 cm inside
+   the inner rim. One mesh of 5,632 triangles serves all 200.
+   At the grid the number of bright blue pixels rose from
+   7,982 to 13,544 in the image from X 341 to 1099 pixels
+   and Y 0 to 278 pixels at 1280 by 720 pixels.
+6. CHECKED Each straight has 18 purple pads and each turn has
+   four yellow pads. Across track X, 17 are left of centre,
+   19 right and eight centred. The largest offset is 4 m.
+   Purple triples speed up to 1,026 km/h. Yellow doubles it
+   up to 684 km/h. Both last 1.65 s. The test driver took
+   all 44 in 47.67 s with zero rail hits. All 82 game tests
+   passed normally and with Canyon. All eight track tests passed.
+7. CHECKED On AMD, hot reload kept all 15 values checked
+   during a boost. The switch took 2 ms. Reloading with the
+   same arches kept all 1280 by 720 pixels while paused.
+   The RTX 3060 ran at 60 frames per second before the last
+   change to the arrow shape. A new Vulkan device then failed
+   to start on NVIDIA even in a separate one-queue test.
+   AMD drew the final arrows at 18 to 19 frames per second.
+8. CHECKED Across a 2048 km square of Jupiter's cloud deck,
+   the median peak on Z rose 80 m above the average of its
+   four neighbours 2 km away along X and Y, down from 602 m.
+   Low, middle and high peaks all rounded off. Fine streaks
+   now affect lighting. The tallest sample reached 34.8 km.
+9. CHECKED Perlin noise changes the shape of all seven storms
+   on X and Y. Across the cloud bands the median shift was
+   47 km on X and 45 km on Y. At 1280 by 720 pixels on AMD,
+   the largest mean colour change across each of the eight
+   transitions was 0.574 out of 255 over 1/60 s in the sky
+   from X 10 to 269 pixels and Y 108 to 229 pixels. Four
+   captures repeated a frame at first. All 24 times matched
+   on retry. Reload kept 15 race values. All 85 tests passed.
+10. CHECKED Each neon strip spans 1.02 m across the ring face
+    in its XZ plane and 0.88 m inside the rim along track Y.
+    At track Y 10,382 m the bright blue band grew from 7 to
+    25 pixels along image Y. Peak brightness rose from 183 to
+    237 out of 255 at X 596 to 613 pixels in a 1280 by 720
+    pixel image. Smoothing the outer glow reduced the steps
+    along image X at the yellow edge from 5.3 to 1.3 pixels.
+11. CHECKED Orbit has 100 rings 106 m apart along track Y.
+    At 1,026 km/h a ring passes every 0.37 s. The test driver
+    crossed all 44 pads in 47.67 s with no rail hits.
+12. CHECKED The 50 blue and 50 yellow rings alternate across
+    the finish. Under blue and yellow the car's left wing
+    averaged 158 and 211 out of 255 in red at image X 560 to
+    595 pixels and Y 460 to 477 pixels. The RTX 3060 showed
+    56 to 57 frames per second while driving. Reload kept
+    all 15 race values. All 85 game tests passed normally
+    and with Canyon. All eight track tests passed.
+13. CHECKED Blue and yellow rings fade in as the camera
+    closes from 505 to 285 m from each ring's centre in
+    world XYZ. That takes 0.77 s on track Y at 1,026 km/h
+    on a straight. The first pattern showed dots.
+    Mixing only with sky hid part of a rail. Distant rings
+    now blend over the scene with the same setting as pads.
+    In a 1280 by 720 pixel view, at X 636 to 643 and Y 292 to
+    294 pixels, the old entry dropped up to 91 out of 255 in
+    brightness in one frame. The new entry dropped at most 1
+    over 4.75 m. Both nearby strips matched the old pixels.
+    Reload kept 15 race values. Both runs passed 85 tests.
+    The clip ran for 314 frames at 60 frames per second.
+
+## Caldera — hairpin hops (Dec 17 2026)
+
+1. CHECKED Six breaks span 22 to 30 m along track Y on Io.
+   Space cleared all six on both routes with zero rail hits.
+   36 jumps landed and 54 misses retried 86 m before the lip.
+   The slow jump and retry took 2.33 s. The first test stopped
+   at 2 s and kept the Io selection for the next test. Both
+   checks pass with the full wait and isolated test state.
+   At 235 km/h the game showed the car above the lava. Without
+   Space it sank and returned with the lap clock running.
+2. CHECKED The orange crust fades up the hills. At track Y
+   266 m the median change in red across one vertical pixel at
+   the base fell from 142 to 2 out of 255 in a 1280 by 720 view.
+3. CHECKED Io's 25 volcanoes have rounded spurs and 2,600
+   smaller outcrops. Neighbouring height steps on world Z
+   varied by 0.56% of plume height, down from 3.41%. At track
+   Y 6100 m the central face darkened from 87 to 30 out of
+   255. The brightest side highlights still reached 194.
+4. CHECKED At the fork after jump six, the steepest drop over
+   the last 24 m along track Y fell from 9.5 to 5.7 cm per
+   metre. The test laps took 112.14 s through the lava tube
+   and 112.82 s around the rim.
+5. CHECKED All 85 tests passed on both game configurations
+   and all eight layout tests passed. The NVIDIA preview
+   could not create a Vulkan device. Checked the views in
+   a separate 1280 by 720 game on AMD at 16 frames per second
+   during capture. The plume now meets the rock at jump one.
+
+## Caldera — volcanic plumes (Dec 17 2026)
+
+1. DONE All 25 vents send up orange gas that cools into grey
+   ash with blue edges. For each 100 m downwind the cloud
+   travels 96 m along negative world X and 28 m along
+   negative world Y. The vents and rocks stay in place.
+2. CHECKED At track Y 7,020 m in the 1280 by 720 view the cloud
+   grew from 105 to 198 pixels along screen X. Its outside
+   9 pixels averaged red 85, green 90 and blue 121 out of 255.
+3. CHECKED Paused shots taken too soon were duplicates. After
+   waiting for the new frame, all four times from 3.75 to
+   115.75 seconds showed different clouds. With the game running,
+   the cloud moved over a stationary car at track Y 7,165 m.
+4. CHECKED All 85 game tests passed in each configuration.
+   The AMD preview first read 8 frames per second during capture.
+   With fewer samples in empty sky it ran at 12 to 14 frames per
+   second in close view and 18 to 22 in chase view.
+
+## Caldera — lightning and red plasma (Dec 17 2026)
+
+1. DONE Each vent has its own sequence of lightning bolts.
+   A second pulse can light the same branches within 0.19 s.
+2. DONE Only Caldera uses crimson plasma. The track centre
+   at 30 m along track Y changed from RGB 57, 47, 95 to
+   102, 15, 44 out of 255. The lava and rail colours stayed.
+3. CHECKED The shader first called seed before its declaration.
+   Moving the call into the fragment fixed the compile error.
+   At track Y 6,100 m the 4.667 s strike lit the same branches
+   again at 4.827 s. At 5.165 s the sky matched the old image.
+4. CHECKED The cloud and plasma shaders passed Vulkan checks.
+   Both game configurations passed all 85 tests. In 178,500
+   pixels sampled away from the car, the largest channel change
+   was 0 on Coil and Rift and 2 out of 255 on Orbit.
+   The separate Orbit ring change was outside this sample.
+
+## Firewing — Blender companion to Rosewing (Dec 17 2026)
+
+1. DONE Rounded red body, small grille, paired headlights
+   and smoked canopy at Rosewing's scale.
+2. DONE Red rear arch, four jets, four short light bars,
+   rear louvers, panel seams and recessed vents.
+3. DONE Fit all 44 flight deck and 26 seat objects from Rosewing
+   inside the new shell. Keep the rounded rear outline.
+4. CHECKED Firewing/Firewing.blend reopens with eight cameras.
+   All 70 cockpit objects match Rosewing. The assembly moved
+   50.1 cm rearward along Blender Y without scaling.
+5. The first body had a round nose. Across 446 rows of the 449 by
+   581 pixel reference, its mean absolute difference in body
+   width along image X was 3.1 pixels. Step 10 changed that nose.
+6. DONE Fit two rectangular headlights in each front panel.
+   The surrounds slope 6 degrees from horizontal in the front view.
+7. CHECKED The red arch spans ten slats. The three straight rear
+   views at 960 by 640 pixels each show zero pixels of glass.
+8. CHECKED Each side wraps flush around its pair of jets. In a
+   grid of 5,355 rays along Blender X through each former notch,
+   misses dropped from 1,596 to zero. The shell has 20 panel
+   objects, 146 hex sockets and 16 catches.
+9. CHECKED The angled panes of the front glass have straight
+   upper and lower edges. Both follow the headlights at 27.4
+   degrees from Blender X in the top view.
+10. CHECKED The new straight nose edges follow the same angle.
+    At 31 points on one side, the largest difference along
+    Blender Y from a straight line was 0.29 mm.
+11. CHECKED All ten rear slats sit below the glass. Along
+    Blender Z the glass peaks at 212 cm, the highest slat at
+    202.9 cm and the backing at 203.8 cm. Both headrests have
+    at least 35.5 cm of space above them. The arch stays up.
+
+## EuropaShape — Blender shape review (Dec 17 2026)
+
+1. CHECKED The flip is part of the deck. The leading gap was
+   up to 11.3 cm on Blender Z and is closed at all 141 samples.
+   The centre rises 6.5 cm on Z. One slat path runs underneath.
+2. CHECKED Keep the original nose. All 50,566 vertices in the
+   front half match the saved shape on Blender X, Y and Z.
+3. CHECKED Both swept headlights show in the front view. One red
+   light spans 2.78 m along Blender X in the edge of the flip.
+   The file opens on the form. The slats remain a guide.
+
+## Europa GT — finished Blender model (Dec 17 2026)
+
+1. CHECKED On Profiles.png the headlight housings now begin at
+   image X 148 px. The rounded inner edges moved from 1.37 m
+   apart to 1.55 m apart on Blender X.
+2. CHECKED The new car has red body panels, titanium side blades,
+   intake vanes and smoked glass. The 70 cockpit and seat objects
+   are local copies. Both headrests clear the glass by at least
+   16.8 cm on Blender Z.
+3. CHECKED Two turbines flank 16 slats on one curve beneath the
+   flip. One strip lights its trailing edge. All 141 samples of
+   the deck are continuous.
+4. CHECKED EuropaShape/EuropaGT.blend reopens with nine cameras,
+   the original drawing and no linked files. All 524 exterior
+   meshes passed the self-intersection test. The Rosewing file
+   has the same SHA-256 hash as before.

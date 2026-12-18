@@ -6538,7 +6538,7 @@ Display Window
         if [ screenshot_active ] screenshot_end[]
         resizing = true
         if [ vk && vk.device ]
-            vkDeviceWaitIdle[ vk.device ]
+            vk.wait_idle[]
         super.resize[ w, h ]
         update[]
         resizing = false

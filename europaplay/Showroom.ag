@@ -4,13 +4,15 @@ FINISHES : i32 [ 7 ]
 DOCK_PITCH : f32 [ 150.0 ]
 LIFT_SECONDS : f32 [ 0.23 ]
 
-func finish_for [ slot: i32, studio: f32 ] -> vec4f
+func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
     if [ slot == 0 ] return vec4f [ 0.9, 0.94, 1.0, studio ]
     if [ slot == 1 ] return vec4f [ 1.0, 0.61, 0.035, studio ]
     if [ slot == 2 ] return vec4f [ 1.0, 0.108, 0.023, studio ]
     if [ slot == 3 ] return vec4f [ 1.0, 0.046, 0.24, studio ]
     if [ slot == 4 ] return vec4f [ 0.49, 0.104, 0.99, studio ]
     if [ slot == 5 ] return vec4f [ 0.036, 0.3, 1.0, studio ]
+    if [ body.asset == 'scarab' ]
+        return vec4f [ 0.014, 0.72, 0.092, studio ]
     return vec4f [ 0.02, 0.91, 0.72, studio ]
 
 func dock_slot [ wide: f32, high: f32, x: f32, y: f32,
@@ -55,8 +57,8 @@ class DockCar
         coat.model = turn_car[ 0.4*lift, -0.19*lift, 0.0 ]
         preview.update[]
 
-func showroom_mesh [] -> GltfModel
-    mesh : GltfModel.open[ race_file[ 'rosewing-showroom.glb' ] ]
+func showroom_mesh [ asset: string ] -> GltfModel
+    mesh : GltfModel.open[ race_file[ '{asset}-showroom.glb' ] ]
     expect mesh, 'Run europatrack/play first'
     return mesh
 
@@ -69,13 +71,15 @@ class Showroom
     mutable cars : vec DockCar
     mutable last_time : f32
     mutable marker : f32
+    mutable active : RaceCar
+    mutable sources : map Model[string] [ ]
 
     # Share one geometry buffer across all nine views.
     func share_car [ target: Render, paint: RosePaint ]
         source : mirror.models[ 0 ]
         shared : source.pipelines[ 0 ]
         pipe : Pipeline [ w: target.w, vk: target.vk, r: target,
-            name: 'rosewing', s: paint, vbo: shared.vbo,
+            name: 'vehicle', s: paint, vbo: shared.vbo,
             default_model: shared.default_model, cull_none: true,
             samplers: source.samplers ]
         model : Model [ w: target.w, vk: target.vk, s: paint,
@@ -85,9 +89,11 @@ class Showroom
         target.models.push[ model ]
 
     func setup [ cv: Canvas, w: Window, host: element,
-        body: Rosewing ]
+        body: RaceCar, world: Texture ]
+        active = body
         reflected = RosePaint [ vk: cv.vk, name: 'europa-car' ]
-        copy : body.model[ w, reflected, showroom_mesh[] ]
+        copy : body.model[ w, reflected, showroom_mesh[ body.asset ] ]
+        sources[ body.asset ] = copy
         mirror = Render [ vk: cv.vk, w: w, width: 1152,
             height: 648, use_depth: true, tag: 'reflection',
             models: [ copy ] ]
@@ -96,23 +102,16 @@ class Showroom
         ice = IceShelf [ vk: cv.vk, name: 'europa-ice' ]
         hero = RosePaint [ vk: cv.vk, name: 'europa-car' ]
         base : Model [ vk: cv.vk, w: w, s: ice, cull_none: true,
-            samplers: map Au[string] [ 'color': mirror.color ] ]
+            samplers: map Au[string] [ 'color': mirror.color,
+                'normal': world ] ]
         stage = Render [ vk: cv.vk, w: w, wscale: 2.0,
             use_depth: true, tag: 'showroom', models: [ base ] ]
         share_car[ stage, hero ]
         stage.owner = host
         w.element_targets[ 'showroom_{host.id}' ] = stage
         cars = vec DockCar []
-        eye : vec3f [ -11.5, 5.9, 5.8 ]
-        aim : vec3f [ 0.0, -0.39, 1.02 ]
-        view : mat4f.look_at[ eye, aim, vec3f [ 0.0, 0.0, 1.0 ] ]
-        lens : studio_lens[ 0.38, 1.777778 ]
         for [ i: i32 0, i < FINISHES, i += 1 ]
             paint : RosePaint [ vk: cv.vk, name: 'europa-car' ]
-            paint.view = view
-            paint.proj = lens
-            paint.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
-            paint.finish = finish_for[ i, 1.0 ]
             tex : Render [ vk: cv.vk, w: w, width: 448, height: 252,
                 use_depth: true, tag: 'dock', models: vec Model [] ]
             share_car[ tex, paint ]
@@ -120,6 +119,49 @@ class Showroom
             w.element_targets[ 'dock_{host.id}_{i}' ] = tex
             cars.push[ DockCar [ coat: paint, preview: tex,
                 phase: -1.0 ] ]
+        dock_cars[]
+
+    func dock_cars []
+        eye : vec3f [ -11.5, 5.9, 5.8 ]
+        aim : vec3f [ 0.0, -0.39, 1.02 ]
+        field : f32 0.38
+        if [ active.asset == 'scarab' ]
+            aim.z = 1.36
+            field = 0.403
+        view : mat4f.look_at[ eye, aim, vec3f [ 0.0, 0.0, 1.0 ] ]
+        lens : studio_lens[ field, 1.777778 ]
+        for [ i: i32 0, i < FINISHES, i += 1 ]
+            item : cars[ i ]
+            item.coat.exhaust = active.exhaust[]
+            item.coat.view = view
+            item.coat.proj = lens
+            item.coat.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
+            item.coat.finish = finish_for[ active, i, 1.0 ]
+            item.phase = -1.0
+
+    func use_mesh [ target: Model ]
+        source : mirror.models[ 0 ]
+        target.id = source.id
+        target.pipelines[ 0 ].vbo = source.pipelines[ 0 ].vbo
+
+    func select_car [ w: Window, body: RaceCar ]
+        if [ active == body ] return
+        if [ !sources[ body.asset ] ]
+            mesh : showroom_mesh[ body.asset ]
+            source : body.model[ w, reflected, mesh ]
+            source.finish[ mirror, 0 ]
+            sources[ body.asset ] = source
+        mirror.models[ 0 ] = sources[ body.asset ]
+        active = body
+        use_mesh[ stage.models[ 1 ] ]
+        for [ item: DockCar ] in cars
+            use_mesh[ item.preview.models[ 0 ] ]
+        dock_cars[]
+
+    func backdrop [ world: Texture ]
+        base : stage.models[ 0 ]
+        base.samplers[ 'normal' ] = world
+        base.finish[ stage, 0 ]
 
     func hide []
         stage.skip = true
@@ -135,15 +177,21 @@ class Showroom
         pose = pose.translate[ vec3f [ 0.0, 0.59, 0.0 ] ]
         eye : vec3f [ -10.0, -8.0, 3.0 ]
         aim : vec3f [ 0.085, -0.16, 0.42 ]
+        if [ active.asset == 'scarab' ]
+            eye.z = 5.01
+            aim.z = 1.05
         up : vec3f [ 0.0, 0.0, 1.0 ]
         view : mat4f.look_at[ eye, aim, up ]
         fov : 2.0 * atan[ 0.273 * max[ 1.0, 1.777778 / aspect ] ]
         lens : studio_lens[ fov, aspect ]
+        hero.exhaust = active.exhaust[]
+        ice.exhaust = hero.exhaust
+        reflected.exhaust = hero.exhaust
         hero.view = view
         hero.model = pose
         hero.proj = lens
         hero.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
-        hero.finish = finish_for[ game.choice, 1.0 ]
+        hero.finish = finish_for[ active, game.choice, 1.0 ]
         reflected.view = view.scale[ vec3f [ 1.0, 1.0, -1.0 ] ]
         reflected.eye = vec4f [ eye.x, eye.y, 0.0 - eye.z, 1.0 ]
         reflected.model = pose
@@ -155,6 +203,8 @@ class Showroom
         ice.car = pose
         ice.tint = hero.finish
         ice.time = clock
+        ice.strike = vec4f [ (game.io) ? 1.0 : 0.0,
+            (game.orbit) ? 1.0 : 0.0, 0, 0 ]
 
     func draw [ cv: Canvas, game: europaplay, wide: f32, high: f32 ]
         stage.skip = false
@@ -184,12 +234,18 @@ class Showroom
                     w: width, h: height ] ]
 
 expect func t_showroom_mesh [] -> bool
-    mesh : showroom_mesh[]
+    return check_showroom[ 'rosewing' ] && check_showroom[ 'vesper' ]
+        && check_showroom[ 'scarab' ]
+
+func check_showroom [ asset: string ] -> bool
+    mesh : showroom_mesh[ asset ]
     if [ mesh.meshes.count != 1 ] return false
     parts : mesh.meshes[ 0 ].primitives
     if [ parts.count != 1 ] return false
     count : mesh.accessors[ parts[ 0 ].indices ].count
-    return count % 3 == 0 && count >= 2000000*3
+    if [ count % 3 || count == 0 ] return false
+    if [ asset == 'vesper' ] return count <= 35000*3
+    return count >= 2000000*3
 
 expect func t_dock [] -> bool
     for [ i: i32 0, i < FINISHES, i += 1 ]

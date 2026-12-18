@@ -23,7 +23,12 @@ PAIR : i32 [ 8 ]
 GALLERY_IN : f32 [ 480 ]
 GALLERY_OUT : f32 [ 820 ]
 
+func tube_start [] -> f32
+    return RIFT_SEA - 24
+
 func gallery [ lane: RaceLine, d: f32 ] -> bool
+    if [ lane.orbit ] return false
+    if [ lane.rift ] return d >= tube_start[] && d < RIFT_BACK
     along : d - lane.merge
     return lane.coil && along >= GALLERY_IN && along < GALLERY_OUT
 
@@ -39,6 +44,15 @@ func junction [ net: Canyon, lane: RaceLine, d: f32,
 
 func fence [ net: Canyon, lane: RaceLine, d: f32,
     side: f32, bend: f32 ] -> i32
+    if [ lane.orbit ] return (side*bend > 0) ? RIM_FIN : SILL
+    if [ lane.rift ]
+        if [ gallery[ lane, d ] ] return SCREEN
+        if [ d >= RIFT_MOUTH && d < RIFT_EXIT ]
+            if [ side*bend > 0 ] return CAVE_WALL
+            return (side < 0) ? SILL : RUMBLE
+        if [ d < RIFT_LEAD || d > lane.metres - 300 ]
+            return (side > 0) ? RIM_FIN : RUNWAY
+        return OPEN_RAIL
     if [ junction[ net, lane, d, side ] ] return DIVIDER
     if [ in_vault[ lane, d ] ]
         return (side > 0) ? SCREEN : CAVE_WALL
@@ -60,8 +74,64 @@ func fence [ net: Canyon, lane: RaceLine, d: f32,
     if [ mode == 6 && side < 0 ] return OPEN_RAIL
     return SILL
 
+# Draw and test the same bay, including partial branch ends.
+func bay_span [ net: Canyon, lane: RaceLine, from: f32, to: f32,
+    hand: f32, split: bool ] -> vec3f
+    start : from
+    end : to
+    if [ split && (hand < 0) == (lane == net.cave) ]
+        start = max[ start, lane.divider.x ]
+        end = min[ end, lane.divider.y ]
+    count : max[ 1.0, round[ (end - start)/BAY_Y ] ]
+    return vec3f [ start, end, count ]
+
+func low_curb [ net: Canyon, route: RaceLine, at: f32,
+    hand: f32 ] -> bool
+    if [ !route.coil || route.orbit ] return false
+    lane : route
+    d : at
+    start : f32 0
+    end : lane.metres
+    split : false
+    if [ !lane.rift ]
+        if [ d < lane.fork ]
+            end = lane.fork
+            if [ lane.hops ]
+                for [ cut: vec2f ] in lane.hops
+                    if [ d < cut.x ]
+                        end = cut.x
+                        break
+                    start = cut.y
+        el [ d >= lane.merge ]
+            # Both routes use the same return panels.
+            d += net.cave.merge - lane.merge
+            lane = net.cave
+            start = lane.merge
+            end = lane.metres
+        el
+            split = true
+            start = lane.fork
+            end = lane.merge
+            if [ lane.lip > 0 ]
+                if [ d < lane.lip ] end = lane.lip
+                el start = lane.lip
+    span : bay_span[ net, lane, start, end, hand, split ]
+    if [ d < span.x || d >= span.y || span.y - span.x < 1.5 ]
+        return false
+    length : (span.y - span.x)/span.z
+    centre : span.x + length*(floor[ (d - span.x)/length ] + 0.5)
+    bend : turn_side[ lane, centre ]
+    return fence[ net, lane, centre, hand, bend ] == RUNWAY
+
 func decking [ net: Canyon, lane: RaceLine, d: f32,
     side: f32, bend: f32 ] -> i32
+    if [ lane.orbit ]
+        return (side*bend > 0) ? TURN_DECK : LIGHT_TILE
+    if [ lane.rift ]
+        if [ d < RIFT_MOUTH || d >= RIFT_EXIT ] return SILVER_DECK
+        if [ gallery[ lane, d ] ] return LIGHT_TILE
+        if [ d > RIFT_BACK && side*bend > 0 ] return TURN_DECK
+        return CAVE_DECK
     if [ junction[ net, lane, d, side ] ] return TAPER
     if [ in_vault[ lane, d ] ] return CAVE_DECK
     if [ side*bend > 0 ] return TURN_DECK
@@ -80,10 +150,31 @@ func decking [ net: Canyon, lane: RaceLine, d: f32,
     if [ mode == 3 ] return PAIR
     return GRAPHITE
 
+TUBE_SLICES : i32 [ 50 ]
+HALF_TUBE : f32 [ 3.14159265 ]
+TUBE_ANGLE : f32 [ 1.74532925 ]
+TUBE_RADIUS : f32 [ (RAIL_X + 0.30)/sin[ TUBE_ANGLE ] ]
+TUBE_Z : f32 [ 0.27 - TUBE_RADIUS*cos[ TUBE_ANGLE ] ]
+
+class TrackLamps
+    public left : vec vec4f
+    public right : vec vec4f
+    public deck_left : vec vec4f
+    public deck_right : vec vec4f
+    public arches : vec vec4f
+
+    func init []
+        left = vec vec4f []
+        right = vec vec4f []
+        deck_left = vec vec4f []
+        deck_right = vec vec4f []
+        arches = vec vec4f []
+
 # Each row follows the bank at its own track Y in metres.
 class Barrier
     public metal : IceMesh
     public panes : IceMesh
+    public bulbs : TrackLamps
     public net : Canyon
     public lane : RaceLine
     mutable side : f32
@@ -96,6 +187,7 @@ class Barrier
     func init []
         metal = IceMesh [ stride: 8 ]
         panes = IceMesh [ stride: 8 ]
+        bulbs = TrackLamps []
 
     func frame [ d: f32 ]
         p : lane.point[ d ]
@@ -188,26 +280,82 @@ class Barrier
         high : f32 1.19
         finish : f32 0.62
         tag.y = (exit_m) ? -2.0 : 2.0
+        run : 3.45*SIDE_SCALE
         if [ exit_m ]
-            a = start + 3.45
+            a = start + run
             high = 0.62
             finish = 1.19
             post[ start + 0.37 ]
             pipes[ start + 0.37, a - 0.19 ]
             post[ a - 0.19 ]
         el
-            b = end - 3.45
+            b = end - run
             post[ b + 0.19 ]
             pipes[ b + 0.19, end + 0.37 ]
         block[ a, b, -0.046, 0.65, 0, high, finish, 0, ADAPTER ]
         block[ a, b, -0.073, 0.706, 0.0, 0.106, 0.106, 0, 10 ]
 
+    # Angle starts at the crown on both sides.
+    func arch [ angle: f32, radius: f32 ] -> vec3f
+        return point[ radius*sin[ angle ] - RAIL_X,
+            TUBE_Z + radius*cos[ angle ] ]
+
+    func collar [ d: f32, bay: i32, heavy: bool ]
+        size : (heavy) ? 1.0 : 0.44
+        tag = vec3f [ 16, size, bay ]
+        if [ heavy ]
+            frame[ d ]
+            p : rift_world[ arch[ 0.66, TUBE_RADIUS - 0.42 ] ]
+            bulbs.arches.push[ vec4f [ p.x, p.y, p.z, bay ] ]
+        # Half profile in metres along Y and into the tube.
+        shape : vec vec2f [] [
+            vec2f [ 0, 0.42 ], vec2f [ 0.17, 0.42 ],
+            vec2f [ 0.23, 0.55 ], vec2f [ 0.42, 0.55 ],
+            vec2f [ 0.55, 0.41 ], vec2f [ 0.55, -0.22 ] ]
+        for [ j: i32 -5, j <= 5, j += 1 ]
+            cut : shape[ (j < 0) ? 0 - j : j ]
+            y : (j < 0) ? 0.0 - cut.x : cut.x
+            frame[ d + y*size ]
+            for [ i: i32 0, i <= TUBE_SLICES, i += 1 ]
+                t : HALF_TUBE*i/TUBE_SLICES
+                p : arch[ t, TUBE_RADIUS - cut.y*size ]
+                k : metal.ice[ p, j, side*t, tag ]
+                if [ i > 0 && j > -5 ]
+                    prev : k - TUBE_SLICES - 1
+                    metal.quad[ prev - 1, prev, k, k - 1 ]
+        block[ d - 0.7*size, d + 0.7*size, -0.18, 0.96,
+            0.0, 0.77, 0.77, 0, 14 ]
+
+    func glazing [ start: f32, end: f32 ]
+        bay : i32 [ round[ start/(end - start) ] ]
+        steps : i32 [ ceil[ (end - start)/1.75 ] ]
+        for [ j: i32 0, j <= steps, j += 1 ]
+            f : 1.0*j/steps
+            frame[ between[ start, end, f ] ]
+            centre : rift_world[ point[ 0.0 - RAIL_X, TUBE_Z ] ]
+            for [ i: i32 0, i <= TUBE_SLICES, i += 1 ]
+                t : HALF_TUBE*i/TUBE_SLICES
+                p : arch[ t, TUBE_RADIUS ]
+                q : rift_world[ p ]
+                radial : vec3f [ q.x - centre.x, q.y - centre.y,
+                    q.z - centre.z ]
+                k : panes.ice[ p, bay + f, side*t, radial ]
+                if [ i > 0 && j > 0 ]
+                    prev : k - TUBE_SLICES - 1
+                    panes.quad[ prev - 1, prev, k, k - 1 ]
+        heavy : bay % 3 == 0 || !gallery[ lane, start - BAY_Y*0.5 ]
+        collar[ start, bay, heavy ]
+
     func pane [ start: f32, end: f32, h: f32 ]
         block[ start, end, -0.08, 0.48, 0.0, 0.31, 0.31, 0, 10 ]
+        if [ lane.rift ]
+            glazing[ start, end ]
+            return
         tag.x = SCREEN
         if [ h > 7 ] tag.y = 2
-        for [ j: i32 0, j <= 4, j += 1 ]
-            f : j*0.25
+        steps : i32 [ ceil[ (end - start)/1.75 ] ]
+        for [ j: i32 0, j <= steps, j += 1 ]
+            f : 1.0*j/steps
             frame[ between[ start, end, f ] ]
             for [ i: i32 0, i <= 8, i += 1 ]
                 u : i*0.125
@@ -216,8 +364,8 @@ class Barrier
                 k : panes.ice[ point[ x, z ], f, u, tag ]
                 if [ i > 0 && j > 0 ]
                     panes.quad[ k - 10, k - 9, k, k - 1 ]
-        if [ h < 7 || tag.z < lane.merge + GALLERY_IN+7
-            || i32[ floor[ start/7 ] ] % 2 == 0 ]
+        if [ h < 7 || start < lane.merge + GALLERY_IN + BAY_Y
+            || i32[ floor[ start/BAY_Y ] ] % 2 == 0 ]
             brace[ start, h ]
         block[ start, end, 0.07-h*0.215, 0.18,
             h - 0.084, h+0.044, h+0.044, 0, 13 ]
@@ -239,8 +387,65 @@ class Barrier
         block[ start - 0.07, start+0.36, -0.15, 0.59,
             0, 0.53, 0.53, 0, 14 ]
 
+    # A panel casts from the centre of its lit area.
+    func emitter [ d: f32, x: f32, z: f32, kind: i32 ] -> vec4f
+        frame[ d ]
+        p : point[ x, z ]
+        if [ lane.rift ] p = rift_world[ p ]
+        return vec4f [ p.x, p.y, p.z, kind ]
+
+    func lamps [ start: f32, end: f32, kind: i32, bend: f32 ]
+        mid : (start+end)*0.5
+        turn : turn_side[ lane, mid ]
+        deck : decking[ net, lane, mid, side, turn ]
+        at : mid
+        h : f32 0.43
+        source : kind
+        if [ kind == RIM_FIN ]
+            at = start + 0.65*(end - start)
+            h = (lane.rift) ? 1.51 : 1.06
+        el [ kind == SCREEN || kind == OPEN_RAIL ]
+            at = start + 0.37
+            if [ kind == OPEN_RAIL ]
+                phase : start/SIDE_SCALE
+                if [ phase - 210*floor[ phase/210 ] >= 140 ]
+                    source = ADAPTER
+            el [ lane.rift && side*turn > 0
+                && i32[ round[ start/BAY_Y ] ] % 3 == 0 ]
+                source = RIM_FIN
+                at = mid
+                h = 1.42
+        el [ kind == ADAPTER ]
+            reach : min[ (end - start)*0.5, 3.32*SIDE_SCALE ]
+            at = (bend < 0) ? start+reach : end - reach
+        el [ kind == CAVE_WALL ]
+            if [ side*turn > 0 ]
+                source = RIM_FIN
+                h = 1.54
+            el h = 0.25
+        el [ kind == RUNWAY ] h = 0.26
+        el [ kind == DIVIDER ] h = 0.86
+        if [ kind != RUMBLE ]
+            rail : emitter[ at, 0, h, source ]
+            if [ side < 0 ] bulbs.left.push[ rail ]
+            el bulbs.right.push[ rail ]
+        if [ deck == GRATING || deck == TURN_DECK || deck == PAIR ]
+            return
+        run : light_run[ net, lane, mid ]
+        offset : (7*floor[ run/7 ] + 3.5 - run)*SIDE_SCALE
+        d : clamp[ mid+offset, start, end ]
+        x : PLASMA_X + 3.1*SIDE_SCALE
+        if [ deck == LIGHT_TILE ] x = PLASMA_X + 0.967*SIDE_SCALE
+        if [ deck == SILVER_DECK ] x = PLASMA_X + 3.64*SIDE_SCALE
+        pull : field_pull[ lane, d ]
+        lift : field_rise[ x, pull ] - pull
+        strip : emitter[ d, x - RAIL_X, lift, deck ]
+        if [ side < 0 ] bulbs.deck_left.push[ strip ]
+        el bulbs.deck_right.push[ strip ]
+
     func panel [ start: f32, end: f32, kind: i32, bend: f32 ]
-        tag = vec3f [ kind, bend*side, start ]
+        lamps[ start, end, kind, bend ]
+        tag = vec3f [ kind, bend*side, start/SIDE_SCALE ]
         if [ kind == SILL ]
             block[ start, end, -0.024, 1.05, 0, 0.85, 0.85, 0, SILL ]
             block[ start, end, -0.12, 1.2, 0.78, 1.2, 1.2, 0, 15 ]
@@ -250,13 +455,19 @@ class Barrier
         el [ kind == ADAPTER ]
             adapter[ start, end, bend < 0 ]
         el [ kind == RIM_FIN ]
+            h : (lane.rift) ? 2.78 : 1.96
             block[ start+0.14, end - 1.34, -0.125, 0.62,
-                0, 1.96, 1.96, 0.94, RIM_FIN ]
+                0, h, h, 0.94, RIM_FIN ]
             block[ start, end - 1.12, -0.204, 0.77,
                 0.0, 0.105, 0.105, 0, 10 ]
         el [ kind == SCREEN ]
             deep : gallery[ lane, (start+end)*0.5 ]
             pane[ start, end, (deep) ? 7.6 : 3.25 ]
+            if [ lane.rift && side*bend > 0
+                && i32[ round[ start/BAY_Y ] ] % 3 == 0 ]
+                tag.y = 1
+                block[ start + 0.34, end - 0.34, -0.26, 0.31,
+                    0.32, 2.32, 2.32, 0, CAVE_WALL ]
         el [ kind == CAVE_WALL ]
             block[ start, end, -0.078, 0.57, 0, 2.82,
                 2.82, 0, CAVE_WALL ]
@@ -272,18 +483,11 @@ class Barrier
         side = hand
         lane = route
         upper = to <= lane.lip
-        start : from
-        end : to
-        if [ split && (hand < 0) == (lane == net.cave) ]
-            while [ start < end
-                && net.divide[ lane, start ] < RAIL_X+0.45 ]
-                start += 0.1
-            while [ end > start
-                && net.divide[ lane, end ] < RAIL_X+0.45 ]
-                end -= 0.1
-        if [ end - start < 1.5 ] return
-        count : i32 [ max[ 1.0, round[ (end - start)/7.0 ] ] ]
-        length : (end - start)/count
+        span : bay_span[ net, lane, from, to, hand, split ]
+        start : span.x
+        if [ span.y - start < 1.5 ] return
+        count : i32 [ span.z ]
+        length : (span.y - start)/count
         prev : i32 0
         for [ i: i32 0, i < count, i += 1 ]
             a : start + length*i
@@ -292,8 +496,10 @@ class Barrier
             bend : turn_side[ lane, d ]
             kind : fence[ net, lane, d, side, bend ]
             if [ prev == SCREEN && kind != SCREEN ]
-                deep : gallery[ lane, a - length*0.5 ]
-                brace[ a - 0.29, (deep) ? 7.6 : 3.25 ]
+                if [ lane.rift ] collar[ a, i, true ]
+                el
+                    deep : gallery[ lane, a - length*0.5 ]
+                    brace[ a - 0.29, (deep) ? 7.6 : 3.25 ]
             next : i32 0
             if [ i+1 < count ]
                 ahead : d + length
@@ -337,3 +543,39 @@ expect func t_barriers [] -> bool
     panes : kit.panes.indices.count/3
     log 'Coil barriers contain {metal} metal and {panes} glass triangles'
     return true
+
+expect func t_rift_tube [] -> bool
+    net : Canyon [ rift: true ]
+    lane : net.cave
+    if [ gallery[ lane, RIFT_MOUTH ] || gallery[ lane, RIFT_BACK ]
+        || !gallery[ lane, RIFT_SEA ] ] return false
+    worst : f32 0
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        kit : Barrier [ net: net, lane: lane ]
+        d : f32 1260
+        kit.bays[ lane, d, d+BAY_Y, hand, false ]
+        kit.frame[ d ]
+        centre : kit.point[ 0.0 - RAIL_X, TUBE_Z ]
+        axis : lane.floor_direction[ d ]
+        glass : kit.panes
+        count : glass.vertices.count/glass.stride
+        samples : i32 0
+        crown : false
+        base : false
+        bottom : kit.point[ 0.0 - RAIL_X, TUBE_Z - TUBE_RADIUS ]
+        for [ i: i32 0, i < count, i += 1 ]
+            p : glass.position[ i ]
+            x : p.x - centre.x
+            y : p.y - centre.y
+            z : p.z - centre.z
+            if [ abs[ x*axis.x + y*axis.y ] > 0.01 ] continue
+            gap : abs[ sqrt[ x*x + y*y + z*z ] - TUBE_RADIUS ]
+            worst = max[ worst, gap ]
+            samples += 1
+            top : kit.point[ 0.0 - RAIL_X, TUBE_Z + TUBE_RADIUS ]
+            if [ close_join[ p, top ] ] crown = true
+            if [ close_join[ p, bottom ] ] base = true
+        log 'Glass side {hand}, {samples} points across track X and Z, largest radius error {worst} m, crown joined {crown}, base joined {base}'
+        if [ !crown || !base ] return false
+        if [ samples < TUBE_SLICES + 1 ] return false
+    return worst < 0.001

@@ -1,0 +1,688 @@
+extend europaplay
+
+SKYLIGHTS : i32 [ 7 ]
+SWIMMERS : i32 [ 2*SKYLIGHTS + 1 ]
+
+# Pairs circle above the tube. The last swims below.
+func swim_station [ i: i32 ] -> f32
+    if [ i == SWIMMERS - 1 ] return RIFT_BACK - 190
+    return RIFT_SEA + 174 + 211*(i/2)
+
+func sea_pass [ lane: RaceLine, i: i32, t: f32 ] -> mat4f
+    d : swim_station[ i ]
+    axis : lane.direction[ d ]
+    p : rift_world[ lane.point[ d ] ]
+    pair : i/2
+    hand : (pair % 2 == 0) ? -1.0 : 1.0
+    below : i == SWIMMERS - 1
+    phase : t*(0.18 + 0.013*(pair % 3)) + pair*2.37
+    phase += (i % 2)*2.14
+    phase -= 0.21*sin[ 2*phase ]
+    sn : sin[ phase ]
+    cs : cos[ phase ]
+    y : 57*cs
+    gap : ice_opening[ d + y - 76 ]
+    x : (below) ? 0.0 : 24*tan[ gap.x ]
+    x += hand*48*sn
+    z : 34.9 + 8.4*sn*sn
+    if [ below ] z = 0 - z - 5
+    at : across[ p, axis, x, z ]
+    at.x += y*axis.x
+    at.y += y*axis.y
+    # Point along the tangent of the oval.
+    yaw : atan2[ 0.0 - axis.x, axis.y ]
+    yaw += atan2[ 0 - hand*48*cs, -57*sn ]
+    roll : hand*(0.24 + 0.53*sn)
+    if [ !below ] roll += HALF_TUBE
+    body : mat4f.identity[].translate[ at ]
+    body = body.rotate[ quatf [ vec4f [ 0, 0, 1, yaw ] ] ]
+    body = body.rotate[ quatf [ vec4f [ 0, 1, 0, roll ] ] ]
+    return body.scale[ vec3f [ 1.12, 1.12, 1.12 ] ]
+
+# All the animals share one mesh and glow pass.
+SeaRenderer RiftSea
+    mutable school : vec Photophore
+
+    func populate [ w: Window, host: element ]
+        a.setup[ w, host, 1.0 ]
+        school = vec Photophore [] [ a.skin ]
+        target : a.passes[ 0 ]
+        source : target.models[ 0 ]
+        shared : source.pipelines[ 0 ]
+        for [ i: i32 1, i < SWIMMERS, i += 1 ]
+            coat : Photophore [ vk: w.vk, name: 'leviathan' ]
+            pipe : Pipeline [ w: w, vk: w.vk, r: target,
+                name: 'leviathan', s: coat, vbo: shared.vbo,
+                default_model: shared.default_model, cull_none: true ]
+            copy : Model [ w: w, vk: w.vk, s: coat, id: source.id,
+                blend: BlendState [], cull_none: true ]
+            copy.r = target
+            copy.pipelines = vec Pipeline [] [ pipe ]
+            target.models.push[ copy ]
+            school.push[ coat ]
+
+    func swim [ lane: RaceLine, view: mat4f, lens: mat4f,
+        eye: vec4f, t: f32 ]
+        for [ i: i32 0, i < school.count, i += 1 ]
+            coat : school[ i ]
+            body : sea_pass[ lane, i, t ]
+            sight : view.mul[ body ]
+            x : sight.m[ 12 ]
+            y : sight.m[ 13 ]
+            z : sight.m[ 14 ]
+            hidden : x*x + y*y + z*z > 620*620 || z > 96
+            coat.states = (hidden) ? State.disable : State.none
+            if [ hidden ] continue
+            observer : body.inverse[].mul_v4[ eye ]
+            observer.w = 1.0/238
+            coat.eye = observer
+            coat.model = mat4f.identity[]
+            coat.view = sight
+            coat.proj = lens
+            coat.time = t + 3.7*i
+        a.paint[ t, 1.22 ]
+
+# Give each ridge its own peaks and vertical faults.
+func rift_chip [ x: f32, y: f32 ] -> f32
+    h : 1878.33*sin[ 12.421*x + 67.43*y ]
+    return h - floor[ h ]
+
+func rift_vertex [ mesh: IceMesh, p: vec3f, x: f32, y: f32,
+    row: i32, col: i32, columns: i32 ]
+    k : mesh.ice[ p, x, y, vec3f [ 0, 0, 0 ] ]
+    if [ row && col ]
+        mesh.ice_quad[ k - columns - 2, k - columns - 1, k, k - 1 ]
+
+RIFT_APRON : f32 [ 36 ]
+RIFT_WALL : i32 [ 48 ]
+RIFT_HORIZON : i32 [ 82 ]
+
+# Keep distance continuous through the finish.
+func rift_station [ lane: RaceLine, d: f32 ] -> f32
+    return (d > RIFT_TURN) ? d - lane.metres : d
+
+# Depth Z, half width X and rim height Z in metres.
+func rift_section [ s: f32, hand: f32 ] -> vec3f
+    deep : 46 + 9*sin[ s*0.016 ] + 5*cos[ s*0.042 ]
+    span : 47 + 8*sin[ 0.021*s + 1.74*hand ]
+    span += 4*cos[ 0.047*s - hand ] + 1.8*sin[ 0.11*s + hand ]
+    top : 15 + 11*sin[ 0.025*s + 1.52*hand ]
+    top += 7*cos[ 0.059*s + hand ] + 4*sin[ 0.136*s - hand ]
+    sky : 1 - ease_in[ abs[ s - 125 ]/146 ]
+    top -= 13*sky
+    return vec3f [ deep, span, top ]
+
+func rift_relief [ s: f32, x: f32, cut: vec3f ] -> f32
+    u : min[ 1.0, abs[ x ]/cut.y ]
+    t : u*u
+    z : between[ 0 - cut.x, cut.z, t*(0.52 + 0.48*t) ]
+    fold : sin[ 0.077*s + 0.19*x + 2*sin[ 0.026*s ] ]
+    crest : abs[ cos[ s*0.13 - 0.17*x + fold ] ]
+    z += t*(3.2*fold + 4.6*crest + 1.2*sin[ 0.37*s + x*0.41 ])
+    return z
+
+func rift_shelf [ lane: RaceLine, d: f32, x: f32 ] -> f32
+    inset : min[ d - RIFT_MOUTH, RIFT_EXIT - d ]
+    if [ inset >= RIFT_APRON ] return -30.8
+    s : rift_station[ lane, d ]
+    hand : (x < 0) ? -1.0 : 1.0
+    bed : rift_relief[ s, x, rift_section[ s, hand ] ]
+    return between[ bed, -30.8, ease_in[ inset/RIFT_APRON ] ]
+
+func rift_ground [ lane: RaceLine, mesh: IceMesh ]
+    base : mesh.vertices.count/mesh.stride
+    start : RIFT_EXIT - lane.metres - RIFT_APRON
+    span : RIFT_MOUTH + RIFT_APRON - start
+    rows : i32 [ ceil[ span/1.65 ] ]
+    for [ i: i32 0, i <= rows, i += 1 ]
+        s : start + span*i/rows
+        d : (s < 0) ? s + lane.metres : s
+        p : lane.point[ d ]
+        axis : lane.floor_direction[ d ]
+        cut : rift_section[ s, -1 ]
+        for [ j: i32 0 - RIFT_HORIZON, j <= RIFT_HORIZON, j += 1 ]
+            if [ j == 0 ] cut = rift_section[ s, 1 ]
+            hand : (j < 0) ? -1.0 : 1.0
+            u : min[ 1.0, 1.0*abs[ j ]/RIFT_WALL ]
+            x : hand*cut.y*u
+            z : rift_relief[ s, x, cut ]
+            if [ abs[ j ] > RIFT_WALL ]
+                run : (abs[ j ] - RIFT_WALL)*3.6
+                x += hand*run
+                v : s*0.027 + run*0.044 + hand*2
+                a : sin[ v + 0.47*sin[ 1.67*v ] ]
+                b : cos[ 0.044*s - run*0.058 + 0.53*a ]
+                rock : 37 + 19*a - 24*abs[ b ] + 0.21*run
+                rock += 7*sin[ v*4.1 ] + 9*rift_chip[ i, j ]
+                rock *= 0.38 + 0.62*ease_in[ abs[ s - 144 ]/166 ]
+                z = between[ z, rock, ease_in[ run/36 ] ]
+            q : rift_world[ across[ p, axis, x, z ] ]
+            rift_vertex[ mesh, q, 0.5*j, s, i,
+                j + RIFT_HORIZON, 2*RIFT_HORIZON ]
+    # Grow clusters from buried points on the actual walls.
+    pitch : 2*RIFT_HORIZON + 1
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        for [ i: i32 23, i < rows - 23, i += 27 ]
+            row : i + i32[ 14*rift_chip[ hand, i ] ]
+            vein : i32[ 37 + 9*rift_chip[ i, hand ] ]
+            tall : 6.8 + 7*rift_chip[ hand*i, 51 ]
+            for [ j: i32 -3, j <= 3, j += 1 ]
+                id : row + j + i32[ 2*rift_chip[ i, j ] ]
+                col : vein + i32[ 4*rift_chip[ id, j ] ] - 2
+                k : id*pitch + RIFT_HORIZON + hand*col
+                p : mesh.position[ base + k ]
+                s : start + span*id/rows
+                d : (s < 0) ? s + lane.metres : s
+                v : lane.floor_direction[ d ]
+                seed : rift_chip[ id*hand, j ]
+                size : tall*(0.7 + 0.47*seed - 0.148*abs[ j ])
+                rift_crystal[ mesh, p, v, hand, size, seed ]
+
+func rift_crystal [ mesh: IceMesh, p: vec3f, axis: vec3f,
+    hand: f32, size: f32, seed: f32 ]
+    for [ row: i32 0, row <= 2, row += 1 ]
+        top : row == 2
+        t : (top) ? 1.0 : 0.72*row - 0.52*(1 - row)
+        radius : (top) ? 0.013 + 0.068*seed : 0.24 - 0.09*row
+        if [ row == 0 ] radius = 0.13
+        for [ j: i32 0, j <= 6, j += 1 ]
+            angle : 1.04719755*(j % 6) + 3.2*seed
+            x : radius*cos[ angle ] - hand*t*(0.18 + 0.24*seed)
+            x += hand*max[ 0.0, 0 - t ]*0.38
+            y : radius*sin[ angle ] + max[ t, 0.0 ]*(seed - 0.52)
+            z : t + radius*sin[ angle + 4*seed ]*1.15
+            q : across[ p, axis, x*size, z*size ]
+            q.x += y*axis.x*size
+            q.y += y*axis.y*size
+            rift_vertex[ mesh, q, 80 + j, t, row, j, 6 ]
+    for [ end: i32 7, end <= 21, end += 14 ]
+        k : mesh.vertices.count/mesh.stride - end
+        mesh.quad[ k, k+1, k+2, k+3 ]
+        mesh.quad[ k, k+3, k+4, k+5 ]
+
+VAULT_STEPS : i32 [ 120 ]
+VAULT_PITCH : f32 [ 1.5 ]
+
+# The opening rolls from one shoulder to the other.
+func ice_opening [ d: f32 ] -> vec2f
+    inside : min[ d - tube_start[], RIFT_BACK - d ]
+    sea : ease_in[ (inside - 5)/61 ]
+    shift : 0.68*cos[ (d - 1090)*0.0114 ] + 0.16*sin[ d*0.036 ]
+    half : TUBE_ANGLE*0.48 + 0.17*sin[ d*0.022 ]
+    return vec2f [ sea*shift, sea*half ]
+
+# Broad scallops along the cave, with silt below the ice.
+func rift_scallop [ phase: f32, t: f32 ] -> f32
+    # The shader uses the same phase for the dark seams.
+    d : 3000*phase
+    a : 2*t + d*0.027 + 0.57*sin[ 3*t - d*0.018 ]
+    b : 4*t - d*0.046 + 0.68*sin[ a ]
+    fold : sin[ b ] + 0.67*cos[ 3*t + d*0.039 ]
+    cusp : sqrt[ 0.014 + fold*fold ]
+    return 2.05 + 0.92*sin[ a ] + 0.58*cos[ b ] + 1.34*cusp
+
+func rift_cave [ mesh: IceMesh, lane: RaceLine ]
+    span : RIFT_EXIT - RIFT_MOUTH
+    rows : i32 [ ceil[ span/VAULT_PITCH ] ]
+    steps : VAULT_STEPS
+    columns : steps + 1
+    base : mesh.vertices.count/mesh.stride
+    for [ i: i32 0, i <= rows, i += 1 ]
+        d : RIFT_MOUTH + span*i/rows
+        p : lane.point[ d ]
+        v : lane.floor_direction[ d ]
+        bank : lane.profile[ d ]
+        inset : min[ d - RIFT_MOUTH, RIFT_EXIT - d ]
+        phase : (d - RIFT_MOUTH)/span
+        portal : 1 - ease_in[ inset/29 ]
+        into : min[ d - tube_start[], RIFT_BACK - d ]
+        tube : ease_in[ (into + 64)/55 ]
+        gap : ice_opening[ d ]
+        angle : bank.x*tube
+        x : 0.0 - TUBE_Z*sin[ angle ]
+        z : bank.y + field_pull[ lane, d ] + TUBE_Z*cos[ angle ]
+        # Leave a channel below the glass between the banks.
+        trench : ease_in[ (into - 5)/61 ]
+        trench *= 0.74 + 0.108*sin[ d*0.018 ]
+        for [ j: i32 0, j <= columns, j += 1 ]
+            left : j > steps/2
+            slot : (left) ? j - 1 : j
+            u : 1.0*slot/steps
+            t : gap.x + gap.y + (6.28318531 - 2*gap.y)*u
+            hand : (left) ? -1.0 : 1.0
+            reach : min[ slot, steps - slot ]
+            t -= (gap.x + hand*trench)*2.0*reach/steps
+            edge : max[ 0.0, 1 - reach/12.0 ]
+            lip : edge*edge*gap.y
+            swell : sin[ 0.094*d + hand ] + 0.48*sin[ 0.22*d ]
+            t += hand*lip*(0.61*edge - 0.45 + 0.12*swell)
+            sculpt : rift_scallop[ phase, t ]
+            rough : ease_in[ (0.14 - cos[ t ])/0.36 ]
+            grit : rift_chip[ i, slot % steps ]
+            shelf : 0.29 + 0.81*sculpt + (13 + 2*swell)*lip
+            vault : 3.6 + 2.04*sculpt + 1.45*sin[ 3*t + 0.029*d ]
+            r : TUBE_RADIUS + between[ vault, shelf, tube ]
+            r += rough*(grit - 0.5)*(0.37 + 0.39*(1 - tube))
+            depth : ease_in[ (reach - 45)/15.0 ]*trench
+            r += depth*depth*(13 + 4*swell + 1.5*grit)
+            r += portal*(45 + 4*grit + 6*sin[ 5*t ] + 5*cos[ 9*t ])
+            across_x : x + r*sin[ t - angle ]*(1 + portal*0.62)
+            h : z + r*cos[ t - angle ]
+            q : rift_world[ across[ p, v, across_x, h ] ]
+            col : (j == steps/2 + 1) ? 0 : j
+            rift_vertex[ mesh, q, 200 + t, phase, i, col, columns ]
+    # The two edges share light where the roof closes.
+    for [ i: i32 0, i <= rows, i += 1 ]
+        left : base + i*(columns + 1)
+        right : left + columns
+        if [ !close_join[ mesh.position[ left ],
+            mesh.position[ right ] ] ] continue
+        for [ j: i32 5, j < 8, j += 1 ]
+            k : left*mesh.stride + j
+            end : right*mesh.stride + j
+            mesh.vertices[ k ] += mesh.vertices[ end ]
+            mesh.vertices[ end ] = mesh.vertices[ k ]
+
+func rift_deck [ lane: RaceLine, mesh: IceMesh, start: f32,
+    end: f32, deck: i32 ]
+    rows : i32 [ ceil[ end - start ] ]
+    first : mesh.vertices.count/mesh.stride
+    for [ i: i32 0, i <= rows, i += 1 ]
+        d : between[ start + END_INSET, end - END_INSET, 1.0*i/rows ]
+        p : lane.point[ d ]
+        v : lane.floor_direction[ d ]
+        bank : lane.profile[ d ]
+        pull : field_pull[ lane, d ]
+        for [ j: i32 0, j <= 16, j += 1 ]
+            x : PLASMA_X*(j/8.0 - 1)
+            z : bank.y + x*sin[ bank.x ] + plasma_rise[ x, pull, bank ]
+            q : across[ p, v, x*cos[ bank.x ], z - 0.21 ]
+            u : 40 + 10*deck + abs[ x ]*0.5
+            k : mesh.vertex[ q, u, d/SIDE_SCALE ]
+            q.z = p.z + z + CHANNEL_BASE
+            mesh.vertex[ q, 3.78, d/SIDE_SCALE ]
+            if [ i && j ]
+                mesh.quad[ k - 36, k - 34, k, k - 2 ]
+                mesh.quad[ k - 35, k - 1, k+1, k - 33 ]
+    cuts : road_section[]
+    deck_end[ mesh, lane, start, 1, cuts, mesh, first, 16 ]
+    deck_end[ mesh, lane, end, -1, cuts, mesh, first + 34*rows, 16 ]
+
+# The deck ends at the same ribs that start the glass.
+func rift_ribs [ lane: RaceLine ] -> vec2f
+    step : lane.metres/round[ lane.metres/BAY_Y ]
+    return vec2f [ step*round[ tube_start[]/step ],
+        step*round[ RIFT_BACK/step ] ]
+
+func rift_ice [ lane: RaceLine, steel: IceMesh ] -> IceMesh
+    mesh : IceMesh [ stride: 8 ]
+    tube : rift_ribs[ lane ]
+    rift_ground[ lane, mesh ]
+    rift_deck[ lane, steel, RIFT_MOUTH, tube.x, GRAPHITE ]
+    rift_deck[ lane, steel, tube.y, RIFT_EXIT, GRATING ]
+
+    rift_cave[ mesh, lane ]
+    return mesh
+
+RaceLight RiftSky
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib screen : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        screen=.5+.5*a_pos.xy;
+        vec4 v=inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray=transpose(mat3(ubo.view))*v.xyz;
+        gl_Position=vec4(a_pos.xy,.999999,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        if (ubo.eye.z< -300.) {
+            fragColor=vec4(1.16*texture(color,screen).rgb,1.);
+            return;
+        }
+        vec3 v=normalize(ray);
+        vec3 sun=normalize(vec3(.763,.663,.281));
+        float h=smoothstep(-.12,.58,v.z);
+        vec3 c=mix(vec3(.79,.927,1.),vec3(.043,.24,.468),sqrt(h));
+        float cloud=clouds(v.xy*vec2(4.,12.)+v.z*7.);
+        c+=.17*(1.-h)*cloud;
+        vec3 planetDir=normalize(vec3(.925,.37,.257));
+        float mu=dot(v,planetDir);
+        vec3 limb=(v*mu-planetDir)/.094;
+        float r=length(limb);
+        if (mu>0. && r<1.06) {
+            vec3 n=limb-v*sqrt(max(0.,1.-r*r));
+            vec3 gas=planet(vec3(-n.y,n.x,n.z));
+            float glow=clamp(.76*n.z-.44*n.x+.29,0.,1.);
+            gas=mix(gas,gas*vec3(1.32,1.14,1.06)+.17,glow);
+            gas=mix(gas,c,.21+.38*(1.-smoothstep(-.8,.1,n.z)));
+            gas+=vec3(1.,.91,.77)*.49*exp(-28.*abs(1.-r));
+            c=mix(c,gas,1.-smoothstep(.984,1.016,r));
+        }
+        vec3 q=v-sun;
+        float dist=length(q);
+        float a=atan(q.x-.74*q.y,q.z);
+        float flare=pow(abs(cos(5.*a)),18.)*exp(-dist*16.);
+        c+=vec3(1.,.74,.48)*(.45*exp(-dist*4.)+.44*flare);
+        c+=vec3(1.,.91,.81)*(.86*exp(-dist*25.)+exp(-dist*48.));
+        float night=1.-smoothstep(-260.,-176.,ubo.eye.z);
+        c=mix(c,vec3(.008,.072,.11),night);
+        fragColor=vec4(c+paper(),1.);
+    }
+
+RaceLight RiftIce
+    attrib relief : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        normal=normalize(a_normal);
+        pos=a_pos;
+        uv=a_uv;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 ray=normalize(pos-ubo.eye.xyz);
+        vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+        if (uv.x>150. || uv.x<50.) n=normalize(normal);
+        if (dot(n,ray)>0.) n=-n;
+        vec3 sun=normalize(vec3(.763,.663,.281));
+        float dist=length(pos-ubo.eye.xyz);
+        float deep=ubo.strike.y;
+        vec3 fog=mix(vec3(.69,.86,.98),vec3(.008,.072,.11),deep);
+        vec3 c;
+        if (uv.x<50.) {
+            float wall=abs(uv.x)/24.;
+            vec2 p=vec2(uv.y,uv.x*(1.9+.061*abs(uv.x)));
+            vec2 width=fwidth(p);
+            float silk=clouds(p*vec2(.027,.044));
+            float dust=clouds(p*vec2(.39,.63));
+            float speck=grain(p,vec2(9.),width).x;
+            float fold=sin(p.x*.071+.45*sin(.12*p.y)+1.5*silk);
+            float band=p.y*.11+.87*sin(p.x*.047)+1.4*fold;
+            band+=.55*sin(.069*p.y+.036*p.x)+1.28*silk;
+            float crease=abs(sin(band+.18*silk+.017*dust));
+            float seam=exp(-32.*crease)*(.68+.32*dust);
+            float body=1.-exp(-4.7*crease);
+            float light=dot(sun,n);
+            float rim=pow(1.-clamp(-dot(ray,n),0.,1.),3.);
+            float glow=.44*silk+.24*body+.14*fold+.16*light;
+            glow+=.09*dust+.13*rim+.05*speck;
+            vec3 shadow=vec3(.005,.081,.16);
+            vec3 blue=mix(vec3(.012,.36,.58),vec3(.012,.59,.57),
+                smoothstep(.24,.82,silk-.29*fold));
+            vec3 ice=mix(shadow,blue,smoothstep(.15,.58,glow));
+            ice=mix(ice,vec3(.48,.94,.99),smoothstep(.61,.92,glow));
+            ice*=1.-.46*seam;
+            float stripe=abs(fract(1.84*band+.16*silk)-.5);
+            float aa=max(.009,fwidth(band)*1.7);
+            ice+=vec3(.34,.83,.98)*exp(-stripe/aa)*(.003/aa);
+            vec2 cut=p*vec2(.146,.088)+.25*silk+.048*dust;
+            float vein=fracture(cut);
+            float crack=exp(-68.*vein)+.24*exp(-14.*vein);
+            ice+=vec3(.21,.46,.63)*crack*smoothstep(.39,.85,silk);
+            ice+=vec3(.14,.28,.32)*rim;
+            vec2 st=mat2(.87,.49,-.49,.87)*p;
+            vec4 rock=texture(relief,st*vec2(.034,.026)+.054*silk);
+            vec4 chip=texture(relief,.16*p+.058*rock.b);
+            vec2 slope=2.6*(rock.xy-.5)+1.1*(chip.xy-.5);
+            float face=dot(normalize(vec3(slope,.68)),
+                vec3(-.34,.77,.53));
+            float cavity=rock.a*chip.a*(.76+.51*chip.b+.24*speck);
+            vec3 stone=mix(vec3(.014,.042,.067),vec3(.27,.36,.39),
+                smoothstep(.08,.98,.44*rock.b+.54*face+.19*light));
+            stone*=cavity*(.89+.44*rock.b);
+            float deposit=noise(.054*p+vec2(.19*fold,.38*silk));
+            float debris=.54*deposit+.3*dust+.32*rock.b;
+            debris+=.21*chip.b+.09*speck+.12*fold;
+            float foot=smoothstep(.16,.55,wall);
+            float field=1.-smoothstep(.59,.96,wall);
+            float shale=smoothstep(.73,.87,debris+.14*field);
+            c=mix(ice,stone,shale*foot);
+            float frost=wall+.21*n.z+.23*(silk-.5)+.24*(rock.b-.5);
+            float snow=smoothstep(.96,1.24,frost+.077*speck);
+            snow*=.61+.39*smoothstep(.16,.66,n.z+.31*face);
+            float lit=smoothstep(-.31,.63,light+.39*face);
+            vec3 cap=mix(vec3(.34,.56,.74),vec3(1.,.965,.89),lit);
+            cap*=.58+.34*rock.a+.26*(dust-.24)+.16*face;
+            c=mix(c,cap,snow);
+            vec3 pool=mix(vec3(.003,.074,.17),vec3(.021,.52,.66),silk);
+            pool+=vec3(.18,.63,.94)*crack*(.18+dust);
+            c=mix(pool,c,smoothstep(.23,.57,wall+.14*(silk-.5)));
+            c*=(.57+.43*smoothstep(.34,1.03,wall));
+        } else if (uv.x<150.) {
+            float h=clamp(uv.y,0.,1.);
+            float lit=.5+.5*dot(n,sun);
+            float rim=pow(1.-abs(dot(ray,n)),3.);
+            float edge=abs(fract(uv.x+.5)-.5);
+            float aa=max(.019,fwidth(uv.x));
+            float facet=exp(-edge/aa)*(.024/aa);
+            vec2 p=vec2(uv.x*5.,9.*uv.y);
+            float flaw=clouds(p*vec2(1.6,.57)+pos.xy*.15);
+            vec3 r=reflect(ray,n);
+            float line=exp(-14.*abs(r.z-.21*r.x+.11*flaw));
+            float glint=pow(max(0.,dot(r,sun)),23.);
+            vec3 dark=vec3(.008,.107,.19);
+            vec3 cyan=mix(vec3(.04,.51,.71),vec3(.52,1.,.94),lit);
+            float gleam=.43*h+.46*lit+.34*flaw+.13*rim;
+            c=mix(dark,cyan,smoothstep(.29,1.,gleam));
+            c+=vec3(.51,.84,.95)*(.73*facet+.45*line+.81*glint);
+            c+=vec3(.49,.71,.86)*smoothstep(.68,.97,h)*(.24+.45*lit);
+            c*=.59+.41*smoothstep(-.15,.48,h);
+        } else {
+            float t=uv.x-200.;
+            float d=3000.*uv.y;
+            float h=cos(t);
+            vec2 p=vec2(d,19.*atan(sin(t),h));
+            vec2 width=fwidth(p);
+            float silk=clouds(p*vec2(.035,.072));
+            float dust=clouds(p*vec2(.54,1.26));
+            float grit=grain(p,vec2(17.),width).x;
+            float a=2.*t+.027*d+.57*sin(3.*t-.018*d);
+            float b=4.*t-.046*d+.68*sin(a);
+            float fold=sin(b)+.67*cos(3.*t+.039*d);
+            float crest=abs(fold+.12*(silk-.5)+.018*(dust-.5));
+            float seam=exp(-47.*crest)*(.48+.79*dust);
+            float lobe=1.-exp(-3.9*crest);
+            float sunward=dot(n,vec3(.54,-.67,.51));
+            float source=.5+.5*cos(.042*d-2.*t+2.6*silk);
+            float thin=.5+.5*sin(.021*d+.87*sin(b)+2.*t+.58*sin(t));
+            float rim=pow(1.-min(1.,abs(dot(n,ray))),3.);
+            float tint=smoothstep(.18,.8,silk+.21*sin(a));
+            float light=.135+.28*lobe+.29*source+.16*sunward;
+            light+=.25*thin+.16*(silk-.5)+.044*(dust-.5);
+            light+=.19*rim+.16*smoothstep(.4,.96,n.z);
+            light*=.82+.18*smoothstep(-.19,.49,h);
+            vec3 blue=vec3(.005,.24,.38);
+            vec3 teal=vec3(.003,.33,.31);
+            vec3 ice=mix(blue,teal,tint);
+            ice=mix(vec3(.008,.044,.097),ice,smoothstep(.2,.59,light));
+            vec3 melt=mix(vec3(.03,.68,.83),vec3(.018,.76,.59),tint);
+            ice=mix(ice,melt,smoothstep(.54,.84,light));
+            ice=mix(ice,vec3(.85,.99,.93),smoothstep(.8,1.07,light));
+            float z=3.37*h+.3*sin(.033*d+t)+.33*silk+.04*dust;
+            float stripe=abs(fract(z)-.5);
+            float blur=max(.008,fwidth(z));
+            float vein=exp(-stripe/blur)*(.009/blur);
+            float gleam=smoothstep(.31,.73,silk)*lobe;
+            ice+=vec3(.28,.61,.66)*vein*gleam*.47;
+            ice+=.084*grit+.046*(dust-.5)+.036*rim;
+            ice*=1.-.49*seam;
+            vec2 stoneUV=mat2(.87,.49,-.49,.87)*p;
+            stoneUV=stoneUV*vec2(.056,.062)+.047*silk;
+            vec4 rock=texture(relief,stoneUV);
+            vec4 chip=texture(relief,.22*p+.07*rock.b);
+            vec2 slope=2.1*(rock.xy-.5)+1.21*(chip.xy-.5);
+            float foot=1.63*sign(sin(t));
+            float ledge=noise(vec2(.035*d,1.37*foot));
+            float bend=2.*foot+.027*d+.57*sin(3.*foot-.018*d);
+            float bank=.112+.177*cos(bend)+.222*(silk-.5);
+            bank+=.165*(ledge-.5);
+            float debris=bank-h+.18*(dust-.5)+.051*grit;
+            debris+=.081*(rock.b-.5)+.073*(chip.b-.5);
+            float stone=smoothstep(-.039,.037,debris);
+            stone*=1.-smoothstep(.25,.34,h);
+            float up=dot(normalize(vec3(slope,.64)),
+                vec3(-.28,.86,.42));
+            float cavity=rock.a*chip.a*(.72+.52*chip.b+.29*grit);
+            vec3 shale=mix(vec3(.009,.038,.055),vec3(.22,.41,.44),
+                smoothstep(.0,1.,.24*rock.b+.61*up+.25*sunward));
+            shale*=cavity*(.49+.73*source);
+            ice=mix(ice,shale,stone);
+            float inset=min(uv.y,1.-uv.y);
+            float vault=smoothstep(.0002,.011,inset);
+            vec3 face=normalize(cross(dFdx(pos),dFdy(pos)));
+            if (dot(face,ray)>0.) face=-face;
+            float snow=.55*face.z+.67*silk+.36*dust;
+            vec3 frost=mix(vec3(.21,.43,.61),vec3(.89,.97,1.),
+                smoothstep(.1,.8,snow+.27*up));
+            frost*=.71+.28*dot(face,sun)+.22*cavity;
+            c=mix(frost,ice,vault);
+            fog=mix(vec3(.56,.8,.94),vec3(.008,.089,.131),vault);
+        }
+        float fade=1.-exp(-max(0.,dist-25.)*mix(.003,.009,deep));
+        fragColor=vec4(mix(c,fog,fade)+paper(),1.);
+    }
+
+expect func t_rift_ice [] -> bool
+    steel : IceMesh []
+    lane : rift_lane[]
+    mesh : rift_ice[ lane, steel ]
+    if [ !steel.indices.count ] return false
+    if [ count_ends[ steel, 16 ] != 4 ] return false
+    for [ i: i32 0, i < steel.vertices.count, i += steel.stride ]
+        d : steel.vertices[ i+4 ]*SIDE_SCALE
+        if [ d > tube_start[] + BAY_Y && d < RIFT_BACK - BAY_Y ]
+            return false
+    v : mesh.vertices
+    ids : mesh.indices
+    least : f32 100
+    most : f32 0
+    rise : f32 100
+    rows : i32 0
+    for [ i: i32 0, i < ids.count, i += 6 ]
+        k : ids[ i ]
+        u : v[ k*mesh.stride + 3 ]
+        end : v[ ids[ i+2 ]*mesh.stride + 3 ]
+        if [ u >= 80 && u <= 86 ]
+            if [ end < 80 || end > 86 ] return false
+        el [ abs[ u - end ] > 1.1 ] return false
+        if [ u != 0 ] continue
+        s : v[ k*mesh.stride + 4 ]
+        d : (s < 0) ? s + lane.metres : s
+        if [ min[ d - RIFT_MOUTH, RIFT_EXIT - d ] > RIFT_APRON ]
+            return false
+        p : lane.point[ d ]
+        frame : lane.profile[ d ]
+        p.z += frame.y + plasma_rise[ 0, field_pull[ lane, d ],
+            frame ]
+        at : rift_world[ p ]
+        bed : mesh.position[ k ]
+        gap : at.z - bed.z
+        dy : at.y - bed.y
+        depth : sqrt[ gap*gap + dy*dy ]
+        least = min[ least, depth ]
+        most = max[ most, depth ]
+        for [ side: i32 -1, side <= 1, side += 2 ]
+            wall : mesh.position[ k + side*RIFT_WALL ]
+            rise = min[ rise, wall.z - bed.z ]
+        rows += 1
+    log 'Rift valley across {rows} rows, depth below road {least} to {most} m, least rise to either rim on world Z {rise} m'
+    return rows > 600 && least > 26 && most - least > 15 && rise > 16
+
+expect func t_rift_piers [] -> bool
+    road : Course [ rift: true ]
+    lane : road.track
+    ice : Glacier [ net: road.canyon ]
+    ice.surface[]
+    mesh : ice.mounts
+    v : mesh.vertices
+    count : i32 0
+    depth : f32 100
+    high : f32 -100
+    low : f32 100
+    for [ i: i32 0, i < v.count, i += mesh.stride ]
+        if [ v[ i+3 ] != -1 || v[ i+4 ] != 0.5 || v[ i+2 ] > -12 ]
+            continue
+        for [ j: i32 0, j < 8, j += 1 ]
+            k : i/mesh.stride + j
+            foot : mesh.position[ k ]
+            at : road.locate[ foot.x, foot.y ]
+            base : rift_shelf[ lane, at.x, at.y ]
+            depth = min[ depth, base - foot.z ]
+            count += 1
+            for [ shoe: i32 10, shoe <= 15, shoe += 5 ]
+                q : mesh.position[ k + shoe*9 ]
+                near : road.locate[ q.x, q.y ]
+                z : road.height[ near.x, near.y ]
+                high = max[ high, q.z - z ]
+                low = min[ low, q.z - z ]
+    log 'Rift on {count} corners, minimum pier burial on Z {depth} m, top contact relative to deck on Z from {low} m to {high} m'
+    return count > 320 && depth > 0.2 && high < -0.025 && low > -0.38
+
+expect func t_swimming [] -> bool
+    lane : rift_lane[]
+    near : f32 0
+    apart : f32 1000
+    for [ t: f32 0, t < 36, t += 0.25 ]
+        for [ i: i32 0, i < SWIMMERS - 1, i += 2 ]
+            left : sea_pass[ lane, i, t ]
+            right : sea_pass[ lane, i+1, t ]
+            x : left.m[ 12 ] - right.m[ 12 ]
+            y : left.m[ 13 ] - right.m[ 13 ]
+            apart = min[ apart, sqrt[ x*x + y*y ] ]
+            z : min[ left.m[ 14 ], right.m[ 14 ] ] + RIFT_DEPTH
+            if [ z < 34.8 ] return false
+            near = max[ near, z ]
+        deep : sea_pass[ lane, SWIMMERS - 1, t ]
+        if [ deep.m[ 14 ] + RIFT_DEPTH > -37 ] return false
+    log 'Each pair stays at least {apart} m apart in world XY'
+    log 'Closer swimmer rises at most {near} m on Z over the road'
+    return apart > 55 && near < 40.5
+
+expect func t_tube_ice [] -> bool
+    lane : rift_lane[]
+    mesh : IceMesh [ stride: 8 ]
+    rift_cave[ mesh, lane ]
+    span : RIFT_EXIT - RIFT_MOUTH
+    rows : i32 [ ceil[ span/VAULT_PITCH ] ]
+    least : f32 100
+    arc : f32 0
+    rings : i32 0
+    for [ i: i32 0, i <= rows, i += 1 ]
+        d : RIFT_MOUTH + span*i/rows
+        if [ !gallery[ lane, d ] ] continue
+        p : lane.point[ d ]
+        bank : lane.profile[ d ]
+        z : TUBE_Z*cos[ bank.x ] + bank.y + field_pull[ lane, d ]
+        x : 0.0 - TUBE_Z*sin[ bank.x ]
+        q : rift_world[ across[ p, lane.floor_direction[ d ], x, z ] ]
+        start : i*(VAULT_STEPS + 2)
+        first : f32 400
+        last : f32 0
+        mid : (start + VAULT_STEPS/2)*mesh.stride + 3
+        cut : mesh.vertices[ mid+mesh.stride ] - mesh.vertices[ mid ]
+        for [ j: i32 0, j <= VAULT_STEPS + 1, j += 1 ]
+            t : mesh.vertices[ (start + j)*mesh.stride + 3 ]
+            first = min[ first, t ]
+            last = max[ last, t ]
+            rock : mesh.position[ start + j ]
+            gap : horizontal[ rock, q ]
+            h : rock.z - q.z
+            least = min[ least, sqrt[ gap*gap + h*h ] - TUBE_RADIUS ]
+        arc += (last - first - cut)/(2*HALF_TUBE)
+        rings += 1
+    share : 100*arc/rings
+    log 'Tube with ice behind {share}% of the glass across {rings} rings, closest ice vertex {least} m from the glass'
+    return least > 0.45 && share > 45 && share < 56

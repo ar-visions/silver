@@ -1045,10 +1045,7 @@ func orbiter.render [] -> Elements
                 pick: lambda desk_pop_pick[ a ],
                 quit: lambda desk_pop_quit[ a ] ] : null,
         # quick find, over the task bar's left end
-        'quickfind' : (qf_on && bounds) ? PopMenu [
-            items: qf_items[], area: Region [ 'l0 t{bounds.h - task_h[] - pop_height[ qf_items[] ] - 4.0}px w420px h{pop_height[ qf_items[] ]}px' ],
-            pick: lambda qf_pick[ a ], enter: lambda qf_enter[ a ],
-            quit: lambda qf_quit[ a ] ] : null,
+        'quickfind' : qf_menu[],
         'task_pop' : (task_pop && bounds) ? PopMenu [
             # above the task bar: the press's release never lands on it
             items: task_pop_items[], area: pop_region[ task_pop_x,

@@ -1,0 +1,605 @@
+extend europaplay
+
+Fittings IoGlass
+    func fragment [] -> GLSL none {
+        vec3 view=normalize(ubo.eye.xyz-pos);
+        vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+        float edge=pow(1.-min(abs(dot(n,view)),1.),4.);
+        float seam=min(uv.y,1.-uv.y);
+        float frame=exp(-seam*57.);
+        float glint=pow(max(0.,dot(reflect(-view,n),
+            normalize(vec3(-1.,1.,.62)))),48.);
+        vec3 sun=vec3(1.,.65,.23);
+        vec3 led=vec3(.08,.61,1.);
+        vec3 tint=mix(sun,led,ubo.strike.y);
+        vec3 c=tint*(.021+edge*.16+frame*.18);
+        c+=sun*glint*(1.-ubo.strike.y);
+        fragColor=vec4(c,.055+.22*edge+.2*frame);
+    }
+
+RaceLight ArcLight
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+ArcLight IoVault
+    mutable merge : f32
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        uv=a_uv;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func spark [ p: vec2f, k: float ] -> FragGLSL vec3f {
+        vec2 mid=.24+.52*fract(vec2(14.3,34.5)*k);
+        vec2 f=abs(fract(p)-mid);
+        float w=max(.023,length(fwidth(p))*.36);
+        float d=length(f);
+        float halo=exp(-12.*d);
+        float star=exp(-d*d/(w*w))*.047/w;
+        float rays=exp(-9.*d-64.*min(f.x,f.y));
+        vec3 c=mix(vec3(1.,.33,.07),vec3(.28,.78,1.),step(.49,k));
+        float blink=.7+.3*cos(5.*ubo.time+145.*k);
+        return c*(halo+star*3.+rays)*pow(abs(2.*k-1.),5.)*blink;
+    }
+
+    func fragment [] -> GLSL none {
+        float t=ubo.time;
+        float d=uv.x, a=uv.y;
+        float dist=distance(pos,ubo.eye.xyz);
+        float reach=1.-smoothstep(68.,188.,dist);
+        float beat=.5+.5*cos(.076*d-4.1*t);
+        float gallery=step(ubo.merge,d);
+        vec3 blue=vec3(.022,.52,1.);
+        vec3 pink=vec3(.98,.045,.34);
+        vec3 gold=vec3(1.,.34,.016);
+        vec3 purple=vec3(.39,.045,1.);
+        float phase=.5+.5*sin(d*.017+a*2.);
+        vec3 band=mix(blue,purple,phase);
+        band=mix(band,mix(gold,pink,phase),gallery);
+        vec2 field=vec2(d,a*17.);
+        vec2 wide=field*.47, fine=field*.87+3.;
+        vec3 c=spark(wide,seed(floor(wide)));
+        c+=.63*spark(fine,seed(floor(fine)));
+        float mist=clouds(field*.096+vec2(-.23*t,0.));
+        c+=band*(.027+.13*beat)*mist;
+        float shift=2.2*sin(a*3.+d*.047+gallery*2.);
+        float wave=d+shift;
+        float ring=abs(mod(wave+8.,16.)-8.);
+        float aa=max(.092,fwidth(wave)*.48);
+        float arch=.62*exp(-1.26*ring)+.35*exp(-4.*ring);
+        arch+=exp(-ring*ring/(aa*aa))*.36/aa;
+        arch+=exp(-abs(ring-.54)/aa)*.08/aa;
+        float chase=pow(.5+.5*cos(a*6.-t*3.+.12*d),8.);
+        c+=mix(band,vec3(1.),.45*chase)*arch*(.37+1.6*beat);
+        for (int i=-1;i<=1;i++) {
+            float j=float(i);
+            float slant=.047*d+2.1*j+.57*sin(.023*d)+.29*t;
+            float rail=17.*a-17.*sin(slant);
+            float spread=.062+.46*fwidth(rail);
+            float ray=abs(rail);
+            float tail=mod(28.*t-d+39.*j,72.);
+            float streak=exp(-.081*tail);
+            vec3 hot=mix(blue,pink,.5+.5*j);
+            hot=mix(hot,blue,gallery);
+            vec3 core=hot+vec3(.42,.46,.51);
+            c+=hot*exp(-1.7*ray)*(.42+streak);
+            c+=core*exp(-ray/spread)*(.06+.69*streak)/spread;
+        }
+        fragColor=vec4(c*reach,0.);
+    }
+
+RaceLight IoSky
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        vec2 xy = a_pos.xy;
+        vec4 v = inverse(ubo.proj) * vec4(xy, .5, 1.);
+        ray = transpose(mat3(ubo.view)) * v.xyz;
+        gl_Position = vec4(xy, .999999, 1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=normalize(ray);
+        vec2 p=vec2(atan(v.x,v.y),asin(v.z));
+        float dust=clouds(p*7.);
+        float light=stars(p*83.)+.48*stars(p*146.);
+        vec3 c=vec3(.004,.004,.012);
+        c+=vec3(.079,.048,.112)*pow(dust,4.);
+        c+=vec3(.73,.87,1.)*light*(1.8+2.*dust);
+        vec3 axis=normalize(vec3(-.29,1.,.215));
+        float along=dot(v,axis);
+        vec3 delta=(v*along-axis)/.203;
+        float r=length(delta);
+        if (along>0.) {
+            c+=vec3(.12,.09,.057)*exp(-13.*abs(r-1.));
+            if (r<1.) {
+                vec3 n=delta-v*sqrt(1.-r*r);
+                vec3 pole=normalize(vec3(.25,.01,.97));
+                vec2 chart=vec2(dot(n,vec3(.92,.27,-.24)),dot(n,pole));
+                vec2 vortex=(chart-vec2(.26,-.21))*vec2(1.,2.12);
+                float spot=length(vortex);
+                float spin=5.4*exp(-28.*spot*spot);
+                float swirl=sin(spin)*vortex.x+cos(spin)*vortex.y;
+                chart+=vec2(-vortex.y*sin(spin),.47*(swirl-vortex.y));
+                vec2 q=chart*vec2(6.,16.);
+                q.y+=.84*(clouds(q)-.5)+.23*clouds(4.*q);
+                float fine=clouds(q*vec2(5.,11.));
+                float belt=.44*noise(vec2(q.y*1.45,0.));
+                belt+=.28*noise(vec2(q.y*3.8+fine,3.3))+.31*fine;
+                belt+=.14*cos(q.y*1.74);
+                vec3 clay=vec3(.44,.19,.065);
+                vec3 milk=vec3(1.,.92,.79);
+                vec3 bands=mix(clay,milk,smoothstep(.15,.66,belt));
+                bands+=vec3(.03,.071,.11)*smoothstep(.5,.7,fine);
+                bands=mix(bands,vec3(.86,.31,.12)*(.7+.5*fine),
+                    1.-smoothstep(.09,.155,spot+.034*(fine-.5)));
+                float sun=dot(normalize(vec3(-.89,.62,.63)),n);
+                float day=smoothstep(-.31,.73,sun);
+                float limb=1.-abs(dot(n,normalize(vec3(-.29,1.,.215))));
+                vec3 jupiter=bands*(.17+.89*day);
+                jupiter+=vec3(.09,.07,.047)*limb*limb;
+                float arc=pow(limb,6.)*smoothstep(-.19,.45,sun);
+                jupiter+=vec3(1.8,1.09,.58)*arc;
+                c=mix(c,jupiter,smoothstep(0.,.009,1.-r));
+            }
+        }
+        vec3 sun=normalize(vec3(-1.,1.,.62));
+        float flare=length(v-sun);
+        c+=vec3(1.,.69,.26)*(.0016/(.00026+flare*flare));
+        float veil=exp(-max(v.z,0.)*12.);
+        c=mix(c,vec3(.67,.315,.097),veil*(.31+.42*dust));
+        fragColor=vec4(c+.22*paper(),1.);
+    }
+
+IceLight IoRock
+    attrib blocks : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos = a_pos;
+        normal = normalize(a_normal);
+        uv = a_uv;
+        gl_Position = ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 p=pos;
+        vec3 n=normalize(normal);
+        float dist=distance(p,ubo.eye.xyz);
+        vec4 level=horizon(p);
+        bool cone=uv.x<-.5;
+        float cave=mix(level.a,uv.y,smoothstep(.1,4.,abs(level.y)));
+        cave*=1.-smoothstep(11.,34.,level.y)*smoothstep(-.72,-.09,n.z);
+        if (cone) cave=0.;
+        vec3 w=n*n;
+        w*=w;
+        w/=w.x+w.y+w.z;
+        float fold=clouds(p.xy*.028+p.z*.016);
+        vec3 q=p*vec3(.037,.03,-.043);
+        q.xy+=p.z*vec2(.006,-.004)+.075*fold;
+        q.z+=.071*noise(p.xy*.13);
+        vec3 a=texture(blocks,q.yz).rgb;
+        vec3 b=texture(blocks,q.xz).rgb;
+        vec3 e=texture(blocks,q.xy).rgb;
+        vec3 cut=vec3(0.,a.x-.5,.5-a.y)*w.x;
+        cut+=vec3(b.x-.5,0.,.5-b.y)*w.y;
+        cut+=vec3(e.xy-.5,0.)*w.z;
+        vec3 grain=texture(relief,q.xy*3.+q.z).rgb;
+        float ridge=.75*dot(vec3(a.b,b.b,e.b),w)+.25*grain.b;
+        vec3 tilt=cut*mix(.83,2.9,cave);
+        tilt+=vec3(grain.xy-.5,0.)*mix(.56,.82,cave);
+        vec3 m=normalize(n+tilt-n*dot(tilt,n));
+        vec3 sun=normalize(vec3(-1.,1.,.62));
+        float day=daylight(p,level.x);
+        float light=max(0.,dot(m,sun))*day;
+        float strata=2.*grain.b-1.;
+        float seam=.47*ridge+.31*fold+.22*grain.y;
+        float metal=smoothstep(.29,.71,seam);
+        vec3 rock=mix(vec3(.012,.014,.022),vec3(.059,.068,.084),metal);
+        float crack=fracture(q.xy*2.3+q.z+.39*ridge);
+        float lava=exp(-mix(47.,32.,cave)*crack);
+        lava*=smoothstep(.39,.63,fold);
+        float glow=0.;
+        if (cone) {
+            float r=-uv.x-1., angle=uv.y;
+            float bend=1.6*noise(p.xy*.054)+.46*ridge;
+            float flow=abs(sin(angle*3.+r*1.2+bend));
+            float stream=exp(-flow*(14.+r*31.));
+            float rim=1.-smoothstep(.092,.15,r);
+            float flowline=noise(vec2(angle*21.,r*43.-ubo.time));
+            float heat=.43+.61*flowline;
+            glow=.24*exp(-abs(r-.1)*23.)+.062*exp(-8.*flow);
+            lava=heat*max(rim,stream*(1.-smoothstep(.14,.63,r)));
+            lava+=.35*exp(-28.*crack)*glow;
+        }
+        vec3 view=normalize(ubo.eye.xyz-p);
+        float facing=abs(dot(n,view));
+        float edge=1.-smoothstep(.025,.57,facing);
+        float glint=pow(max(0.,1.-abs(dot(m,view))),4.);
+        vec3 gravel=texture(relief,p.xy*.42+p.z*vec2(.22,-.31)).rgb;
+        vec3 chip=texture(blocks,(q.yz+q.x*.74)*4.6).rgb;
+        float stone=clamp(.43*chip.b+.57*gravel.b,.0,1.);
+        float flank=smoothstep(.27,.94,dot(m,sun));
+        float rim=edge*(.22+.88*flank)+glint*flank;
+        float grit=smoothstep(.13,.86,.55*stone+.45*ridge);
+        float steep=1.-smoothstep(.78,.99,n.z);
+        float rough=.28+.95*grit+.33*gravel.y;
+        float detail=.32+.61*stone+.38*ridge+.14*grain.x;
+        vec3 c=rock*(.76+.18*n.z+.38*light)*detail;
+        vec3 gold=vec3(1.,.76,.47);
+        vec3 silver=vec3(.52,.73,1.);
+        vec3 tint=mix(silver,gold,smoothstep(-.09,.6,dot(n,sun)));
+        float shine=rim*(.35+.65*day)+glint*(.11+.27*flank);
+        c+=tint*shine*rough*(.24+.78*steep);
+        c+=tint*pow(grit,5.)*(.071+.17*light);
+        c+=vec3(.14,.038,.009)*max(0.,-m.z)*(.16+.57*metal);
+        vec3 dark=vec3(.017,.012,.031)+vec3(.03,.051,.13)*fold;
+        dark*=.19+.72*ridge+.41*dot(m,sun);
+        float pulse=sin(.13*p.x+.09*p.y-4.*ubo.time);
+        dark+=vec3(.12,.029,.008)*max(0.,-m.z)*(.55+.42*pulse);
+        c=mix(c,dark,cave);
+        vec3 fire=vec3(2.94,.27,.008)+vec3(1.7,.95,.16)*lava;
+        float heat=clamp(lava*cave,0.,1.);
+        c+=fire*lava*(cone ? 1. : .12+1.18*cave);
+        c+=vec3(1.05,.6,.072)*heat;
+        c+=vec3(.64,.084,.005)*glow;
+        if (level.y<14. && cave<.01 && level.a<.01) {
+            float h=max(level.y,0.);
+            float slope=smoothstep(-.35,.85,n.z);
+            float bed=.48*fold+.33*ridge+.19*grain.b;
+            float reach=mix(2.2,6.6,smoothstep(.22,.78,bed));
+            reach*=.78+.48*slope;
+            if (cone) reach*=1.65;
+            float u=h/reach;
+            float cover=1.-smoothstep(.03,1.,u);
+            float rise=smoothstep(.02,.49,u);
+            vec2 foot=p.xy+.29*h*vec2(.69,-.93);
+            vec3 salt=crust(foot)*(.51+.55*day);
+            float shade=.23+.56*ridge+.39*light+.16*strata;
+            salt*=mix(1.,shade,rise);
+            float stain=cover*(1.-.32*rise);
+            c=mix(c,salt,stain);
+        }
+        vec3 haze=mix(vec3(.23,.15,.126),vec3(.052,.009,.068),cave);
+        float fog=1.-exp(-mix(.00071,.00125,cave)*max(0.,dist-27.));
+        float mask=.84*sqrt(heat)*(1.-fog);
+        fragColor=vec4(mix(c,haze,fog)+.46*paper(),1.-mask);
+    }
+
+IceLight IoGround
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib clip : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        uv=a_uv;
+        clip=ubo.proj*ubo.view*vec4(pos,1.);
+        gl_Position=clip;
+    }
+
+    func fragment [] -> GLSL none {
+        vec4 level=horizon(pos);
+        float light=daylight(pos,level.x);
+        vec2 p=pos.xy;
+        float dist=distance(pos,ubo.eye.xyz);
+        vec3 tex=texture(relief,p*.08).rgb;
+        float hill=clouds(p*.038+tex.b*.29);
+        float grain=.62*tex.b+.38*noise(p*1.6);
+        float bed=hill+.18*(grain-.5);
+        vec3 c=crust(p)*(.51+.55*light);
+        float pool=1.-smoothstep(.219,.256,bed);
+        float cave=level.a;
+        float magma=max(pool,.72*cave);
+        vec2 flow=tex.rg-.5;
+        float crack=fracture(p*.13+flow*.27);
+        float vein=exp(-31.*crack);
+        float pulse=clouds(p*.65+.19*ubo.time);
+        float shore=exp(-37.*abs(bed-mix(.243,.409,cave)));
+        float glow=(1.1*vein+.26*pool)*magma+shore*.93;
+        vec2 screen=.5+.5*clip.xy/clip.w;
+        vec3 bounce=texture(color,screen+.033*flow).rgb;
+        vec3 black=vec3(.081,.026,.033)*(.49+grain);
+        black+=bounce*(.21+.12*hill);
+        c=mix(c,black,max(magma,cave));
+        float heat=clamp(glow*(.39+pulse)*cave,0.,1.);
+        c+=vec3(2.68,.29,.009)*glow*(.39+pulse);
+        c+=vec3(1.,.79,.21)*glow*glow*pulse;
+        c+=vec3(.61,.51,.065)*heat;
+        float under=1.-smoothstep(6.5,13.5,uv.x);
+        c*=1.-under*(.53-.21*cave);
+        c=car_light(pos,c);
+        vec3 haze=mix(vec3(.63,.34,.183),vec3(.06,.01,.057),cave);
+        float fog=1.-exp(-.0018*max(0.,dist-27.));
+        float mask=.42*heat*heat*(1.-fog);
+        fragColor=vec4(mix(c,haze,fog)+.6*paper(),1.-mask);
+    }
+
+func canyon_sky [ w: Window, road: Course ] -> RaceLight
+    if [ road.orbit ] return OrbitSky [ vk: w.vk, name: 'orbit-sky' ]
+    if [ road.io ] return IoSky [ vk: w.vk, name: 'io-sky' ]
+    if [ road.rift ] return RiftSky [ vk: w.vk, name: 'rift-sky' ]
+    return EuropaSky [ vk: w.vk, name: 'europa-sky' ]
+
+func rock_wall [ w: Window, field: IceField ] -> IceLight
+    if [ field.net.io ]
+        return IoRock [ vk: w.vk, name: 'io-rock', grid: field.grid ]
+    return CanyonWall [ vk: w.vk, name: 'europa-wall',
+        grid: field.grid ]
+
+# All vents share one tile of noise in three dimensions.
+func plume_noise [ w: Window ] -> Texture
+    side : i32 64
+    tile : Image [ width: side, height: side*side,
+        format: Pixel.rgba8, linear: true ]
+    data : @u8 [ tile.vdata[] ]
+    state : i64 32431
+    for [ i: i32 0, i < side*side*side*4, i += 1 ]
+        state = (state*1664525 + 1013904223) & 2147483647
+        data[ i ] = state >> 23
+    return Texture [ w: w, vk: w.vk, sampler: tile, depth: side,
+        mip_levels: 1, linear: true, wrap_u: true, wrap_v: true ]
+
+Fittings IoPlume
+    attrib ash : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ],
+        volume: true ]
+
+    # Local X follows the wind. Z rises from the crater.
+    func billow [ delta: vec3f, size: vec3f ] -> FragGLSL float {
+        vec3 d=delta/size;
+        return 1.-dot(d,d);
+    }
+
+    func sulphur [ point: vec3f, time: float, fine: float ]
+        -> FragGLSL float {
+        float z=point.z;
+        float lift=smoothstep(0.,1.2,z);
+        vec2 axis=point.xy-vec2(.36*z*z,0.);
+        float limit=.11+.49*max(z,0.);
+        if (z<.56 && dot(axis,axis)>limit*limit) return 0.;
+        float bend=smoothstep(.56,1.25,z);
+        vec2 rise=vec2(z,-axis.x);
+        vec2 wind=vec2(point.x+.74,z-1.31);
+        vec3 flow=vec3(mix(rise,wind,bend),point.y+uv.y*15.);
+        flow.x-=time*.2;
+        vec4 low=textureLod(ash,fract(flow*3.83/64.),0.)-.5;
+        vec3 p=point+low.xyz*(.062+.43*lift);
+        float h=clamp(p.z,0.,1.17);
+        float width=.056+.14*h+.127*h*h;
+        vec2 base=(p.xy-vec2(.36*h*h,0.))/width;
+        float column=1.-dot(base,base)-2.*smoothstep(1.,1.31,z);
+        p.x*=1.1-.17*uv.y;
+        p.z+=.13*(uv.y-.5)*bend;
+        float head=billow(p-vec3(.32,0.,1.1),vec3(.53,.48,.4));
+        float top=billow(p-vec3(.77,.07,1.3),vec3(.62,.57,.37));
+        float body=billow(p-vec3(1.33,-.1,1.26),vec3(.66,.5,.32));
+        float tail=billow(p-vec3(1.81,.03,1.36),vec3(.5,.4,.23));
+        float cloud=max(max(head,top),max(body,tail));
+        float fill=max(column,cloud)+.74*low.w;
+        if (fill<-.39) return 0.;
+        if (fine>0.) {
+            vec3 eddy=flow+.148*low.xyz;
+            vec4 curl=textureLod(ash,fract(eddy*9.3/64.),0.)-.5;
+            vec3 wisp=eddy+.093*curl.xyz;
+            float grit=textureLod(ash,fract(wisp*29./64.),0.).r;
+            fill+=.82*curl.w+.44*(grit-.64);
+        }
+        float thin=1.-.64*smoothstep(1.2,2.45,p.x);
+        return smoothstep(-.22,.91,fill)*thin*smoothstep(-.12,.03,z);
+    }
+
+    # Limit samples to the rising column and the crown.
+    func span [ origin: vec3f, ray: vec3f, radii: vec3f ]
+        -> FragGLSL vec2f {
+        vec3 p=origin/radii, d=ray/radii;
+        float a=dot(d,d), b=dot(p,d);
+        float h=b*b+a*(1.-dot(p,p));
+        if (h<=0.) return vec2(1e3,-1e3);
+        return (-b+vec2(-1.,1.)*sqrt(h))/a;
+    }
+
+    # Measure the fine forks across the ray between samples.
+    func arc [ ray: vec3f, a: vec3f, b: vec3f, key: float ]
+        -> FragGLSL float {
+        vec3 last=a-ray*dot(a,ray);
+        float best=dot(last,last);
+        vec3 axis=b-a;
+        float span=length(axis);
+        axis/=span;
+        for (int i=1;i<=15;i++) {
+            float f=float(i)/15.;
+            vec3 p=mix(a,b,f);
+            if (i<15) {
+                ivec3 cell=ivec3(i,int(key*63.),int(61.*fract(key*7.)));
+                vec3 bend=texelFetch(ash,cell,0).xyz-.5;
+                bend-=axis*dot(axis,bend);
+                p+=bend*min(.119,.18*span);
+            }
+            vec3 next=p-ray*dot(p,ray);
+            vec3 v=next-last;
+            float u=clamp(-dot(last,v)/max(1e-7,dot(v,v)),0.,1.);
+            vec3 gap=last+u*v;
+            float taper=1.+1.8*f*f;
+            best=min(best,dot(gap,gap)*taper);
+            last=next;
+        }
+        return sqrt(best);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 eye=(ubo.eye.xyz-part)/uv.x;
+        vec3 ray=normalize(pos-ubo.eye.xyz);
+        float reach=1.-smoothstep(420.,515.,length(eye)*uv.x);
+        reach*=1.-smoothstep(.54,.98,ubo.strike.y);
+        if (reach<=.001) discard;
+        mat2 wind=mat2(-.96,.28,-.28,-.96);
+        eye.xy=wind*eye.xy;
+        ray.xy=wind*ray.xy;
+        vec3 lo=(vec3(-.8,-1.05,-.14)-eye)/ray;
+        vec3 hi=(vec3(2.8,1.05,2.04)-eye)/ray;
+        vec3 a=min(lo,hi), b=max(lo,hi);
+        float start=max(a.x,max(a.y,a.z));
+        float stop=min(b.x,min(b.y,b.z));
+        if (stop<=start) discard;
+        if (start>0. && distance(pos,ubo.eye.xyz)/uv.x>start+.001)
+            discard;
+        vec3 base=eye;
+        vec3 climb=ray;
+        base.x-=.28*eye.z;
+        climb.x-=.28*ray.z;
+        vec2 stem=span(base-vec3(0.,0.,.72),climb,vec3(.58,.58,.96));
+        vec2 head=span(eye-vec3(1.06,0.,1.29),ray,vec3(1.9,1.12,.82));
+        start=max(max(0.,start),min(stem.x,head.x));
+        stop=min(stop,max(stem.y,head.y));
+        if (start>=stop) discard;
+        float t=ubo.time+uv.y*7.;
+        float vent=floor(part.x+.5);
+        float period=2.45+.91*fract(vent*.037);
+        float timer=ubo.time+period*fract(vent*.17);
+        vec2 key=vec2(vent,floor(timer/period));
+        float onset=seed(key);
+        float age=timer-period*key.y-.08-(period-.7)*onset;
+        vec4 bolt=vec4(0.);
+        if (age>0. && age<.46) {
+            float pulse=smoothstep(0.,.021,age)*exp(-12.*age);
+            float echo=seed(key+vec2(0.,31.));
+            float after=age-.11-.08*echo;
+            if (echo>.43 && after>0.)
+                pulse+=.65*smoothstep(0.,.018,after)*exp(-13.*after);
+            pulse*=1.-smoothstep(.32,.46,age);
+            float force=.98+.64*seed(key+vec2(0.,53.));
+            bolt=vec4(seed(key+vec2(0.,17.)),echo,onset,pulse*force);
+        }
+        vec3 knot=vec3(.43+.69*bolt.x,.34*bolt.y-.17,1.12+.23*bolt.z);
+        vec3 foot=vec3(.18+.17*bolt.x,0.,.61+.23*bolt.y);
+        vec3 tip=vec3(1.19+.51*bolt.x,.2-.4*bolt.z,1.23+.19*bolt.y);
+        float steps=clamp(ceil((stop-start)*19.),8.,43.);
+        float stepSize=(stop-start)/steps;
+        float depth=start+stepSize*seed(gl_FragCoord.xy);
+        float through=1.;
+        vec3 sun=normalize(vec3(wind*vec2(-1.,1.),.62));
+        vec3 color=vec3(0.);
+        float halo=pow(max(0.,dot(sun,ray)),6.);
+        float cool=0.;
+        for (int i=0;i<int(steps);i++,depth+=stepSize) {
+            vec3 p=eye+ray*depth;
+            float mass=sulphur(p,t,1.);
+            if (mass<.003) continue;
+            float shade=.091*sulphur(p+sun*.09,t,0.);
+            shade+=.24*sulphur(p+sun*.26,t,0.);
+            float beam=exp(-11.*shade);
+            float trans=exp(-mass*stepSize*10.);
+            float heat=exp(-4.7*length(p));
+            vec3 light=vec3(.116,.124,.146);
+            light+=vec3(.91,.88,.85)*(.79+.5*halo)*beam;
+            light+=vec3(2.87,.64,.037)*heat;
+            if (bolt.w>0.) {
+                vec3 a=p-knot;
+                vec3 b=p-mix(knot,tip,.67);
+                vec3 c=p-mix(knot,foot,.57);
+                float fire=exp(-7.*dot(a,a))+.62*exp(-13.*dot(b,b));
+                fire+=.52*exp(-19.*dot(c,c));
+                light+=vec3(.96,1.28,3.15)*fire*bolt.w;
+            }
+            float weight=through*(1.-trans);
+            color+=weight*light;
+            cool+=weight*smoothstep(.23,.68,p.z);
+            through*=trans;
+            if (through<.012) break;
+        }
+        color+=vec3(.045,.362,1.04)*cool*sqrt(through);
+        if (bolt.w>0. && cool>0.) {
+            vec3 join=knot-eye;
+            vec3 fork=vec3(.26,.18-.31*bolt.x,1.39)-eye;
+            float gap=arc(ray,join,foot-eye,bolt.x);
+            gap=min(gap,arc(ray,join,tip-eye,bolt.y));
+            gap=min(gap,1.6*arc(ray,join,fork,bolt.z));
+            float width=max(.004,length(eye)*.00135);
+            float wire=exp(-gap*gap/(width*width));
+            vec3 volts=vec3(.34,.49,1.5)*exp(-gap*36.);
+            volts+=vec3(3.2,3.5,4.)*wire;
+            color+=volts*bolt.w*cool;
+        }
+        fragColor=vec4(color,1.-through)*reach;
+    }
+
+Fittings IoHops
+    func fragment [] -> GLSL none {
+        float t=ubo.time;
+        float mask=0.;
+        vec3 c=vec3(0.);
+        if (part.x<.5) {
+            vec2 p=pos.xy;
+            float drift=clouds(p*.43+vec2(t*.23,-t*.13));
+            float curl=clouds(.86*p+drift*.68-t*.16);
+            float crack=fracture(p*.56+drift*.66+.24*curl);
+            float vein=exp(-9.*crack);
+            float fire=smoothstep(.37,.78,drift+.47*curl-.11);
+            fire=max(fire,.84*vein+.23*curl);
+            fire+=.32*exp(-uv.y*.86);
+            float ash=noise(4.1*p+.45*curl);
+            vec3 coal=vec3(.24,.018,.009)*(.38+.68*ash);
+            c=mix(coal,vec3(1.47,.117,.004),fire);
+            c+=vec3(1.37,.83,.086)*pow(fire,3.)*(.48+.67*ash);
+            vec3 car=ubo.model[3].xyz;
+            float r=distance(car.xy,p);
+            float hit=1.-smoothstep(.5,1.86,car.z);
+            float wave=exp(-abs(r+car.z*3.-1.8)*2.4);
+            c+=hit*vec3(3.3,1.76,.39)*(wave+exp(-.23*r*r));
+            float shore=smoothstep(0.,3.,part.z-abs(uv.x));
+            c=mix(crust(p)*.79,c,shore);
+            mask=shore*min(.92,.59*fire+hit*wave);
+        } else {
+            vec3 lamp=part.y>0. ? vec3(1.,.39,.012)
+                : vec3(.021,.73,1.);
+            float x=abs(uv.x);
+            float y=uv.y;
+            float cell=abs(fract(x*.5)-.5);
+            float edge=1.-smoothstep(.46,.499,cell);
+            float pulse=.79+.21*sin(t*7.+part.z*1.62);
+            float lit=0.;
+            c=vec3(.081,.091,.14)*(.79+.28*noise(pos.xy*23.));
+            if (part.x<1.5) {
+                c*=.46+edge*.41;
+                c+=vec3(.22,.25,.31)*exp(-42.*abs(y-.41));
+                c+=vec3(.59,.058,.007)*exp(-pos.z*1.36);
+                float vent=abs(fract(y*4.)-.5);
+                lit=edge*(1.-smoothstep(.084,.13,abs(y-.21)));
+                lit+=.31*step(.64,y)*step(cell,.39)*step(vent,.1);
+            } else if (part.x<2.5) {
+                c+=lamp*.77*step(.5,fract(x*.73+y*.43));
+                lit=1.-smoothstep(.21,.31,y);
+            } else if (part.x<3.5) {
+                c*=1.+.63*cos(uv.x*1.57);
+                float h=y-.32*abs(part.z);
+                lit=smoothstep(.24,.31,fract(h*1.08));
+                lit*=smoothstep(.09,.31,y)*step(y,4.76);
+                lit+=step(4.92,y);
+            } else {
+                lit=smoothstep(0.,.16,min(y,1.-y));
+                lit*=1.-.94*step(5.46,x)*step(x,5.73);
+            }
+            c+=lamp*lit*(1.12+1.15*pulse);
+            mask=lit*.88;
+        }
+        fragColor=vec4(c+.46*paper(),1.-mask);
+    }

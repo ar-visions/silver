@@ -5,6 +5,8 @@ RaceLight IceShelf
     mutable tint : vec4f
     attrib color : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib landscape : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
     attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
@@ -67,48 +69,13 @@ RaceLight IceShelf
         vec2 frame = ubo.flight.xy;
         vec2 p = vec2((uv.x-.5)*frame.x, (1.-uv.y)*frame.y);
         vec2 sky = vec2(p.x,(.327-uv.y)*frame.y)/720.;
-        float x = sky.x;
-        float y = sky.y;
-        vec3 c = vec3(.026,.047,.124);
-        vec3 blue = vec3(.22,.54,.91);
-        float light = exp(-3.*abs(x-.51));
-        float evening = exp(-4.*abs(x+.52));
-        if (y>-.014) {
-            float dust = clouds(sky*vec2(3.,9.));
-            float wisp = y-.23-.15*x+.19*(dust-.5);
-            float nebula = exp(-66.*wisp*wisp)*dust;
-            c += vec3(.11,.15,.33)*nebula*clouds(sky*21.);
-            c += vec3(.2,.45,.73)*exp(-9.*abs(y));
-            c += vec3(.86,.93,1.)*(stars(sky*64.)+.6*stars(sky*129.));
-            vec2 a = (sky-vec2(-.53,-.055))/.359;
-            float r = length(a);
-            c += vec3(.8,.48,.32)*exp(-20.*abs(1.-r))*.28;
-            if (r<1.) {
-                vec3 n = vec3(a.x,-sqrt(1.-r*r),a.y);
-                vec3 j = planet(vec3(-n.x,n.y,n.z));
-                float glow = pow(r,31.);
-                j = mix(j,vec3(.08,.145,.29),.35);
-                j += vec3(.71,.63,.54)*glow*(.7+.35*a.x);
-                c = mix(c,j,smoothstep(0.,.004,1.-r));
-            }
-            c += vec3(.36,.55,.69)*exp(-11.*abs(y))*(.37+light);
-            c += vec3(.85,.66,.52)*exp(-23.*abs(y))*evening;
-            for (int i=0; i<3; i++) {
-                float f = float(i);
-                vec2 k = vec2(x*(7.+4.*f),f*8.51);
-                float mass = clouds(k);
-                float crest = abs(mass-.39)*.17;
-                crest += .014*clouds(k*7. + 3.1)-f*.009;
-                crest *= .44+smoothstep(.16,.8,abs(x));
-                float snow = clouds(k*vec2(6.,1.)+vec2(y*31.,y*50.));
-                float ridge = smoothstep(.0,.0025,crest-y);
-                vec3 rock = vec3(.12,.24,.42)+blue*snow*.68;
-                rock += vec3(.51,.71,.84)*exp(-200.*abs(y-crest));
-                rock += vec3(.28,.19,.17)*evening;
-                c = mix(c,rock*(1.03-.25*f),ridge);
-            }
-        }
-        if (y<0.) {
+        vec3 c=texture(landscape,uv).rgb;
+        float y=.379-uv.y;
+        vec3 blue=vec3(.22,.54,.91);
+        float light=exp(-3.*abs(sky.x-.51));
+        float evening=exp(-4.*abs(sky.x+.52));
+        bool volcanic=ubo.strike.x>.5;
+        if (y<0. && ubo.strike.y<.5) {
             vec3 v = normalize(ray);
             vec3 hit = ubo.eye.xyz - v*ubo.eye.z/min(-.02,v.z);
             vec2 q = hit.xy;
@@ -127,6 +94,15 @@ RaceLight IceShelf
             ice += vec3(.25,.53,.65)*light*exp(y*2.6);
             ice += vec3(.51,.24,.2)*evening*exp(y*3.9);
             ice *= .59+.66*snow+.4*(rough-.5)+.16*(grain-.5);
+            vec2 shore=vec2(uv.x,.83-uv.y)+.017*ripple;
+            vec3 peaks=texture(landscape,max(vec2(0.),shore)).rgb;
+            peaks*=1.-smoothstep(.65,.83,uv.y);
+            if (volcanic) {
+                ice=crust(q*4.)*(.56+.41*haze);
+                ice+=vec3(.31,.11,.015)*exp(5.*y)*snow;
+                ice+=vec3(1.14,.38,.031)*crack*pow(snow,3.);
+            }
+            ice+=peaks*(.12+.31*haze);
             vec3 localHit = hit-ubo.car[3].xyz;
             vec2 car = (transpose(mat3(ubo.car))*localHit).xy;
             vec2 shade = car/vec2(2.15,3.16);
@@ -139,17 +115,23 @@ RaceLight IceShelf
             fade *= smoothstep(0.,114.,p.y);
             ice *= 1.-ghost.a*fade*.65;
             ice += ghost.rgb*fade*vec3(.89,.96,1.);
-            vec2 exhaust = (abs(car)-vec2(.7,3.1))/vec2(.46,.8);
+            vec2 exhaust = abs(car)-abs(ubo.exhaust.xy);
+            exhaust/=vec2(.46,.8);
             if (car.y<0.) {
                 float heat = exp(-dot(exhaust,exhaust));
                 ice += vec3(.41,.02,.12)*heat*sheen;
             }
-            ice += vec3(.41,.76,1.)*crack*(.07+.42*snow);
-            ice += vec3(.3,.61,.77)*pow(snow,5.)*rough;
-            ice += vec3(.15,.35,.56)*haze;
-            c = mix(c,ice,smoothstep(0.,.004,-y));
+            if (!volcanic) {
+                ice+=vec3(.41,.76,1.)*crack*(.07+.42*snow);
+                ice+=vec3(.3,.61,.77)*pow(snow,5.)*rough;
+                ice+=vec3(.15,.35,.56)*haze;
+            }
+            c=mix(c,ice,smoothstep(0.,.097,-y));
         }
         c *= 1.-.33*smoothstep(.65,1.08,length(sky));
+        float side=1.-smoothstep(345.,523.,.5*frame.x-p.x);
+        float top=smoothstep(126.,230.,frame.y-p.y);
+        c*=1.-.84*side*(1.-top);
         if (p.y<175.) c = dock(c,p);
         fragColor = vec4(c,1.);
     }

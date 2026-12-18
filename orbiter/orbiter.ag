@@ -2461,6 +2461,7 @@ element orbiter : trinity # implements compiler
     func desk_pop_quit [ :: o: orbiter ] -> none
     func desk_pop_do []
     func theme_set [ nm: string ]
+    func qf_menu [] -> PopMenu
     func qf_items [] -> vec PopItem
     func qf_do [ act: string ]
     func qf_bottom_up [ rows: vec PopItem ] -> vec PopItem

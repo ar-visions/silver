@@ -86,10 +86,10 @@ class Sight
             last = tile.first + tile.count
         if [ !normal ] return
         normal.run_n = spans.count/3
-        mirror.run_n = normal.run_n
+        if [ mirror ] mirror.run_n = normal.run_n
         if [ !normal.run_n ] return
         normal.runs = @spans[ 0 ]
-        mirror.runs = normal.runs
+        if [ mirror ] mirror.runs = normal.runs
 
 expect func t_sight [] -> bool
     field : IceField [ net: Canyon [], mesh: IceMesh [ stride: 8 ] ]

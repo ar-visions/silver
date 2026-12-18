@@ -567,6 +567,133 @@ func orbiter.task_els [] -> Elements
     task_easing = moving
     return t
 
+PopItem QuickMatch
+    public file : path
+    public paths : Elements
+    public extra : f32
+
+    func fit [ cv: Canvas, wide: f32, unit: f32 ] -> f32
+        font : 'fonts/BarlowCondensed-Regular.ttf'
+        title : shared_font[ cv, font, label_px[ cv, 18 ] ]
+        detail : shared_font[ cv, font, label_px[ cv, 16 ] ]
+        # The name starts at 52 px and the gap takes 20 px.
+        start : f32 [ 72.0 * unit ]
+        right : f32 [ 12.0 * unit ]
+        room : f32 [ max[ 1.0, wide - start - right ] ]
+        full : '{file}'
+        cv.set_font[ detail ]
+        path_w : cv.measure_text[ full ].w
+        cv.set_font[ title ]
+        name_w : cv.measure_text[ label ].w
+        if [ name_w + path_w > room ]
+            cv.set_font[ detail ]
+            tail : cv.measure_text[ file.filename[] ].w
+            cap : min[ room * 0.35, max[ room * 0.2, room - tail ] ]
+            cv.set_font[ title ]
+            label = cv.text_ellipsis[ label, cap ]
+            name_w = cv.measure_text[ label ].w
+        cv.set_font[ detail ]
+        left : f32 [ start + name_w ]
+        step : f32 [ round[ 19.0 * unit ] ]
+        lines : vec string []
+        avail : f32 [ room - name_w ]
+        if [ path_w <= avail ] lines.push[ full ]
+        el
+            at : i32 [ 0 ]
+            while [ at < full.count ]
+                cut : at
+                slash : at
+                used : f32 [ 0.0 ]
+                while [ cut < full.count ]
+                    end : utf8_next[ full, cut ]
+                    part : full.mid[ cut, end - cut ]
+                    used += cv.measure_text[ part ].w
+                    if [ used > avail && cut > at ] break
+                    if [ part == "/" && cut > at ] slash = end
+                    cut = end
+                if [ cut < full.count && slash > at ] cut = slash
+                lines.push[ full.mid[ at, cut - at ] ]
+                at = cut
+        end_dir : i32 [ full.rindex_of[ '/' ] ]
+        # App results already point at the module folder.
+        if [ icon == 'play' || (icon == 'app' && file.is_dir[]) ]
+            end_dir = full.count
+        prefix : full.mid[ 0, max[ 0, end_dir ] ]
+        begin_dir : i32 [ prefix.rindex_of[ '/' ] + 1 ]
+        paths = Elements []
+        high : f32 [ max[ pop_item_h[ a ], step * lines.count + 8.0 ] ]
+        extra = high - pop_item_h[ a ]
+        y : f32 [ (high - step * lines.count) * 0.5 ]
+        offset : i32 [ 0 ]
+        for [ row: string ] in lines
+            limit : i32 [ offset + row.count ]
+            while [ offset < limit ]
+                lit : offset >= begin_dir && offset < end_dir
+                next : (offset < begin_dir) ? begin_dir
+                    : ((lit) ? end_dir : limit)
+                cut : min[ next, limit ]
+                word : full.mid[ offset, cut - offset ]
+                tail : full.mid[ cut, limit - cut ]
+                inset : right + cv.measure_text[ tail ].w
+                ar : 'l{left}px t{y}px r{inset}px h{step}px'
+                paths[ 'path{offset}' ] = QuickPath [ label: word,
+                    selected: lit, area: Region [ ar ] ]
+                offset = cut
+            y += step
+        cv.set_font[ null ]
+        return left + path_w + right
+
+HomeLabel QuickPath
+    no_cache : true
+    user_events : false
+    style : CSS {
+        layers.face:
+            label_align: 1.0 0.5
+            label_color: #c3bfde99
+            label_size: 16
+        :selected
+            layers.face:
+                label_color: #c3bfde
+    }
+
+PopMenu QuickFind
+    func render [] -> Elements
+        rows : super.render[]
+        y : f32 [ 0.0 ]
+        for [ i: i32 0, i < items.count, i += 1 ]
+            it : items[ i ]
+            row : rows[ 'row{i}' ]
+            hit : it inherits QuickMatch
+            h : pop_item_h[ it ]
+            if [ hit && hit.file ]
+                row.elements = hit.paths
+                h += hit.extra
+            el row.elements = Elements []
+            row.area = Region [ 'l0 t{y}px r0 h{h}px' ]
+            if [ it.field ]
+                field : rows[ 'field' ]
+                field.area = Region [ 'l50px b38px r8px h30px' ]
+            y += h
+        return rows
+
+func orbiter.qf_menu [] -> PopMenu
+    if [ !qf_on || !bounds ] return null
+    rows : qf_items[]
+    unit : ux_unit[ ux ]
+    wide : f32 [ 420.0 * unit ]
+    high : pop_height[ rows ]
+    for [ it: PopItem ] in rows
+        hit : it inherits QuickMatch
+        if [ !hit || !hit.file ] continue
+        wide = max[ wide, hit.fit[ ux.screen, bounds.w, unit ] ]
+        high += hit.extra
+    wide = min[ bounds.w, ceil[ wide ] ]
+    y : f32 [ bounds.h - task_h[] - high - 4.0 ]
+    return QuickFind [ items: rows,
+        area: Region [ 'l0 t{y}px w{wide}px h{high}px' ],
+        pick: lambda qf_pick[ a ], enter: lambda qf_enter[ a ],
+        quit: lambda qf_quit[ a ] ]
+
 # quick find: its words, then the windows, apps and files they
 # name (the navigator's index), then the whole navigator
 func orbiter.qf_items [] -> vec PopItem
@@ -577,23 +704,29 @@ func orbiter.qf_items [] -> vec PopItem
         if [ pane_empty[ pi ] ] continue
         lb : string task_label[ pi ]
         if [ q.count > 0 && lb.lcase[].index_of[ q ] < 0 ] continue
-        out.push[ PopItem [ icon: 'app', label: lb, act: 'w:{pi}' ] ]
+        av : task_av[ pi ]
+        ed : pane_at[ pi ]
+        src : (av) ? inst_reg[].app_dir[ av ]
+            : ((ed && pane_home[ pi ].count == 0) ? ed.src : null)
+        out.push[ QuickMatch [ icon: 'app', label: lb,
+            file: (src) ? resolve_local[ src ] : null,
+            act: 'w:{pi}' ] ]
         nw += 1
     if [ q.count == 0 ] return qf_bottom_up[ out ]
     na : i32 [ 0 ]
     for [ ae: AppEntry ] in app_entries[]
         if [ na >= 5 ] break
         if [ !ae.name || ae.name.lcase[].index_of[ q ] < 0 ] continue
-        out.push[ PopItem [ icon: 'play', label: ae.name,
-                            act: 'a:{ae.name}' ] ]
+        out.push[ QuickMatch [ icon: 'play', label: ae.name,
+            file: ae.file, act: 'a:{ae.name}' ] ]
         na += 1
     if [ nav ]
         nf : i32 [ 0 ]
         for [ f: string ] in nav.index_search[ qf_text ]
             if [ nf >= 8 ] break
             fp : path f
-            out.push[ PopItem [ icon: 'files', label: fp.filename[],
-                                act: 'f:{f}' ] ]
+            out.push[ QuickMatch [ icon: 'files', label: fp.filename[],
+                file: fp, act: 'f:{f}' ] ]
             nf += 1
     out.push[ PopItem [ icon: 'magnify', label: 'Show all in navigator',
                         act: 'all' ] ]

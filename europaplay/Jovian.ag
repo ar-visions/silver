@@ -1,0 +1,245 @@
+extend europaplay
+
+# The disk samples the nearest clouds at 470 m per pixel.
+RaceLight CloudRelief
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib disk : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        disk=a_pos.xy;
+        gl_Position=vec4(disk,0.,1.);
+    }
+
+    # X and Y use independent Perlin gradients.
+    func gust [ cell: vec2f, f: vec2f ] -> FragGLSL vec2f {
+        vec3 h=fract(cell.xyx*vec3(.1031,.11369,.13787));
+        h+=dot(h,h.yzx+19.19);
+        vec2 a=6.2831853*fract((h.xx+h.yz)*h.zy);
+        return cos(a)*f.x+sin(a)*f.y;
+    }
+
+    func perlin [ p: vec2f ] -> FragGLSL vec2f {
+        vec2 i=floor(p),f=fract(p);
+        vec2 w=f*f*f*(f*(f*6.-15.)+10.);
+        vec2 x=vec2(1.,0.),y=x.yx;
+        vec2 a=mix(gust(i,f),gust(i+x,f-x),w.x);
+        vec2 b=mix(gust(i+y,f-y),gust(i+1.,f-1.),w.x);
+        return mix(a,b,w.y);
+    }
+
+    func eddy [ p: vec2f, centre: vec2f, radius: float, spin: float ]
+        -> FragGLSL vec2f {
+        vec2 q=p-centre;
+        vec2 r=q/radius;
+        r+=.32*perlin(1.36*r+.002*centre);
+        float t=spin*exp(-dot(r,r));
+        return centre+mat2(cos(t),sin(t),-sin(t),cos(t))*q;
+    }
+
+    # Wind moves the cloud layers along X and Y in km.
+    func fragment [] -> GLSL none {
+        vec2 p=960.*disk/max(.002,1.-dot(disk,disk));
+        vec2 jet=perlin(p/620.);
+        vec2 wind=perlin(p/215.+.56*jet+vec2(7.5,-2.8));
+        vec2 fold=perlin(p/82.+.45*wind);
+        vec2 q=p+270.*jet+96.*wind+23.*fold;
+        q=eddy(q,vec2(-370.,495.),320.,3.9);
+        q=eddy(q,vec2(690.,-240.),493.,-4.6);
+        q=eddy(q,vec2(-815.,-372.),565.,4.4);
+        q=eddy(q,vec2(32.,-72.),193.,-3.5);
+        q=eddy(q,vec2(-123.,943.),267.,-3.1);
+        q=eddy(q,vec2(204.,295.),127.,3.8);
+        q=eddy(q,vec2(-1002.,170.),188.,-3.3);
+        float belt=q.x+.41*q.y+103.*sin(.006*q.y);
+        belt=sin(belt*.012+1.7*noise(q*.0041));
+        float loft=.5+.34*belt+.28*wind.x+.2*fold.y;
+        vec2 cell=p+12.*fold+18.*wind;
+        vec2 turn=mat2(.8,.6,-.6,.8)*cell;
+        float banks=.52*noise(cell/61.)+.31*noise(turn/30.+3.1);
+        banks+=.17*noise(cell/15.+5.8);
+        float mass=banks+.095*loft+.11*wind.y;
+        float puff=smoothstep(.48,.94,mass)*(.54+.46*loft);
+        float top=3.+11.*loft+4.*banks+(15.+5.*wind.x)*puff;
+        top+=1.35*noise(turn/10.);
+        q+=167.*(vec2(clouds(q/196.),clouds(q/211.+9.))-.5);
+        q+=26.*(vec2(clouds(q/33.),clouds(q/34.+16.))-.5);
+        float band=q.x+.41*q.y+103.*sin(.006*q.y);
+        vec2 flow=vec2(band,q.y);
+        float curl=clouds(flow*vec2(.019,.0048));
+        float silk=clouds(flow*vec2(.107,.012)+3.8*curl);
+        float mist=clouds(flow*vec2(.35,.083)+2.8*silk);
+        float front=.33*belt+.72*(curl-.5)+.085*(silk-.5);
+        front+=.18*wind.x+.14*fold.y;
+        float cream=smoothstep(-.36,.43,front+.22*(mist-.5));
+        float tint=.72*cream+.47*(silk-.5)+.26*(mist-.5);
+        float wisp=.45*(silk-.48)+.32*(mist-.48);
+        wisp+=.55*(clouds(p*.085)-.48)+.4*(clouds(p*.35)-.48);
+        fragColor=vec4(top/52.,tint+.19*curl,puff,.5+wisp);
+    }
+
+SeaPass CloudOrbit
+    mutable parity : f32
+    attrib billows : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ],
+        volume: true ]
+
+    func weather [ p: vec2f ] -> FragGLSL vec4f {
+        vec2 disk=p/(480.+sqrt(230400.+dot(p,p)));
+        return textureLod(color,.5+.5*disk,0.);
+    }
+
+    # Positive Z is height above the lowest layer, in km.
+    func distance_km [ down: float, height: float ] -> FragGLSL float {
+        float h=400.-height;
+        float b=70311.*down;
+        float c=h*(140622.-h);
+        return c/(b+sqrt(max(0.,b*b-c)));
+    }
+
+    func fragment [] -> GLSL none {
+        float band=floor(4.*uv.y);
+        float phase=.78539816*(2.*band+ubo.parity);
+        vec2 cycle=vec2(cos(phase),sin(phase));
+        float lon=6.28318531*((uv.x-.5)*8192./8191.);
+        float tilt=1.57079633*(fract(4.*uv.y)*2048.-.5)/2047.;
+        float down=sin(tilt);
+        vec2 ray=vec2(sin(lon),cos(lon))*cos(tilt);
+        vec3 haze=vec3(.69,.685,.714);
+        float edge=smoothstep(.071,.108,down);
+        vec3 gas=mix(vec3(.14,.26,.47),haze,edge)*edge;
+        if (down<=.1066) {
+            fragColor=vec4(gas,1.);
+            return;
+        }
+        float top=distance_km(down,52.);
+        float base=distance_km(down,0.);
+        vec2 eye=1.45*cycle;
+        vec2 wind=vec2(cycle.y,-cycle.x)*3.2;
+        vec2 p=ray*base+eye;
+        vec2 stepXY=ray*(top-base)+wind;
+        vec2 sun=vec2(-.937,.349);
+        vec3 clay=vec3(.59,.378,.249);
+        vec3 ice=vec3(.896,.836,.769);
+        vec3 cloud=vec3(0.);
+        float transmission=1.;
+        float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,
+            vec2(.06711056,.00583715))));
+        for (int i=0; i<56; ++i) {
+            float h=52.-float(i)-jitter;
+            vec2 hit=p+stepXY*(h/52.);
+            vec4 layer=weather(hit);
+            float depth=layer.r*52.-h;
+            if (depth< -4.) continue;
+            vec3 xyz=vec3(hit,h);
+            vec4 lump=textureLod(billows,xyz/391.,0.)-.5;
+            vec4 fine=textureLod(billows,xyz/107.+.017*lump.xyz,0.)-.5;
+            float scatter=lump.r*3.3+fine.g*1.7;
+            depth+=scatter*(.32+.26*layer.b);
+            float opacity=.56*smoothstep(-2.5,3.,depth);
+            if (opacity<.001) continue;
+            float shadow=0.;
+            float reach=2.4;
+            for (int j=0; j<9; ++j) {
+                float other=weather(hit+sun*reach).r*52.;
+                float diff=other-h-.268*reach;
+                float width=3.+.083*reach;
+                shadow+=smoothstep(-width,width,diff);
+                reach*=1.64;
+            }
+            float light=.78*exp(-.39*shadow);
+            float ambient=.36+.24*layer.r;
+            float fluff=smoothstep(-.6,1.2,scatter);
+            vec3 tint=mix(clay,ice,layer.g);
+            tint=mix(tint,vec3(.99,.97,.95),layer.b);
+            vec3 shade=vec3(.74,.824,1.)*ambient;
+            shade+=vec3(1.,.936,.845)*light*(.91+.23*fluff);
+            shade*=.64+.72*layer.a;
+            cloud+=tint*shade*(transmission*opacity);
+            transmission*=1.-opacity;
+            if (transmission<.018) break;
+        }
+        cloud+=clay*transmission;
+        float fog=1.-exp(-.00032*max(0.,base-370.));
+        fog=max(fog,1.-smoothstep(.1066,.154,down));
+        fragColor=vec4(mix(cloud,haze,fog),1.);
+    }
+
+# Each texture holds four 8192 by 2048 pixel panoramas.
+class JovianClouds
+    public even : Render
+    public odd : Render
+
+    func bake [ w: Window, maps: map Au[string], phase: f32 ] -> Render
+        layer : CloudOrbit [ vk: w.vk, name: 'orbit-clouds',
+            parity: phase ]
+        screen : Model [ w: w, vk: w.vk, s: layer, cull_none: true,
+            samplers: maps ]
+        atlas : Render [ vk: w.vk, w: w, width: 8192, height: 8192,
+            tag: 'jupiter', models: [ screen ] ]
+        atlas.draw[]
+        atlas.seal[]
+        return atlas
+
+    func sky [ w: Window ] -> map Au[string]
+        if [ !even ]
+            shape : CloudRelief [ vk: w.vk, name: 'cloud-relief' ]
+            # Alpha stores fine lighting across each cloud.
+            quad : Model [ w: w, vk: w.vk, s: shape, cull_none: true,
+                blend: BlendState [] ]
+            disk : Render [ vk: w.vk, w: w, width: 4096, height: 4096,
+                tag: 'relief', models: [ quad ] ]
+            disk.draw[]
+            disk.seal[]
+            maps : map Au[string] [ 'color': disk.color,
+                'normal': plume_noise[ w ] ]
+            even = bake[ w, maps, 0 ]
+            odd = bake[ w, maps, 1 ]
+        return map Au[string] [ 'color': even.color,
+            'normal': odd.color ]
+
+RaceLight OrbitSky
+    attrib early : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib late : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        vec4 v=inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray=transpose(mat3(ubo.view))*v.xyz;
+        gl_Position=vec4(a_pos.xy,.999999,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=normalize(ray);
+        v.xz=mat2(.6,.8,-.8,.6)*v.xz;
+        v.yz=mat2(.98,-.199,.199,.98)*v.yz;
+        float down=-v.z;
+        vec2 dust=vec2(dot(v,vec3(.46,.21,.86)),v.x);
+        float f=clouds(dust*6.);
+        float lane=exp(-18.*dust.x*dust.x);
+        vec3 night=vec3(.006,.009,.027);
+        night+=vec3(.049,.073,.164)*f*f*(1.+lane*2.);
+        float points=stars(v.xy*87.)*abs(v.z);
+        points+=stars(v.xz*96.)*abs(v.y);
+        points+=stars(v.yz*105.)*abs(v.x);
+        night+=vec3(.77,.865,1.)*points*(1.+lane);
+        if (down>.071) {
+            float t=ubo.time;
+            float phase=mod(t*.25,8.);
+            float pair=floor(phase*.5);
+            float blend=phase-2.*pair;
+            float a=mod(pair+step(1.,blend),4.);
+            float u=fract(.5+atan(v.x,v.y)*.15915494+.0018*t);
+            float y=asin(min(down,1.))*.63661977;
+            vec2 p=(vec2(u*8191.,y*2047.)+.5)/8192.;
+            vec3 l=textureLod(early,p+vec2(0.,a*.25),0.).rgb;
+            vec3 r=textureLod(late,p+vec2(0.,pair*.25),0.).rgb;
+            vec3 lit=mix(r,l,abs(1.-blend));
+            night=lit+night*(1.-smoothstep(.071,.092,down));
+        }
+        fragColor=vec4(night,1.);
+    }

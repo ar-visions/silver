@@ -137,11 +137,93 @@ struct RailEnd
 
 FIELD_STEPS : i32 [ 12 ]
 
-# Part Q is 556 mm high with a 365 mm opening.
+# Keep 46.5 mm of clearance above and below the lens.
 CHANNEL_TOP : f32 [ 0.212 ]
-CHANNEL_BASE : f32 [ -0.344 ]
-LENS_Z : f32 [ -0.125 ]
-LENS_SPAN : f32 [ 0.136 ]
+CHANNEL_DEPTH : f32 [ 0.291 ]
+CHANNEL_BASE : f32 [ -0.48 ]
+LENS_Z : f32 [ -0.1305 ]
+LENS_SPAN : f32 [ 0.408 ]
+
+CHANNEL_RIM : i32 [ 12 ]
+END_INSET : f32 [ 0.40 ]
+
+func road_section [] -> vec vec2f
+    # Distance across X and relief along Z in metres.
+    return vec vec2f [] [
+        vec2f [ 0, CHANNEL_BASE ], vec2f [ 0, -0.381 ],
+        vec2f [ CHANNEL_DEPTH, -0.381 ],
+        vec2f [ CHANNEL_DEPTH, -0.351 ],
+        vec2f [ 0.045, -0.351 ],
+        vec2f [ 0, LENS_Z - 0.5*LENS_SPAN ],
+        vec2f [ 0, LENS_Z + 0.5*LENS_SPAN ],
+        vec2f [ 0.046, 0.09 ], vec2f [ 0.128, 0.102 ],
+        vec2f [ CHANNEL_DEPTH, 0.102 ],
+        vec2f [ CHANNEL_DEPTH, 0.12 ],
+        vec2f [ 0, 0.12 ], vec2f [ 0, CHANNEL_TOP ],
+        vec2f [ 0.11, 0.242 ], vec2f [ 0.217, 0.224 ],
+        vec2f [ 0.28, 0.157 ], vec2f [ 0.8, 0.119 ],
+        vec2f [ 1.3, 0.089 ], vec2f [ 1.65, 0.076 ],
+        vec2f [ 1.7, 0.096 ], vec2f [ 1.82, 0.084 ],
+        vec2f [ 1.9, 0.04 ], vec2f [ 1.92, -0.046 ],
+        vec2f [ 2.03, -0.046 ], vec2f [ 2.08, 0.02 ],
+        vec2f [ 2.48, 0.016 ], vec2f [ 2.77, 0.01 ],
+        vec2f [ 2.85, 0.04 ], vec2f [ 2.92, 0 ],
+        vec2f [ 2.97, -0.085 ], vec2f [ 3.02, -0.085 ],
+        vec2f [ 3.05, -0.057 ], vec2f [ 3.15, -0.057 ],
+        vec2f [ 3.18, -0.085 ], vec2f [ 3.23, -0.085 ],
+        vec2f [ 3.28, 0 ], vec2f [ 3.35, 0.04 ],
+        vec2f [ 3.42, 0.008 ], vec2f [ 3.72, 0 ],
+        vec2f [ 4, 0 ], vec2f [ 4, 0 ] ]
+
+# Sweep the same steel and lens across an exposed end.
+func deck_end [ metal: IceMesh, lane: RaceLine, d: f32, way: f32,
+    cuts: vec vec2f, slab: IceMesh, first: i32, cols: i32 ]
+    p : lane.point[ d ]
+    p.z = lane.floor_z[ d ]
+    v : lane.floor_direction[ d ]
+    frame : lane.profile[ d ]
+    pull : field_pull[ lane, d ]
+    tag : 40 + 10*GRAPHITE
+    prev : i32 -1
+    for [ i: i32 0, i <= cols, i += 1 ]
+        k : first + i*2
+        x : PLASMA_X*(2.0*i/cols - 1)
+        if [ slab != metal ] x = slab.vertices[ k*slab.stride + 3 ]
+        z : frame.y + x*sin[ frame.x ] + plasma_rise[ x, pull, frame ]
+        at : across[ p, v, x*cos[ frame.x ], z ]
+        # Six lit cells span the full opening.
+        run : BAY_Y*(0.5 + x/(2*PLASMA_X))
+        start : metal.vertex[ slab.position[ k+1 ],
+            tag + CHANNEL_BASE - CHANNEL_TOP, run ]
+        for [ j: i32 0, j <= CHANNEL_RIM, j += 1 ]
+            cut : cuts[ j ]
+            u : cut.y - CHANNEL_TOP
+            q : vec3f [ at.x + way*v.x*cut.x, at.y + way*v.y*cut.x,
+                at.z + cut.y + way*v.z*cut.x ]
+            metal.vertex[ q, tag + u, run ]
+        # The return bevel shows the light from above.
+        for [ j: i32 0, j < 4, j += 1 ]
+            y : 0.023 + 0.108*j
+            u : (j == 1 || j == 2) ? LENS_Z - CHANNEL_TOP : 0.0
+            q : vec3f [ at.x + way*v.x*y, at.y + way*v.y*y,
+                at.z + CHANNEL_TOP + way*v.z*y - 0.043*j ]
+            metal.vertex[ q, tag + u, run ]
+        last : metal.vertex[ slab.position[ k ], tag + 0.16, run ]
+        if [ prev >= 0 ]
+            for [ j: i32 1, j <= last - start, j += 1 ]
+                a : prev + j
+                b : start + j
+                metal.quad[ a - 1, a, b, b - 1 ]
+        prev = start
+
+func pad_deck_run [] -> f32
+    return PAD_RUN + 1.5
+
+GRID_DECK : i32 [ -2 ]
+
+# Signed metres along track Y across the lap boundary.
+func grid_gap [ lane: RaceLine, d: f32 ] -> f32
+    return (d > lane.metres*0.5) ? d - lane.metres : d
 
 func field_width [ net: Canyon ] -> f32
     return (net.coil) ? PLASMA_X : RAIL_X
@@ -152,19 +234,21 @@ func channel_scale [ span: f32 ] -> f32
 # The return panels are shared by both routes.
 func light_run [ net: Canyon, lane: RaceLine, d: f32 ] -> f32
     if [ !lane.coil ] return d
-    fork : 14*round[ lane.fork/14 ]
+    # Snap pairs of panels at the start, fork and merge.
+    pair : 2*BAY_Y
+    fork : 14*round[ lane.fork/pair ]
     if [ d < lane.fork ] return fork*(d/lane.fork)
-    join : 14*round[ net.cave.merge/14 ]
+    join : 14*round[ net.cave.merge/pair ]
     if [ d < lane.merge ]
         part : (d - lane.fork)/(lane.merge - lane.fork)
         return between[ fork, join, part ]
-    end : 14*round[ net.cave.metres/14 ]
+    end : 14*round[ net.cave.metres/pair ]
     return between[ join, end,
         (d - lane.merge)/(lane.metres - lane.merge) ]
 
 # Banking starts before a corner. Signs follow the bend.
 func turn_side [ lane: RaceLine, d: f32 ] -> f32
-    if [ !lane.coil || d <= lane.fork ] return 0
+    if [ !lane.coil || (!lane.io && d <= lane.fork) ] return 0
     before : lane.direction[ d - 6 ]
     here : lane.direction[ d ]
     after : lane.direction[ d + 6 ]
@@ -179,6 +263,7 @@ class Glacier
     public rails : IceMesh
     public mounts : IceMesh
     public parts : Barrier
+    public items : vec TrackItem
 
     # A negative U marks the anchor in the metal mesh.
     func ring [ base: vec3f, v: vec3f, x: f32, y: f32, z: f32,
@@ -205,6 +290,43 @@ class Glacier
         ring[ base, v, x, 0, neck, 0.11, 0.23, 0.72 ]
         ring[ base, v, x, 0, z - 0.035, 0.16, 0.30, 0.84 ]
         ring[ base, v, x, 0, z + 0.04, 0.14, 0.30, 1.0 ]
+
+    # Two shoes under the deck share a foot in the valley.
+    func pier [ lane: RaceLine, d: f32, hand: f32 ]
+        p : lane.point[ d ]
+        v : lane.floor_direction[ d ]
+        s : rift_station[ lane, d ]
+        cut : rift_section[ s, hand ]
+        x : hand*cut.y*0.58
+        foot : rift_relief[ s, x, cut ]
+        stem : hand*(RAIL_X - 0.8)
+        ring[ p, v, x, 0, foot - 6, 2.15, 2.85, 0 ]
+        ring[ p, v, x, 0, foot + 1.25, 2.15, 2.85, 0.14 ]
+        ring[ p, v, x, 0, foot + 2, 1.24, 1.88, 0.25 ]
+        ring[ p, v, stem, 0, -9, 0.88, 1.43, 0.71 ]
+        ring[ p, v, stem, 0, -8.3, 1.19, 1.74, 0.82 ]
+        ring[ p, v, stem, 0, -7.9, 1.19, 1.74, 1 ]
+        for [ way: i32 -1, way <= 1, way += 2 ]
+            at : d + 5*way
+            q : lane.point[ at ]
+            axis : lane.floor_direction[ at ]
+            bank : lane.profile[ at ]
+            top : hand*(RAIL_X - 2.1)
+            z : bank.y + top*sin[ bank.x ]
+            z += field_rise[ top, field_pull[ lane, at ] ]
+            top *= cos[ bank.x ]
+            ring[ p, v, stem, way*0.62, -8.2, 1, 0.95, 0 ]
+            ring[ p, v, stem, way*0.85, -7.6, 0.86, 0.88, 0.24 ]
+            ring[ q, axis, top, 0, z - 1, 0.53, 0.92, 0.72 ]
+            first : mounts.vertices.count
+            ring[ q, axis, top, 0, z - 0.7, 1.48, 1.28, 0.83 ]
+            ring[ q, axis, top, 0, z - 0.21, 1.48, 1.28, 1 ]
+            slope : cross_slope[ top, bank, field_pull[ lane, at ] ]
+            data : mounts.vertices
+            for [ i: first, i < data.count, i += mounts.stride ]
+                xloc : (data[ i ] - q.x)*axis.y
+                xloc -= (data[ i+1 ] - q.y)*axis.x
+                data[ i+2 ] += (xloc - top)*slope
 
     func seal [ end: RailEnd ]
         j : end.metal
@@ -255,7 +377,7 @@ class Glacier
 
     # Negative V carries height within the field.
     func field [ p: vec3f, v: vec3f, left: f32, right: f32,
-        profile: vec2f, pull: f32, prev: i32 ] -> i32
+        profile: vec4f, pull: f32, dock: f32, prev: i32 ] -> i32
         c : cos[ profile.x ]
         s : sin[ profile.x ]
         width : field_width[ net ]
@@ -267,18 +389,16 @@ class Glacier
             h : BEAM_HALF_Z*((2.0*layer + 1.0)/FIELD_LAYERS - 1.0)
             for [ i: i32 0, i <= steps, i += 1 ]
                 x : between[ near, far, 1.0*i/steps ]
-                z : profile.y + x*s + field_rise[ x, pull ]
+                z : profile.y + x*s + plasma_rise[ x, pull, profile ]
                 level : h*c + BEAM_Z
                 shift : h*s
                 if [ net.coil ]
-                    taper : 1.0 - x*x/(width*width)
-                    lift : (0.17 + h*0.42)*taper
-                    level = lift*c
-                    shift = lift*s
-                    if [ i == 0 || i == steps ]
-                        span : (i == 0) ? left : right
-                        seat : LENS_Z + h*LENS_SPAN
-                        level += seat*channel_scale[ span ]
+                    span : (x < 0) ? left : right
+                    join : ease_in[ abs[ x ]/width ]
+                    join = max[ dock, join*channel_scale[ span ] ]
+                    seat : LENS_Z + h*LENS_SPAN
+                    level = between[ h*0.42, seat, join ]
+                    shift = 0
                 q : across[ p, v, x*c - shift, z + level ]
                 k : rails.vertex[ q, x, h - width ]
                 if [ prev >= 0 && i > 0 ]
@@ -288,7 +408,7 @@ class Glacier
 
     # Duplicate end rows keep panel types discrete.
     func shoulder [ p: vec3f, v: vec3f, side: f32, span: f32,
-        profile: vec2f, pull: f32, d: f32, kind: i32,
+        profile: vec4f, pull: f32, d: f32, kind: i32,
         cuts: vec vec2f, prev: i32 ] -> i32
         c : cos[ profile.x ]
         s : sin[ profile.x ]
@@ -299,10 +419,13 @@ class Glacier
         tag : 40 + 10*kind
         for [ i: i32 0, i < cuts.count, i += 1 ]
             cut : cuts[ i ]
-            x : start + cut.x*scale
+            # Keep the emitter channel and bevel unchanged.
+            run : cut.x
+            if [ run > CHANNEL_DEPTH ] run *= SIDE_SCALE
+            x : start + run*scale
             rise : field_rise[ x, pull ]
             u : cut.x
-            if [ i < 12 ]
+            if [ i < CHANNEL_RIM ]
                 rise = field_rise[ start, pull ]
                 u = cut.y - CHANNEL_TOP
             z : profile.y + side*x*s + rise + cut.y*scale
@@ -330,6 +453,64 @@ class Glacier
                 mounts.quad[ j - 1, j, k, k - 1 ]
         return first
 
+    func nearby_deck [ lane: RaceLine, d: f32 ] -> i32
+        limit : pad_deck_run[] + 3
+        if [ lane.coil && abs[ grid_gap[ lane, d ] ] <= limit ]
+            return GRID_DECK
+        if [ !items ] return -1
+        for [ i: i32 0, i < items.count, i += 1 ]
+            item : items[ i ]
+            if [ item.lane != lane || !item.arrows[] ] continue
+            if [ abs[ d - item.y ] <= limit ] return i
+        return -1
+
+    func deck_gap [ lane: RaceLine, d: f32, id: i32 ] -> f32
+        if [ id == GRID_DECK ] return grid_gap[ lane, d ]
+        return d - items[ id ].y
+
+    # Top and underside share the same track X and Y.
+    func bridge [ lane: RaceLine, at: f32, way: f32, id: i32,
+        prev: i32, cuts: vec vec2f ] -> i32
+        mesh : parts.metal
+        d : at + way*END_INSET
+        if [ d == lane.metres ] d = 0
+        p : lane.point[ d ]
+        p.z = lane.floor_z[ d ]
+        v : lane.floor_direction[ d ]
+        profile : lane.profile[ d ]
+        pull : field_pull[ lane, d ]
+        first : i32 [ mesh.vertices.count/mesh.stride ]
+        side : (id == GRID_DECK) ? 0.0 : items[ id ].x
+        face : i32 17
+        if [ id >= 0 && items[ id ].kind == PURPLE_ARROWS ] face = 19
+        top : vec3f [ face, side, id ]
+        base : vec3f [ face + 1, side, id ]
+        y : deck_gap[ lane, d, id ]
+        c : cos[ profile.x ]
+        s : sin[ profile.x ]
+        for [ i: i32 -17, i <= 17, i += 1 ]
+            x : i*0.5
+            trim : f32 0
+            if [ abs[ i ] == 16 ] x *= 0.975
+            if [ abs[ i ] == 17 ]
+                x = (i < 0) ? 0 - PLASMA_X : PLASMA_X
+                trim = CHANNEL_TOP
+            z : profile.y + x*s + plasma_rise[ x, pull, profile ]
+            q : across[ p, v, x*c, z + trim ]
+            k : mesh.ice[ q, x, y, top ]
+            q.z = p.z + z + CHANNEL_BASE
+            mesh.ice[ q, x, y, base ]
+            if [ prev < 0 ] continue
+            j : prev + k - first
+            if [ abs[ i ] == 17 ]
+                mesh.quad[ j, k, k+1, j+1 ]
+            if [ i > -17 ]
+                mesh.quad[ j - 2, j, k, k - 2 ]
+                mesh.quad[ j - 1, k - 1, k+1, j+1 ]
+        if [ way != 0 ]
+            deck_end[ mounts, lane, at, way, cuts, mesh, first, 34 ]
+        return first
+
     func sheet [ lane: RaceLine, start: f32, end: f32,
         split: bool, upper_lip: bool ]
         count : i32 [ ceil[ (end - start) * 2 ] ]
@@ -339,30 +520,12 @@ class Glacier
         last_l : gap
         last_r : gap
         waves : i32 -1
-        # Distance across X and relief along Z in metres.
-        cuts : vec vec2f [] [
-            vec2f [ 0, CHANNEL_BASE ], vec2f [ 0, -0.245 ],
-            vec2f [ 0.291, -0.245 ], vec2f [ 0.291, -0.215 ],
-            vec2f [ 0.045, -0.215 ],
-            vec2f [ 0, LENS_Z - 0.5*LENS_SPAN ],
-            vec2f [ 0, LENS_Z + 0.5*LENS_SPAN ],
-            vec2f [ 0.046, -0.019 ], vec2f [ 0.128, 0.016 ],
-            vec2f [ 0.291, 0.016 ], vec2f [ 0.291, 0.12 ],
-            vec2f [ 0, 0.12 ], vec2f [ 0, CHANNEL_TOP ],
-            vec2f [ 0.11, 0.242 ], vec2f [ 0.217, 0.224 ],
-            vec2f [ 0.28, 0.157 ], vec2f [ 0.8, 0.119 ],
-            vec2f [ 1.3, 0.089 ], vec2f [ 1.65, 0.076 ],
-            vec2f [ 1.7, 0.096 ], vec2f [ 1.82, 0.084 ],
-            vec2f [ 1.9, 0.04 ], vec2f [ 1.92, -0.046 ],
-            vec2f [ 2.03, -0.046 ], vec2f [ 2.08, 0.02 ],
-            vec2f [ 2.48, 0.016 ], vec2f [ 2.77, 0.01 ],
-            vec2f [ 2.85, 0.04 ], vec2f [ 2.92, 0 ],
-            vec2f [ 2.97, -0.085 ], vec2f [ 3.02, -0.085 ],
-            vec2f [ 3.05, -0.057 ], vec2f [ 3.15, -0.057 ],
-            vec2f [ 3.18, -0.085 ], vec2f [ 3.23, -0.085 ],
-            vec2f [ 3.28, 0 ], vec2f [ 3.35, 0.04 ],
-            vec2f [ 3.42, 0.008 ], vec2f [ 3.72, 0 ],
-            vec2f [ 4, 0 ], vec2f [ 4, 0 ] ]
+        last_pad : i32 -1
+        slab : i32 -1
+        half : (end - start)/(2*count)
+        cuts : road_section[]
+        tube : vec2f [ 0, 0 ]
+        if [ lane.rift ] tube = rift_ribs[ lane ]
         panel_l : i32 -1
         panel_r : i32 -1
         prev_l : i32 0
@@ -373,6 +536,11 @@ class Glacier
         for [ i: i32 0, i <= count, i += 1 ]
             d : start + (end - start) * (f32[ i ] / count)
             if [ i == count ] d = end
+            pad : nearby_deck[ lane, d ]
+            if [ lane.orbit && pad == -1 && i < count ]
+                # Steps of 6 m narrow to 2 m on bends.
+                stride : (abs[ lane.profile[ d ].x ] > 0) ? 4 : 12
+                if [ i % stride != 0 ] continue
             p : lane.point[ d ]
             v : lane.floor_direction[ d ]
             if [ !upper_lip ] p.z = lane.floor_z[ d ]
@@ -386,29 +554,59 @@ class Glacier
             bank : profile.x
             pull : field_pull[ lane, d ]
             lift : profile.y + pull
-            waves = field[ p, v, left, right, profile, pull, waves ]
+            gap_y : f32 100
+            if [ pad != -1 ]
+                at : deck_gap[ lane, d, pad ]
+                gap_y = abs[ abs[ at ] - pad_deck_run[] ]
+                if [ abs[ at + half ] > pad_deck_run[] ] pad = -1
+            outside : lane.rift && (d < RIFT_MOUTH || d >= RIFT_EXIT)
+            if [ lane.rift ]
+                gap_y = min[ gap_y, abs[ d - tube.x ] ]
+                gap_y = min[ gap_y, abs[ d - tube.y ] ]
+                gap_y = min[ gap_y, abs[ d - RIFT_MOUTH ] ]
+                gap_y = min[ gap_y, abs[ d - RIFT_EXIT ] ]
+            if [ i == 0 && pad == GRID_DECK ] last_pad = pad
+            way : f32 0
+            if [ pad != last_pad ] way = (pad == -1) ? -1.0 : 1.0
+            if [ last_pad == -1 || pad == -1 ]
+                dock : 1 - ease_in[ (gap_y - 2*half)/1.2 ]
+                waves = field[ p, v, left, right, profile,
+                    pull, dock, waves ]
+            if [ pad != -1 || last_pad != -1 ]
+                id : (pad == -1) ? last_pad : pad
+                slab = bridge[ lane, d, way, id, slab, cuts ]
+                if [ pad == -1 ] slab = -1
+                el waves = -1
+            last_pad = pad
             mark : light_run[ net, lane, d ]
             bend : turn_side[ lane, d ]
             if [ lane.coil ]
+                # Negative V keeps the corner lenses lit.
+                run : (gap_y < 2.6) ? 0.0 - mark : mark
                 kind_l : decking[ net, lane, d, -1, bend ]
                 kind_r : decking[ net, lane, d, 1, bend ]
                 if [ i == 0 ]
                     prev_l = kind_l
                     prev_r = kind_r
                 panel_l = shoulder[ p, v, -1, left, profile, pull,
-                    mark, prev_l, cuts, panel_l ]
+                    run, prev_l, cuts, panel_l ]
                 panel_r = shoulder[ p, v, 1, right, profile, pull,
-                    mark, prev_r, cuts, panel_r ]
+                    run, prev_r, cuts, panel_r ]
                 if [ kind_l != prev_l ]
                     panel_l = shoulder[ p, v, -1, left, profile,
-                        pull, mark, kind_l, cuts, -1 ]
+                        pull, run, kind_l, cuts, -1 ]
                 if [ kind_r != prev_r ]
                     panel_r = shoulder[ p, v, 1, right, profile,
-                        pull, mark, kind_r, cuts, -1 ]
+                        pull, run, kind_r, cuts, -1 ]
                 prev_l = kind_l
                 prev_r = kind_r
-            support : d >= station && i < count
+            support : !lane.orbit && d >= station && i < count
             if [ support ] station += spacing
+            if [ support && outside ]
+                pier[ lane, d, -1 ]
+                pier[ lane, d, 1 ]
+                station += spacing
+                support = false
             if [ !split || (left >= RAIL_X
                 && has_beam[ net, lane, d, false ]) ]
                 last_l = beam[ p, v, 0.0 - RAIL_X, mark, last_l,
@@ -425,19 +623,6 @@ class Glacier
                 last_r = gap
         seal[ last_l ]
         seal[ last_r ]
-
-    # One extra sheet curls from the field over the wings.
-    func crest []
-        slices : i32 80
-        rows : i32 16
-        for [ i: i32 0, i <= slices, i += 1 ]
-            angle : 6.283185307*(i % slices)/slices
-            dir : vec3f [ sin[ angle ], cos[ angle ], 0 ]
-            for [ j: i32 0, j <= rows, j += 1 ]
-                k : rails.vertex[ dir, RAIL_X*2, 1.0*j/rows ]
-                if [ i == 0 || j == 0 ] continue
-                last : k - rows - 1
-                rails.quad[ last - 1, last, k, k - 1 ]
 
     # Draw each sheet in full before the next one.
     func layer_order []
@@ -460,34 +645,54 @@ class Glacier
         mounts = IceMesh []
         if [ net.coil ] parts = Barrier [ net: net ]
         low : net.cave
+        if [ low == net.rim ]
+            sheet[ low, 0, low.metres, false, false ]
+            layer_order[]
+            return
         high : net.rim
-        sheet[ low, 0.0, low.fork, false, false ]
+        start : f32 0
+        if [ low.hops ]
+            for [ cut: vec2f ] in low.hops
+                sheet[ low, start, cut.x, false, false ]
+                start = cut.y
+        sheet[ low, start, low.fork, false, false ]
         sheet[ high, high.fork, high.merge, true, false ]
         sheet[ low, low.fork, low.lip, true, true ]
         sheet[ low, low.lip, low.merge, true, false ]
         sheet[ low, low.merge, low.metres, false, false ]
         layer_order[]
 
-expect func t_crest [] -> bool
-    ice : Glacier [ rails: IceMesh [] ]
-    ice.crest[]
-    mesh : ice.rails
-    v : mesh.vertices
-    step : mesh.stride
-    top : i32 0
-    for [ i: i32 0, i < v.count, i += step ]
-        if [ abs[ v[ i ]*v[ i ] + v[ i+1 ]*v[ i+1 ] - 1 ] > 0.001 ]
-            return false
-        if [ v[ i+3 ] <= RAIL_X ] return false
-        if [ top == 0 && v[ i+4 ] == 1 ] top = i
-    if [ top == 0 ] return false
-    end : v.count - top - step
-    for [ i: i32 0, i < top + step, i += 1 ]
-        if [ v[ i ] != v[ end+i ] ] return false
-    return mesh.indices.count == 6*(end/(top + step))*(top/step)
+expect func t_steel_hover [] -> bool
+    road : Course []
+    if [ !road.canyon.coil ] return true
+    lane : road.track
+    cuts : road_section[]
+    ice : Glacier [ net: road.canyon, mounts: IceMesh [] ]
+    low : f32 100
+    high : f32 0
+    worst : f32 0
+    for [ d: f32 ] in vec f32 [] [ 81, 6680 ]
+        p : lane.point[ d ]
+        v : lane.floor_direction[ d ]
+        frame : lane.profile[ d ]
+        pull : field_pull[ lane, d ]
+        for [ side: i32 -1, side <= 1, side += 2 ]
+            start : ice.shoulder[ p, v, side, RAIL_X, frame, pull,
+                d, TURN_DECK, cuts, -1 ]
+            for [ i: i32 CHANNEL_RIM, i < cuts.count - 1, i += 1 ]
+                q : ice.mounts.position[ start + i ]
+                x : (q.x - p.x)*v.y - (q.y - p.y)*v.x
+                gap : road.height[ d, x ] + HOVER - q.z
+                low = min[ low, gap ]
+                high = max[ high, gap ]
+                err : abs[ gap - HOVER + cuts[ i ].y ]
+                worst = max[ worst, err ]
+    log 'Steel to car on Z, {low} to {high} m, error {worst} m'
+    return worst < 0.001
 
 expect func t_sheets [] -> bool
-    ice : Glacier [ net: Canyon [] ]
+    road : Course []
+    ice : Glacier [ net: road.canyon, items: road.items ]
     ice.surface[]
     field : ice.rails.vertices
     indices : ice.rails.indices
@@ -501,7 +706,8 @@ expect func t_sheets [] -> bool
             if [ abs[ x ] > PLASMA_X + 0.001 ] return false
         prev = h
     steps : (ice.net.coil) ? FIELD_STEPS : 1
-    span : field[ ice.rails.stride*steps ] - field[ 0 ]
+    first : indices[ 0 ]*ice.rails.stride
+    span : field[ first + ice.rails.stride*steps ] - field[ first ]
     if [ ice.net.coil ]
         lip : ice.mounts.position[ 0 ]
         lower : ice.mounts.position[ 1 ]
@@ -511,20 +717,30 @@ expect func t_sheets [] -> bool
         upper : ice.mounts.position[ 11 ]
         edge : ice.mounts.position[ 12 ]
         bevel : ice.mounts.position[ 13 ]
+        rail : ice.mounts.position[ 39 ]
+        deck : horizontal[ edge, rail ]
+        log 'Coil shoulder across track X {deck} m'
+        if [ abs[ deck - 6 ] > 0.001 ] return false
+        if [ abs[ rail.x + RAIL_X ] > 0.001 ] return false
+        if [ abs[ span - 16 ] > 0.001 ] return false
         depth : horizontal[ lower, back ]
         slot : upper.z - lower.z
         log 'Coil channel across X {depth} m and opening on Z {slot} m'
         if [ abs[ depth - 0.291 ] > 0.001 ] return false
-        if [ abs[ slot - 0.365 ] > 0.001 ] return false
+        if [ abs[ slot - 0.501 ] > 0.001 ] return false
         thick : edge.z - lip.z
         cut : horizontal[ edge, bevel ]
-        if [ abs[ thick - 0.556 ] > 0.001 ] return false
+        if [ abs[ thick - 0.692 ] > 0.001 ] return false
         if [ abs[ cut - 0.11 ] > 0.001 ] return false
-        if [ abs[ edge.x - field[ 0 ] ] > 0.001 ] return false
+        if [ abs[ edge.x - field[ first ] ] > 0.001 ] return false
         height : lens.z - emitter.z
-        if [ abs[ height - 0.136 ] > 0.001 ] return false
+        if [ abs[ height - 0.408 ] > 0.001 ] return false
+        space : upper.z - lens.z
+        if [ abs[ space - 0.0465 ] > 0.001 ] return false
+        if [ abs[ emitter.z - lower.z - space ] > 0.001 ]
+            return false
         for [ i: i32 0, i < FIELD_LAYERS, i += 1 ]
-            k : i*(steps+1)*ice.rails.stride
+            k : first + i*(steps+1)*ice.rails.stride
             face : emitter.z + (i + 0.5)*height/FIELD_LAYERS
             if [ abs[ field[ k+2 ] - face ] > 0.001 ] return false
             j : k + steps*ice.rails.stride
@@ -534,7 +750,7 @@ expect func t_sheets [] -> bool
                 return false
         log 'Four plasma layers meet the {height} m lens along road Z'
         log 'Coil lip along Z {thick} m, steel bevel along X {cut} m'
-    log 'Plasma width at the start along track X {span} m'
+    log 'First plasma row across track X {span} m'
     return abs[ span - 2*width ] < 0.001
         && ice.rails.indices.count > 10000
         && ice.mounts.indices.count > 10000
@@ -545,6 +761,10 @@ expect func t_return_lights [] -> bool
     low : net.cave
     high : net.rim
     gap : f32 0
+    panels : light_run[ net, low, low.fork ]/7
+    pitch : low.fork/panels
+    log 'Coil approach panels along track Y {pitch} m'
+    if [ abs[ pitch - 10.5 ] > 0.05 ] return false
     for [ d: f32 0, d < low.metres - low.merge, d += 0.5 ]
         left : light_run[ net, low, low.merge + d ]
         right : light_run[ net, high, high.merge + d ]
@@ -583,7 +803,8 @@ expect func t_anchors [] -> bool
     profile : net.cave.profile[ 0 ]
     lift : profile.y
     pull : field_pull[ net.cave, 0 ]
-    first : ice.field[ p, v, RAIL_X, RAIL_X, profile, pull, -1 ]
+    first : ice.field[ p, v, RAIL_X, RAIL_X, profile,
+        pull, 0, -1 ]
     steps : (net.coil) ? FIELD_STEPS : 1
     depth : 2.0*BEAM_HALF_Z/FIELD_LAYERS
     for [ i: i32 0, i < FIELD_LAYERS, i += 1 ]
@@ -593,10 +814,12 @@ expect func t_anchors [] -> bool
         expected : lift + BEAM_Z - BEAM_HALF_Z + (i + 0.5)*depth
         if [ net.coil ]
             h : (i + 0.5)*depth - BEAM_HALF_Z
-            if [ abs[ sample - lift - 0.17 - h*0.42 ] > 0.001 ]
+            middle : lift - PLASMA_DIP - extra_dip[ profile, pull ]
+            middle += h*0.42
+            if [ abs[ sample - middle ] > 0.001 ]
                 return false
             expected = lift + field_rise[ PLASMA_X, pull ]
-            expected += -0.125 + h*0.136
+            expected += LENS_Z + h*LENS_SPAN
         el [ abs[ sample - expected ] > 0.001 ] return false
         edge : ice.rails.vertices[ start*step + 2 ]
         if [ abs[ edge - expected ] > 0.001 ] return false
@@ -652,7 +875,8 @@ expect func t_anchors [] -> bool
     return true
 
 expect func t_banks [] -> bool
-    ice : Glacier [ net: Canyon [] ]
+    road : Course []
+    ice : Glacier [ net: road.canyon, items: road.items ]
     start : Au.epoch_micros[]
     ice.surface[]
     elapsed : Au.epoch_micros[] - start
@@ -696,3 +920,92 @@ expect func t_banks [] -> bool
     return abs[ high - rise ] < 0.002 && abs[ low + rise ] < 0.002
         && turns > 100 && spacing > 23.5 && spacing < 25
         && spans > length*1.8*FIELD_LAYERS
+
+# Each end begins with the two feet of the crossbar.
+func count_ends [ mesh: IceMesh, cols: i32 ] -> i32
+    step : mesh.stride
+    data : mesh.vertices
+    n : data.count/step
+    foot : 40 + 10*GRAPHITE + CHANNEL_BASE - CHANNEL_TOP
+    pitch : CHANNEL_RIM + 7
+    total : i32 0
+    for [ i: i32 0, i + 1 < n, i += 1 ]
+        k : i*step
+        if [ data[ k+4 ] != 0 ] continue
+        if [ abs[ data[ k+3 ] - foot ] > 0.001 ] continue
+        if [ abs[ data[ k+3+step ] - foot ] > 0.001 ] continue
+        if [ i + (cols + 1)*pitch > n ] return -1
+        run : f32 -1
+        for [ j: i32 0, j <= cols, j += 1 ]
+            a : i + j*pitch + 1
+            z : data[ (a + CHANNEL_RIM)*step+2 ] - data[ a*step+2 ]
+            if [ abs[ z - 0.692 ] > 0.001 ] return -1
+            lens : (a + 5)*step
+            h : data[ lens+step+2 ] - data[ lens+2 ]
+            if [ abs[ h - 0.408 ] > 0.001 ] return -1
+            if [ data[ lens+4 ] <= run ] return -1
+            run = data[ lens+4 ]
+        if [ abs[ run - 10.5 ] > 0.001 ] return -1
+        total += 1
+    log '{total} lit ends, steel 69.2 cm, light 40.8 cm on Z'
+    return total
+
+expect func t_boost_decks [] -> bool
+    for [ route: i32 0, route < 3, route += 1 ]
+        road : Course [ rift: route == 1, orbit: route == 2 ]
+        if [ !road.items ] continue
+        ice : Glacier [ net: road.canyon, items: road.items ]
+        ice.surface[]
+        mesh : ice.parts.metal
+        data : mesh.vertices
+        rows : vec i32 [ road.items.count ]
+        worst : f32 0
+        first : f32 0
+        last : f32 0
+        centre : i32 0
+        for [ i: i32 0, i < data.count, i += mesh.stride ]
+            face : data[ i+5 ]
+            if [ (face != 17 && face != 19) || data[ i+3 ] != 0 ]
+                continue
+            id : i32 [ data[ i+7 ] ]
+            if [ id == GRID_DECK ]
+                y : data[ i+4 ]
+                first = min[ first, y ]
+                last = max[ last, y ]
+                h : data[ i+2 ] - data[ i+mesh.stride+2 ]
+                if [ abs[ h + CHANNEL_BASE ] > 0.001 ] return false
+                deck : mesh.position[ i/mesh.stride ]
+                at : road.wrap[ y ]
+                z : road.height[ at, 0 ]
+                worst = max[ worst, abs[ deck.z - z ] ]
+                if [ y == 0 ] centre += 1
+                continue
+            item : road.items[ id ]
+            if [ !item.arrows[] ] return false
+            if [ (face == 19) != (item.kind == PURPLE_ARROWS) ]
+                return false
+            y : data[ i+4 ]
+            base : item.position[ 0 - item.x, y, 0 ]
+            p : mesh.position[ i/mesh.stride ]
+            if [ road.rift ] p = rift_world[ p ]
+            worst = max[ worst, abs[ p.z - base.z ] ]
+            rows[ id ] += 1
+        decks : i32 0
+        good : true
+        for [ i: i32 0, i < road.items.count, i += 1 ]
+            item : road.items[ i ]
+            if [ !item.arrows[] ] continue
+            if [ abs[ item.x ] + PAD_HALF > PLASMA_X ] good = false
+            if [ rows[ i ] < 38 || rows[ i ] > 40 ] good = false
+            el decks += 1
+        log 'Route {route}, {decks} spans, Z error {worst} m'
+        if [ centre != 2 ] return false
+        span : last - first + 2*END_INSET
+        log 'Start deck on route {route} along Y {span} m'
+        run : pad_deck_run[] - END_INSET
+        if [ abs[ first + run ] > 0.25 ] return false
+        if [ abs[ last - run ] > 0.25 ] return false
+        if [ count_ends[ ice.mounts, 34 ] != 2*(decks+1) ]
+            return false
+        if [ !good || decks == 0 || worst > 0.001 ] return false
+    return true

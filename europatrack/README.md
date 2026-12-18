@@ -2,17 +2,53 @@
 
 ## Choose a course
 
-From the Silver project root, run one of these commands.
+Run `./europatrack/play` from the Silver project root. On the car
+screen, click **Jupiter** at the top right and press Enter to race
+on **Orbit**. Press C during a race to return to the car screen.
+
+M cycles through Europa, Io and Jupiter. On Europa, click **Coil**
+or **Rift**, press 1 or 2, or use Up and Down to switch tracks.
+Your paint stays selected. Each track keeps its own best lap
+during the session. Canyon and Classic start separately.
 
 | Course | Command | Lap length |
 | --- | --- | --- |
-| Coil | `./europatrack/play` | 6.81 km by cavern, 6.82 km by rim |
+| Coil | `./europatrack/play`, then 1 | 6.81 km by cavern, 6.82 km by rim |
+| Rift | `./europatrack/play`, then 2 | 4.19 km |
+| Caldera | `./europatrack/play`, then M | 8.45 km by lava tube |
+| Orbit | `./europatrack/play`, then M twice | 10.60 km |
 | Canyon | `EUROPA_CANYON=1 ./europatrack/play` | 2.56 km by cavern, 2.58 km by rim |
 | Classic | `EUROPA_CLASSIC=1 ./europatrack/play` | 768 m |
 
+Orbit is a closed circuit about 400 km above Jupiter's clouds.
+Two 4.20 km straights meet at banked left turns. The starting
+line sits 120 m into the first straight. Hold W and follow the
+arrows. The first pad is 54 m along track Y from the line and
+2.5 m right of centre across track X. The pads shift up to 4 m
+either side of centre. The pattern mirrors on the way back.
+
+Each straight has 18 purple pads spaced 218 m along track Y.
+They double your speed up to 684 km/h. The first turn begins
+4,080 m along track Y from the start. Each turn has four yellow
+pads that add 50% to your speed up to 513 km/h. Both boosts last
+1.65 s. Braking ends the boost. Jumping over a pad or braking
+as you cross it leaves it unused.
+
+Drive through 100 metal rings spaced 106 m along track Y.
+The first ring is blue, 26.5 m from the starting line. Neon
+strips inside the rim and on both faces alternate blue and
+yellow from ring to ring. At 684 km/h you pass a ring
+every 0.56 seconds.
+
+The first time you select Jupiter, the graphics card draws eight
+360° cloud panoramas at 8,192 by 2,048 pixels each and keeps them
+in memory. One view blends into the next every 4 seconds. The
+clouds cycle over 32 seconds as the horizon drifts. P pauses
+both the sky and the lights.
+
 On Coil, hold W from rest and stay in the middle. You cross
 two boost pads and reach the fork 632 m along track Y in about
-9 seconds. In the driving test the next 14 straights average
+7.7 seconds. In the driving test the next 14 straights average
 about 3 seconds each. Braking, drifting and using a turbo
 change those times.
 
@@ -21,21 +57,44 @@ Take either route to the ice arch. On Coil, head straight for
 tight left hairpin on the way back. Its centre line turns on
 a radius of about 44 m in the world XY plane.
 
-## Drive Rosewing
+On Rift, steer left as you climb the silver road. At the summit,
+follow the red lights through the ice. Two bends with a radius of
+100 m join a 220 m vertical dive along world Z to the glass tunnel
+420 m below the crest. The HUD shows depth below the summit in
+metres. Look to either side and overhead for the five leviathans.
+The return climbs through the ice to the same start line. The
+side rails keep the car on the track even during a jump.
 
-The game opens on the ice with seven finishes of Rosewing.
-Hover over a car or press Left and Right to preview the paint.
+Rift is generated in [Rift.ag](../europaplay/Rift.ag). Its terrain
+and underwater scene are in [RiftView.ag](../europaplay/RiftView.ag).
+The Blender export commands below apply to the other courses.
+
+## Drive Rosewing, Vesper or Scarab
+
+The game opens with Rosewing selected. Press **V** to cycle through
+**Rosewing**, **Vesper** and **Scarab**, or click a name at the top
+left. Scarab starts in green with yellow slats and an orange fin.
+Each remembers its own paint until you close the game.
+All three cars use glossy metallic paint. Scarab's two lamps
+under the yellow ribs glow amber at idle and brighten with thrust.
+Vesper has a ruby light behind the slats between its engines.
+Hover over one of the seven cars or press Left and Right to
+preview the paint.
 Drag across the large car to turn it around its vertical Z axis.
 Click a dock car or press Enter to start a time trial in that car.
-The large car, its reflection and all seven previews share the full
-Blender model. Starting a race keeps the paint and switches to the
-lighter car. Press C or Escape to return to the full model.
+The large car, its reflection and all seven previews share one
+mesh. Starting a race keeps the paint and uses a lighter mesh.
+Press C or Escape to return to the showroom.
 
-W applies thrust in the direction Rosewing faces. A and D turn
-the nose about world Z, even when stopped. Release the steering
-key to keep that heading. The car can still slide while its grip
-pulls it into the turn. S brakes and then backs up. On level
-ice Rosewing reaches about 280 km/h under normal thrust.
+W applies thrust in the direction the car faces. When the car is
+moving, A and D or the left and right arrows turn it around world Z.
+At 0 km/h the heading stays fixed. On Scarab, the fin and divider
+turn on one front pivot. Both nozzles follow up to 9 degrees each
+way about the car's vertical Z axis. The plume starts in the throat
+of each jet, expands at the rim and trails with the airflow.
+Release the steering key to keep that heading. The car can slide
+while its grip pulls it into the turn. S brakes and then backs up.
+On level ice the car reaches about 280 km/h under normal thrust.
 
 Hold W and turn with Shift and A or D to drift. Side thrust
 bends your path into the turn while the tail slides out.
@@ -51,14 +110,14 @@ cancels the bonus. Holding Shift on its own earns nothing.
 
 Coil has gold arrows, red mines and two kinds of power-up.
 The first arrows are 26 m along track Y. Cross them forwards
-on the road for an extra 12 m/s and 1.1 s of boost. Braking
-or jumping over them leaves them unused.
+on the road to add 50% to your speed up to 513 km/h. The boost lasts
+1.65 s. Braking or jumping over the arrows leaves them unused.
 
 At 60 m along track Y, take the cyan shield on the left or
 the green lightning bolt on the right. The shield blocks one
 mine automatically. The bolt stores a turbo. Hold W or Up
 and tap E while driving forwards on the ground for an extra
-18 m/s and 1.7 s of boost. Both boosts top out at 342 km/h.
+18 m/s and 1.7 s of boost. A turbo alone tops out at 342 km/h.
 
 The first two mines sit 5 m off centre along track X, one on
 the left at 180 m along track Y and one on the right at 286 m.
@@ -69,9 +128,9 @@ You can carry one shield and one turbo into the next lap.
 Used arrows, mines and pickups return after a complete lap.
 Pressing R resets the course and clears both power-ups.
 
-For a U-turn, slow down, hold A or D until you face back down
-the canyon, then accelerate. A U-turn from rest takes about
-1.35 seconds. You can also hold W, Shift and a steering key
+For a U-turn, slow to a roll and hold A or D until you face back
+down the canyon, then accelerate. From a stop, start moving
+before you turn. You can also hold W, Shift and a steering key
 together for about a second from a standing start to swing
 around under power.
 
@@ -83,18 +142,18 @@ two paths are still open to each other.
   along world Z on Coil and 20 m on Canyon.
 - Turn right for the cavern. Straighten out before the lip,
   157 m beyond the fork. Drive over it to fall 20 m down world Z.
-  The fall lasts about 1.83 seconds. You can turn around below
+  The fall lasts about 1.08 seconds. You can turn around below
   the ledge, but the cliff blocks the way back up.
 
 The routes meet before the ice arch. On the return, the canyon
 walls come down to about 1.55 m above the road along world Z.
-Press Space to jump. Hold A or D as you jump for a burst to the
-car's left or right. Tap the steering key briefly to keep the nose
-close to its original heading. Clear a beam and explore the ice
-beyond it. The shelf starts about 15.5 m from the centre along
-track X. To return, aim towards the road and jump the beam, or
-use the side thruster again. You can stay outside as long as you
-like. Watch for rocks and steep banks.
+Press Space to jump. The car keeps its velocity along world X
+and Y at takeoff, including when you hold an arrow key. Line up
+before jumping a beam or a lava gap. The shelf starts about
+17.5 m from the centre along track X on Coil and 15.5 m on Canyon.
+To return, build speed towards the road and jump the beam.
+You can stay outside as long as you like. Watch for rocks and
+steep banks.
 
 The timer records a lap after you pass all three quarter marks
 in order and cross the line in the forward direction. Backing
@@ -105,17 +164,24 @@ The road takes its tilt and height from the bends ahead and
 behind along track Y. It samples 44 m in each direction on the
 fork routes and 76 m on the return so the car can lean smoothly
 from one turn into the next. The outside rail rises and the
-inside rail drops. Gravity pulls Rosewing towards the inside.
-The ice keeps its own slope. The beams face each other across
-24 m along the bank's X axis.
-Each face stays 1 m tall along the bank's Z axis. At full bank
-the two beam centres differ by 9.76 m along world Z.
+inside rail drops. Gravity pulls the car towards the inside.
+The ice keeps its own slope. Each beam face stays 1 m tall
+along the bank's Z axis.
 
-On Coil, one plasma surface spans the middle 16 m along road X.
-The two metal sides each span 4 m. At the start the centre is
-95 cm above the ice along world Z. The sides curve up another
-2.85 m at the rails. The curve flattens where the two routes
-meet and gets shallower near the open ice for jumps.
+| Course | Rail spacing on bank X | Rise on world Z at 24° |
+| --- | --- | --- |
+| Coil | 28 m | 11.39 m |
+| Canyon | 24 m | 9.76 m |
+
+On Coil, the middle 16 m along road X are plasma. The metal
+shoulders each span 6 m along road X. Deck panels and rail
+sections run about 10.5 m along road Y. Their lengths vary
+slightly to fit each stretch between junctions.
+
+At the start the centre is 95 cm above the ice along world Z.
+The sides curve up another 2.85 m at the rails. The curve
+flattens where the two routes meet and gets shallower near
+the open ice for jumps.
 
 The silver inner channel matches part Q. It stands 55.6 cm
 along road Z with an 11 cm bevel across road X. The opening
@@ -140,7 +206,9 @@ centre starts 2.15 m above the ice along world Z and lowers to
 95 cm for surface jumps. On both courses the anchors lean
 forward 45° in side view, about 24 m apart along track Y.
 
-The car leans into a bank and levels out as the bend ends.
+The car follows the bank of the road. Its extra tilt about
+local Y follows sideways acceleration in the world XY plane.
+Turning the nose during a straight jump leaves the car level.
 The camera follows the direction of travel so you can see
 the side of the car as its nose turns into a drift. At low
 speed and in reverse it eases back behind the nose. It sits
@@ -148,6 +216,8 @@ speed and in reverse it eases back behind the nose. It sits
 speed, measured in the world XY plane. It moves closer near
 rock and looks down over the drop at low speed. The car and
 camera adjust 120 times a second.
+The road blur reaches its normal maximum at 78 m/s. A boost
+adds stronger streaks that fade in its last 0.24 seconds.
 
 The plasma blends from ice blue at the centre through violet
 to pink near the edges. An exponential curve makes the colour
@@ -156,7 +226,7 @@ about 46% opacity at the centre and 68% near the edges.
 You can see the ice and finish line through the glow.
 Its 24 m Perlin pattern drifts at 1.5 m/s along world Y even
 when parked. Pausing the game freezes the glow.
-Rosewing brightens a broad bow and a wake down the middle of
+The car brightens a broad bow and a wake down the middle of
 the field as it gains speed. At the centre the bow follows
 the car's heading and direction of travel equally. At either
 rail it follows the direction of travel. The wake fades during
@@ -171,7 +241,11 @@ touch either side of a beam. Clearing it avoids the shock.
 
 | Action | Keys |
 | --- | --- |
-| Browse cars | A and D or Left and Right |
+| Switch between Rosewing, Vesper and Scarab | V on the car screen |
+| Switch between Europa, Io and Jupiter | M on the car screen |
+| Choose Coil or Rift on Europa | 1 or 2, or Up and Down |
+| Change the racing camera | Q |
+| Choose a paint finish | A and D or Left and Right |
 | Take the selected car to the start | Enter |
 | Leave the run and return to the dock | C or Escape |
 | Accelerate | W or Up |
@@ -179,26 +253,28 @@ touch either side of a beam. Clearing it avoids the shock.
 | Brake, then reverse | Hold S or Down |
 | Drift | Hold Shift while turning |
 | Drift boost | Keep W down and release Shift past the white mark |
-| Use a stored turbo on Coil | Hold W or Up and tap E |
+| Use a stored turbo on Coil, Rift or Caldera | Hold W or Up and tap E |
 | Jump | Space |
-| Jump sideways | Hold A or D and press Space |
 | Pause or resume | P |
 | Restart at the line | R |
 
-Gravity pulls the car down along world Z at 12 m/s². A normal
-jump adds 8 m/s upward relative to the road. A sideways jump adds
-9.4 m/s upward. The push along the car's local X axis is
-15.5 m/s up to a speed of 65 m/s. It rises smoothly to
-19.5 m/s at 95 m/s to clear the rail on the curved shelf.
-On a level stretch a normal jump rises 2.6 m above the usual
-hover height of 48 cm along world Z.
-On landing the car dips about 48 cm below hover, rebounds 17 cm
-above it and settles in about a second. The field slows a fast
-fall as soon as the car enters it. In the air you can turn the
-nose while momentum carries you along your original path.
+Gravity pulls the car down along world Z at 36 m/s². A normal
+jump adds 14 m/s upward relative to the road. On level ground
+the car rises about 2.66 m above its usual 48 cm hover height
+along world Z. When your momentum would carry you across a rail,
+the jump adds 2.4 m/s more upward speed and extra lift in the trough.
+Caldera adds height over lava gaps without changing your aim.
+
+In the Coil landing test the car dipped 71 cm below hover
+along world Z after a normal jump, rebounded 26 cm above it
+and settled within 5 mm of hover after 1.25 seconds. The field
+slows a fast fall as soon as the car enters it. In the air you
+can turn the nose while momentum carries you along your original
+path.
+
 Gravity slows the car uphill. The timer starts with forward or
-reverse thrust or a sideways jump. It shows hundredths of a
-second. Restarting keeps the best lap.
+reverse thrust. It shows hundredths of a second. Restarting
+keeps the best lap.
 
 Run `./europatrack/play --prepare` to build without opening a window.
 A live update keeps the car, position, heading, velocity, route,
@@ -209,7 +285,9 @@ Ctrl+Shift+R or Cmd+Shift+R to apply the update.
 Use `silver --test europaplay` to check free turns, coasting,
 reverse, drift, the timer, dock, both routes, drop, ice mesh,
 rail slopes and contacts, camera motion in both directions,
-surface jumps and the original circuit. Use
+surface jumps, the original circuit, track selection, Rift and
+Orbit. The Orbit tests check the rings, the position and speed
+of every pad and a lap through all 44 pads. Use
 `EUROPA_CANYON=1 silver --test europaplay` to check Canyon.
 The player code is in [europaplay](../europaplay).
 
@@ -245,9 +323,10 @@ Open [Coil.blend](outputs/europa/Coil.blend) or
 open Bézier curves. Keep each object's `section` property.
 In Coil the pink Return curve forms the bends after the arch.
 Gold marks the rim and blue marks the cavern. The hidden
-`Road width preview` object shows the 24 m between rail centres
-across local X in Blender. The game reads only the centre
-lines. On the first 950 m of the return along track Y,
+`Road width preview` object in Blender shows the original
+24 m across local X. Allow 2 m more on each side for Coil's
+28 m in the game. The game reads only the centre lines.
+On the first 950 m of the return along track Y,
 [Network.ag](../europaplay/Network.ag) adds a 14 m rise and
 a 28 m descent along world Z, then returns to the guide.
 World X and Y are the horizontal plane in metres. World Z is
@@ -275,11 +354,10 @@ exports the world positions of the anchors and handles to
 `install/share/europa/coil.bin` or `install/share/europa/canyon.bin`.
 Silver samples the curves every 50 cm along the horizontal
 route and follows their joins.
-When drawing a hairpin, leave space for both 24 m roads across
-the bend. With 26 m between the centre lines in world XY, only
-2 m of ground separates the inner rail centres. With 36 m
-between the centre lines, the gap is 12 m. There is no need to
-leave room for a separate wall on each side of the bend.
+When drawing a hairpin, allow 28 m across road X on Coil and
+24 m on Canyon. With 36 m between the centre lines in world XY,
+the gap between the two inner rail centres is 8 m on Coil and
+12 m on Canyon. Both roads can share the same ice wall.
 
 The ground at each point uses the shortest horizontal distance
 to any section of either route, including the opposite side of
@@ -306,9 +384,10 @@ inside rails leave the fork and merge open.
 
 Run `EUROPA_CLASSIC=1 ./europatrack/play` to drive the 768 m
 banked circuit. The launcher also tracks changes to its palette,
-spreadsheet and Rosewing. It builds both Silver modules and
-exports the game files to `install/share/europa`. All three courses
-use a smaller Rosewing mesh at 56% scale on X, Y and Z.
+spreadsheet and all three cars. It builds both Silver modules and
+exports the game files to `install/share/europa`. On all three
+axes X, Y and Z, Rosewing and Scarab race at 56% of the exported
+size and Vesper at 67.2%.
 
 ## Inspect the original circuit mesh
 
@@ -382,18 +461,39 @@ It then makes `rosewing.glb`, `rosewing-ice.glb` and
 `install/share/europa`. Road edits alone reuse them. The original
 Blender file stays intact.
 
-Rosewing has a limit of 8,000 triangles per race frame. This includes
-the car, its softer reflection in the ice and four triangles for the
-car image and jets. The showroom draws its seven previews separately
-and reuses each image while that preview is still.
+After a change to `Vesper/Vesper.blend` or `europatrack/vesper.py`,
+the launcher exports `vesper-showroom.glb`, `vesper.glb` and
+`vesper-ice.glb`. The exporter samples the subdivided panels at
+their control points. The window and slats stay together. The wing
+and light share the engine surround. The opaque light box stays
+in the engine bay when you lift the hatch. The shader draws the
+rings and vanes on the recessed jets. The cockpit, small fittings
+and tubes are omitted. The showroom uses 33,368 triangles. The
+racer uses 6,508 plus 1,404 for the ice reflection and 4 for
+screen effects.
 
-The exporter samples the outside of the body and skips the interior
+After a change to `Scarab/Scarab.blend` or `europatrack/scarab.py`,
+the launcher exports `scarab-showroom.glb`, `scarab.glb` and
+`scarab-ice.glb`. The showroom uses Blender's render subdivision
+levels for 2,567,728 triangles. The racer keeps all 30 vanes in
+each engine and uses 129,614 triangles, plus 8,234 for the ice
+reflection and 4 for screen effects. The second set of UV coordinates
+stores the fin and jet pivots in metres along local X and Y.
+
+Rosewing and Vesper each use up to 8,000 triangles per race frame.
+This includes the car, its softer reflection in the ice and four
+triangles for the car image and jets. The showroom draws its seven
+previews separately and reuses each image while that preview is still.
+
+For Rosewing the exporter samples the body and skips the interior
 behind the opaque canopy. It bakes the panel seams, fasteners and
 engine details into one 2048 by 2048 pixel map for all seven finishes.
 Red, green and blue store the surface direction along the car's local
 X, Y and Z axes. Alpha marks the paint, dark trim and lights.
 The chase camera draws the car once in close-up. It averages the
 colour samples and keeps their centre depth so rails can hide the car.
+In the nose view, the visible part of the car fills a screen-sized
+image. The road blur stops where that image records the hood.
 
 Run `silver --build europatrack` from the Silver root to build the
 generator. Run `silver --test europatrack` for the layout and mesh tests.

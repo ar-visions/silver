@@ -1,0 +1,127 @@
+extend europaplay
+
+# The race image stores one minus lamp strength in alpha.
+SeaPass LampMask
+    func light [ p: vec2f ] -> FragGLSL vec3f {
+        vec4 tap=texture(color,p);
+        float mask=1.-tap.a;
+        return tap.rgb*tap.rgb*mask*(1.+.92*mask);
+    }
+
+    func fragment [] -> GLSL none {
+        vec2 d=.25*fwidth(uv), e=vec2(d.x,-d.y);
+        vec3 sum=light(uv-d)+light(uv+d)+light(uv-e)+light(uv+e);
+        fragColor=vec4(.25*sum,1.);
+    }
+
+SeaPass LampGlow
+    mutable hood : f32
+    attrib hull : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.metal, count:1, format:typeid[ rgba8 ] ]
+    attrib inner : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib middle : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.height, count:1, format:typeid[ rgba8 ] ]
+    attrib outer : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.ao, count:1, format:typeid[ rgba8 ] ]
+
+    func fragment [] -> GLSL none {
+        vec4 scene=texture(color,uv);
+        vec3 halo=1.07*texture(inner,uv).rgb;
+        halo+=1.81*texture(middle,uv).rgb;
+        vec2 size=vec2(textureSize(outer,0));
+        vec2 p=uv*size;
+        vec2 t=fract(p),s=1.-t;
+        vec2 mid=floor(p)+.5;
+        vec2 lo=(mid-s*s)/size,hi=(mid+t*t)/size;
+        vec3 wide=texture(outer,lo).rgb+texture(outer,hi).rgb;
+        wide+=texture(outer,vec2(hi.x,lo.y)).rgb;
+        wide+=texture(outer,vec2(lo.x,hi.y)).rgb;
+        halo+=3.22*(.25*wide);
+        vec3 base=scene.rgb;
+        vec3 glow=(1.-base)*(1.-exp(-halo));
+        // At 1:1 the car depth lines up with this pixel.
+        float road=1.;
+        if (ubo.hood>0.) {
+            ivec2 pixel=ivec2(gl_FragCoord.xy);
+            if (texelFetch(hull,pixel,0).a>0.) road=0.;
+        }
+        fragColor=vec4(base+glow*(.29+.71*scene.a),road);
+    }
+
+# Resolve the glow once before sampling along each ray.
+SeaPass SpeedBlur
+    mutable streak : f32
+
+    func fragment [] -> GLSL none {
+        vec2 ray=uv-.5;
+        vec2 radius=ray*vec2(2.,1.14);
+        float edge=smoothstep(.36,1.,length(radius));
+        float side=smoothstep(.32,1.,abs(radius.x));
+        float span=ubo.streak*(.22*edge+.78*side);
+        vec4 image=texelFetch(color,ivec2(gl_FragCoord.xy),0);
+        if (image.a>0. && span>.0001) {
+            vec2 sweep=ray*(.28*span);
+            vec2 size=vec2(textureSize(color,0));
+            float taps=clamp(ceil(.75*length(sweep*size)),1.,240.);
+            vec2 stepUV=sweep/taps;
+            vec4 sum=vec4(0.);
+            for (int i=0; i<int(taps); ++i) {
+                float t=float(i)+.5;
+                vec4 tap=textureLod(color,uv-stepUV*t,0.);
+                if (tap.a<.999) break;
+                sum+=tap*(1.-.8*t/taps);
+            }
+            if (sum.a>0.) image.rgb=mix(image.rgb,sum.rgb/sum.a,.96);
+        }
+        fragColor=vec4(image.rgb,1.);
+    }
+
+class TrackGlow
+    mutable lamps : LampGlow
+    mutable lens : SpeedBlur
+    mutable layers : vec Render
+
+    func layer [ w: Window, host: element, image: Model,
+        scale: f32, hdr: bool ] -> Texture
+        target : Render [ vk: w.vk, w: w, wscale: scale, hdr: hdr,
+            models: [ image ], tag: 'lamps' ]
+        target.skip = true
+        target.owner = host
+        w.element_targets[ 'lamps_{host.id}_{layers.count}' ] = target
+        layers.push[ target ]
+        return target.color
+
+    func setup [ w: Window, host: element, scene: Render, car: Render ]
+        layers = vec Render []
+        mask : LampMask [ vk: w.vk, name: 'lamp-mask' ]
+        pixels : Model [ w: w, vk: w.vk, s: mask, cull_none: true,
+            samplers: map Au[string] [ 'color': scene.color ] ]
+        scale : scene.wscale*0.5
+        source : layer[ w, host, pixels, scale, true ]
+        for [ i: i32 0, i < 4, i += 1 ]
+            blur : Scatter [ vk: w.vk, name: 'leviathan-scatter' ]
+            tap : Model [ w: w, vk: w.vk, s: blur, cull_none: true,
+                samplers: map Au[string] [ 'color': source ] ]
+            scale *= 0.5
+            source = layer[ w, host, tap, scale, true ]
+        lamps = LampGlow [ vk: w.vk, name: 'lamp-glow' ]
+        screen : Model [ w: w, vk: w.vk, s: lamps, cull_none: true,
+            blend: BlendState [],
+            samplers: map Au[string] [ 'color': scene.color,
+                'metal': car.color,
+                'normal': layers[ 1 ].color,
+                'height': layers[ 2 ].color, 'ao': source ] ]
+        lit : layer[ w, host, screen, 1.0, false ]
+        lens = SpeedBlur [ vk: w.vk, name: 'speed-blur' ]
+        frame : Model [ w: w, vk: w.vk, s: lens, cull_none: true,
+            samplers: map Au[string] [ 'color': lit ] ]
+        layer[ w, host, frame, 1.0, false ]
+
+    func paint [ streak: f32 ] -> Texture
+        lens.streak = streak
+        for [ target: Render ] in layers
+            target.update[]
+            target.draw[]
+            target.seal[]
+        return layers[ layers.count - 1 ].color

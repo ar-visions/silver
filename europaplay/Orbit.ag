@@ -1,0 +1,302 @@
+extend europaplay
+
+ORBIT_RUN : f32 [ 4200 ]
+ORBIT_TURN : f32 [ 1100 ]
+ORBIT_HALF : f32 [ ORBIT_RUN + ORBIT_TURN ]
+ORBIT_GRID : f32 [ 120 ]
+ORBIT_SPACING : f32 [ 218 ]
+
+# The grid sits 120 m into the first straight.
+func orbit_point [ d: f32 ] -> vec3f
+    along : d + ORBIT_GRID
+    half : floor[ along / ORBIT_HALF ]
+    u : along - half*ORBIT_HALF
+    radius : ORBIT_TURN/3.14159265
+    run : max[ 0.0, u - ORBIT_RUN ]
+    angle : run/radius
+    x : radius*(cos[ angle ] - 1)
+    y : min[ u, ORBIT_RUN ] + radius*sin[ angle ]
+    z : 64*ease_in[ run/ORBIT_TURN ]
+    if [ half == 1 ]
+        x = -2*radius - x
+        y = ORBIT_RUN - y
+        z = 64 - z
+    return vec3f [ x, y - ORBIT_GRID, z ]
+
+func orbit_lane [] -> RaceLine
+    span : 2*ORBIT_HALF
+    leg : CanyonSpline [ metres: span, points: vec vec3f [] ]
+    leg.first = orbit_point[ 0 ]
+    leg.last = leg.first
+    for [ d: f32 0, d < span, d += 0.5 ]
+        leg.points += orbit_point[ d ]
+    lane : RaceLine [ coil: true, orbit: true, metres: span,
+        legs: vec CanyonSpline [] [ leg ] ]
+    lane.banks = bank_curve[ lane ]
+    return lane
+
+func orbit_items [ lane: RaceLine ] -> vec TrackItem
+    items : vec TrackItem []
+    offsets : vec f32 [] [ 2.5, 4, 3, 1, -1.5, -3.5, -4, -2.5,
+        0, 2, 3.75, 4, 2, 0, -2.75, -4, -2.5, 0 ]
+    for [ leg: i32 0, leg < 2, leg += 1 ]
+        hand : (leg == 0) ? 1 : -1
+        for [ i: i32 0, i < offsets.count, i += 1 ]
+            d : leg*ORBIT_HALF + 54 + ORBIT_SPACING*i
+            items += mark[ lane, d, hand*offsets[ i ], PURPLE_ARROWS ]
+    # Keep the first 36 pad numbers across a hot reload.
+    bends : vec f32 [] [ 2.5, 0, -2.5, 1.5 ]
+    for [ leg: i32 0, leg < 2, leg += 1 ]
+        start : leg*ORBIT_HALF + ORBIT_RUN - ORBIT_GRID
+        for [ i: i32 0, i < bends.count, i += 1 ]
+            items += mark[ lane, start + 150 + i*260, bends[ i ],
+                ARROWS ]
+    return items
+
+func orbit_stage [ d: f32 ] -> string
+    u : d + ORBIT_GRID
+    u -= ORBIT_HALF*floor[ u/ORBIT_HALF ]
+    if [ u >= ORBIT_RUN ] return 'BANK LEFT'
+    gap : i32 [ ceil[ ORBIT_RUN - u ] ]
+    return 'LEFT TURN IN {gap} m'
+
+ORBIT_RINGS : i32 [ 100 ]
+RING_GAP : f32 [ 2*ORBIT_HALF/ORBIT_RINGS ]
+RING_SIDES : i32 [ 128 ]
+# Seven rings each way cover the 520 m view on bends.
+RING_REACH : i32 [ 7 ]
+
+func orbit_ring [] -> IceMesh
+    mesh : IceMesh []
+    # Radius and half depth along track Y, in metres.
+    edge : vec vec2f [] [
+        vec2f [ 14.46, 0 ], vec2f [ 14.46, 0.44 ],
+        vec2f [ 14.28, 0.55 ], vec2f [ 14.28, 0.89 ],
+        vec2f [ 14.54, 1.16 ], vec2f [ 14.70, 1.16 ],
+        vec2f [ 14.82, 1.02 ], vec2f [ 15.84, 1.02 ],
+        vec2f [ 15.96, 1.16 ], vec2f [ 16.22, 1.16 ],
+        vec2f [ 16.51, 0.91 ], vec2f [ 16.51, 0 ] ]
+    end : edge.count - 1
+    for [ j: i32 0 - end, j <= end, j += 1 ]
+        cut : edge[ (j < 0) ? 0 - j : j ]
+        y : (j < 0) ? 0 - cut.y : cut.y
+        for [ i: i32 0, i <= RING_SIDES, i += 1 ]
+            a : 6.28318531*(i % RING_SIDES)/RING_SIDES
+            p : vec3f [ cut.x*cos[ a ], y, cut.x*sin[ a ] ]
+            k : mesh.vertex[ p, j, 32.0*i/RING_SIDES ]
+            if [ i > 0 && j > 0 - end ]
+                prev : k - RING_SIDES - 1
+                mesh.quad[ prev - 1, prev, k, k - 1 ]
+    return mesh
+
+func ring_frames [ lane: RaceLine, lamps: TrackLamps ] -> vec vec4f
+    frames : vec vec4f []
+    for [ i: i32 0, i < ORBIT_RINGS, i += 1 ]
+        d : RING_GAP*(i + 0.25)
+        v : lane.floor_direction[ d ]
+        p : lane.point[ d ]
+        bank : lane.profile[ d ]
+        p.z += bank.y + field_pull[ lane, d ]
+        frames += vec4f [ p.x, p.y, p.z, bank.x ]
+        frames += vec4f [ v.x, v.y, v.z, i+1 ]
+        h : 14.46*cos[ bank.x ]/sqrt[ 1 + v.z*v.z ]
+        q : across[ p, v, -14.46*sin[ bank.x ], h ]
+        q.x -= h*v.z*v.x
+        q.y -= h*v.z*v.y
+        lamps.arches += vec4f [ q.x, q.y, q.z, i+1 ]
+    return frames
+
+ArcLight OrbitRings
+    mutable first : i32
+    mutable distant : i32
+    attrib mounts : StorageBuffer [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ vec4f ] ]
+    attrib lamp : VertexOutput [ type:typeid[ vec2f ] ]
+
+    func vertex [] -> GLSL none {
+        int k=(ubo.first+gl_InstanceIndex)*2 % mounts.length();
+        vec4 root=mounts[k], axis=mounts[k+1];
+        float dist=length(root.xyz-ubo.eye.xyz);
+        if (dist>=505. || (dist>285.)!=(ubo.distant!=0)) {
+            gl_Position=vec4(2.,2.,2.,1.);
+            return;
+        }
+        vec3 right=vec3(axis.y,-axis.x,0.);
+        vec3 ahead=normalize(axis.xyz);
+        vec3 up=cross(right,ahead);
+        float c=cos(root.w),s=sin(root.w);
+        vec2 r=mat2(c,s,-s,c)*a_pos.xz;
+        pos=root.xyz+right*r.x+up*r.y+ahead*a_pos.y;
+        uv=a_uv;
+        lamp=vec2(axis.w,dist);
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        float bay=lamp.x,dist=lamp.y;
+        float u=abs(uv.x);
+        float v=3.*uv.y;
+        float joint=abs(fract(uv.y)-.5)*3.;
+        float blur=clamp(.56*fwidth(u),.008,.62);
+        float w=clamp(.52*fwidth(v),.003,.18);
+        float seam=1.-smoothstep(.009,.031+w,joint);
+        vec2 tile=vec2(floor(uv.y+.5),bay);
+        vec4 plate=alloy(pos,vec2(v,.35*u),tile,-.012*seam);
+        float edge=min(abs(u-3.5),abs(u-9.5));
+        float trim=1.-smoothstep(.42,.55+blur,edge);
+        vec3 steel=plate.rgb*mix(vec3(.37,.45,.58),
+            vec3(.97,1.,1.04),trim);
+        float line=min(abs(u-4.83),abs(u-8.18));
+        steel*=1.-.71*exp(-line/(.053+blur));
+        steel*=1.-.72*seam;
+        float pin=length(vec2(.43*(u-8.59),joint-.17));
+        steel+=fastener(pin,.057,w)*(1.-smoothstep(.01,.08,w));
+        float slot=min(.5*u,abs(u-6.5));
+        float cut=1.-smoothstep(.58-blur,1.1+blur,slot);
+        vec3 c=mix(steel,vec3(.007,.018,.052),cut);
+        float lens=1.-smoothstep(.43-blur,.56+blur,slot);
+        float core=1.-smoothstep(.06-.5*blur,.29+.5*blur,slot);
+        vec3 neon=orbit_neon(bay);
+        c+=neon*.44*exp(-2.6*slot);
+        c+=lens*(1.25*neon+vec3(.54)*core);
+        vec3 light=neon*(.58+.46*lens)+vec3(.12);
+        c=mix(c,light,smoothstep(170.,450.,dist));
+        if (ubo.distant!=0) {
+            float cover=1.-smoothstep(285.,505.,dist);
+            fragColor=vec4(clamp(c,0.,1.)*cover,cover);
+        } else {
+            float mask=mix(lens,.12,smoothstep(170.,285.,dist));
+            fragColor=vec4(c,1.-mask);
+        }
+    }
+
+expect func t_orbit_ring [] -> bool
+    mesh : orbit_ring[]
+    rows : RING_SIDES + 1
+    last : mesh.vertices.count/mesh.stride - rows
+    for [ i: i32 0, i < rows, i += 1 ]
+        if [ !close_join[ mesh.position[ i ],
+            mesh.position[ last+i ] ] ] return false
+    for [ i: i32 0, i <= last, i += rows ]
+        if [ !close_join[ mesh.position[ i ],
+            mesh.position[ i+RING_SIDES ] ] ] return false
+    lamps : TrackLamps []
+    frames : ring_frames[ orbit_lane[], lamps ]
+    if [ lamps.arches.count != ORBIT_RINGS
+        || frames.count != ORBIT_RINGS*2 ] return false
+    # The last light and the first must differ.
+    if [ ORBIT_RINGS % 2 || RING_GAP != 106 ] return false
+    for [ i: i32 0, i < ORBIT_RINGS, i += 1 ]
+        if [ frames[ 2*i+1 ].w != i+1 ] return false
+        if [ lamps.arches[ i ].w != i+1 ] return false
+    log 'Orbit has {lamps.arches.count} rings, {mesh.indices.count/3} triangles per ring'
+    return last > 0
+
+# The test driver aims across track X towards each pad.
+func orbit_aim [ road: Course, d: f32 ] -> vec3f
+    x : f32 0
+    for [ pad: TrackItem ] in road.items
+        gap : abs[ d - pad.y ]
+        gap = min[ gap, abs[ road.metres - gap ] ]
+        x += pad.x*ease_in[ 1 - gap/ORBIT_SPACING ]
+    return across[ road.point[ d ], road.tangent[ d ], x, 0 ]
+
+expect func t_orbit_pads [] -> bool
+    road : Course [ orbit: true ]
+    game : europaplay [ road: road ]
+    turns : i32 0
+    left : i32 0
+    right : i32 0
+    for [ pad: TrackItem ] in road.items
+        at : pad.y + ORBIT_GRID
+        at -= ORBIT_HALF*floor[ at/ORBIT_HALF ]
+        bend : at >= ORBIT_RUN
+        if [ !pad.arrows[] || (pad.kind == ARROWS) != bend ]
+            return false
+        if [ bend ] turns += 1
+        if [ pad.x < 0 ] left += 1
+        if [ pad.x > 0 ] right += 1
+        if [ abs[ pad.x ] + PAD_HALF > PLASMA_X ] return false
+        axis : road.tangent[ pad.y ]
+        c : cos[ road_bank[ road.track, pad.y ] ]
+        for [ pace: f32 ] in vec f32 [] [ 42, 95, 160 ]
+            game.reset_run[]
+            game.distance = pad.y
+            game.speed = pace
+            game.offset = pad.x*c
+            game.place[]
+            game.airborne = true
+            game.use_items[ axis ]
+            game.airborne = false
+            game.braking = true
+            game.use_items[ axis ]
+            game.braking = false
+            game.offset += 4*c
+            game.use_items[ axis ]
+            if [ game.spent != 0 || game.boost > 0 ] return false
+            game.offset = pad.x*c
+            game.use_items[ axis ]
+            game.use_items[ axis ]
+            top : min[ pace, 95.0 ]*((bend) ? 1.5 : 2.0)
+            if [ abs[ game.speed - top ] > 0.001 ]
+                log 'At track Y {pad.y} m, expected {top} m/s, got {game.speed} m/s'
+                return false
+            if [ game.boost != PAD_DURATION ] return false
+            game.braking = true
+            game.slide_power[ 1.0/120, game.speed, 0 ]
+            if [ game.pad_time > 0 || game.boost > 0 ] return false
+    game.reset_run[]
+    log 'Orbit has {turns} yellow pads on turns and {road.items.count - turns} purple pads on straights'
+    log 'Across track X, {left} pads sit left of centre and {right} sit right of centre'
+    return turns == 8 && road.items.count == 44
+        && left > 0 && right > 0
+
+expect func t_orbit [] -> bool
+    if [ !coil_track[] || getenv[ "EUROPA_CLASSIC" ] ] return true
+    game : europaplay [ road: Course [] ]
+    game.racing = false
+    game.reset_run[]
+    game.best = 0
+    game.select_track[ 1 ]
+    game.best = 68
+    game.select_world[ IO ]
+    game.best = 106
+    game.select_world[ JUPITER ]
+    road : game.road
+    if [ !road.orbit || road.rift || road.io || game.best ]
+        return false
+    if [ road.metres != 10600 || road.canyon.cave != road.canyon.rim ]
+        return false
+    game.best = 77
+    game.select_world[ EUROPA ]
+    if [ !game.road.rift || game.best != 68 ] return false
+    game.select_world[ IO ]
+    if [ game.best != 106 ] return false
+    game.select_world[ JUPITER ]
+    game.start_race[]
+    game.select_world[ EUROPA ]
+    if [ game.road != road || game.best != 77 ] return false
+    game.distance = ORBIT_HALF + 435
+    game.place[]
+    game.started = true
+    game.paused = true
+    game.road = null
+    game.courses = null
+    game.load_course[]
+    if [ !game.road.orbit || !game.paused || game.distance != 5735 ]
+        return false
+    game.racing = false
+    game.select_world[ EUROPA ]
+    game.select_track[ 0 ]
+    game.other_best = 0
+    game.io_best = 0
+    game.orbit_best = 0
+    error : f32 0
+    for [ d: f32 0, d < road.metres, d += 1 ]
+        p : road.point[ d ]
+        q : road.locate[ p.x, p.y ]
+        error = max[ error, abs[ d - q.x ] ]
+        if [ gallery[ road.track, d ] ] return false
+    log 'Orbit length {road.metres} m, largest error along track Y {error} m'
+    return error < 0.01 && close_join[ road.point[ 0 ],
+        road.point[ road.metres ] ]

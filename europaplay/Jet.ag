@@ -1,8 +1,20 @@
 extend europaplay
 
-# Adapted from the core beam in avatar/avatar.ag.
-RaceLight TwinJets
+# All ray distances are in metres in the car frame.
+RaceLight PlasmaWake
     mutable hull : mat4f
+    mutable turn : f32
+    mutable car_uv : vec4f
+    # XY velocity over cruise, pressure, wave travel in m.
+    mutable flow : vec4f
+    # Signed height, lane offset and distance past a pad.
+    mutable sheet : vec4f
+    mutable across : vec4f
+    mutable along : vec4f
+    # Half width, pad half length and contact strength.
+    mutable band : vec3f
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
     attrib origin : VertexOutput [ type:typeid[ vec3f ] ]
@@ -11,8 +23,9 @@ RaceLight TwinJets
     func vertex [] -> GLSL none {
         mat4 bodySpace = inverse(ubo.view*ubo.hull);
         vec4 v = inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
-        ray = mat3(bodySpace)*v.xyz;
-        origin = bodySpace[3].xyz;
+        float unit = length(ubo.hull[0].xyz);
+        ray = mat3(bodySpace)*v.xyz*unit;
+        origin = bodySpace[3].xyz*unit;
         gl_Position = vec4(a_pos.xy,0.,1.);
     }
 
@@ -35,69 +48,229 @@ RaceLight TwinJets
         return (.5*vnoise(p)+.25*vnoise(p*2.01))/.75;
     }
 
-    func jet [ o: vec3f, dir: vec3f, side: f32 ] -> GLSL vec3f {
-        vec3 ro = o-vec3(side*.698,-3.07,.655);
-        float skid = abs(ubo.drift.x);
-        float boost = ubo.drift.y;
-        float power = max(ubo.flight.x,.68*skid);
-        float ta = ubo.time*2.+side*3.85;
-        float radius = .155+.13*power+.009*sin(ta*14.);
-        radius += .085*boost+.04*skid;
-        float span = .7+power*4.1+boost*3.3;
-        float a = max(dot(dir.xz,dir.xz),.00001);
-        float b = dot(dir.xz,ro.xz);
-        float c = dot(ro.xz,ro.xz)-radius*radius*8.;
-        float det = b*b-a*c;
-        if (det<=0. || dir.y<=.001) return vec3(0.);
-        float first = max((-b-sqrt(det))/a,(-span-ro.y)/dir.y);
-        float end = min((-b+sqrt(det))/a,-ro.y/dir.y);
-        first = max(first,0.);
-        if (end<=first) return vec3(0.);
-        float dt = (end-first)/32.;
-        float alpha = 0.;
-        vec3 col = vec3(0.);
-        for (int m=0; m<32; m++) {
-            vec3 pt = ro+dir*(first+(float(m)+.5)*dt);
-            float h = clamp(-pt.y/span,0.,1.);
-            float spread = smoothstep(.04,.43,h);
-            float w = radius*mix(.43,1.,spread)*(1.-.99*pow(h,6.));
-            float r = length(pt.xz)/w;
-            if (r>3.) continue;
-            float rate = 1.2*(1.+exp(-r*r*2.))*mix(4.,.5,h);
-            float swirl = 0.;
-            for (int q=0; q<2; q++) {
-                float ph = fract(ta/1.6+.5*float(q));
-                float turn = h*9.+rate*ph*1.6+float(q)*1.7;
-                float si = sin(turn), co = cos(turn);
-                vec2 rot = mat2(co,si,-si,co)*pt.xz;
-                swirl += (1.-abs(2.*ph-1.))
-                       * fog(vec3(rot*9.,h*10.-ta*3.5));
-            }
-            float twist = atan(pt.x,pt.z)*3.-h*28.+ta*3.5;
-            float bands = .86+.14*cos(twist);
-            float core = exp(-r*r*10.)*(.6+swirl);
-            float halo = exp(-r*2.26)*bands*(.17+1.36*swirl);
-            halo *= mix(.09,.44,spread);
-            vec3 blue = vec3(.34,.66,1.68);
-            vec3 pink = vec3(1.66,.22,.89);
-            vec3 tint = mix(blue,pink,smoothstep(.17,.77,swirl));
-            tint = mix(tint,vec3(1.7,1.24,1.5),core*.93);
-            vec3 ice=mix(vec3(.01,.63,1.32),vec3(.64,1.,1.),core);
-            vec3 fire=mix(vec3(1.6,.24,.01),vec3(1.,.93,.39),core);
-            tint=mix(tint,ice,skid);
-            tint=mix(tint,fire,boost);
-            float den = (core+halo)*pow(1.-h,.74);
-            den *= (.28+power*.72)*dt*7.;
-            den = 1.-exp(-den);
-            col += tint*den*(1.-alpha);
-            alpha += den*(1.-alpha);
-            if (alpha>.99) break;
+    # Distances start inside the nozzle, in local metres.
+    func plume [ pt: vec2f, run: f32, h: f32, side: f32,
+        unit: f32, power: f32 ] -> FragGLSL vec4f {
+        float boost=ubo.drift.y;
+        float skid=abs(ubo.drift.x);
+        float radius=.154+.045*power+.038*boost;
+        float exitJet=smoothstep(.02,.42,run);
+        float spread=radius*(.82+.44*exitJet)+.134*run;
+        float radial=length(pt);
+        if (radial>spread*1.86) return vec4(0.);
+
+        // Carry rolling eddies away from the lip.
+        float t=ubo.time*(3.3+3.2*power)+side*31.;
+        float downstream=run*2.46-t;
+        vec3 cell=vec3(pt*5.4,downstream);
+        float curl=vnoise(cell+vec3(4.,7.,.3))-.5;
+        float grain=fog(cell*1.8+vec3(curl,curl,.13*t));
+        float wind=exitJet*(.22+.78*h);
+        vec2 offset=pt+vec2(curl,grain-.5)*spread*wind;
+        float dist=length(offset);
+        float ripples=.5+.5*cos(8.5*run-.63*run*run+2.*curl);
+        float pulse=1.+.15*(ripples-.5)*power;
+        float r=dist/(spread*pulse);
+        float mixAir=clamp(.44+1.72*(grain-.39),.08,1.28);
+        float veil=exp(-3.8*r*r)*mixAir;
+        float rim=1.-smoothstep(.05,.44,abs(r-.77));
+        float skirt=rim*mixAir*exitJet*(1.-h);
+
+        // A hot broad throat feeds short compression cells.
+        float throat=exp(-2.48*run);
+        float waist=radius*(.83+.44*ripples+.31*exitJet);
+        float core=exp(-1.48*dist*dist/(waist*waist));
+        core*=exp(-1.18*run)*(.84+.52*ripples);
+        float root=exp(-1.2*r*r)*throat;
+        float pinch=.093+.035*ripples;
+        float flame=exp(-dist*dist/(pinch*pinch)-.45*run);
+        flame*=power*(.68+.55*ripples);
+        float gas=2.55*root+2.1*core+.8*veil+.32*skirt+2.7*flame;
+        gas*=1.-smoothstep(.24,1.,h);
+        gas*=.34+1.76*power+.38*boost;
+
+        vec3 heat=mix(vec3(1.19,.19,.32),vec3(.33,.39,1.17),
+            smoothstep(.08,.87,run));
+        heat=mix(heat,vec3(.045,.72,1.28),skid);
+        heat=mix(heat,vec3(1.57,.36,.048),boost);
+        vec3 hot=mix(vec3(1.48,1.02,.76),vec3(.65,1.13,1.5),skid);
+        float glow=clamp(.81*root+core*.91,0.,1.);
+        vec3 color=mix(heat,hot,glow);
+        color+=vec3(.21,.11,.34)*skirt;
+        color+=vec3(.87,.96,1.19)*flame;
+        return vec4(color,1.)*(gas/unit);
+    }
+
+    # Bend a flattened ellipsoid toward the rear wings.
+    func saucer [ p: vec3f, dir: vec2f, speed: f32,
+        force: vec3f, tint: vec3f, level: f32 ] -> FragGLSL vec4f {
+        float ahead = dot(p.xy,dir);
+        float aft = max(0.,-ahead-.45)*smoothstep(0.,.17,speed);
+        float pull = speed/(.19+speed);
+        float tail = aft/(1.8+4.6*speed);
+        if (tail>=1.) return vec4(0.);
+        float sweep = smoothstep(0.,1.,tail);
+        vec2 q = p.xy+dir*(aft*pull);
+        q.y += .22;
+        float bend = 1.+.058*q.y;
+        float lift = mix(p.z,level+.33,pull*smoothstep(.4,3.,aft));
+        float z = lift-.19;
+        vec3 axis = vec3(q.x*bend,q.y*.81,z*2.8);
+        float tilt = normalize(ubo.sheet.xyz).x;
+        float low = clamp(-1.9*axis.x*tilt,-1.,1.);
+        float carve = smoothstep(.04,.68,speed);
+        float path = mix(p.y,ahead,smoothstep(.02,.24,speed));
+        float run = path+ubo.flow.w;
+
+        // The wake skims the road below both jets.
+        float bed = 1.-smoothstep(.02,.22,abs(level+.12));
+        bed *= 1.-smoothstep(.72,1.54,abs(axis.x));
+        bed *= (1.-smoothstep(-.95,.65,ahead))*(1.-sweep*sweep*sweep);
+        bed *= carve;
+        vec4 wake = vec4(0.);
+        if (bed>0.) {
+            float bow = run+.64*axis.x*axis.x;
+            vec3 lane = vec3(3.1*axis.x,1.6*bow,4.*level+.2*ubo.time);
+            float eddy = fog(lane);
+            float ripple = eddy+.24*sin(2.79*bow+3.8*eddy);
+            float flow = smoothstep(.12,.9,ripple);
+            float depth = .046+.085*min(1.,3.*abs(tilt));
+            float strength = bed*depth*(1.+.36*low)*(.34+1.4*flow);
+            vec3 hue = mix(tint,vec3(.46,.26,1.12),.24);
+            wake = vec4(hue,.15)*strength;
+            float centre = axis.x/(.58+.28*tail);
+            float bias = exp(-centre*centre);
+            bias *= 1.-smoothstep(.15,.91,tail);
+            bias *= 1.-smoothstep(.02,.12,abs(level+.12));
+            float variation = (flow-.5)/8.;
+            vec3 white = vec3(.92,1.,1.04)*(.5+1.78*variation);
+            wake.rgb += white*bed*bias;
         }
-        return col;
+
+        float radius = length(axis);
+        if (radius<.95 || radius>2.56) return wake;
+        vec3 grad = axis*vec3(bend,.81,2.8);
+        grad.y += .058*axis.x*q.x;
+        vec3 n = normalize(grad);
+        float side = abs(axis.x)/max(.01,length(axis.xy));
+        float load = max(0.,-dot(n,force));
+        float flank = smoothstep(.18,.94,side);
+        float pressure = (.114+.91*flank)*(1.+1.05*load);
+        pressure *= 1.+ubo.flow.z*speed*max(0.,dot(n.xy,dir));
+        float skin = level-p.z-p.x*ubo.sheet.x;
+        pressure *= 1.-smoothstep(.16,.87,skin);
+        pressure *= (1.-sweep)*(1.+.26*low);
+        vec3 drift = vec3(p.x*3.1,3.1*path+1.5*run,ubo.time*1.45);
+        float wisp = fog(drift)-.5;
+        float rim = radius-1.565+.21*sweep+.033*load;
+        rim += (.095+.33*sweep)*wisp;
+        float arc = lift-.035-.17*flank+.19*sweep;
+        float veil = rim/(1.13+.16*low);
+        float core = exp(-740.*rim*rim-150.*arc*arc);
+        float mist = exp(-25.*veil*veil-13.*arc*arc);
+        float fold = veil+.085+.08*wisp;
+        float curl = exp(-139.*fold*fold-55.*(arc-.14)*(arc-.14));
+
+        vec3 cell = vec3(4.*rim+.18*ubo.time,1.5*run,4.*arc+axis.x);
+        float cloud = fog(cell)-.5;
+        float phase = 2.79*run+.75*axis.x+3.4*rim+2.45*arc;
+        float crest = sin(phase+3.65*cloud)+1.35*cloud+.55*wisp;
+        float wave = smoothstep(-.84,.98,crest);
+        float haze = (.76*mist+.98*curl)*(.31+1.94*wave);
+        core *= .68+.72*wave;
+        float light = (2.7*core+haze)*pressure;
+        float hot = core+wave*wave*(.18*mist+.43*curl);
+        vec3 glow = tint*light+vec3(.97,1.62,1.34)*hot*pressure;
+        float high = max(0.,-low);
+        float gain = .36*max(low,0.)-.81*high*(1.52-.52*high);
+        return wake+vec4(glow*(1.+gain*carve),.75*light);
+    }
+
+    # Cut the field at steel shoulders and boost pads.
+    func field [ p: vec3f, dir: vec2f, speed: f32,
+        force: vec3f, tint: vec3f ] -> FragGLSL vec4f {
+        vec4 at = vec4(p,1.);
+        float edge = ubo.band.x-abs(dot(at,ubo.across));
+        float pad = abs(dot(at,ubo.along))-ubo.band.y;
+        float wet = ubo.band.z*smoothstep(0.,.42,min(edge,pad));
+        if (wet<=0.) return vec4(0.);
+        float level = dot(at,ubo.sheet);
+        return wet*saucer(p,dir,speed,force,tint,level);
+    }
+
+    # Stop at the first visible pixel of the painted car.
+    func limit [ end: f32 ] -> FragGLSL float {
+        vec2 st = .5+(gl_FragCoord.xy-ubo.car_uv.xy)*ubo.car_uv.zw;
+        if (any(greaterThanEqual(abs(st-.5),vec2(.5)))) return end;
+        ivec2 pixel = ivec2(st*textureSize(color,0));
+        float depth = texelFetch(color,pixel,0).a;
+        if (depth<=0.) return end;
+        float eyeZ = ubo.proj[3].z/(1.-depth+ubo.proj[2].z);
+        return min(end,eyeZ*length(ray));
     }
 
     func fragment [] -> GLSL none {
+        float unit = length(ubo.hull[0].xyz);
+        float power = max(ubo.flight.x,.68*abs(ubo.drift.x));
+        float span = .79+power*3.36+ubo.drift.y*2.68;
+        float speed = length(ubo.flow.xy);
+        vec2 dir = ubo.flow.xy/max(.001,speed);
+        speed = min(1.5,speed);
         vec3 d = normalize(ray);
-        vec3 col = jet(origin,d,-1.)+jet(origin,d,1.);
-        fragColor = vec4(col*1.25,0.);
+        float width=2.32+abs(ubo.turn)*1.08;
+        vec3 lo = unit*vec3(-width,ubo.exhaust.y-span,-.64);
+        vec3 hi = unit*vec3(width,ubo.exhaust.y+.17,1.95);
+        bool wet = ubo.band.z>0.;
+        if (wet) {
+            vec2 tail = -dir*(.45+4.6*speed);
+            lo = min(lo,vec3(min(tail,vec2(0.))-vec2(2.38,2.98),-.9));
+            hi = max(hi,vec3(max(tail,vec2(0.))+vec2(2.38,2.7),.82));
+        }
+        vec3 inv = 1./(d+vec3(1.e-7));
+        vec3 a = (lo-origin)*inv;
+        vec3 b = (hi-origin)*inv;
+        vec3 entry = min(a,b), exitAt = max(a,b);
+        float start = max(0.,max(max(entry.x,entry.y),entry.z));
+        float end = min(min(exitAt.x,exitAt.y),exitAt.z);
+        if (end<=start) discard;
+        end = limit(end);
+        if (end<=start) discard;
+        vec3 force = ubo.sheet.xyz-vec3(ubo.flow.xy*1.6,0.);
+        if (wet) force = normalize(force);
+        vec3 tint = mix(plasma_violet(),vec3(.07,1.04,2.3),
+            abs(ubo.drift.x));
+        tint = mix(tint,vec3(2.2,.48,.094),ubo.drift.y);
+        int steps = clamp(int(ceil((end-start)*15.)),8,88);
+        float dt = (end-start)/float(steps);
+        vec3 rgb = vec3(0.);
+        float through = 1.;
+        for (int i=0; i<steps; ++i) {
+            float t = start+(float(i)+.5)*dt;
+            vec3 p = origin+d*t;
+            vec4 gas = vec4(0.);
+            if (wet) gas = field(p,dir,speed,force,tint);
+            vec3 pt = p/unit-vec3(0.,ubo.exhaust.yz);
+            float travel=.17-pt.y;
+            float h=travel/(span+.17);
+            if (h>=0. && h<1.) {
+                // Only gas at the mouth follows the full yaw.
+                float aft=max(0.,-pt.y);
+                float bend=.46*(1.-exp(-aft/.46));
+                float arm=.3932-min(.17,max(0.,pt.y))+bend;
+                pt.x-=arm*ubo.turn;
+                float wind=clamp(ubo.flow.x,-.18,.18);
+                pt.x+=wind*(aft-bend);
+                vec2 hub=vec2(ubo.exhaust.x,0.);
+                vec2 left=(pt.xz+hub)/ubo.exhaust.w;
+                vec2 right=(pt.xz-hub)/ubo.exhaust.w;
+                float run=travel/ubo.exhaust.w;
+                gas+=plume(left,run,h,-1.,unit,power);
+                gas+=plume(right,run,h,1.,unit,power);
+            }
+            float opacity = 1.-exp(-gas.a*dt);
+            rgb += gas.rgb*(through*opacity/max(gas.a,.00001));
+            through *= 1.-opacity;
+            if (through<.006) break;
+        }
+        fragColor = vec4(rgb,0.);
     }

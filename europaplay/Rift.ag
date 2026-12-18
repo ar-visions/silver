@@ -1,0 +1,171 @@
+extend europaplay
+
+RIFT_LEAD : f32 [ 256 ]
+RIFT_RADIUS : f32 [ 220 ]
+RIFT_RUN : f32 [ 1500 ]
+RIFT_MOUTH : f32 [ RIFT_LEAD + 76 ]
+RIFT_SHAFT : f32 [ 170 ]
+RIFT_BEND : f32 [ 100 ]
+RIFT_ARC : f32 [ 1.57079633*RIFT_BEND ]
+RIFT_DROP : f32 [ 220 ]
+RIFT_DEPTH : f32 [ 2*RIFT_BEND + RIFT_DROP ]
+RIFT_SEA : f32 [ RIFT_LEAD + RIFT_SHAFT + 2*RIFT_ARC + RIFT_DROP ]
+RIFT_TURN : f32 [ RIFT_LEAD + RIFT_RUN ]
+RIFT_BACK : f32 [ RIFT_TURN + 3.14159265*RIFT_RADIUS ]
+RIFT_EXIT : f32 [ RIFT_BACK + 970 ]
+
+# Keep Y in metres along the dive for steering and laps.
+func rift_point [ d: f32 ] -> vec3f
+    y : d - RIFT_LEAD
+    radius : RIFT_RADIUS
+    angle : y/radius
+    if [ y >= 0 && d < RIFT_TURN ]
+        u : max[ 0.0, (d - RIFT_SEA)/(RIFT_TURN - RIFT_SEA) ]
+        wave : 3.14159265*u
+        sway : sin[ wave ]
+        x : 72*sway*sway*sin[ 2*wave ]
+        return vec3f [ x, y, 0 ]
+    if [ d >= RIFT_BACK ]
+        y = RIFT_RUN - (d - RIFT_BACK)
+        if [ y >= 0 ]
+            wave : 3.14159265*y/RIFT_RUN
+            sway : sin[ wave ]
+            x : 52*sway*sway*sin[ 4*wave ]
+            return vec3f [ x - 2*radius, y, 0 ]
+        angle = 3.14159265 - y/radius
+    el [ d >= RIFT_TURN ] angle = (d - RIFT_TURN)/radius
+    y = radius*sin[ angle ]
+    if [ d >= RIFT_TURN && d < RIFT_BACK ] y += RIFT_RUN
+    return vec3f [ radius*(cos[ angle ] - 1), y, 0 ]
+
+func rift_lane [] -> RaceLine
+    len : 2*RIFT_RUN + 6.28318531*RIFT_RADIUS
+    leg : CanyonSpline [ points: vec vec3f [] ]
+    leg.first = rift_point[ 0 ]
+    leg.last = leg.first
+    prev : leg.first
+    for [ d: f32 0, d < len, d += 0.5 ]
+        p : rift_point[ min[ d + 0.5, len ] ]
+        step : rift_span[ prev, p ]
+        while [ leg.points.count*0.5 <= leg.metres + step ]
+            t : (leg.points.count*0.5 - leg.metres)/step
+            leg.points.push[ blend_point[ prev, p, t ] ]
+        leg.metres += step
+        prev = p
+    lane : RaceLine [ coil: true, rift: true, metres: leg.metres,
+        legs: vec CanyonSpline [] [ leg ] ]
+    lane.banks = bank_curve[ lane ]
+    return lane
+
+# World Y and Z in metres, then the tangent along Y.
+func rift_frame [ x: f32, y: f32 ] -> vec4f
+    loss : 2*RIFT_ARC + RIFT_DROP - 2*RIFT_BEND
+    if [ x < 0.0 - RIFT_RADIUS ]
+        t : clamp[ y/RIFT_RUN, 0.0, 1.0 ]
+        f : ease_in[ t ]
+        slope : 6*t*(1 - t)/RIFT_RUN
+        rise : RIFT_DEPTH - 45
+        tilt : atan2[ 0.0 - rise*slope, 1 - loss*slope ]
+        return vec4f [ y - loss*f, -45 - rise*f,
+            sin[ tilt ], cos[ tilt ] ]
+    run : y - RIFT_SHAFT
+    if [ run < 0 ]
+        t : clamp[ (y + 196)/330, 0.0, 1.0 ]
+        tilt : atan[ 270*t*(1 - t)/330 ]
+        return vec4f [ y, 45*(ease_in[ t ] - 1),
+            sin[ tilt ], cos[ tilt ] ]
+    radius : RIFT_BEND
+    wall : RIFT_SHAFT + radius
+    if [ run < RIFT_ARC ]
+        t : run/radius
+        return vec4f [ RIFT_SHAFT + radius*sin[ t ],
+            radius*(cos[ t ] - 1), 0.0 - sin[ t ], cos[ t ] ]
+    run -= RIFT_ARC
+    if [ run < RIFT_DROP ]
+        return vec4f [ wall, 0.0 - radius - run, -1, 0 ]
+    run -= RIFT_DROP
+    if [ run < RIFT_ARC ]
+        t : run/radius
+        return vec4f [ wall + radius*(1 - cos[ t ]),
+            0.0 - radius - RIFT_DROP - radius*sin[ t ],
+            0.0 - cos[ t ], sin[ t ] ]
+    return vec4f [ y - loss, 0.0 - RIFT_DEPTH, 0, 1 ]
+
+func rift_world [ p: vec3f ] -> vec3f
+    f : rift_frame[ p.x, p.y ]
+    return vec3f [ p.x, f.x - p.z*f.z, f.y + p.z*f.w ]
+
+func rift_span [ from: vec3f, to: vec3f ] -> f32
+    a : rift_world[ from ]
+    b : rift_world[ to ]
+    dy : b.y - a.y
+    dz : b.z - a.z
+    dx : b.x - a.x
+    return sqrt[ dx*dx + dy*dy + dz*dz ]
+
+# Velocity follows the surface even on the rising return.
+func rift_rate [ x: f32, y: f32, vx: f32, vy: f32 ] -> f32
+    speed : sqrt[ vx*vx + vy*vy ]
+    if [ speed < 0.001 ] return 1
+    from : vec3f [ x, y, 0 ]
+    to : vec3f [ x + vx/speed, y + vy/speed, 0 ]
+    return 1.0/rift_span[ from, to ]
+
+func rift_pose [ x: f32, y: f32 ] -> mat4f
+    f : rift_frame[ x, y ]
+    pose : mat4f.identity[].translate[ vec3f [ 0, f.x, f.y ] ]
+    tilt : quatf [ vec4f [ 1, 0, 0, atan2[ f.z, f.w ] ] ]
+    return pose.rotate[ tilt ].translate[ vec3f [ 0, 0.0 - y, 0 ] ]
+
+func rift_fold [ mesh: IceMesh ]
+    v : mesh.vertices
+    for [ i: i32 0, i < v.count, i += mesh.stride ]
+        p : rift_world[ vec3f [ v[ i ], v[ i+1 ], v[ i+2 ] ] ]
+        v[ i+1 ] = p.y
+        v[ i+2 ] = p.z
+
+func rift_items [ lane: RaceLine ] -> vec TrackItem
+    items : vec TrackItem []
+    items += mark[ lane, 174, -3, ARROWS ]
+    items += mark[ lane, 289, 4, TURBO ]
+    items += mark[ lane, RIFT_SEA + 52, 0, ARROWS ]
+    items += mark[ lane, RIFT_SEA + 233, -4, SHIELD ]
+    items += mark[ lane, RIFT_SEA + 415, 4, MINE ]
+    items += mark[ lane, RIFT_TURN - 94, -4, TURBO ]
+    items += mark[ lane, RIFT_BACK + 92, 2, ARROWS ]
+    items += mark[ lane, RIFT_BACK + 325, -4, MINE ]
+    items += mark[ lane, RIFT_BACK + 553, 4, SHIELD ]
+    items += mark[ lane, RIFT_EXIT - 280, 0, ARROWS ]
+    items += mark[ lane, RIFT_EXIT + 110, 4, TURBO ]
+    return items
+
+func rift_stage [ d: f32 ] -> string
+    if [ d < RIFT_MOUTH ] return 'SUMMIT'
+    if [ d < RIFT_LEAD + RIFT_SHAFT ] return 'ICE CAVE'
+    if [ d < RIFT_SEA ] return 'VERTICAL DROP'
+    if [ d < RIFT_BACK ] return 'OCEAN'
+    if [ d < RIFT_EXIT ] return 'ICE ASCENT'
+    return 'RIDGE'
+
+expect func t_rift [] -> bool
+    road : Course [ rift: true ]
+    top : RIFT_SHAFT + RIFT_ARC
+    plumb : i32 0
+    worst : f32 0
+    for [ d: f32 0, d < road.metres, d += 1 ]
+        p : road.point[ d ]
+        near : road.locate[ p.x, p.y ]
+        if [ abs[ near.x - d ] > 0.01 ] return false
+        q : rift_world[ p ]
+        if [ abs[ p.x ] < 1 && p.y >= top && p.y < top + RIFT_DROP ]
+            plumb += 1
+            if [ abs[ q.y - RIFT_SHAFT - RIFT_BEND ] > 0.001 ]
+                return false
+            if [ abs[ q.z + RIFT_BEND + p.y - top ] > 0.001 ]
+                return false
+        step : rift_span[ p, road.point[ d + 1 ] ]
+        worst = max[ worst, abs[ step - 1 ] ]
+    foot : rift_world[ road.point[ RIFT_SEA + 10 ] ]
+    log 'Rift length {road.metres} m, longest error per metre {worst} m, vertical drop {plumb} m, ocean world Z {foot.z} m'
+    if [ plumb != RIFT_DROP || worst > 0.003 ] return false
+    return abs[ foot.z + RIFT_DEPTH ] < 0.001

@@ -19,7 +19,77 @@ RaceLight Fittings
 Fittings ScreenGlass
     attrib color : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    # Fine arcs of wear in metres along and around the pane.
+    func abrasion [ p: vec2f, k: float ] -> FragGLSL float {
+        vec2 q=fract(p)-.5;
+        float bend=.54*(k-.5);
+        float cut=q.y+bend*(q.x+.64*q.x*q.x)+.43*(k-.5);
+        float w=max(.009,fwidth(p.y)+abs(bend)*fwidth(p.x));
+        float mark=exp(-abs(cut)*2.3/w)*(.035/w);
+        return mark*smoothstep(.46,.94,k)*(1.-4.*q.x*q.x);
+    }
+
     func fragment [] -> GLSL none {
+        if (ubo.strike.z>1.5) {
+            vec3 v=pos-ubo.eye.xyz;
+            vec3 ray=normalize(v);
+            vec3 n=normalize(part);
+            float facing=dot(n,ray);
+            vec2 dx=dFdx(uv), dy=dFdy(uv);
+            vec3 axis=dFdx(pos)*dy.y-dFdy(pos)*dx.y;
+            axis=normalize(axis-n*dot(n,axis));
+            axis*=sign(dx.x*dy.y-dy.x*dx.y);
+            vec2 drift=vec2(dot(ray,axis),dot(ray,cross(axis,n)));
+            float radius=length(part);
+            vec2 p=uv*vec2(10.5,radius);
+            vec2 slip=.19*drift/sqrt(1.31+facing*facing);
+            float seam=10.5*abs(fract(uv.x+.5)-.5);
+            float outer=abs(mod(p.x+slip.x+5.25,10.5)-5.25);
+            float band=abs(uv.y)>1.75 ? 2.72*radius : 10.6;
+            float rim=abs(abs(p.y)-band);
+            float lip=abs(abs(p.y+slip.y)-band);
+            float aa=clamp(.5*fwidth(seam),.009,.18);
+            float joint=min(abs(seam-.72),rim);
+            float seal=exp(-joint/(aa+.025));
+            float twin=exp(-min(abs(outer-.79),lip)/(.016+aa));
+            float coat=clouds(p*vec2(.48,1.24));
+            vec2 rub=p*vec2(.54,5.4);
+            vec2 hair=vec2(p.x,p.y+.41*p.x)*vec2(1.3,12.);
+            float scuff=abrasion(rub,seed(floor(rub)));
+            scuff+=abrasion(hair,seed(floor(hair)));
+            float frost=smoothstep(.54,.84,coat)*(.42+.58*seal);
+            float near=1.-smoothstep(20.,76.,length(v));
+            float wear=(scuff*(.22+coat)+frost*.64)*near;
+            float glint=pow(1.-clamp(facing,0.,1.),3.);
+            float sn=sin(uv.y), cs=cos(uv.y);
+            float rx=drift.y*cs-facing*sn;
+            float rz=-facing*cs-drift.y*sn;
+            float height=radius*cs+3.15;
+            float path=abs(height)/max(.01,-rz*sign(height));
+            float x=abs(radius*sn+rx*path)+.14*(coat-.5);
+            float run=p.x+drift.x*path;
+            float lamp=abs(mod(run,14.)-7.)-2.8;
+            float spread=.22+.022*path+.32*wear;
+            float blue=exp(-abs(x-8.)/spread);
+            float red=exp(-max(abs(x-12.8),lamp)/spread);
+            vec3 road=vec3(.12,.14,.45)*(1.-smoothstep(5.,9.,x));
+            road+=vec3(.24,.88,1.)*blue+vec3(1.,.21,.08)*red;
+            float bounce=2.*radius*facing/max(.02,1.-drift.x*drift.x);
+            float arch=p.x+drift.x*bounce;
+            float echo=abs(mod(arch+5.25,10.5)-5.25);
+            float blur=.18+.018*bounce;
+            vec3 c=road*exp(-.037*path)*(.24+.58*glint);
+            c*=step(height*rz,0.);
+            float bay=round(arch/10.5);
+            float power=mod(bay,3.)<.5 ? .13+.59*arch_pulse(bay) : .1;
+            c+=vec3(.22,.53,.66)*exp(-echo/blur-.025*bounce)*power;
+            c+=vec3(.24,.68,.85)*(.044+.21*glint+.37*twin);
+            c+=vec3(.61,.89,1.)*wear*(.38+.5*glint);
+            float shade=.07+.31*seal+.18*glint+.32*wear;
+            if (facing<=0.) discard;
+            fragColor=vec4(c,min(shade,.9));
+            return;
+        }
         vec3 view=normalize(ubo.eye.xyz-pos);
         vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
         vec3 ray=reflect(-view,n);
@@ -47,30 +117,250 @@ Fittings ScreenGlass
     }
 
 Fittings Roadside
+    mutable used : vec4f
+
+    # The vertical and horizontal edges share a rounded cut.
+    func recess [ delta: vec2f, halfSize: vec2f, radius: float ]
+        -> FragGLSL vec3f {
+        vec2 p=abs(delta)-halfSize+radius;
+        float d=length(max(p,0.))+min(max(p.x,p.y),0.)-radius;
+        vec2 slope=vec2(dFdx(d),dFdy(d));
+        float w=max(.001,length(slope));
+        float light=dot(slope,vec2(-.48,-.88))/w;
+        return vec3(d,w,light);
+    }
+
+    # The LEDs sit 19 mm behind the clear lens.
+    func chevron [ casing: vec3f, panel: vec2f, sight: vec2f,
+        pitch: float, d: float, pulse: float ] -> FragGLSL vec3f {
+        vec2 slope=vec2(dFdx(d),dFdy(d));
+        float aa=max(.002,.65*length(slope));
+        float side=dot(slope,vec2(-.48,-.88))/max(.002,length(slope));
+        float rim=exp(-abs(d-.039)/(.009+aa));
+        float seal=1.-smoothstep(.027-aa,.052+aa,d);
+        vec3 c=casing*(1.-.84*seal);
+        c+=vec3(.51,.39,.27)*rim*(.45+.52*side);
+        c+=vec3(1.,.39,.043)*pulse*(.37-.23*seal)
+            *exp(-6.1*abs(d));
+        vec2 cell=fract((panel-.019*sight)*16.)-.5;
+        float r=length(cell);
+        float cup=1.-smoothstep(.31,.51,r);
+        vec2 peak=cell-.105*sight;
+        float led=exp(-14.*dot(peak,peak));
+        float cells=1.-smoothstep(.18,.53,16.*pitch);
+        float flute=exp(-29.*abs(r-.38));
+        float bevel=exp(-abs(d+.018)/(.012+aa));
+        vec3 lamp=vec3(.962,.808,.15);
+        lamp+=cells*(vec3(.043,.27,.21)*(led-.19)
+            +vec3(.065,.137,.045)*(cup-.53)+.048*(flute-.15));
+        lamp+=bevel*vec3(.023,.13,.115)*(.21-.89*side);
+        lamp*=vec3(.94,.71,.66)+pulse*vec3(.06,.29,.34);
+        float ink=1.-smoothstep(-aa-.008,aa+.008,d-.006);
+        return mix(c,lamp,ink);
+    }
+
     func fragment [] -> GLSL none {
         int kind=int(part.x+.5);
+        if (kind>=17 && kind<=20) {
+            bool purple=kind>=19;
+            float depth=part.x-(purple ? 19. : 17.);
+            float dist=length(ubo.eye.xyz-pos);
+            float fog=smoothstep(85.,370.,dist);
+            vec3 haze=mix(vec3(.29,.35,.36),vec3(.035,.12,.15),
+                ubo.strike.y);
+            float x=abs(uv.x), y=abs(uv.y);
+            vec2 p=vec2(uv.x-part.y,uv.y);
+            vec2 size=vec2(3.8,8.);
+            bool start=part.z<0.;
+            if (start) {
+                vec2 side=vec2(4.92*sign(uv.x),-1.62);
+                vec2 mid=vec2(0.,uv.y< -2.75 ? -5.5 : 0.);
+                p=uv-(x>2.46 ? side : mid);
+                size=vec2(2.14,2.42);
+            }
+            vec3 well=recess(p,size,.32);
+            float d=well.x, w=clamp(.6*well.y,.003,.23);
+            vec2 aa=clamp(.55*fwidth(uv),.003,.27);
+            float fine=1.-smoothstep(23.,78.,dist);
+            float end=abs(y-8.43);
+            float rib=abs(mod(uv.x+2.,4.)-2.);
+            float crossbar=abs(mod(uv.y+2.1,4.2)-2.1);
+            float seam=min(rib,min(end,crossbar));
+            float join=min(aa.x,aa.y);
+            float bolt=length(vec2(rib-.20,crossbar-.22));
+            float cut=-.016*(1.-smoothstep(.0,.05,seam));
+            cut-=.008*(1.-smoothstep(.036,.092,bolt));
+            cut-=.024*(1.-smoothstep(.0,.056,abs(d-.14)));
+            vec2 plate=floor(uv/vec2(4.,4.2));
+            vec4 metal=alloy(pos,uv,plate,cut);
+            vec3 steel=metal.rgb;
+            vec3 dark=vec3(.026,.038,.064)+.19*steel;
+            vec3 cyan=vec3(.018,.72,1.);
+            vec3 tint=purple ? item_hue(6.) : vec3(1.,.48,.018);
+            float rim=abs(x-7.56);
+            float bar=abs(y-8.88);
+            vec3 c=steel*(.81+.12*mod(plate.x+plate.y,2.));
+            float band=step(8.43,y);
+            c=mix(c,dark,band);
+            float line=min(rim,bar);
+            c=mix(c,.96*steel,1.-smoothstep(.23,.27+join,line));
+            float slot=max(bar-.09,abs(fract(uv.x*.5)-.5)-.39);
+            c=mix(c,dark,1.-smoothstep(.02,.07+aa.y,slot));
+            c+=beacon(cyan,slot+.041,aa.y)*.69;
+            float groove=abs(rib-1.58);
+            float vent=max(groove-.147,abs(crossbar-2.1)-1.44);
+            float slat=smoothstep(.021,.052,abs(mod(y,.19)-.095));
+            vec3 grate=dark*(.56+.65*slat*fine);
+            c=mix(c,grate,1.-smoothstep(.0,.036+aa.x,vent));
+            c+=steel*.34*exp(-56.*abs(vent-.044))*fine;
+            float gap=1.-smoothstep(.012,.033+join,seam);
+            c*=1.-.91*gap;
+            c+=steel*.35*exp(-55.*abs(seam-.052))*fine;
+            c+=fastener(bolt,.071,aa.x+aa.y*.18)*fine;
+            if (!start) c+=tint*.33*exp(-2.25*max(d,0.));
+            c=mix(c,dark,1.-smoothstep(.15-w,.17+w,d));
+            float frame=exp(-abs(d-.08)/(.038+w));
+            c+=steel*frame*(.85+.38*well.z);
+            if (depth>.001) {
+                c=dark*(.88-.58*depth);
+                float line=abs(depth-.37);
+                c+=cyan*.66*exp(-26.*line)*step(9.,y);
+                fragColor=vec4(mix(c,haze,fog),1.);
+                return;
+            }
+            if (start) {
+                vec2 q=abs(p);
+                vec2 frameSize=q-vec2(1.975,2.185);
+                float rimMark=max(frameSize.x,frameSize.y);
+                float mark=max(1.02-q.x,abs(rimMark+.105)-.105);
+                float aaMark=clamp(.55*fwidth(mark),.005,.2);
+                float ink=1.-smoothstep(-aaMark,aaMark,mark);
+                float pip=max(abs(q.x-.48)-.29,abs(q.y-2.08)-.055);
+                float stripe=max(1.12-q.y,abs(q.x-2.06)-.021);
+                vec3 bay=dark*.59+.087*steel;
+                bay*=.73+.27*smoothstep(-.05,.17,-d);
+                bay+=steel*.2*exp(-82.*abs(d+.084))*fine;
+                bay=mix(bay,vec3(.79,.94,1.)+.31*steel,ink);
+                bay+=beacon(tint,pip,aa.y)*.86;
+                bay+=beacon(cyan,stripe,aa.x)*.59;
+                c=mix(c,bay,1.-smoothstep(-w,w,d));
+                vec2 flag=vec2(uv.x,uv.y-4.72);
+                vec2 edge=abs(flag)-vec2(7.2,1.6);
+                float border=max(edge.x,edge.y);
+                vec2 tile=flag/.8;
+                vec2 joint=(.5-abs(fract(tile)-.5))*.8;
+                float line=min(joint.x,joint.y);
+                vec2 sharp=smoothstep(vec2(0.),aa,joint);
+                float alt=mod(floor(tile.x)+floor(tile.y),2.);
+                float cell=mix(.5,alt,sharp.x*sharp.y);
+                vec3 paint=mix(dark*.48,.63+.43*steel,cell);
+                paint*=1.-.44*exp(-line*74.)*fine;
+                c=mix(c,dark*.55,1.-smoothstep(.21,.24+join,border));
+                c=mix(c,paint,1.-smoothstep(-join,join,border));
+                float trim=abs(border-.135)-.035;
+                c+=beacon(cyan,trim,aa.y)*.84;
+                c=car_light(pos,c);
+                float glow=.19*exp(-24.*max(0.,min(trim,pip)));
+                fragColor=vec4(mix(c,haze,fog),1.-glow*(1.-fog));
+                return;
+            }
+            int id=int(part.z+.5);
+            int bits=int(ubo.used[id/16]);
+            bool used=(bits & (1 << (id%16)))!=0;
+            float power=used ? .18 : 1.;
+            float u=abs(p.x);
+            float v=p.y+u*.85-.95;
+            if (ubo.strike.z>2.5) v=p.y+u*1.7-2.74;
+            float dy=abs(v-clamp(round(v/3.6),-1.,1.)*3.6);
+            float arrow=max(dy-.96,u-3.22);
+            float blur=clamp(.57*fwidth(arrow),.009,.58);
+            float core=1.-smoothstep(-blur,blur,arrow);
+            float wave=.5+.5*cos(v*1.06-ubo.time*8.);
+            float rail=max(abs(u-3.54)-.03,y-7.55);
+            float strip=1.-smoothstep(-aa.x,aa.x,rail);
+            float led=exp(-5.*abs(arrow+.17));
+            float glass=1.-smoothstep(-w,w,d);
+            vec2 grid=fract(p*8.)-.5;
+            float cell=exp(-14.*dot(grid,grid));
+            float dots=1.-smoothstep(.014,.059,max(aa.x,aa.y));
+            vec3 pad=vec3(.033,.024,.027)+.085*steel;
+            pad+=.031*metal.a+.07*steel*exp(-17.*abs(arrow-.09));
+            vec3 rimLight=purple ? vec3(.26,.15,.38)
+                : vec3(.31,.24,.08);
+            vec3 shine=purple ? vec3(.23,.18,.61)
+                : vec3(.56,.38,.17);
+            vec3 light=tint*(.76+.47*wave)+rimLight*led;
+            light+=shine*wave*wave;
+            light*=1.+dots*.36*(cell-.25);
+            pad+=power*(light*core+tint*.23*exp(-2.42*abs(arrow)));
+            pad+=tint*power*(.96*strip+.86*exp(-13.*abs(d+.07)));
+            c=car_light(pos,mix(c,pad,glass));
+            float glow=power*glass*max(core*.18,strip*.21);
+            fragColor=vec4(mix(c,haze,fog),1.-glow*(1.-fog));
+            return;
+        }
+        if (kind==16) {
+            float u=abs(uv.x);
+            float arc=14.52*abs(uv.y);
+            float joint=abs(mod(arc+1.74,3.48)-1.74);
+            float width=max(.007,.6*fwidth(arc));
+            float wide=step(.8,part.y);
+            float slot=abs(joint-.86);
+            float lip=exp(-9.*abs(u-3.12));
+            float face=step(4.,u);
+            float edge=exp(-13.*abs(u-4.07));
+            float shade=.62+.32*cos(5.*uv.y+.7*part.z);
+            vec3 c=vec3(.035,.075,.105);
+            c+=vec3(.19,.28,.34)*smoothstep(.96,1.94,u);
+            c*=1.-.56*face;
+            c+=vec3(.46,.72,.83)*(lip+edge+.4*exp(-4.*abs(u-1.6)));
+            c*=shade*(1.-.76*exp(-joint/(width+.032)));
+            c+=vec3(.03,.06,.08)*noise(vec2(arc*21.,part.z));
+            vec2 pin=vec2((u-2.53)*.2,joint-.15);
+            c+=fastener(length(pin)*part.y,.037,width);
+            float inset=min(.17*u,abs(u-4.32)*.61);
+            float len=.15+.44*wide;
+            float lamp=max(inset-.048,slot-len);
+            float stripe=step(.5,mod(floor(arc/1.74),2.));
+            float warm=wide*step(21.,arc)*stripe;
+            vec3 hue=mix(vec3(.015,.69,1.),vec3(1.,.36,.036),warm);
+            float pulse=arch_pulse(part.z);
+            float power=mix(.16*stripe,.23+1.19*pulse,wide);
+            if (abs(uv.y)>1.75) {
+                hue=vec3(1.,.285,.016);
+                power=mix(.46+.27*stripe,.78+1.06*pulse,wide);
+            }
+            float blur=.012+min(.055,width);
+            c+=power*beacon(hue,lamp,blur);
+            float mask=mix(.078*stripe,.035+.965*pulse*pulse,wide);
+            mask*=1.-smoothstep(-.012,.069+blur,lamp);
+            float fog=smoothstep(66.,316.,length(pos-ubo.eye.xyz));
+            c=mix(c,vec3(.026,.11,.15),fog);
+            fragColor=vec4(c,1.-mask*(1.-fog));
+            return;
+        }
         float u=uv.x, v=uv.y;
         float s=part.z+7.*u;
         float dist=length(pos-ubo.eye.xyz);
-        vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
-        vec3 ray=reflect(normalize(pos-ubo.eye.xyz),n);
         float aa=clamp(fwidth(u)*.57,.001,.067);
         float az=clamp(fwidth(v)*.55,.003,.22);
         float fine=1.-smoothstep(36.,125.,dist);
-        float grain=noise(vec2(s*2.,v*107.))-.5;
-        float grainy=noise(pos.xy*7.+pos.z*41.)-.5;
         float flow=.89+.11*sin(.38*s-4.*ubo.time);
-        vec3 chrome=alloy(ray,grain,ubo.strike.y);
+        float border=min(u,1.-u);
+        float cut=-.006*(1.-smoothstep(.0,.012,border));
+        vec2 plate=vec2(0.,round(part.z*8.)+.31*part.x);
+        vec4 steel=alloy(pos,vec2(1.96*v,10.5*u),plate,cut);
+        vec3 chrome=steel.rgb;
         vec3 night=vec3(.046,.055,.081)+.119*chrome;
-        night+=.035*grainy*fine;
+        night+=.193*steel.a*fine;
         vec3 amber=vec3(1.,.425,.018);
         vec3 cold=vec3(.013,.75,1.);
         vec3 ruby=vec3(1.,.015,.023);
         vec3 c=night;
-        float trim=min(u,1.-u);
+        float mask=0.;
         float h=abs(v-.5);
         float face=step(h,.501);
-        float bolt=length(vec2(7.*(trim-.122),h-.372));
+        float bolt=length(vec2(7.*(border-.122),h-.372));
         if (kind==1 || kind==3 || kind==7) {
             float repeatN=kind==7 ? 6. : 3.;
             float local=abs(fract(u*repeatN)-.5);
@@ -89,6 +379,7 @@ Fittings Roadside
                     1.-smoothstep(.016,.061+aa,d));
                 c+=hue*(.26*exp(-8.*abs(d))+.07*exp(-4.*h));
                 c+=beacon(hue,d,aa+az*.32)*flow;
+                mask=.11*flow*(1.-smoothstep(-aa,.015+aa,d));
             }
             bolt=length(vec2(2.3*(seam-.068),h-.36));
             c*=1.-.92*gap*fine;
@@ -100,29 +391,54 @@ Fittings Roadside
             if (kind==12) c=night*.69+.13*c;
             bolt=10.;
         } else if (kind==4 || kind==5 || kind==9) {
+            bool fin=kind==4;
             float wall=kind==5 ? 1. : 0.;
-            float group=kind==5 ? 2. : 1.;
+            float group=1.+wall;
+            vec3 x=dFdx(pos), y=dFdy(pos);
+            vec2 dx=dFdx(uv), dy=dFdy(uv);
+            float det=dx.x*dy.y-dy.x*dx.y;
+            vec3 along=x*dy.y-y*dx.y;
+            along*=sign(det)/max(length(along),1.e-9);
+            vec3 n=normalize(cross(x,y));
+            vec3 up=cross(n,along)*sign(det);
+            float rise=abs(dot(y*dx.x-x*dy.x,up));
+            float height=rise>2.24*abs(det) ? 2.63 : 1.81;
+            if (kind==9) height=1.24;
+            vec3 view=normalize(ubo.eye.xyz-pos);
+            vec2 sight=vec2(dot(view,along),dot(view,up));
+            vec2 span=vec2(fin ? 9.02 : 10.5,height);
+            vec2 panel=(uv-.5)*span;
+            if (fin) panel.x+=.94*(v-.5);
+            float pitch=max(length(dFdx(panel)),length(dFdy(panel)));
+            float detail=1.-smoothstep(.022,.119,pitch);
             float a=fract(u*group);
-            float mid=kind==4 ? .646 : .5;
-            float base=kind==9 ? .625 : .548;
-            float wide=kind==4 ? .114 : .164;
-            float fix=kind==4 ? .16*(v-.55) : 0.;
-            float across=(a+fix-mid)/wide;
-            float z=(v-base)*(kind==9 ? 3.4 : 3.17);
-            float tooth=across+.6*abs(z)-.2;
-            float bevel=abs(tooth-clamp(round(tooth),-1.,1.));
-            float arrow=max(bevel-.17,abs(z)-.88);
-            float room=(kind==4) ? .84 : .89;
-            float mask=1.-smoothstep(.0,.036+aa,
-                max(abs((a-mid)*2.)/room-1.,h*2.-.9));
-            if (kind==4) {
-                mask=step(.36,u)*step(u,.939)*face;
+            if (fin) {
                 c=chrome*(.86+.2*v);
-                float vent=abs(fract((u-.09)*14.)-.5);
-                float slot=1.-smoothstep(.10,.2+6.*aa,vent);
-                slot*=step(.09,u)*step(u,.305)*step(h,.29);
-                c*=1.-.93*slot;
-                c=mix(c,night*.57,mask);
+                float k=clamp(round((u-.09)*14.-.5),0.,2.);
+                vec2 hole=vec2((u-.09)-(k+.5)/14.,v-.5)*span;
+                vec3 vent=recess(hole,vec2(.095,.29*height),.028);
+                float gap=vent.x, w=vent.y;
+                float cover=1.-smoothstep(-w,w,gap);
+                float lip=exp(-abs(gap-.017)/(.014+w));
+                vec2 inside=hole-.062*sight;
+                float louvre=fract(inside.y*9.);
+                float blade=exp(-12.*abs(louvre-.68));
+                float shade=smoothstep(-.008,.059,.095-abs(inside.x));
+                vec3 core=chrome*(.19-.15*shade);
+                core+=detail*shade*blade*vec3(.21,.27,.34);
+                c=mix(c,core,cover);
+                c+=detail*lip*(.043-.47*vent.z)*chrome;
+                vec2 box=vec2(u-.6495,v-.5)*span;
+                vec3 rim=recess(box,vec2(.2895,.455)*span,.076);
+                float edge=1.-smoothstep(-rim.y,rim.y,rim.x);
+                vec3 ray=reflect(-view,n);
+                float gleam=exp(-9.*abs(ray.z+.24*ray.y-.12));
+                vec3 glass=night*.56+vec3(.082,.11,.15)*gleam;
+                float bead=exp(-abs(rim.x-.023)/(.014+rim.y));
+                float gasket=exp(-abs(rim.x+.008)/(.017+rim.y));
+                c=mix(c,glass,edge*face);
+                c*=1.-.76*gasket*detail;
+                c+=chrome*detail*bead*(.17-.39*rim.z);
             } else {
                 c*=.67+.32*smoothstep(.11,.22,v);
                 float seam=min(a,1.-a);
@@ -130,14 +446,32 @@ Fittings Roadside
                 bolt=length(vec2(3.5*(seam-.041),2.*(h-.425)));
                 float slot=max(abs(a-.5)-.374,abs(v-.068)-.02);
                 c+=beacon(kind==9 ? amber : ruby,slot,aa+.008);
+                mask=.1*(1.-smoothstep(-aa,.012+aa,slot));
                 c+=chrome*exp(-113.*abs(v-.13))*.3;
             }
-            float show=kind==5 && part.y<=0. ? 0. : face;
-            float ink=1.-smoothstep(-.04,.034+aa*group/wide,arrow);
-            float aura=exp(-4.*max(0.,arrow));
-            c+=show*flow*(amber*(ink*1.91+.34*aura)
-                +vec3(.68,.47,.124)*ink*ink);
-            c+=amber*.12*show*exp(-2.1*abs(z));
+            if (kind!=5 || part.y>0.) {
+                float wide=fin ? .114 : .164;
+                float fix=fin ? .16*(v-.55) : 0.;
+                float across=(a+fix-(fin ? .646 : .5))/wide;
+                float rate=kind==9 ? 3.4 : 3.17;
+                float z=(v-(kind==9 ? .625 : .548))*rate;
+                float tooth=across+.6*abs(z)-.2;
+                float arm=abs(tooth-clamp(round(tooth),-1.,1.));
+                float stepY=span.x*wide/group, stepZ=height/rate;
+                float slant=length(vec2(1./stepY,.6/stepZ));
+                float d=max((arm-.17)/slant,(abs(z)-.88)*stepZ);
+                vec3 lens=chevron(c,panel,sight,pitch,d,flow);
+                float arrow=max(arm-.17,abs(z)-.88);
+                float blur=.034+aa*group/wide;
+                float ink=1.-smoothstep(-.04,blur,arrow);
+                mask=max(mask,.29*ink*flow);
+                float aura=.34*exp(-4.*max(0.,arrow));
+                c+=flow*(amber*(ink*1.91+aura)
+                    +vec3(.68,.47,.124)*ink*ink);
+                c+=amber*.12*exp(-2.1*abs(z));
+                c=mix(lens,min(c,vec3(1.)),
+                    smoothstep(.023,.047,pitch));
+            }
             if (face<.5) c=chrome*(.82-.4*wall);
         } else if (kind==11 || kind==14 || kind==8) {
             float x=abs(u-.5);
@@ -156,23 +490,24 @@ Fittings Roadside
                 || mod(part.z,210.)>=140.)) hue=amber;
             c=mix(c,vec3(.023),1.-smoothstep(.039,.069,lamp));
             c+=beacon(hue,lamp,.013+.55*aa)*flow;
-            bolt=length(vec2(.35*(trim-.138),v-.898));
+            mask=.14*flow*(1.-smoothstep(-aa,.018+aa,lamp));
+            bolt=length(vec2(.35*(border-.138),v-.898));
             if (face<.5) c=chrome*.64;
         } else if (kind==15) {
             c=chrome*(.69+.25*face);
             c+=.35*exp(-14.*abs(v-.92));
-            bolt=length(vec2(6.9*(trim-.042),.35*(h-.175)));
+            bolt=length(vec2(6.9*(border-.042),.35*(h-.175)));
         } else if (kind==13) {
             c+=cold*.48;
         } else {
             c+=chrome*.16;
             if (kind==6) c+=cold*.16;
-            bolt=length(vec2(.38*(trim-.24),5.*(h-.46)));
+            bolt=length(vec2(.38*(border-.24),5.*(h-.46)));
         }
         c+=fastener(bolt,.049,aa)*fine;
         c*=.58+.42*smoothstep(-.12,.24,v);
         float fog=smoothstep(95.,385.,dist);
         c=mix(c,mix(vec3(.29,.35,.36),vec3(.036,.13,.17),
             ubo.strike.y),fog);
-        fragColor=vec4(c,1.);
+        fragColor=vec4(c,1.-mask*face*(1.-fog));
     }

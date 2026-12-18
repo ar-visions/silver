@@ -26,7 +26,7 @@ func opening [ lane: RaceLine, d: f32 ] -> f32
         along : d - lane.merge
         end : min[ along - GALLERY_IN, GALLERY_OUT - along ]
         flare : max[ 0.0, 22 - end ]
-        roof = lane.floor_z[ d ] + 21.0 + 0.12*flare*flare
+        roof = lane.floor_z[ d ] + 23.0 + 0.12*flare*flare
     return roof
 
 # Breaks are fixed in the ice as the camera moves.
@@ -156,7 +156,7 @@ class IceField
                     b.x = max[ b.x, p.x ]
                     b.y = max[ b.y, p.y ]
                     b.z = max[ b.z, p.z ]
-        margin : 128.0
+        margin : (net.io) ? 232.0 : 128.0
         west = floor[ a.x ] - margin
         south = floor[ a.y ] - margin
         base = floor[ a.z ] - 6
@@ -397,7 +397,10 @@ class IceField
             for [ x: i32 0, x < nx, x += 1 ]
                 i : y*nx + x
                 rows[ row+x ] = -1
-                if [ nearest[ i ] > 55 ] continue
+                if [ nearest[ i ] > 55 ]
+                    if [ !net.io ] continue
+                    low : io_plain[ west + x*CELL, south + y*CELL ]
+                    if [ low <= 0 ] continue
                 p : vec3f [ west + x*CELL, south + y*CELL, bed[ i ] ]
                 # Both rows meet at the drop.
                 offset : station[ i ] - net.cave.lip
@@ -408,6 +411,10 @@ class IceField
                         p.y -= along*dir.y
                         p.z = (along > 0) ? net.cave.bottom : lip.z
                         bed[ i ] = p.z
+                if [ nearest[ i ] < RAIL_X && net.coil ]
+                    d : station[ i ]
+                    lane : net.route[ d >= 0 ]
+                    p.z -= ice_drop[ lane, abs[ d ], nearest[ i ] ]
                 id : floor_ice.vertex[ p, nearest[ i ], station[ i ] ]
                 rows[ row+x ] = id
                 left : rows[ row+x - 1 ]
@@ -449,7 +456,7 @@ class IceField
         rise += 0.46*ease_in[ (step + 4.5)/6 ]
         rise += 0.30*ease_in[ (step + 0.5)/(2.4 + h*0.22) ]
         back : 1 - ease_in[ (step - 2 - h*0.24)/10 ]
-        rock : h*rise*back*ease_in[ (dist - 15)/7 ]
+        rock : h*rise*back*ease_in[ (dist - RAIL_X - 3)/7 ]
         return between[ rock, shelf, low ]
 
     func apron [ bed: @f32, cap: @f32 ]
@@ -468,12 +475,14 @@ class IceField
                 rows[ row+x ] = -1
                 dist : nearest[ i ] + nearest[ j ]
                 dist = (dist + nearest[ k ] + nearest[ m ])/4
-                if [ dist < 13.5 || dist > 61 ] continue
+                if [ dist < RAIL_X + 1.5 || dist > 61 ] continue
                 level : (bed[ i ] + bed[ j ] + bed[ k ] + bed[ m ])/4
                 p : vec3f [ west + x, b, level ]
                 low : plain[ i ] + plain[ j ]
                 low = (low + plain[ k ] + plain[ m ])/4
                 h : relief[ p, dist, low ]
+                if [ net.io && cap[ i ] > 100 ]
+                    h *= 0.67*(1 - io_plain[ p.x, p.y ])
                 p.z += h - 0.32*(1 - ease_in[ h/0.5 ])
                 shade : (cap[ i ] < 100) ? 1.0 : 0.0
                 id : mesh.ice[ p, max[ 0.0, 12.0 - h ], shade,
@@ -516,6 +525,40 @@ class IceField
                 data[ k*4+2 ] = clamp[ 128 + 2*radius[ k ], 0, 255 ]
                 data[ k*4+3 ] = (cap[ k ] < 100.0) ? 255 : 0
 
+    func outcrops [ bed: @f32 ]
+        for [ row: i32 0, row < 10, row += 1 ]
+            for [ i: i32 0, i < 10, i += 1 ]
+                seed : i*101.72 + row*23.4
+                x : i*108 - 142 + 72*chip[ seed ]
+                y : row*106 - 697 + 71*chip[ seed + 17 ]
+                if [ io_plain[ x, y ] < 0.45 ] continue
+                width : 4 + 13*chip[ seed + 1 ]
+                for [ j: i32 0, j < 21, j += 1 ]
+                    t : j/21.0
+                    angle : j*2.4 + seed
+                    reach : width*sqrt[ t ]*(1 + chip[ angle ])
+                    u : x + cos[ angle ]*reach*1.64
+                    v : y + sin[ angle ]*reach
+                    col : i32 [ (u - west)/CELL ]
+                    line_y : i32 [ (v - south)/CELL ]
+                    k : line_y*nx + col
+                    size : width*(1.0 - sqrt[ t ])
+                    if [ nearest[ k ] < RAIL_X + 5 + 1.7*size ]
+                        continue
+                    p : vec3f [ u, v, bed[ k ] - size*0.14 ]
+                    io_boulder[ mesh, p, size, angle ]
+
+    func flats [ bed: @f32, cap: @f32, crest: @f32 ]
+        for [ row: i32 0, row < ny, row += 1 ]
+            for [ x: i32 0, x < nx, x += 1 ]
+                i : row*nx + x
+                if [ cap[ i ] < 100 ] continue
+                low : io_plain[ west + x*CELL, south + row*CELL ]
+                base_z : bed[ i ] + 1.5
+                peak : max[ base_z, crest[ i ] ]
+                hill : between[ base_z, peak, 0.44 ]
+                crest[ i ] = between[ hill, bed[ i ] - 0.65, low ]
+
     func carve []
         bounds[]
         n : nx*ny
@@ -536,6 +579,7 @@ class IceField
         cut[ net.rim, net.rim.fork, net.rim.merge, radius, cap, bed ]
         mass[ crest, seam, rib ]
         basin[ crest, seam, rib ]
+        if [ net.io ] flats[ bed, cap, crest ]
         lake[ bed ]
         apron[ bed, cap ]
         size : n*2
@@ -549,6 +593,9 @@ class IceField
                 bed, crest, seam, rib ]
             surface[ @values[ a ], @values[ b ], @slots[ a ],
                 @slots[ b ], i, crest, cap ]
+        if [ net.io ]
+            io_cones[ mesh ]
+            outcrops[ bed ]
         sunlight[ bed, radius, cap ]
         ice = IceMap [ west: west, south: south, width: nx*2,
             height: ny*2 ]

@@ -26,37 +26,79 @@ expect func t_bow [] -> bool
 func shelf_approach [ lane: RaceLine, d: f32 ] -> f32
     return ease_in[ (lane.plain[ d ] - 0.64) / 0.29 ]
 
-func field_pull [ lane: RaceLine, d: f32 ] -> f32
+ROAD_CURVE : f32 [ 1.5 ]
+PLASMA_DIP : f32 [ 1.55 ]
+PLASMA_LIFT : f32 [ PLASMA_DIP - 0.62 ]
+
+func field_open [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.rift || lane.orbit ] return 1
     if [ !lane.coil ] return 0
     span : min[ abs[ lane.fork - d ], abs[ lane.merge - d ] ]
     if [ d > lane.fork && d < lane.merge ] span -= 58
-    open : ease_in[ span/112 ]
-    return open*between[ 2.85, 0.64, shelf_approach[ lane, d ] ]
+    return ease_in[ span/112 ]
 
-PLASMA_X : f32 [ 8.0 ]
+func field_pull [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.rift || lane.orbit ] return 0.38
+    if [ !lane.coil ] return 0
+    open : field_open[ lane, d ]
+    shelf : max[ shelf_approach[ lane, d ], lane.hop_level[ d ] ]
+    return open*between[ 2.85, 0.64, shelf ]
 
-# A shallow centre rolls up into the metal shoulders.
+# The slope continues onto the steel shoulders.
 func field_rise [ x: f32, pull: f32 ] -> f32
     u : min[ 1.0, abs[ x ]/RAIL_X ]
     return pull*u*u*u*u
 
-func cross_slope [ x: f32, bank: f32, pull: f32 ] -> f32
-    width : RAIL_X*cos[ bank ]
+func dip_depth [ frame: vec4f ] -> f32
+    return frame.w*(1 - 0.6*frame.z*frame.z)
+
+func extra_dip [ frame: vec4f, pull: f32 ] -> f32
+    height : dip_depth[ frame ] + field_rise[ PLASMA_X, pull ]
+    # Leave the shallow landing trough clear of the nose.
+    return (ROAD_CURVE - 1)*height*ease_in[ (frame.w - 0.16)/0.6 ]
+
+func ice_drop [ lane: RaceLine, d: f32, x: f32 ] -> f32
+    if [ !lane.coil || abs[ x ] >= RAIL_X ] return 0
+    more : extra_dip[ lane.profile[ d ], field_pull[ lane, d ] ]
+    return more*ease_in[ (RAIL_X - abs[ x ])/(RAIL_X - PLASMA_X) ]
+
+# Return vertical displacement and its slope across X.
+func plasma_dip [ x: f32, frame: vec4f, pull: f32 ] -> vec2f
+    u : clamp[ x/PLASMA_X, -1, 1 ]
+    rim : 1 - u*u
+    bias : 0.375*frame.w*frame.z
+    depth : dip_depth[ frame ] + extra_dip[ frame, pull ] - bias*u
+    grade : rim*(4*u*depth + rim*bias)/PLASMA_X
+    return vec2f [ 0 - depth*rim*rim, grade ]
+
+func plasma_rise [ x: f32, pull: f32, frame: vec4f ] -> f32
+    return field_rise[ x, pull ] + plasma_dip[ x, frame, pull ].x
+
+func cross_slope [ x: f32, frame: vec4f, pull: f32 ] -> f32
+    c : cos[ frame.x ]
+    width : RAIL_X*c
     u : x/width
-    return tan[ bank ] + 4*pull*u*u*u/width
+    road : tan[ frame.x ] + 4*pull*u*u*u/width
+    return road + plasma_dip[ x/c, frame, pull ].y/c
 
 BANK_STEP : f32 [ 2.0 ]
 BANK_RADIUS : i32 [ 22 ]
 RETURN_RADIUS : i32 [ 38 ]
 
 # Leave room to level out at the fork, arch and drop.
-func bank_goal [ lane: RaceLine, d: f32 ] -> vec2f
+func bank_goal [ lane: RaceLine, d: f32, turn: f32 ] -> vec2f
+    if [ lane.orbit ]
+        return vec2f [ clamp[ turn*3.5, -MAX_BANK, MAX_BANK ], 0.95 ]
+    if [ lane.rift ]
+        return vec2f [ clamp[ 0.52*turn, -0.11, 0.11 ], 0.95 ]
     shelf : shelf_approach[ lane, d ]
     base : between[ 2.15, 0.95, shelf ]
     if [ lane.coil ] base = 0.95
     flat : vec2f [ 0, base ]
     reach : RETURN_RADIUS*BANK_STEP
     room : min[ d - lane.fork - 66, abs[ d - lane.merge ] - reach ]
+    if [ lane.io && d < lane.fork ]
+        room = min[ d - 28, lane.fork - d - 32 ]
     room = min[ room, lane.metres - d - reach ]
     if [ lane.landing > 0 ]
         gap : max[ lane.lip - d, d - lane.landing ]
@@ -64,6 +106,7 @@ func bank_goal [ lane: RaceLine, d: f32 ] -> vec2f
     if [ room <= 0 ] return flat
     ramp : (d > lane.merge) ? 72.0 : 22.0
     if [ lane.coil && d <= lane.merge ] ramp = 126
+    if [ lane.io && d < lane.fork ] ramp = 70
     open : ease_in[ room/ramp ]*(1 - shelf)
     a : lane.direction[ d - 36 ]
     b : lane.direction[ d + 36 ]
@@ -75,15 +118,22 @@ func bank_goal [ lane: RaceLine, d: f32 ] -> vec2f
     return vec2f [ goal, base + lift ]
 
 # Both routes share the same samples from the finish back.
-func bank_curve [ lane: RaceLine ] -> vec vec2f
+func bank_curve [ lane: RaceLine ] -> vec vec4f
     count : i32 [ ceil[ lane.metres/BANK_STEP ] ]
-    goals : vec vec2f []
+    goals : vec vec3f []
     for [ i: i32 0, i <= count, i += 1 ]
-        goals.push[ bank_goal[ lane, lane.metres - i*BANK_STEP ] ]
-    curve : vec vec2f []
+        d : lane.metres - i*BANK_STEP
+        before : lane.direction[ d - 18 ]
+        after : lane.direction[ d + 18 ]
+        turn : before.x*after.y - after.x*before.y
+        goal : bank_goal[ lane, d, turn ]
+        bend : clamp[ turn/0.20, -1, 1 ]
+        goals.push[ vec3f [ goal.x, goal.y, bend ] ]
+    curve : vec vec4f []
     for [ i: i32 0, i <= count, i += 1 ]
         angle : f32 0
         lift : f32 0
+        bend : f32 0
         weight : f32 0
         radius : BANK_RADIUS
         if [ lane.metres - i*BANK_STEP > lane.merge ]
@@ -97,8 +147,32 @@ func bank_curve [ lane: RaceLine ] -> vec vec2f
             w = w*w*w
             angle += w*goal.x
             lift += w*goal.y
+            bend += w*goal.z
             weight += w
-        curve.push[ vec2f [ angle/weight, lift/weight ] ]
+        d : lane.metres - i*BANK_STEP
+        depth : PLASMA_DIP
+        extra : PLASMA_LIFT
+        bend /= weight
+        if [ !lane.rift ]
+            bend *= ease_in[ (lane.metres - d - 6)/56 ]
+            gap : d - lane.fork
+            if [ lane.io ] gap = abs[ gap ]
+            bend *= ease_in[ gap/56 ]
+        if [ lane.landing > 0 ]
+            # Leave room for the nose as the car lands.
+            room : max[ lane.lip - d - 12, d - lane.landing - 60 ]
+            free : ease_in[ room/84 ]
+            depth = between[ 0.16, depth, free ]
+            extra *= free
+            bend *= free
+        open : field_open[ lane, d ]
+        # Raise the rim to keep the centre clear of the ice.
+        high : lift/weight + extra*open*(1 - 2*bend*bend/3)
+        level : lane.hop_level[ d ]
+        high = between[ high, 2.75, level ]
+        depth = between[ depth*open, 0.24, level ]
+        bank : angle/weight*(1 - level)
+        curve.push[ vec4f [ bank, high, bend*(1 - level), depth ] ]
     return curve
 
 func road_bank [ lane: RaceLine, d: f32 ] -> f32
@@ -106,6 +180,7 @@ func road_bank [ lane: RaceLine, d: f32 ] -> f32
 
 func has_beam [ net: Canyon, lane: RaceLine, d: f32,
     right: bool ] -> bool
+    if [ lane.gap_at[ d ] ] return false
     if [ d < lane.fork || d >= lane.merge ] return true
     if [ right == (lane == net.cave) ] return true
     return net.divide[ lane, d ] >= RAIL_X
@@ -183,7 +258,7 @@ expect func t_rails [] -> bool
         && !hit_beam[ limit - 0.008, HOVER, 0, 0, 0 ]
         && hit_beam[ limit + 0.002, HOVER, 0, 0, 0 ]
         && hit_beam[ limit + 0.002, HOVER, 3.14159, 0, 0 ]
-        && hit_beam[ 9.9, HOVER, 1.5708, 0, 0 ]
+        && hit_beam[ RAIL_X - 2.1, HOVER, 1.5708, 0, 0 ]
         && !hit_beam[ RAIL_X, HOVER + 2.0, 0, 0, 0 ]
         && hit_beam[ limit + 0.17, HOVER, -0.18, -0.29, 0 ]
         && !hit_beam[ RAIL_X, -0.50, 0, 0, 0 ]

@@ -1,0 +1,582 @@
+extend europaplay
+
+func io_routes [] -> vec CanyonSpline
+    grid : vec3f [ 0, -540, 0 ]
+    split : vec3f [ 0, 60, 0 ]
+    join : vec3f [ 0, 1290, 3 ]
+    lead : CanyonSpline []
+    lead.begin[ grid ]
+    lead.arc[ vec3f [ 0, -514, 0 ], vec3f [ 0, -488, 0 ],
+        vec3f [ 0, -462, 0 ] ]
+    lead.arc[ vec3f [ 0, -400, 0 ], vec3f [ 50, -350, 0 ],
+        vec3f [ 112, -350, 0 ] ]
+    lead.arc[ vec3f [ 160, -350, 0 ], vec3f [ 199, -389, 0 ],
+        vec3f [ 199, -437, 0 ] ]
+    lead.arc[ vec3f [ 199, -496, 0 ], vec3f [ 246, -543, 0 ],
+        vec3f [ 305, -543, 0 ] ]
+    lead.arc[ vec3f [ 364, -543, 0 ], vec3f [ 411, -496, 0 ],
+        vec3f [ 411, -437, 0 ] ]
+    lead.arc[ vec3f [ 411, -329, 0 ], vec3f [ 475, -291, 0 ],
+        vec3f [ 555, -291, 0 ] ]
+    lead.arc[ vec3f [ 588, -291, 0 ], vec3f [ 621, -291, 0 ],
+        vec3f [ 654, -291, 0 ] ]
+    lead.arc[ vec3f [ 708, -291, 0 ], vec3f [ 752, -247, 0 ],
+        vec3f [ 752, -193, 0 ] ]
+    lead.arc[ vec3f [ 752, -139, 0 ], vec3f [ 708, -95, 0 ],
+        vec3f [ 654, -95, 0 ] ]
+    lead.arc[ vec3f [ 609, -95, 0 ], vec3f [ 571, -95, 0 ],
+        vec3f [ 536, -95, 0 ] ]
+    lead.arc[ vec3f [ 485, -95, 0 ], vec3f [ 444, -54, 0 ],
+        vec3f [ 444, -3, 0 ] ]
+    lead.arc[ vec3f [ 444, 60, 0 ], vec3f [ 496, 100, 0 ],
+        vec3f [ 553, 108, 0 ] ]
+    lead.arc[ vec3f [ 622, 118, 0 ], vec3f [ 656, 146, 0 ],
+        vec3f [ 656, 203, 0 ] ]
+    lead.arc[ vec3f [ 656, 256, 0 ], vec3f [ 612, 299, 0 ],
+        vec3f [ 554, 299, 0 ] ]
+    lead.arc[ vec3f [ 422, 299, 0 ], vec3f [ 312, 268, 0 ],
+        vec3f [ 312, 114, 0 ] ]
+    lead.arc[ vec3f [ 312, -43, 0 ], vec3f [ 260, -139, 0 ],
+        vec3f [ 118, -139, 0 ] ]
+    lead.arc[ vec3f [ 53, -139, 0 ], vec3f [ 0, -86, 0 ],
+        vec3f [ 0, -21, 0 ] ]
+    lead.arc[ vec3f [ 0, 6, 0 ], vec3f [ 0, 33, 0 ], split ]
+
+    rim : CanyonSpline []
+    rim.begin[ split ]
+    rim.arc[ vec3f [ 0, 115, 0 ], vec3f [ -184, 202, 20 ],
+        vec3f [ -184, 362, 20 ] ]
+    rim.arc[ vec3f [ -184, 490, 20 ], vec3f [ -96, 528, 7 ],
+        vec3f [ -96, 657, 7 ] ]
+    rim.arc[ vec3f [ -96, 815, 7 ], vec3f [ -212, 855, 23 ],
+        vec3f [ -212, 990, 23 ] ]
+    rim.arc[ vec3f [ -212, 1125, 23 ], vec3f [ 0, 1232, 3 ], join ]
+
+    lip : CanyonSpline [ lower: true ]
+    lip.begin[ split ]
+    lip.arc[ vec3f [ 0, 115, 0 ], vec3f [ 150, 205, 6 ],
+        vec3f [ 150, 352, 6 ] ]
+    fall : CanyonSpline [ flight: true ]
+    fall.begin[ lip.last ]
+    fall.arc[ vec3f [ 150, 398, 6 ], vec3f [ 150, 448, -14 ],
+        vec3f [ 150, 494, -14 ] ]
+    tube : CanyonSpline []
+    tube.begin[ fall.last ]
+    tube.arc[ vec3f [ 150, 620, -14 ], vec3f [ 53, 694, -22 ],
+        vec3f [ 53, 812, -22 ] ]
+    tube.arc[ vec3f [ 53, 914, -22 ], vec3f [ 154, 955, -17 ],
+        vec3f [ 154, 1040, -17 ] ]
+    tube.arc[ vec3f [ 154, 1150, -17 ], vec3f [ 0, 1232, 3 ], join ]
+
+    back : CanyonSpline []
+    back.begin[ join ]
+    back.arc[ vec3f [ 0, 1450, 3 ], vec3f [ -140, 1580, 0 ],
+        vec3f [ -300, 1580, 0 ] ]
+    back.arc[ vec3f [ -460, 1580, 0 ], vec3f [ -605, 1450, -12 ],
+        vec3f [ -605, 1290, -12 ] ]
+    back.arc[ vec3f [ -605, 1110, -12 ], vec3f [ -814, 1060, 12 ],
+        vec3f [ -814, 879, 12 ] ]
+    back.arc[ vec3f [ -814, 671, 12 ], vec3f [ -531, 611, 4 ],
+        vec3f [ -531, 403, 4 ] ]
+    back.arc[ vec3f [ -531, 191, 4 ], vec3f [ -800, 134, 19 ],
+        vec3f [ -800, -105, 19 ] ]
+    back.arc[ vec3f [ -800, -354, 19 ], vec3f [ -596, -381, 2 ],
+        vec3f [ -596, -548, 2 ] ]
+    back.arc[ vec3f [ -596, -708, 2 ], vec3f [ -468, -836, 10 ],
+        vec3f [ -301, -836, 10 ] ]
+    back.arc[ vec3f [ -134, -836, 10 ], vec3f [ 0, -700, 0 ], grid ]
+    return vec CanyonSpline [] [ lead, rim, lip, fall, tube, back ]
+
+func io_items [ net: Canyon ] -> vec TrackItem
+    items : vec TrackItem []
+    low : net.cave
+    high : net.rim
+    items += mark[ low, 52, 0, ARROWS ]
+    items += mark[ low, 141, -4, SHIELD ]
+    items += mark[ low, 141, 4, TURBO ]
+    items += mark[ low, 283, -5, MINE ]
+    items += mark[ low, 457, 5, MINE ]
+    items += mark[ low, 624, -4, TURBO ]
+    items += mark[ low, 813, 4, MINE ]
+    items += mark[ low, 941, -4, SHIELD ]
+    items += mark[ low, 1038, 5, MINE ]
+    items += mark[ low, 1254, -5, MINE ]
+    items += mark[ low, 1500, -4, TURBO ]
+    items += mark[ low, 1602, 5, MINE ]
+    items += mark[ low, 1690, -4, SHIELD ]
+    items += mark[ low, 1913, 5, MINE ]
+    items += mark[ low, 2010, -5, MINE ]
+    items += mark[ low, 2312, 4, TURBO ]
+    items += mark[ low, 2528, -4, SHIELD ]
+    items += mark[ high, high.fork + 165, -4, SHIELD ]
+    items += mark[ high, high.fork + 352, 4, TURBO ]
+    items += mark[ high, high.fork + 549, 4, MINE ]
+    items += mark[ high, high.fork + 850, -5, MINE ]
+    items += mark[ high, high.merge - 241, -4, TURBO ]
+    items += mark[ low, low.fork + 184, 5, SHIELD ]
+    items += mark[ low, low.landing + 100, -4, TURBO ]
+    items += mark[ low, low.landing + 325, 5, MINE ]
+    items += mark[ low, low.merge - 272, -5, MINE ]
+    items += mark[ low, low.merge - 110, 4, SHIELD ]
+    join : low.merge
+    items += mark[ low, join + 185, 5, MINE ]
+    items += mark[ low, join + 339, 0, ARROWS ]
+    items += mark[ low, join + 645, -5, MINE ]
+    items += mark[ low, join + 796, 4, TURBO ]
+    items += mark[ low, join + 1170, -4, SHIELD ]
+    items += mark[ low, join + 1380, 5, MINE ]
+    items += mark[ low, join + 1640, 2, ARROWS ]
+    items += mark[ low, join + 1924, -5, MINE ]
+    items += mark[ low, join + 2116, 5, MINE ]
+    items += mark[ low, join + 2450, -4, TURBO ]
+    items += mark[ low, join + 2450, 4, SHIELD ]
+    items += mark[ low, join + 2667, -5, MINE ]
+    items += mark[ low, join + 2976, 4, MINE ]
+    items += mark[ low, join + 3252, -3, ARROWS ]
+    items += mark[ low, join + 3624, 4, TURBO ]
+    return items
+
+# World XYZ vent positions and eruption heights in metres.
+func io_vents [] -> vec vec4f
+    return vec vec4f [] [
+        vec4f [ 111, -243, 43, 67 ],
+        vec4f [ 304, -428, 42, 63 ],
+        vec4f [ 335, -707, 76, 119 ],
+        vec4f [ 664, -458, 65, 107 ],
+        vec4f [ 861, -66, 46, 82 ],
+        vec4f [ 572, 5, 38, 51 ],
+        vec4f [ 852, 332, 72, 110 ],
+        vec4f [ 507, 521, 69, 104 ],
+        vec4f [ -116, -67, 39, 71 ],
+        vec4f [ 8, 314, 54, 95 ],
+        vec4f [ -305, 525, 65, 98 ],
+        vec4f [ -224, 739, 42, 52 ],
+        vec4f [ 247, 765, 57, 75 ],
+        vec4f [ -20, 1075, 65, 89 ],
+        vec4f [ -344, 1320, 64, 112 ],
+        vec4f [ -731, 1384, 46, 72 ],
+        vec4f [ -922, 948, 58, 78 ],
+        vec4f [ -590, 860, 51, 91 ],
+        vec4f [ -688, 384, 63, 96 ],
+        vec4f [ -401, 273, 68, 94 ],
+        vec4f [ -936, -102, 48, 77 ],
+        vec4f [ -607, -93, 51, 72 ],
+        vec4f [ -721, -535, 35, 55 ],
+        vec4f [ -295, -503, 62, 112 ],
+        vec4f [ -320, -946, 41, 62 ] ]
+
+func basalt [ x: f32, y: f32 ] -> f32
+    u : ease_in[ x - floor[ x ] ]
+    v : ease_in[ y - floor[ y ] ]
+    key : floor[ x ] + 137*floor[ y ]
+    a : between[ chip[ key ], chip[ key + 1 ], u ]
+    b : between[ chip[ key + 137 ], chip[ key + 138 ], u ]
+    return between[ a, b, v ] - 0.5
+
+# Each spur descends from a shoulder into smaller lobes.
+func io_spurs [ seed: f32 ] -> vec vec4f
+    domes : vec vec4f []
+    for [ i: i32 0, i < 9, i += 1 ]
+        key : seed + i*7.38
+        yaw : seed + 2.4*i + 0.61*chip[ key ]
+        scale : 0.78 + 0.4*chip[ key + 2 ]
+        low : 0.17*chip[ key + 4 ]
+        for [ j: i32 0, j < 4, j += 1 ]
+            v : key + j*9.26
+            r : (0.13 + j*0.17 + 0.107*chip[ v ])*scale
+            width : 0.217 + 0.143*chip[ v + 3 ] - j*0.034
+            height : 0.014 - low - j*(0.089 + 0.061*chip[ v + 1 ])
+            yaw += 0.56*(chip[ v + 6 ] - 0.5)
+            domes.push[ vec4f [ r*cos[ yaw ], r*sin[ yaw ],
+                width, height ] ]
+    return domes
+
+# Anchor smaller rocks partway into the larger slopes.
+func io_outcrops [ mesh: IceMesh, base: i32, vent: vec4f, seed: f32 ]
+    for [ cluster: i32 0, cluster < 26, cluster += 1 ]
+        key : seed + cluster*4.32
+        col : i32 [ chip[ key ]*128 ]
+        row : i32 [ 12 + 24*chip[ key + 1 ] ]
+        span : vent.w*(0.061 + 0.062*chip[ key + 2 ])
+        for [ j: i32 0, j < 4, j += 1 ]
+            grain : key + j*2.45
+            x : col + i32[ 9*chip[ grain + 3 ] ]
+            y : row + i32[ j*1.45 ]
+            p : mesh.position[ base + y*129 + x % 128 ]
+            size : span*(1 - 0.19*j)
+            p.z -= 0.44*size
+            io_boulder[ mesh, p, size, grain ]
+
+func io_cones [ mesh: IceMesh ]
+    for [ vent: vec4f ] in io_vents[]
+        seed : 23*chip[ vent.x + 0.72*vent.y ]
+        domes : io_spurs[ seed ]
+        base : i32 [ mesh.vertices.count/mesh.stride ]
+        for [ row: i32 0, row <= 52, row += 1 ]
+            r : row/52.0
+            heights : local f32 [ 128 ]
+            for [ i: i32 0, i < 128, i += 1 ]
+                a : i*0.049087385
+                x : r*cos[ a ]
+                y : r*sin[ a ]
+                fold : basalt[ seed + x*4, y*4 ]
+                side : basalt[ x*5, seed + y*5 ]
+                u : x + 0.072*fold
+                v : y + 0.072*side
+                h : 0.0 - 0.7*r - 0.26*r*r
+                for [ dome: vec4f ] in domes
+                    dx : u - dome.x
+                    dy : v - dome.y
+                    span : (dx*dx + dy*dy)/(dome.z*dome.z)
+                    if [ span >= 2 ] continue
+                    drop : span*(0.46 + span*span*0.92)
+                    z : dome.w - dome.z*drop
+                    lip : max[ 0.0, 0.057 - abs[ h - z ] ]
+                    h = max[ h, z ] + lip*lip/0.228
+                grain : basalt[ x*14 + seed, y*14 ]
+                h += 0.064*fold + 0.039*side + 0.036*grain
+                h = between[ -0.093, h, ease_in[ (r - 0.045)/0.12 ] ]
+                h -= 0.54*ease_in[ (r - 0.78)/0.22 ]
+                heights[ i ] = vent.z + vent.w*h
+            # Smooth the joins before computing normals.
+            for [ i: i32 0, i <= 128, i += 1 ]
+                z : 6*heights[ i % 128 ]
+                for [ j: i32 -1, j <= 1, j += 2 ]
+                    z += 4*heights[ (i + 128 + j) % 128 ]
+                    z += heights[ (i + 128 + j*2) % 128 ]
+                a : (i % 128)*0.049087385
+                x : r*cos[ a ]
+                y : r*sin[ a ]
+                p : vec3f [ vent.x + x*vent.w, vent.y + y*vent.w,
+                    z/16 ]
+                k : mesh.ice[ p, -1 - r, i*0.049087385,
+                    vec3f [ 0, 0, 0.001 ] ]
+                if [ row && i ]
+                    mesh.ice_quad[ k - 130, k - 1, k, k - 129 ]
+        io_outcrops[ mesh, base, vent, seed ]
+
+# The boxes bound each march, including drifting ash.
+func io_boxes [] -> GltfModel
+    mesh : IceMesh [ stride: 8 ]
+    for [ vent: vec4f ] in io_vents[]
+        base : vec3f [ vent.x, vent.y, vent.z ]
+        seed : chip[ vent.x ]
+        for [ i: i32 0, i < 8, i += 1 ]
+            x : (i & 1) ? 2.8 : -0.8
+            y : (i & 2) ? 1.05 : -1.05
+            z : (i & 4) ? 2.04 : -0.14
+            p : vec3f [ base.x + vent.w*(0.28*y - 0.96*x),
+                base.y - vent.w*(0.28*x + 0.96*y),
+                base.z + vent.w*z ]
+            mesh.ice[ p, vent.w, seed, base ]
+        k : mesh.vertices.count/8 - 8
+        mesh.quad[ k, k+1, k+3, k+2 ]
+        mesh.quad[ k+4, k+6, k+7, k+5 ]
+        mesh.quad[ k, k+4, k+5, k+1 ]
+        mesh.quad[ k+2, k+3, k+7, k+6 ]
+        mesh.quad[ k, k+2, k+6, k+4 ]
+        mesh.quad[ k+1, k+5, k+7, k+3 ]
+    return mesh.model[ 'io-plumes' ]
+
+func io_vault [ lane: RaceLine ] -> GltfModel
+    mesh : IceMesh []
+    for [ pass: i32 0, pass < 2, pass += 1 ]
+        start : lane.lip + 74
+        end : lane.merge - 80
+        height : 11.5
+        if [ pass ]
+            start = lane.merge + GALLERY_IN
+            end = lane.merge + GALLERY_OUT
+            height = 16.5
+        for [ d: f32 start, d <= end, d += 4 ]
+            p : lane.point[ d ]
+            p.z = lane.floor_z[ d ]
+            axis : lane.floor_direction[ d ]
+            for [ i: i32 0, i <= 48, i += 1 ]
+                angle : (i - 24)*0.069
+                q : across[ p, axis, 19.8*sin[ angle ],
+                    1.4 + height*cos[ angle ] ]
+                k : mesh.vertex[ q, d, angle ]
+                if [ d > start && i ]
+                    mesh.quad[ k - 50, k - 49, k, k - 1 ]
+    return mesh.model[ 'io-vault' ]
+
+expect func t_io_vents [] -> bool
+    if [ !coil_track[] ] return true
+    net : Canyon [ io: true ]
+    clearance : f32 1000
+    for [ vent: vec4f ] in io_vents[]
+        for [ lane: RaceLine ] in vec RaceLine [] [ net.cave, net.rim ]
+            for [ d: f32 0, d < lane.metres, d += 2 ]
+                p : lane.point[ d ]
+                dist : horizontal[ p, vec3f [ vent.x, vent.y, 0 ] ]
+                clearance = min[ clearance,
+                    dist - vent.w*1.12 - RAIL_X ]
+    log 'Io cone bases clear the road edge in world XY by {clearance} m'
+    return clearance > 2
+
+# Spill basalt between the bends on the eastern plain.
+func io_plain [ x: f32, y: f32 ] -> f32
+    north : clamp[ x*1.12 + 77, 220.0, 495.0 ]
+    top : ease_in[ (north - y)/135 ]
+    bottom : ease_in[ (y + 839)/185 ]
+    left : ease_in[ (x + 191)/146 ]
+    return top*bottom*left*ease_in[ (956 - x)/125 ]
+
+func io_boulder [ mesh: IceMesh, p: vec3f, size: f32, seed: f32 ]
+    height : size*(0.68 + 0.61*chip[ seed ])
+    for [ row: i32 -2, row <= 6, row += 1 ]
+        pitch : (row - 2)*0.392699082
+        for [ i: i32 0, i <= 12, i += 1 ]
+            a : (i % 12)*0.523598776
+            grit : chip[ seed + (i % 12) + row*3 ] - 0.5
+            ridge : sin[ 5*a + seed + 0.43*pitch ]
+            r : size*max[ 0.0, cos[ pitch ] ]
+            radius : r*(1 + 0.16*ridge + 0.23*grit)
+            x : radius*cos[ a ] + 0.26*height*sin[ pitch ]
+            y : radius*sin[ a ]*(0.82 + 0.19*sin[ seed ])
+            z : height*sin[ pitch ] + r*(0.14*grit + 0.07*ridge)
+            point : vec3f [ p.x + x, p.y + y, p.z + z ]
+            k : mesh.ice[ point, 0, 0, vec3f [ 0, 0, 0.001 ] ]
+            if [ row > -2 && i ]
+                mesh.ice_quad[ k - 14, k - 13, k, k - 1 ]
+
+expect func t_io_field [] -> bool
+    if [ !coil_track[] ] return true
+    net : Canyon [ io: true ]
+    lane : net.cave
+    field : IceField [ net: net, mesh: IceMesh [ stride: 8 ] ]
+    start : Au.epoch_micros[]
+    field.carve[]
+    elapsed : Au.epoch_micros[] - start
+    flat : i32 0
+    peaks : i32 0
+    for [ x: i32 0, x < 800, x += 2 ]
+        for [ y: i32 -600, y < 150, y += 2 ]
+            top : field.ice.at[ x, y, 0 ]
+            if [ top < 1 ] flat += 1
+            if [ top > 10 ] peaks += 1
+    log 'Io plain at world Z below 1 m, {flat} of 150000 samples, {peaks} over 10 m, elapsed {elapsed} microseconds'
+    for [ d: f32 0, d < lane.fork, d += 2 ]
+        axis : lane.direction[ d ]
+        for [ x: f32 -13, x <= 13, x += 2 ]
+            p : across[ lane.point[ d ], axis, x, 0 ]
+            if [ field.ice.at[ p.x, p.y, p.z ] > p.z + 0.1 ]
+                log 'Lava plain blocked at track X {x} m, Y {d} m'
+                return false
+    return flat > 90000 && peaks > 1600
+
+expect func t_io_turns [] -> bool
+    if [ !coil_track[] ] return true
+    net : Canyon [ io: true ]
+    lane : net.cave
+    turns : i32 0
+    last : f32 0
+    sweep : f32 0
+    bank : f32 0
+    for [ d: f32 10, d < lane.fork - 10, d += 10 ]
+        prev : lane.direction[ d - 5 ]
+        next : lane.direction[ d + 5 ]
+        bend : prev.x*next.y - next.x*prev.y
+        if [ abs[ bend ] < 0.015 ] continue
+        if [ last*bend <= 0 ] turns += 1
+        last = bend
+        sweep += abs[ asin[ bend ] ]
+        bank = max[ bank, abs[ lane.profile[ d ].x ] ]
+    log 'Io approach changes turn direction {turns - 1} times, total turn {sweep} rad around world Z, bank {bank} rad'
+    return turns >= 7 && sweep > 20 && bank > 0.15
+
+LAVA_X : f32 [ 17.5 ]
+LAVA_Z : f32 [ 0.09 ]
+
+# Track Y in metres from the grid to each pair of lips.
+func io_hops [] -> vec vec2f
+    return vec vec2f [] [
+        vec2f [ 380, 402 ], vec2f [ 713, 737 ],
+        vec2f [ 1394, 1424 ], vec2f [ 1785, 1809 ],
+        vec2f [ 2102, 2130 ], vec2f [ 3010, 3034 ] ]
+
+expect func t_io_hops [] -> bool
+    road : Course [ io: true ]
+    for [ lane: RaceLine ] in vec RaceLine [] [
+        road.canyon.cave, road.canyon.rim ]
+        road.choose[ lane == road.canyon.cave ]
+        last : road.height[ lane.fork - 24, 0 ]
+        steep : f32 0
+        for [ at: f32 -23.5, at <= 0, at += 0.5 ]
+            z : road.height[ lane.fork + at, 0 ]
+            steep = max[ steep, abs[ z - last ]/0.5 ]
+            last = z
+        log 'Io fork, maximum height change on Z per metre along track Y {steep} m'
+        if [ steep > 0.085 ] return false
+        for [ cut: vec2f ] in lane.hops
+            for [ x: f32 -12, x <= 12, x += 4 ]
+                if [ !road.field[ cut.x, x ] ] return false
+                if [ !road.field[ cut.y, x ] ] return false
+                d : (cut.x + cut.y)*0.5
+                if [ road.field[ d, x ] ]
+                    log 'Io still supports the car at track X {x} m, Y {d} m'
+                    return false
+                if [ has_beam[ road.canyon, lane, d, x > 0 ] ]
+                    return false
+    return true
+
+func hop_point [ lane: RaceLine, d: f32, x: f32, z: f32 ] -> vec3f
+    frame : lane.profile[ d ]
+    rise : plasma_rise[ x, field_pull[ lane, d ], frame ]
+    top : frame.y + x*sin[ frame.x ] + rise + z
+    return across[ lane.point[ d ], lane.floor_direction[ d ],
+        x*cos[ frame.x ], top ]
+
+func hop_lip [ mesh: IceMesh, lane: RaceLine, d: f32, side: f32 ]
+    face : vec3f [ 1, side, 0 ]
+    band : vec3f [ 2, side, 0 ]
+    for [ i: i32 0, i <= 56, i += 1 ]
+        x : RAIL_X*(i/28.0 - 1)
+        top : hop_point[ lane, d, x, 0.13 ]
+        back : hop_point[ lane, d - side*0.96, x, 0.13 ]
+        k : mesh.ice[ top, x, 0, band ]
+        mesh.ice[ back, x, 1, band ]
+        mesh.ice[ top, x, 0, face ]
+        mesh.ice[ vec3f [ top.x, top.y, -0.4 ], x, top.z + 0.4, face ]
+        if [ i ]
+            mesh.quad[ k - 4, k, k+1, k - 3 ]
+            mesh.quad[ k - 2, k+2, k+3, k - 1 ]
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        foot : hand*(RAIL_X + 0.46)
+        p : hop_point[ lane, d - side*0.68, foot, 0 ]
+        axis : lane.floor_direction[ d ]
+        for [ end: i32 0, end <= 1, end += 1 ]
+            for [ j: i32 0, j <= 8, j += 1 ]
+                angle : (j % 8)*0.785398163
+                radius : (end) ? 0.46 : 0.84
+                x : radius*cos[ angle ] + end*hand*1.13
+                y : radius*sin[ angle ]
+                z : (end) ? 5.12 : -3.6
+                q : across[ p, axis, x, z ]
+                q.x += axis.x*y
+                q.y += axis.y*y
+                k : mesh.ice[ q, j, z, vec3f [ 3, side, x ] ]
+                if [ end && j ] mesh.quad[ k - 10, k - 9, k, k - 1 ]
+                if [ end && j >= 3 && j % 2 ]
+                    mesh.quad[ k - j, k - 2, k - 1, k ]
+
+func hop_mesh [ lane: RaceLine ] -> GltfModel
+    mesh : IceMesh [ stride: 8 ]
+    for [ cut: vec2f ] in lane.hops
+        hop_lip[ mesh, lane, cut.x, 1 ]
+        hop_lip[ mesh, lane, cut.y, -1 ]
+        for [ i: i32 0, i <= 16, i += 1 ]
+            d : between[ cut.x, cut.y, i/16.0 ]
+            axis : lane.floor_direction[ d ]
+            p : lane.point[ d ]
+            for [ hand: i32 -1, hand <= 1, hand += 2 ]
+                x : hand*LAVA_X
+                q : across[ p, axis, x, LAVA_Z ]
+                edge : min[ d - cut.x, cut.y - d ]
+                k : mesh.ice[ q, x, edge, vec3f [ 0, 0, LAVA_X ] ]
+                if [ i && hand > 0 ] mesh.quad[ k - 3, k - 2, k, k - 1 ]
+        for [ row: i32 0, row < 4, row += 1 ]
+            for [ i: i32 -20, i <= 20, i += 1 ]
+                x : i*0.32
+                d : cut.x - 3.4 - row*6 - abs[ x ]*0.53
+                tag : vec3f [ 4, 1, row ]
+                k : mesh.ice[ hop_point[ lane, d, x, 0.12 ], x, 0, tag ]
+                q : hop_point[ lane, d - 0.94, x, 0.12 ]
+                mesh.ice[ q, x, 1, tag ]
+                if [ i > -20 ] mesh.quad[ k - 2, k, k+1, k - 1 ]
+    return mesh.model[ 'io-hops' ]
+
+expect func t_io_lava [] -> bool
+    game : europaplay [ road: Course [ io: true ] ]
+    lane : game.road.track
+    jumps : i32 0
+    misses : i32 0
+    for [ cut: vec2f ] in lane.hops
+        for [ x: f32 -10, x <= 10, x += 10 ]
+            for [ run: i32 0, run < 5, run += 1 ]
+                game.reset_run[]
+                game.speed = 78
+                if [ run == 1 ] game.speed = 12
+                if [ run == 2 ] game.speed = 46
+                if [ run == 3 ] game.speed = 95
+                if [ run == 4 ]
+                    game.pad_time = 0.9
+                    game.speed = 140
+                game.offset = x
+                game.distance = cut.x - game.speed*0.20
+                game.height_m = game.support[]
+                game.started = true
+                game.spent = 7
+                game.laps = 1
+                game.gate = floor[ 4*game.distance/game.road.metres ]
+                game.place[]
+                if [ run != 0 && run != 4 ]
+                    # Line up with the landing before takeoff.
+                    reach : game.distance + game.speed*0.8
+                    at : max[ cut.y + 8, reach ]
+                    end : lane.point[ at ]
+                    dx : end.x - game.world_x
+                    dy : end.y - game.world_y
+                    game.heading = atan2[ dx, dy ]
+                    game.vx = game.speed*sin[ game.heading ]
+                    game.vy = game.speed*cos[ game.heading ]
+                    vx : game.vx
+                    vy : game.vy
+                    game.jump[]
+                    if [ game.vx != vx || game.vy != vy ]
+                        log 'Jump changed velocity on world X or Y at track Y {cut.x} m'
+                        return false
+                hit : false
+                crossed : false
+                for [ step: i32 0, step < 330, step += 1 ]
+                    game.advance[ 1.0/120 ]
+                    if [ game.lava_s > 0 && game.height_m < LAVA_Z ]
+                        hit = true
+                    if [ game.distance >= cut.y ] crossed = true
+                    if [ hit && game.lava_s == 0 ] break
+                    if [ crossed && !game.airborne ] break
+                jump : run == 2 || run == 3
+                if [ crossed != jump || hit == jump || game.airborne ]
+                    log 'Jump at track Y {cut.x} m, X {x} m, case {run}, crossed {crossed}, hit lava {hit}, still airborne {game.airborne}'
+                    return false
+                if [ jump ]
+                    d : game.distance
+                    if [ !game.road.field[ d, game.offset ] ]
+                        log 'Landed off track at X {game.offset} m, Y {d} m after the gap at track Y {cut.x} m'
+                        return false
+                    jumps += 1
+                el
+                    if [ game.distance != cut.x - 86 || game.offset ]
+                        return false
+                    if [ game.elapsed < 1 || game.laps != 1
+                        || game.spent != 7 ] return false
+                    misses += 1
+    game.reset_run[]
+    log 'Io jumps landed {jumps}, lava retries {misses}'
+    return jumps == 36 && misses == 54
+
+expect func t_io_ridges [] -> bool
+    mesh : IceMesh [ stride: 8 ]
+    io_cones[ mesh ]
+    vents : io_vents[]
+    count : mesh.vertices.count/mesh.stride/vents.count
+    rough : f64 0
+    samples : i32 0
+    for [ i: i32 0, i < vents.count, i += 1 ]
+        vent : vents[ i ]
+        high : f32 0
+        for [ j: i32 0, j < count, j += 1 ]
+            k : i*count + j
+            p : mesh.position[ k ]
+            high = max[ high, p.z ]
+            r : 0.0 - mesh.vertices[ k*mesh.stride+3 ] - 1
+            if [ r < 0.18 || r > 0.78 ] continue
+            before : mesh.position[ k - 1 ]
+            after : mesh.position[ k + 1 ]
+            rough += abs[ before.z + after.z - 2*p.z ]/vent.w
+            samples += 1
+        if [ abs[ high - vent.z ] > vent.w*0.12 ] return false
+    rough /= samples
+    log 'Io average change between neighbouring height steps on Z, {rough*100} percent of the plume height'
+    return rough < 0.006

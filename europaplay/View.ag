@@ -79,33 +79,187 @@ func lap_time [ seconds: f64 ] -> string
     whole : digits[ (n / 100) % 60 ]
     return '{n / 6000}:{whole}.{part}'
 
+# Four columns hold the nearest lights in range.
+func fixture_lights [ bulbs: vec vec4f, car: vec3f,
+    metres: f32 ] -> mat4f
+    pack : mat4f []
+    range : vec f32 [ 4 ]
+    for [ i: i32 0, i < 4, i += 1 ]
+        range[ i ] = metres*metres
+    far : i32 0
+    for [ q: vec4f ] in bulbs
+        x : q.x - car.x
+        y : q.y - car.y
+        z : q.z - car.z
+        r : x*x+y*y+z*z
+        if [ r >= range[ far ] ] continue
+        k : 4*far
+        pack.m[ k ] = q.x
+        pack.m[ k+1 ] = q.y
+        pack.m[ k+2 ] = q.z
+        pack.m[ k+3 ] = q.w
+        range[ far ] = r
+        for [ i: i32 0, i < 4, i += 1 ]
+            if [ range[ i ] > range[ far ] ] far = i
+    return pack
+
+expect func t_car_lights [] -> bool
+    net : Canyon [ rift: true ]
+    lane : net.cave
+    kit : Barrier [ net: net, lane: lane ]
+    start : f32 1260
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        kit.bays[ lane, start, start+BAY_Y, hand, false ]
+    car : lane.point[ start ]
+    lamps : kit.bulbs
+    if [ lamps.arches.count != 2 ] return false
+    far : fixture_lights[ lamps.arches, car, 28 ]
+    for [ i: i32 3, i < 16, i += 4 ]
+        if [ far.m[ i ] != 0 ] return false
+    car = rift_world[ car ]
+    roof : fixture_lights[ lamps.arches, car, 28 ]
+    if [ roof.m[ 3 ] != 120 || roof.m[ 7 ] != 120 ] return false
+    if [ roof.m[ 2 ] <= car.z || roof.m[ 6 ] <= car.z ] return false
+    tiles : fixture_lights[ lamps.deck_left, car, 20 ]
+    log 'At track Y {start} m, arch Z is {roof.m[ 2 ]} m'
+    return tiles.m[ 3 ] == LIGHT_TILE && tiles.m[ 7 ] == 0
+
+HIGH_LIFT : f32 [ 8.8 ]
+
+func high_eye [ lane: RaceLine, d: f32, eye: vec3f ] -> vec3f
+    p : lane.point[ d ]
+    axis : lane.floor_direction[ d ]
+    x : (eye.x - p.x)*axis.y - (eye.y - p.y)*axis.x
+    if [ !lane.rift ]
+        # Leave room for the uneven ice below the roof.
+        cap : opening[ lane, d ] - 0.004*x*x - 2.6
+        return vec3f [ eye.x, eye.y, min[ eye.z, cap ] ]
+    span : min[ d - tube_start[], RIFT_BACK - d ]
+    if [ span < -32 ] return eye
+    # Move inside the ribs of the banked glass tube.
+    bank : lane.profile[ d ]
+    x += TUBE_Z*sin[ bank.x ]
+    z : eye.z - bank.y - field_pull[ lane, d ] - TUBE_Z*cos[ bank.x ]
+    radius : sqrt[ x*x + z*z ]
+    room : TUBE_RADIUS - 1.4
+    if [ radius <= room ] return eye
+    pull : (1 - room/radius)*ease_in[ (span + 32)/24 ]
+    return vec3f [ eye.x - pull*x*axis.y, eye.y + pull*x*axis.x,
+        eye.z - pull*z ]
+
+# Yaw about the hull's own Z axis keeps it on the bank.
+func shoulder_yaw [ offset: f32, bank: f32, rate: f32,
+    forward: f32 ] -> f32
+    x : abs[ offset ]/cos[ bank ]
+    steel : ease_in[ (x - PLASMA_X + HULL_X)/(2*HULL_X) ]
+    steel *= ease_in[ (RAIL_X - x)/HULL_X ]
+    turn : clamp[ rate, -1.25, 1.25 ]
+    return radians[ 23.0 ]*turn*steel*ease_in[ forward/BOOST_SPEED ]
+
+expect func t_shoulder_yaw [] -> bool
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        bank : hand*MAX_BANK
+        x : -10*hand*cos[ bank ]
+        rate : hand*0.92
+        slow : hand*shoulder_yaw[ x, bank, rate, 20 ]
+        fast : hand*shoulder_yaw[ x, bank, rate, CRUISE_SPEED ]
+        log 'Extra turn about car Z at 20 m/s {slow} rad, at 78 m/s {fast} rad'
+        if [ slow <= 0 || slow > 0.08 || fast < 0.3 ] return false
+        if [ shoulder_yaw[ x, bank, 0, CRUISE_SPEED ] != 0
+            || shoulder_yaw[ x, bank, rate, -20 ] != 0
+            || shoulder_yaw[ 0, bank, rate, CRUISE_SPEED ] != 0
+            || shoulder_yaw[ RAIL_X, bank, rate, CRUISE_SPEED ] != 0 ]
+            return false
+        seam : PLASMA_X*cos[ bank ]
+        half : hand*shoulder_yaw[ seam, bank, rate, CRUISE_SPEED ]
+        if [ abs[ half - fast*0.5 ] > 0.001 ] return false
+    return true
+
+class RaceVista
+    public target : Render
+    public models : vec Model
+    public cliffs : Sight
+
 element RaceView
     style : CSS {
         area: l0 t0 r0 b0
     }
+    mutable built : Course
+    mutable lamps : TrackLamps
     mutable scene : Render
+    mutable landscape : vec Model
+    mutable vistas : vec RaceVista [ COURSES ]
+    mutable showing : RaceVista
+    mutable glow : TrackGlow
     mutable lights : vec RaceLight
-    mutable jets : TwinJets
+    mutable jets : PlasmaWake
     mutable ship : RosePaint
     mutable hull : Render
     mutable surface : RoseBody
     mutable room : Showroom
-    mutable rosewing : Rosewing
+    mutable vehicle : RaceCar
+    mutable fleet : vec RaceCar [ CAR_COUNT ]
+    mutable racers : map Model[string]
+    mutable reflections : map Model[string]
     mutable mirror : Render
     mutable reflection : RosePaint
     mutable reflected : vec RaceLight
     mutable plasma : Plasma
     mutable spray : IceSpray
+    mutable trim : Roadside
+    mutable trim_mirror : Roadside
     mutable signs : ItemLight
     mutable panes : GltfModel
     mutable water : SeaRenderer
+    mutable jupiter : JovianClouds
+    mutable rings : vec OrbitRings
     mutable wet : bool
     mutable sections : vec Sight
+
+    func rock_map [ w: Window, cliff: bool ] -> Texture
+        return Texture [ vk: w.vk, w: w, sampler: ice_relief[ cliff ],
+            mip_levels: 11, wrap_u: true, wrap_v: true, linear: true ]
+
+    func build_open [ cv: Canvas, w: Window, road: Course,
+        meshes: vec Model ] -> GltfModel
+        glacier : Glacier [ net: road.canyon, items: road.items ]
+        glacier.surface[]
+        kit : glacier.parts
+        lamps = kit.bulbs
+        if [ road.rift ]
+            terrain : rift_ice[ road.track, glacier.mounts ]
+            rift_fold[ glacier.mounts ]
+            rift_fold[ glacier.rails ]
+            rift_fold[ kit.metal ]
+            rift_fold[ kit.panes ]
+            ice : RiftIce [ vk: cv.vk, name: 'rift-ice' ]
+            lights.push[ ice ]
+            rock : rock_map[ w, true ]
+            peaks : Model [ vk: cv.vk, w: w, s: ice,
+                id: terrain.model[ 'rift' ], cull_none: true,
+                samplers: map Au[string] [ 'normal': rock ] ]
+            meshes.push[ peaks ]
+            landscape.push[ peaks ]
+            panes = kit.panes.model[ 'glass' ]
+        bank : RailMount [ vk: cv.vk, name: 'europa-bank' ]
+        trim = Roadside [ vk: cv.vk, name: 'europa-trim' ]
+        plasma = Plasma [ vk: cv.vk, name: 'europa-beams',
+            track: vec2f [ 1, 0 ], transparent: true ]
+        lights.push[ bank ]
+        lights.push[ trim ]
+        lights.push[ plasma ]
+        meshes.push[ Model [ vk: cv.vk, w: w, s: bank,
+            id: glacier.mounts.model[ 'banks' ], cull_none: true,
+            blend: BlendState [] ] ]
+        meshes.push[ Model [ vk: cv.vk, w: w, s: trim,
+            id: kit.metal.model[ 'frames' ], cull_none: true,
+            blend: BlendState [] ] ]
+        return glacier.rails.model[ 'plasma' ]
 
     func build_ice [ cv: Canvas, w: Window, road: Course,
         meshes: vec Model ] -> GltfModel
         net : road.canyon
-        glacier : Glacier [ net: net ]
+        glacier : Glacier [ net: net, items: road.items ]
         glacier.surface[]
         field : IceField [ net: net, mesh: IceMesh [ stride: 8 ] ]
         field.carve[]
@@ -118,17 +272,14 @@ element RaceView
             decks.group[ glacier.mounts, field.grid ]
         walls : field.mesh.model[ 'cliffs' ]
         supports : glacier.mounts.model[ 'banks' ]
-        sky : EuropaSky [ vk: cv.vk, name: 'europa-sky' ]
-        stone : Texture [ vk: cv.vk, w: w, sampler: ice_relief[ false ],
-            mip_levels: 11, wrap_u: true, wrap_v: true, linear: true ]
-        rock : Texture [ vk: cv.vk, w: w, sampler: ice_relief[ true ],
-            mip_levels: 11, wrap_u: true, wrap_v: true, linear: true ]
+        sky : canyon_sky[ w, road ]
+        stone : rock_map[ w, false ]
+        rock : rock_map[ w, true ]
         sun : Texture [ vk: cv.vk, w: w, sampler: field.sun,
             linear: true ]
         maps : map Au[string] [ 'normal': stone, 'height': sun,
             'color': rock ]
-        ice : CanyonWall [ vk: cv.vk, name: 'europa-wall',
-            grid: field.grid ]
+        ice : rock_wall[ w, field ]
         metal : RailMount [ vk: cv.vk, name: 'europa-bank' ]
         reflection = RosePaint [ vk: cv.vk, name: 'europa-car' ]
         reflected = vec RaceLight [] [ sky, ice, metal, reflection ]
@@ -138,62 +289,80 @@ element RaceView
         cliffs.mirror = Model [ vk: cv.vk, w: w, s: ice, id: walls,
             samplers: maps, cull_none: true ]
         decks.mirror = Model [ vk: cv.vk, w: w, s: metal,
-            id: supports, cull_none: true ]
+            id: supports, cull_none: true, blend: BlendState [] ]
         images.push[ cliffs.mirror ]
         images.push[ decks.mirror ]
         if [ glacier.parts ]
+            lamps = glacier.parts.bulbs
             rails : Sight []
             sections.push[ rails ]
             rails.group[ glacier.parts.metal, field.grid ]
             frame : glacier.parts.metal.model[ 'frames' ]
             panes = glacier.parts.panes.model[ 'glass' ]
-            trim : Roadside [ vk: cv.vk, name: 'europa-trim' ]
-            copy : Roadside [ vk: cv.vk, name: 'europa-trim' ]
+            trim = Roadside [ vk: cv.vk, name: 'europa-trim' ]
+            trim_mirror = Roadside [ vk: cv.vk,
+                name: 'europa-trim' ]
             lights.push[ trim ]
-            reflected.push[ copy ]
+            reflected.push[ trim_mirror ]
             rails.normal = Model [ vk: cv.vk, w: w, s: trim,
-                id: frame, cull_none: true ]
-            rails.mirror = Model [ vk: cv.vk, w: w, s: copy,
-                id: frame, cull_none: true ]
+                id: frame, cull_none: true, blend: BlendState [] ]
+            rails.mirror = Model [ vk: cv.vk, w: w, s: trim_mirror,
+                id: frame, cull_none: true, blend: BlendState [] ]
             meshes.push[ rails.normal ]
             images.push[ rails.mirror ]
-        images.push[ rosewing.model[ w, reflection, rosewing.mirror ] ]
+        bounce : vehicle.model[ w, reflection, vehicle.mirror ]
+        reflections[ vehicle.asset ] = bounce
+        images.push[ bounce ]
         mirror = Render [ vk: cv.vk, w: w, width: 832, height: 468,
             use_depth: true, tag: 'lake', models: images ]
         mirror.owner = a
         w.element_targets[ 'lake_{id}' ] = mirror
-        wall : CanyonWall [ vk: cv.vk, name: 'europa-wall',
-            grid: field.grid ]
+        wall : rock_wall[ w, field ]
         bank : RailMount [ vk: cv.vk, name: 'europa-bank' ]
-        start : net.cave.point[ 0 ]
-        axis : net.cave.direction[ 0 ]
-        lake : FrozenLake [ vk: cv.vk, name: 'europa-lake',
-            grid: field.grid, half_width: RAIL_X,
-            start: vec4f [ start.x, start.y, axis.x, axis.y ] ]
+        lake : IceLight null
+        if [ road.io ]
+            lake = IoGround [ vk: cv.vk, name: 'io-ground',
+                grid: field.grid ]
+        el
+            sheet : FrozenLake [ vk: cv.vk, name: 'europa-lake',
+                grid: field.grid, half_width: RAIL_X ]
+            if [ !net.coil ]
+                start : net.cave.point[ 0 ]
+                axis : net.cave.direction[ 0 ]
+                sheet.start = vec4f [ start.x, start.y,
+                    axis.x, axis.y ]
+            lake = sheet
         plasma = Plasma [ vk: cv.vk, name: 'europa-beams',
-            coil: (net.coil) ? 1.0 : 0.0, transparent: true ]
+            track: vec2f [ (net.coil) ? 1.0 : 0.0,
+                (road.io) ? 1.0 : 0.0 ], transparent: true ]
         lights.push[ wall ]
         lights.push[ bank ]
         lights.push[ lake ]
         lights.push[ plasma ]
         cliffs.normal = Model [ vk: cv.vk, w: w, s: wall, id: walls,
-            samplers: maps, cull_none: true ]
+            samplers: maps, cull_none: true, blend: BlendState [] ]
         decks.normal = Model [ vk: cv.vk, w: w, s: bank,
-            id: supports, cull_none: true ]
+            id: supports, cull_none: true, blend: BlendState [] ]
+        landscape.push[ cliffs.normal ]
         meshes.push[ cliffs.normal ]
         meshes.push[ decks.normal ]
         meshes.push[ Model [ vk: cv.vk, w: w, s: lake,
             id: field.floor_ice.model[ 'floor' ], cull_none: true,
+            blend: BlendState [],
             samplers: map Au[string] [ 'color': mirror.color,
                 'normal': stone, 'height': sun ] ] ]
-        glacier.crest[]
         return glacier.rails.model[ 'plasma' ]
 
     func build [ cv: Canvas, w: Window, road: Course ]
         net : road.canyon
-        sky : EuropaSky [ vk: cv.vk, name: 'europa-sky' ]
+        built = road
+        racers = map Model[string] []
+        reflections = map Model[string] []
+        water = null
+        panes = null
+        sky : canyon_sky[ w, road ]
         ship = RosePaint [ vk: cv.vk, name: 'europa-car' ]
-        jets = TwinJets [ vk: cv.vk, name: 'europa-jets',
+        jets = PlasmaWake [ vk: cv.vk, name: 'europa-wake',
             transparent: true ]
         lights = vec RaceLight []
         lights.push[ sky ]
@@ -202,10 +371,22 @@ element RaceView
         lights.push[ surface ]
         lights.push[ jets ]
         meshes : vec Model []
-        meshes.push[ Model [ vk: cv.vk, w: w, s: sky,
-            cull_none: true ] ]
+        backdrop : Model [ vk: cv.vk, w: w, s: sky, cull_none: true ]
+        if [ road.orbit ]
+            if [ !jupiter ] jupiter = JovianClouds []
+            backdrop.samplers = jupiter.sky[ w ]
+        el [ road.rift ]
+            shoal : RiftSea []
+            shoal.populate[ w, a ]
+            water = shoal
+            backdrop.samplers = map Au[string] [
+                'color': water.ocean_view.color ]
+        meshes.push[ backdrop ]
+        landscape = vec Model [] [ backdrop ]
         beams : GltfModel null
-        if [ net ] beams = build_ice[ cv, w, road, meshes ]
+        if [ road.rift || road.orbit ]
+            beams = build_open[ cv, w, road, meshes ]
+        el [ net ] beams = build_ice[ cv, w, road, meshes ]
         el
             track : EuropaRoad [ vk: cv.vk, name: 'europa-road' ]
             lights.push[ track ]
@@ -214,72 +395,155 @@ element RaceView
             meshes.push[ Model [ vk: cv.vk, w: w, s: track,
                 id: street, cull_none: true ] ]
         ship.store_depth = 1
-        car : rosewing.model[ w, ship, rosewing.mesh ]
+        car : vehicle.model[ w, ship, vehicle.mesh ]
         # Alpha stores depth, so surfaces must not blend.
         car.blend = BlendState []
+        racers[ vehicle.asset ] = car
         hull = Render [ vk: cv.vk, w: w, wscale: 1.0, use_depth: true,
             hdr: true, tag: 'rosewing', models: [ car ] ]
         hull.owner = a
         w.element_targets[ 'rosewing_{id}' ] = hull
-        meshes.push[ Model [ vk: cv.vk, w: w, s: surface,
-            samplers: map Au[string] [ 'color': hull.color ],
-            cull_none: true ] ]
+        field : BlendState [ src: VK_BLEND_FACTOR_ONE,
+            dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            src_a: VK_BLEND_FACTOR_ZERO,
+            dst_a: VK_BLEND_FACTOR_ONE ]
         add : BlendState [ src: VK_BLEND_FACTOR_ONE,
             dst: VK_BLEND_FACTOR_ONE, src_a: VK_BLEND_FACTOR_ZERO,
             dst_a: VK_BLEND_FACTOR_ONE ]
-        if [ beams ]
-            field : BlendState [ src: VK_BLEND_FACTOR_ONE,
-                dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                src_a: VK_BLEND_FACTOR_ZERO,
-                dst_a: VK_BLEND_FACTOR_ONE ]
-            if [ panes ]
+        # Pads and distant rings put 12% of coverage in glow.
+        lit : BlendState [ src: VK_BLEND_FACTOR_ONE,
+            dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            src_a: VK_BLEND_FACTOR_CONSTANT_ALPHA,
+            dst_a: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            constant: vec4f [ 0, 0, 0, 0.88 ] ]
+        arches : vec Model []
+        if [ road.orbit ]
+            rings = vec OrbitRings []
+            frames : ring_frames[ road.track, lamps ]
+            mounts : Buffer [ vk: cv.vk, size: frames.count*16,
+                u_storage: true, m_host_visible: true,
+                m_host_coherent: true ]
+            memcpy[ mounts.data, frames.origin, mounts.size ]
+            rim : orbit_ring[].model[ 'orbit-ring' ]
+            for [ i: i32 0, i < 2, i += 1 ]
+                band : OrbitRings [ vk: cv.vk, name: 'orbit-rings',
+                    distant: i ]
+                rings.push[ band ]
+                lights.push[ band ]
+                arch : Model [ vk: cv.vk, w: w, s: band, id: rim,
+                    samplers: map Au[string] [ 'mounts': mounts ],
+                    cull_none: i == 0, cull_front: i != 0,
+                    blend: (i == 0) ? BlendState [] : lit ]
+                arches.push[ arch ]
+                meshes.push[ arch ]
+        el [ road.io ]
+            hops : IoHops [ vk: cv.vk, name: 'io-hops' ]
+            lights.push[ hops ]
+            meshes.push[ Model [ vk: cv.vk, w: w, s: hops,
+                id: hop_mesh[ net.cave ], cull_none: true,
+                blend: BlendState [] ] ]
+            ash : IoPlume [ vk: cv.vk, name: 'io-ash',
+                transparent: true ]
+            lights.push[ ash ]
+            clouds : Model [ vk: cv.vk, w: w, s: ash,
+                id: io_boxes[], cull_none: true, blend: field,
+                samplers: map Au[string] [
+                    'color': plume_noise[ w ] ] ]
+            landscape.push[ clouds ]
+            meshes.push[ clouds ]
+            vault : IoVault [ vk: cv.vk, name: 'io-vault',
+                merge: net.cave.merge, transparent: true ]
+            lights.push[ vault ]
+            meshes.push[ Model [ vk: cv.vk, w: w, s: vault,
+                id: io_vault[ net.cave ], cull_none: true,
+                blend: add ] ]
+            glass : IoGlass [ vk: cv.vk, name: 'io-glass',
+                transparent: true ]
+            lights.push[ glass ]
+            meshes.push[ Model [ vk: cv.vk, w: w, s: glass,
+                id: panes, cull_none: true, blend: field ] ]
+        el [ panes ]
+            if [ !road.rift ]
                 water = SeaRenderer []
                 water.setup[ w, a, 1.0 ]
-                glass : ScreenGlass [ vk: cv.vk, name: 'europa-glass',
-                    transparent: true ]
-                lights.push[ glass ]
-                meshes.push[ Model [ vk: cv.vk, w: w, s: glass,
-                    id: panes, cull_none: true, blend: field,
-                    samplers: map Au[string] [
-                        'color': water.ocean_view.color ] ] ]
+            glass : ScreenGlass [ vk: cv.vk, name: 'europa-glass',
+                transparent: true ]
+            lights.push[ glass ]
+            meshes.push[ Model [ vk: cv.vk, w: w, s: glass,
+                id: panes, cull_none: true, blend: field,
+                samplers: map Au[string] [
+                    'color': water.ocean_view.color ] ] ]
+        meshes.push[ Model [ vk: cv.vk, w: w, s: surface,
+            samplers: map Au[string] [ 'color': hull.color ],
+            cull_none: true, blend: BlendState [] ] ]
+        if [ beams ]
             meshes.push[ Model [ vk: cv.vk, w: w, s: plasma,
-                id: beams, cull_none: true, blend: field ] ]
+                id: beams, cull_none: true, blend: field,
+                samplers: map Au[string] [ 'color': hull.color ] ] ]
             if [ road.items ]
                 signs = ItemLight [ vk: cv.vk, name: 'europa-items',
                     transparent: true ]
                 lights.push[ signs ]
                 meshes.push[ Model [ vk: cv.vk, w: w, s: signs,
                     id: item_mesh[ road.items ], cull_none: true,
-                    blend: field ] ]
+                    blend: lit ] ]
+        if [ beams && !road.rift && !road.orbit ]
             spray = IceSpray [ vk: cv.vk, name: 'europa-spray',
                 transparent: true ]
             lights.push[ spray ]
             meshes.push[ Model [ vk: cv.vk, w: w, s: spray,
                 id: crystals[], cull_none: true, blend: add ] ]
         meshes.push[ Model [ vk: cv.vk, w: w, s: jets,
-            cull_none: true, blend: add ] ]
+            cull_none: true, blend: add,
+            samplers: map Au[string] [ 'color': hull.color ] ] ]
         scale : (net) ? 1.6 : 2.0
         scene = Render [ vk: cv.vk, w: w, wscale: scale,
             use_depth: true, tag: 'europa', models: meshes ]
+        for [ arch: Model ] in arches
+            for [ pipe: Pipeline ] in arch.pipelines
+                pipe.instances = 2*RING_REACH + 1
         scene.owner = a
         w.element_targets[ 'europa_{id}' ] = scene
+        glow = TrackGlow []
+        glow.setup[ w, a, scene, hull ]
 
-    # The red channel and sign sit at different heights.
-    func lamp [ road: Course, d: f32, side: f32 ] -> vec4f
-        lane : road.track
-        if [ !has_beam[ road.canyon, lane, d, side > 0 ] ]
-            return vec4f [ 0, 0, 0, 0 ]
-        p : lane.point[ d ]
-        angle : lane.profile[ d ].x
-        x : side*(PLASMA_X + 3.1)*cos[ angle ]
-        z : road.height[ d, x ] - 0.057
-        edge : road.height[ d, side*RAIL_X*cos[ angle ] ]
-        q : across[ p, lane.floor_direction[ d ], x, 0 ]
-        return vec4f [ q.x, q.y, z, edge + 0.47 - z ]
+    # Reject other routes before the world transform.
+    func pickup_lights [ game: europaplay ] -> mat4f
+        bulbs : mat4f []
+        items : game.road.items
+        bit : i64 1
+        slot : i32 0
+        for [ i: i32 0, i < items.count, i += 1 ]
+            item : items[ i ]
+            dy : item.gap[ game ]
+            if [ abs[ dy ] > 33 ] continue
+            used : (game.spent & (bit << i)) != 0
+            if [ used && !item.arrows[] ] continue
+            p : vec3f
+            if [ item.arrows[] ]
+                angle : road_bank[ item.lane, item.y ]
+                dx : game.offset/cos[ angle ] - item.x
+                p = item.position[ clamp[ dx, -PAD_HALF, PAD_HALF ],
+                    clamp[ dy, -PAD_RUN, PAD_RUN ], 0 ]
+            el p = item.centre[]
+            bulbs.m[ slot ] = p.x
+            bulbs.m[ slot+1 ] = p.y
+            bulbs.m[ slot+2 ] = p.z
+            bulbs.m[ slot+3 ] = (used) ? 0 - item.kind : item.kind
+            slot += 4
+            if [ slot == 16 ] break
+        return bulbs
 
     func swim [ game: europaplay, view: mat4f, lens: mat4f,
         eye: vec4f ]
         lane : game.road.track
+        if [ lane.rift ]
+            if [ wet && (game.distance < RIFT_SEA - 200
+                || game.distance > RIFT_BACK + 130) ] return
+            wet = true
+            shoal : cast RiftSea [ water ]
+            shoal.swim[ lane, view, lens, eye, game.swim_s ]
+            return
         run : game.distance - lane.merge
         show : run > GALLERY_IN - 156 && run < GALLERY_OUT + 104
         if [ wet && !show ] return
@@ -311,12 +575,45 @@ element RaceView
         skin.proj = lens
         water.paint[ t, 1.0 ]
 
+    # Use the road slopes before folding the Rift into 3D.
+    func wake_frame [ game: europaplay, body: mat4f, nose: vec3f,
+        rise: f32, width: f32 ]
+        inv : body.inverse[]
+        slope : game.slope_at[ game.road.tangent[ game.distance ] ]
+        up : inv.mul_v4[ vec4f [ 0 - slope.x, 0 - slope.y, 1, 0 ] ]
+        up.w = rise
+        jets.sheet = up
+        right : inv.mul_v4[ vec4f [ nose.y, 0 - nose.x, 0, 0 ] ]
+        right.w = game.offset
+        jets.across = right
+        ahead : inv.mul_v4[ vec4f [ nose.x, nose.y, 0, 0 ] ]
+        ahead.w = game.road.metres
+        if [ game.road.track.coil ]
+            ahead.w = grid_gap[ game.road.track, game.distance ]
+        if [ game.road.items ]
+            for [ item: TrackItem ] in game.road.items
+                if [ !item.arrows[] ] continue
+                gap : item.gap[ game ]
+                if [ abs[ gap ] < abs[ ahead.w ] ] ahead.w = gap
+        jets.along = ahead
+        jets.band = vec3f [ width, pad_deck_run[],
+            1 - ease_in[ (rise - 0.04)/1.04 ] ]
+
     func follow [ game: europaplay ]
-        ship.finish = finish_for[ game.choice, 0.0 ]
+        ship.finish = finish_for[ vehicle, game.choice, 0.0 ]
+        ship.hinge = fin_turn[ game.lean, game.pitch ]
+        jets.turn = 0
+        if [ game.car_slot == SCARAB ]
+            ship.hinge = scarab_turn[ game.yaw_rate, game.speed ]
+            jets.turn = ship.hinge.y/ship.hinge.x
         road : game.road
         d : game.distance
         p : road.point[ d ]
         nose : road.direction[ d, game.offset ]
+        if [ road.orbit ]
+            start : floor[ d/RING_GAP ] + ORBIT_RINGS - RING_REACH
+            for [ band: OrbitRings ] in rings
+                band.first = start
         rush : min[ 1.0, game.speed/CRUISE_SPEED ]
         x : game.world_x
         y : game.world_y
@@ -329,18 +626,38 @@ element RaceView
         body = body.rotate[ quatf [ spin ] ]
         body = body.rotate[ quatf [ tilt ] ]
         body = body.rotate[ quatf [ roll ] ]
-        body = body.scale[ vec3f [ 0.56, 0.56, 0.56 ] ]
-        jets.hull = body
         back : chase_back[ game.zoom ]
-        axis : vec3f [ sin[ game.camera ], cos[ game.camera ], 0 ]
+        weights : game.view_mix[]
+        front : weights.x
+        high : weights.y/max[ 0.0001, 1 - front ]
+        turn : wrap_angle[ game.heading - game.camera ]
+        bearing : game.camera + front*turn
+        axis : vec3f [ sin[ bearing ], cos[ bearing ], 0 ]
         along : axis.x*nose.x + axis.y*nose.y
         axis.z = tan[ game.view_pitch ]
         rise : game.height_m - game.support[]
         follow_z : game.height_m
         overhead : f32 0
         lift : CHASE_LIFT
+        if [ road.io ]
+            cut : road.track.next_hop[ d - 35 ]
+            if [ cut.y > 0 ]
+                room : max[ cut.x - d, d - cut.y ]
+                lift += 1.66*(1 - ease_in[ room/35 ])
+            if [ game.lava_s > 0 ]
+                follow_z = max[ 1.0, follow_z ]
+                front = 0
+        if [ road.rift ]
+            rim : 1 - ease_in[ (d - RIFT_MOUTH)/55 ]
+            rim += ease_in[ (d - RIFT_EXIT + 36)/60 ]
+            back += rim*2.1
+            lift += rim*1.28
+            drop : d - RIFT_LEAD - RIFT_SHAFT
+            tilt_in : ease_in[ (drop + 52)/67 ]
+            tilt_in *= 1 - ease_in[ (drop - RIFT_ARC + 35)/48 ]
+            lift += 4.2*tilt_in
         if [ road.track ]
-            if [ game.lower ]
+            if [ game.lower && road.track.landing > 0 ]
                 lip : d - road.track.lip
                 overhead = ease_in[ (lip + 13) / 13 ]
                 overhead *= ease_in[ (15 - lip) / 13 ]
@@ -354,11 +671,13 @@ element RaceView
             lift = 3.05 - 0.4*game.landed
             follow_z -= rise*0.51
         # Pull in before a cliff can hide the car.
-        if [ road.ice ]
+        if [ road.ice || road.rift || road.orbit ]
             car : vec3f [ x, y, follow_z ]
             cross : axis.x*nose.y - axis.y*nose.x
             back = game.rail_view[ cross, back ]
-            back = road.ice.clear_view[ car, axis, back, lift ]
+            if [ road.ice ]
+                clearance : between[ lift, HIGH_LIFT, high ]
+                back = road.ice.clear_view[ car, axis, back, clearance ]
         el [ road.classic ]
             cross : axis.x*nose.y - axis.y*nose.x
             range : back
@@ -372,57 +691,126 @@ element RaceView
                 back = min[ back, between[ range, close, near ] ]
         room : chase_back[ 0 ] - CHASE_NEAR
         tight : 1 - ease_in[ (back - CHASE_NEAR)/room ]
-        ahead : between[ 7.0, 0.5, tight ]
+        ahead : between[ 7.0 - 3.8*high, 0.5, tight ]
         eye : vec3f [ x - axis.x*back, y - axis.y*back,
             follow_z + lift - axis.z*back + tight*(1 - overhead) ]
+        if [ high > 0 ]
+            top : vec3f [ eye.x, eye.y, eye.z + HIGH_LIFT - lift ]
+            if [ road.track ]
+                top = high_eye[ road.track, d - back*along, top ]
+            eye = blend_point[ eye, top, high ]
         at : vec3f [ x + axis.x*ahead, y + axis.y*ahead,
-            follow_z + 1.61 - tight*1.25 + axis.z*ahead ]
+            follow_z + 1.61 - tight*1.25 + axis.z*ahead - 0.76*high ]
+        if [ front > 0 ]
+            # Keep the top of the glass in the lower fifth.
+            factor : vehicle.size_factor[]
+            anchor : vec4f [ 0, 0.94*factor, 0.86*factor, 1 ]
+            behind : f32 1.8
+            above : f32 0.8
+            if [ game.car_slot == SCARAB ]
+                anchor = vec4f [ 0, 0.07, 1.22, 1 ]
+                behind = 0.79
+                above = 0.56
+            glass : body.mul_v4[ anchor ]
+            mount : vec3f [ glass.x - behind*axis.x,
+                glass.y - behind*axis.y,
+                glass.z + above + 0.09*game.zoom - behind*axis.z ]
+            target : vec3f [ mount.x + 14*axis.x,
+                mount.y + 14*axis.y, mount.z + 14*axis.z - 1.32 ]
+            eye = blend_point[ eye, mount, front ]
+            # Arc above the tail and canopy.
+            eye.z += 4.8*front*(1 - front)
+            at = blend_point[ at, target, front ]
         shade : f32 0
         effect : vec4f [ 0.0, 0.0, 0.0, 0.0 ]
         if [ road.track ]
             lane : road.track
-            if [ game.lower ]
+            if [ game.lower && road.track.landing > 0 ]
                 fall : ease_in[ (d - lane.lip + 24) / 35 ]
                 fall *= ease_in[ (lane.landing + 12 - d) / 40 ]
                 at.z -= 3.25*fall*(1.0 - overhead)*max[ 0.0, along ]
                 shade = ease_in[ (d - lane.lip - 12) / 64 ]
                 shade *= ease_in[ (lane.merge - d - 54) / 52 ]
-            if [ lane.coil ]
+            if [ road.rift ]
+                shade = ease_in[ (d - RIFT_MOUTH + 16)/48 ]
+                shade *= ease_in[ (RIFT_EXIT + 16 - d)/64 ]
+            el [ lane.coil && !lane.orbit ]
                 along_m : d - lane.merge
                 dark : ease_in[ (along_m - GALLERY_IN + 42)/83 ]
                 dark *= ease_in[ (GALLERY_OUT + 42 - along_m)/83 ]
                 shade = max[ shade, dark ]
             effect = vec4f [ game.shock_side, shade, 1.0, rush ]
+            if [ road.io ] effect.z = 0.5
+            if [ road.rift ] effect.z = 2
+            if [ road.orbit ] effect.z = 3
             near : 1.0 - ease_in[ (rise - 0.12)/1.85 ]
             near *= 1.0 - ease_in[ (abs[ game.offset ] - RAIL_X)/3 ]
             depth : max[ 0.0, 0.0 - rise ]
             speed : game.vx*nose.x + game.vy*nose.y
             bank : road_bank[ lane, d ]
-            plasma.motion = vec4f [ game.sideways/CRUISE_SPEED,
-                speed/CRUISE_SPEED, game.offset/cos[ bank ], rise ]
+            plasma.motion = vec3f [ game.sideways/CRUISE_SPEED,
+                speed/CRUISE_SPEED, rise ]
             width : field_width[ road.canyon ]
             plasma.wake = vec4f [ width, 1.0/FIELD_LAYERS, d,
                 near*(0.18 + 0.82*rush + 0.40*depth) ]
             if [ lane.coil ]
-                arrow : turn_side[ lane, d ]
-                style : decking[ road.canyon, lane, d, 1, arrow ]
-                if [ arrow == 0 && style == LIGHT_TILE ] arrow = 2
-                ship.rail_axis = vec4f [ nose.x, nose.y,
-                    light_run[ road.canyon, lane, d ], arrow ]
-                ship.rail_left = lamp[ road, d, -1 ]
-                ship.rail_right = lamp[ road, d, 1 ]
-                reflection.rail_axis = ship.rail_axis
-                reflection.rail_left = ship.rail_left
-                reflection.rail_right = ship.rail_right
+                car : vec3f [ x, y, game.height_m ]
+                if [ lane.rift ] car = rift_world[ car ]
+                ship.rail_left = fixture_lights[
+                    lamps.left, car, 20 ]
+                ship.rail_right = fixture_lights[
+                    lamps.right, car, 20 ]
+                ship.deck_left = fixture_lights[
+                    lamps.deck_left, car, 20 ]
+                ship.deck_right = fixture_lights[
+                    lamps.deck_right, car, 20 ]
+                if [ lane.rift || lane.orbit ]
+                    ship.arches = fixture_lights[ lamps.arches,
+                        car, 28 ]
+                ship.pickups = pickup_lights[ game ]
+                ship.flare = vec4f [ game.signal_kind, game.pulse,
+                    (game.shield) ? 1.0 : 0.0, 1 ]
+                if [ reflection ]
+                    reflection.rail_left = ship.rail_left
+                    reflection.rail_right = ship.rail_right
+                    reflection.deck_left = ship.deck_left
+                    reflection.deck_right = ship.deck_right
+                    reflection.pickups = ship.pickups
+                    reflection.flare = ship.flare
             share : bow_mix[ game.offset, bank ]
             if [ game.touching ] share = 0
             forward : game.vx*sin[ game.heading ]
             forward += game.vy*cos[ game.heading ]
+            side : game.vx*cos[ game.heading ]
+            side -= game.vy*sin[ game.heading ]
             share *= ease_in[ (forward + 2)/2 ]
-            plasma.road = vec4f [ atan2[ 0.0 - nose.x, nose.y ],
-                atan[ nose.z ], bank, share ]
+            swing : shoulder_yaw[ game.offset, bank, game.yaw_rate,
+                forward ]
+            swing *= field_open[ lane, d ]*near*(1 - front)
+            if [ swing != 0 ]
+                spin.w = 0 - swing
+                body = body.rotate[ quatf [ spin ] ]
+                # The wake travels in the hull's local axes.
+                c : cos[ swing ]
+                s : sin[ swing ]
+                across : side*c - forward*s
+                forward = forward*c + side*s
+                side = across
+            jets.flow = vec4f [ side/CRUISE_SPEED,
+                forward/CRUISE_SPEED, share, game.wake_m ]
+            wake_frame[ game, body, nose, rise, width*cos[ bank ] ]
+            plasma.road = vec3f [ atan2[ 0.0 - nose.x, nose.y ],
+                atan[ nose.z ], bank ]
+        body = body.scale[ vehicle.race_scale[] ]
         up : vec3f [ 0.0, 0.0, 1.0 ]
         view : mat4f.look_at[ eye, at, up ]
+        observer : vec4f [ eye.x, eye.y, eye.z, 1 ]
+        if [ road.rift ]
+            pose : rift_pose[ x, y ]
+            body = pose.mul[ body ]
+            view = view.mul[ pose.inverse[] ]
+            observer = pose.mul_v4[ observer ]
+        jets.hull = body
         aspect : bounds.w / bounds.h
         angle : (road.track) ? 1.02 : 0.92
         lens : mat4f.perspective[ angle + game.zoom * 0.135, aspect,
@@ -433,15 +821,17 @@ element RaceView
             lit.view = view
             lit.proj = lens
             lit.model = body
+            lit.exhaust = vehicle.exhaust[]
             lit.time = game.time_s
-            lit.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
+            lit.eye = observer
             lit.flight = vec4f [ game.thrust, game.contact,
                 brake, game.landed ]
             lit.strike = effect
             lit.drift = vec2f [ game.slide, game.surge ]
         if [ water ] swim[ game, view, lens, ship.eye ]
-        crop : rosewing.frame[ lens.mul[ view ].mul[ body ] ]
+        crop : vehicle.frame[ lens.mul[ view ].mul[ body ] ]
         surface.crop = crop
+        glow.lamps.hood = (crop.z == 1 && crop.w == 1) ? front : 0
         zoom : mat4f.identity[].scale[ vec3f [ crop.z, crop.w, 1 ] ]
         zoom = zoom.translate[ vec3f [ -crop.x, -crop.y, 0 ] ]
         ship.proj = zoom.mul[ lens ]
@@ -451,10 +841,13 @@ element RaceView
             bits : game.spent
             signs.used = vec4f [ bits & 65535, (bits >> 16) & 65535,
                 (bits >> 32) & 65535, (bits >> 48) & 65535 ]
+            trim.used = signs.used
+            if [ mirror ] trim_mirror.used = signs.used
             signs.effect = vec4f [ game.item_id, game.signal_kind,
                 game.pulse, (game.shield) ? 1.0 : 0.0 ]
         if [ mirror ]
             reflection.finish = ship.finish
+            reflection.hinge = ship.hinge
             reflection.drift = ship.drift
             base : game.ground[]
             pivot : vec3f [ p.x, p.y, base ]
@@ -483,12 +876,18 @@ element RaceView
                 lit.proj = lens
                 lit.eye = plane.mul_v4[ ship.eye ]
                 lit.model = body
+                lit.exhaust = ship.exhaust
                 lit.time = game.time_s
                 lit.flight = ship.flight
                 lit.strike = effect
             mirror.skip = false
             mirror.update[]
         scene.update[]
+        # Both passes read the same cropped car depth.
+        jets.car_uv = vec4f [ (1 + crop.x)*0.5*scene.width,
+            (1 + crop.y)*0.5*scene.height, crop.z/scene.width,
+            crop.w/scene.height ]
+        if [ plasma ] plasma.car_uv = jets.car_uv
 
     func bar [ cv: Canvas, x: f32, y: f32, wide: f32, high: f32,
         colour: rgba ]
@@ -522,6 +921,59 @@ element RaceView
         if [ best ]
             words[ cv, 'BEST', edge - size*0.7, y, size, 1, colour ]
 
+    func option [ cv: Canvas, label: string, x: f32, y: f32,
+        width: f32, active: bool, colour: rgba ]
+        u : min[ bounds.w/1280.0, bounds.h/720.0 ]
+        tint : rgba [ '#bad2e9' ]
+        if [ active ] tint = rgba [ '#ffffff' ]
+        words[ cv, label, x + width*0.5, y, 28*u, 0.5, tint ]
+        bar[ cv, x, y + 25*u, width, 2*u, '#bad2e962' ]
+        if [ active ] bar[ cv, x, y + 23*u, width, 4*u, colour ]
+
+    func tracks [ cv: Canvas, game: europaplay ]
+        u : min[ bounds.w/1280.0, bounds.h/720.0 ]
+        x : bounds.w - 350*u
+        width : CAR_WIDTH*u
+        accent : rgba [ '#70e9ff' ]
+        if [ game.io ] accent = rgba [ '#ffb144' ]
+        if [ game.orbit ] accent = rgba [ '#66bcff' ]
+        cv.save[]
+        words[ cv, 'V    CAR', 108*u, 44*u, 19*u, 1, accent ]
+        left : CAR_LEFT*u
+        option[ cv, 'ROSEWING', left, 42*u, width,
+            game.car_slot == ROSEWING, accent ]
+        option[ cv, 'VESPER', left + width, 42*u, width,
+            game.car_slot == VESPER, accent ]
+        option[ cv, 'SCARAB', left + 2*width, 42*u, width,
+            game.car_slot == SCARAB, accent ]
+        if [ !game.can_choose[] ]
+            cv.restore[]
+            return
+        words[ cv, 'M    WORLD', x - 22*u, 44*u, 19*u, 1, accent ]
+        tab : 104*u
+        option[ cv, 'EUROPA', x, 42*u, tab, game.world[] == EUROPA,
+            accent ]
+        option[ cv, 'IO', x + tab, 42*u, tab, game.io, accent ]
+        option[ cv, 'JUPITER', x + 2*tab, 42*u, tab, game.orbit,
+            accent ]
+        words[ cv, 'TRACK', x - 22*u, 106*u, 19*u, 1, accent ]
+        if [ game.orbit ]
+            option[ cv, 'ORBIT', x, 104*u, 2*width, true, accent ]
+        el [ game.io ]
+            option[ cv, 'CALDERA', x, 104*u, 2*width, true, accent ]
+        el
+            option[ cv, '1    COIL', x, 104*u, width,
+                !game.rift, accent ]
+            option[ cv, '2    RIFT', x + width, 104*u, width,
+                game.rift, accent ]
+        note : (game.rift) ? 'SUMMIT   /   OCEAN' : 'RIM   /   CAVERN'
+        if [ game.io ] note = 'RIM   /   LAVA TUBE'
+        if [ game.orbit ] note = '400 KM ABOVE THE CLOUDS'
+        length : i32 [ game.road.metres + 0.5 ]
+        words[ cv, '{length} M     {note}', x + 2*width, 155*u,
+            18*u, 1, '#e3f3ff' ]
+        cv.restore[]
+
     func dials [ cv: Canvas, game: europaplay ]
         u : min[ bounds.w / 1280.0, bounds.h / 720.0 ]
         x : 38.0*u
@@ -533,7 +985,11 @@ element RaceView
         speed : i32 [ game.speed * 3.6 + 0.5 ]
         cv.save[]
         title : 'ORION    /    EUROPA'
-        if [ game.road.canyon && game.road.canyon.coil ]
+        if [ game.road.io ] title = 'ORION    /    IO    /    CALDERA'
+        el [ game.road.orbit ]
+            title = 'ORION    /    JUPITER    /    ORBIT'
+        el [ game.road.rift ] title = '{title}    /    RIFT'
+        el [ game.road.canyon && game.road.canyon.coil ]
             title = '{title}    /    COIL'
         words[ cv, title, x, 40*u, 21*u, 0, '#f8f9ff' ]
         words[ cv, 'LAP    {digits[lap]}', end, 40*u, 21*u,
@@ -547,7 +1003,14 @@ element RaceView
             lane : game.road.track
             d : game.distance
             route : 'RETURN'
-            if [ d < lane.fork ]
+            if [ lane.orbit ] route = orbit_stage[ d ]
+            el [ lane.rift ]
+                route = rift_stage[ d ]
+                if [ d >= RIFT_MOUTH && d < RIFT_EXIT ]
+                    place : rift_world[ lane.point[ d ] ]
+                    depth : i32 [ max[ 0.0, round[ 0.0 - place.z ] ] ]
+                    route = '{route}    /    DEPTH  {depth} m'
+            el [ d < lane.fork ]
                 left : i32 [ max[ 1.0, round[ lane.fork - d ] ] ]
                 route = 'FORK IN {left} m    LEFT RIM    RIGHT CAVERN'
             el [ d < lane.merge ]
@@ -560,14 +1023,43 @@ element RaceView
             el [ abs[ game.offset ] > RAIL_X ]
                 route = 'OPEN ICE    SPACE TO JUMP'
             el [ lane.plain[ d ] == 1 && !game.airborne ]
-                route = 'SURFACE JUMP    SPACE + A OR D'
+                route = 'SURFACE JUMP    AIM THEN PRESS SPACE'
+            if [ game.road.io ]
+                if [ d < lane.fork ]
+                    gap : i32 [ max[ 1.0, round[ lane.fork - d ] ] ]
+                    route = 'FORK IN {gap} m   LEFT RIM   RIGHT TUBE'
+                el [ d < lane.merge ]
+                    route = (game.lower) ? 'LAVA TUBE' : 'CALDERA RIM'
+                el [ gallery[ lane, d ] ] route = 'STAR VAULT'
+                el route = 'SULPHUR PLAIN'
             if [ game.contact > 0 ] route = 'PLASMA SHOCK'
             words[ cv, route, x, 93*u, 19*u, 0, '#aff4ff' ]
+        if [ game.road.io ]
+            cut : game.road.track.next_hop[ game.distance ]
+            room : cut.x - game.distance
+            if [ game.lava_s > 0 ]
+                words[ cv, 'LAVA    /    RETRYING JUMP', mid, 86*u,
+                    32*u, 0.5, '#ff9253' ]
+            el [ cut.y > 0 && room < 135 && !game.airborne ]
+                metres : i32 [ ceil[ room ] ]
+                hint : 'LAVA GAP    {metres} m    /    SPACE TO JUMP'
+                size : 23.0
+                if [ room < game.speed*0.41 ]
+                    hint = 'SPACE    /    JUMP NOW'
+                    size = 34
+                if [ room < 40 && cut.y - game.distance > game.speed ]
+                    hint = 'GAIN SPEED    /    SPACE TO JUMP'
+                words[ cv, hint, mid, 86*u, size*u, 0.5, '#ffda62' ]
+        purple : game.signal_kind == PURPLE_ARROWS
+        violet : rgba [ '#d79aff' ]
         if [ game.pulse > 0 ]
             hit : game.signal_kind
             note : 'SPEED BOOST'
             hue : rgba [ '#ffcf54' ]
-            if [ hit == MINE ]
+            if [ purple ]
+                note = 'PURPLE BOOST'
+                hue = violet
+            el [ hit == MINE ]
                 note = 'MINE    -40% SPEED'
                 hue = rgba [ '#ff785e' ]
             el [ hit == TURBO ]
@@ -597,6 +1089,7 @@ element RaceView
             charging : game.charge > 0
             state : (charging) ? 'DRIFT' : 'BOOST'
             tint : rgba [ '#ffbc59' ]
+            if [ purple && game.pad_time > 0 ] tint = violet
             if [ charging ] tint = rgba [ '#59faff' ]
             amount : game.boost/BOOST_TIME
             if [ charging ] amount = game.charge/FULL_SLIDE
@@ -606,18 +1099,54 @@ element RaceView
             if [ charging ]
                 mark : 121 + 56*MIN_SLIDE/FULL_SLIDE
                 bar[ cv, x+mark*u, y - 40*u, 2*u, 8*u, '#ffffff' ]
+        cars : (game.road.items) ? 'C  CARS / WORLDS' : 'C  CARS'
+        menu : 'Q  CAMERA    {cars}'
         if [ !game.started || game.paused ]
-            bar[ cv, mid - 324*u, y - 19*u, 648*u, 44*u, '#06091dd5' ]
+            bar[ cv, mid - 368*u, y - 19*u, 736*u, 44*u, '#06091dd5' ]
             keys : 'W  DRIVE   A D  TURN   S  BRAKE / REVERSE'
             hint : '{keys}   SHIFT  DRIFT   SPACE  JUMP'
             if [ game.paused ] hint = 'PAUSED   P  RESUME   R  RESTART'
-            words[ cv, '{hint}   C  CARS', mid, y+2*u, 19*u,
+            words[ cv, '{hint}   {menu}', mid, y+2*u, 19*u,
                 0.5, '#f8f8ff' ]
         el
-            words[ cv, 'C  CARS     P  PAUSE     R  RESTART', end, y,
+            words[ cv, '{menu}     P  PAUSE     R  RESTART', end, y,
                 17*u, 1, '#e6ebff' ]
         cv.set_font[ null ]
         cv.restore[]
+
+    func panorama [ game: europaplay, vista: RaceVista ]
+        road : game.road
+        eye : road.point[ 0 ]
+        at : road.point[ 62 ]
+        if [ road.io ]
+            eye = vec3f [ 225, -478, 8 ]
+            at = vec3f [ 236, -416, 0 ]
+        el [ road.rift ]
+            eye = rift_world[ eye ]
+            at = rift_world[ at ]
+            at.x += 72
+        el
+            at.x += 17
+        eye.z += 8
+        at.z = eye.z - 5.5
+        if [ road.io ] at.z = eye.z - 2.75
+        if [ road.orbit ] at.z = eye.z - 27
+        up : vec3f [ 0, 0, 1 ]
+        view : mat4f.look_at[ eye, at, up ]
+        lens : mat4f.perspective[ 1.06, bounds.w/bounds.h, 0.08, FAR_M ]
+        lens.m[ 5 ] = 0.0 - lens.m[ 5 ]
+        if [ vista.cliffs ] vista.cliffs.aim[ view, view, lens ]
+        for [ model: Model ] in vista.models
+            lit : cast RaceLight [ model.s ]
+            lit.view = view
+            lit.proj = lens
+            lit.model = mat4f.identity[].translate[ eye ]
+            lit.time = game.show_time
+            lit.eye = vec4f [ eye.x, eye.y, eye.z, 1 ]
+            lit.strike = vec4f [ 0, 0, 1, 0 ]
+            if [ road.rift ] lit.strike.z = 2
+        vista.target.draw_with[ vista.models ]
+        vista.target.seal[]
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen ] return
@@ -625,21 +1154,72 @@ element RaceView
         if [ !game.road || bounds.h < 1 || bounds.w < 1 ] return
         cv : Canvas [ w.screen ]
         ux.will_animate = true
-        if [ !rosewing ] rosewing = Rosewing []
+        index : game.car_slot
+        if [ !fleet[ index ] ]
+            fleet[ index ] = RaceCar [ asset: game.car_asset[] ]
+        vehicle = fleet[ index ]
+        slot : game.track_slot[]
+        vista : vistas[ slot ]
+        fresh : built != game.road
+        if [ fresh && (game.racing || !vista) ]
+            # Only the sky and land survive a menu switch.
+            if [ scene ] scene.models = landscape
+            if [ sections ] sections[ 0 ].mirror = null
+            if [ mirror ]
+                w.element_targets[ 'lake_{id}' ] = null
+                mirror = null
+                reflection = null
+                reflected = null
+                sections = null
+            wet = false
+            build[ cv, w, game.road ]
+            vista = RaceVista [ target: scene, models: landscape ]
+            if [ sections ] vista.cliffs = sections[ 0 ]
+            vistas[ slot ] = vista
         if [ !game.racing ]
-            if [ scene ] scene.skip = true
-            if [ hull ] hull.skip = true
+            scene.skip = true
+            hull.skip = true
             if [ mirror ] mirror.skip = true
+            panorama[ game, vista ]
             if [ !room ]
                 room = Showroom []
-                room.setup[ cv, w, a, rosewing ]
+                room.setup[ cv, w, a, vehicle, vista.target.color ]
+            el [ showing != vista ] room.backdrop[ vista.target.color ]
+            room.select_car[ w, vehicle ]
+            showing = vista
             room.draw[ cv, game, bounds.w, bounds.h ]
+            tracks[ cv, game ]
             return
         if [ room && !room.stage.skip ] room.hide[]
-        if [ !scene ] build[ cv, w, game.road ]
+        if [ hull.models[ 0 ].id != vehicle.mesh ]
+            key : vehicle.asset
+            if [ !racers[ key ] ]
+                car : vehicle.model[ w, ship, vehicle.mesh ]
+                car.blend = BlendState []
+                car.finish[ hull, 0 ]
+                racers[ key ] = car
+            hull.models[ 0 ] = racers[ key ]
+            if [ mirror ]
+                if [ !reflections[ key ] ]
+                    mesh : vehicle.mirror
+                    bounce : vehicle.model[ w, reflection, mesh ]
+                    bounce.finish[ mirror, 0 ]
+                    reflections[ key ] = bounce
+                slot_car : mirror.models.count - 1
+                mirror.models[ slot_car ] = reflections[ key ]
+            fresh = true
         scene.skip = false
         follow[ game ]
-        cv.draw_image[ scene.color, rect [ x: 0.0, y: 0.0,
+        if [ fresh ]
+            if [ mirror ]
+                mirror.draw[]
+                mirror.seal[]
+            hull.draw[]
+            hull.seal[]
+            scene.draw[]
+            scene.seal[]
+        frame : glow.paint[ game.speed_blur[] ]
+        cv.draw_image[ frame, rect [ x: 0.0, y: 0.0,
             w: bounds.w, h: bounds.h ] ]
         dials[ cv, game ]
 

@@ -31,7 +31,7 @@ class Mesh:
         self.detail = []
         self.vertices = self.count = 0
 
-    def add(self, obj, section=None):
+    def add(self, obj, section=None, *, fin=False):
         mesh = obj.data
         points = field(mesh.vertices, "co", 3)
         normal = field(mesh.vertices, "normal", 3)
@@ -48,6 +48,9 @@ class Mesh:
             code = {"Peony": 1, "Cassis": 2, "Silk": 2,
                     "Grenache": 2, "Cockpit": 3, "Platinum": 4,
                     "Titanium": 5, "Light pipe": 6}.get(shade, 0)
+            # The two movable fins share the body paint.
+            if fin:
+                code = 7
             uv = np.full((len(points), 2), (code, material.roughness),
                          np.float32)
             layer = mesh.uv_layers.active
@@ -197,14 +200,22 @@ def rosewing():
     for name, parts in (("rosewing", body), ("rosewing-ice", mirror)):
         mesh = Mesh()
         for part in parts:
-            mesh.add(part)
+            name_root = part.name.partition(".")[0]
+            mesh.add(part, fin=name_root == "Horizontal stabilizer")
         mesh.save(name)
 
 
 start = perf_counter()
 destination.mkdir(parents=True, exist_ok=True)
-if "--rosewing" not in sys.argv:
-    circuit()
-if "--road" not in sys.argv:
-    rosewing()
+if "--vesper" in sys.argv:
+    import vesper
+    vesper.export(Mesh, here.parent / "Vesper" / "Vesper.blend")
+elif "--scarab" in sys.argv:
+    import scarab
+    scarab.export(Mesh, here.parent / "Scarab" / "Scarab.blend")
+else:
+    if "--rosewing" not in sys.argv:
+        circuit()
+    if "--road" not in sys.argv:
+        rosewing()
 print(f"Europa game export elapsed time {perf_counter()-start:.2f} s.")
