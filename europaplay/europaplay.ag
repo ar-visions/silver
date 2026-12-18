@@ -51,6 +51,8 @@ NOSE_VIEW : i32 [ 1 ]
 HIGH_VIEW : i32 [ 2 ]
 VIEW_SECONDS : f32 [ 0.55 ]
 
+DRIFT_SPEED : f32 [ 14.0 ]
+
 func steering_rate [ speed: f32 ] -> f32
     return 2.42/(1 + min[ 60.0, speed ]*0.027)
 
@@ -115,7 +117,6 @@ element europaplay : trinity
     persist view_mode : i32
     persist view_from : vec2f
     persist view_left : f32
-    persist drift : bool
     persist slide : f32
     persist charge : f32
     persist boost : f32
@@ -137,6 +138,7 @@ element europaplay : trinity
     persist shocks : i32
     persist ready : bool
     persist throttle : bool
+    persist throttle_keys : i32
     persist braking : bool
     persist turn_left : bool
     persist turn_right : bool
@@ -182,9 +184,9 @@ element europaplay : trinity
         debt = 0
 
     func release_keys []
+        throttle_keys = 0
         throttle = false
         braking = false
-        drift = false
         turn_left = false
         turn_right = false
 
@@ -339,9 +341,12 @@ element europaplay : trinity
                 choice = (choice + 1) % FINISHES
             if [ k == 257 || k == 335 ] start_race[]
             return
-        if [ k == 87 || k == 265 ] throttle = down
+        if [ k == 87 || k == 265 ]
+            bit : (k == 87) ? 1 : 2
+            if [ down ] throttle_keys = throttle_keys | bit
+            el throttle_keys = throttle_keys & (~bit)
+            throttle = throttle_keys != 0
         if [ k == 83 || k == 264 ] braking = down
-        if [ k == 340 || k == 344 ] drift = down
         if [ k == 65 || k == 263 ] turn_left = down
         if [ k == 68 || k == 262 ] turn_right = down
         if [ ev.key.state != 1 || !ready ] return
@@ -492,52 +497,50 @@ element europaplay : trinity
         boost = 0
         surge = 0
 
+    func free_to_drift [] -> bool
+        return !braking && !airborne && contact <= 0 && !touching
+
     func slide_power [ dt: f32, along: f32, slip: f32 ]
         boost = max[ 0.0, boost - dt ]
         pad_time = max[ 0.0, pad_time - dt ]
         turn : steer[]
-        free : along > 14 && !airborne && !braking
-            && contact <= 0 && !touching
+        free : along > DRIFT_SPEED && free_to_drift[]
         skid : f32 0
         if [ !free ]
             charge = 0
             if [ braking || along <= 0 ]
                 boost = 0
                 pad_time = 0
-        el [ drift && turn != 0 ]
+        el [ throttle ]
+            if [ charge >= MIN_SLIDE ]
+                reward : between[ 0.6, BOOST_TIME, charge/FULL_SLIDE ]
+                boost = max[ boost, reward ]
+            charge = 0
+        el
             ratio : (0.0 - turn)*slip/along
             if [ ratio > 0.055 ]
                 charge = min[ FULL_SLIDE, charge + dt ]
                 skid = (0.0 - turn)*ease_in[ (ratio - 0.04)/0.095 ]
-            el charge = 0
-        el
-            if [ charge >= MIN_SLIDE && throttle ]
-                reward : between[ 0.6, BOOST_TIME, charge/FULL_SLIDE ]
-                boost = max[ boost, reward ]
-            charge = 0
+            el [ charge < MIN_SLIDE ] charge = 0
         slide += (skid - slide)*16*dt
         target : (throttle && free) ? ease_in[ boost/0.24 ] : 0.0
         surge += (target - surge)*16*dt
 
     func powertrain [ dt: f32, slope: vec2f ] -> f32
-        rate : steering_rate[ speed ]
-        sliding : drift && steer[] != 0
-        if [ sliding ] rate *= 1.55
+        turn : steer[]
+        lift : f32 0
+        if [ turn != 0 && !throttle && free_to_drift[] ]
+            forward : vx*sin[ heading ] + vy*cos[ heading ]
+            lift = ease_in[ forward/DRIFT_SPEED ]
+        rate : steering_rate[ speed ]*(1 + 0.55*lift)
         if [ airborne ] rate *= 0.50
-        demand : steer[]*rate
+        demand : turn*rate
         response : (demand == 0) ? 15.0 : 9.0
         # Keep the heading fixed while the speed display reads 0.
         if [ speed*3.6 < 0.5 ] yaw_rate = 0
         el
             yaw_rate += (demand - yaw_rate)*response*dt
             heading = wrap_angle[ heading + yaw_rate*dt ]
-        if [ sliding && !airborne && !braking && contact <= 0 ]
-            # Side thrust bends the path without drag.
-            forward : vx*sin[ heading ] + vy*cos[ heading ]
-            angle : yaw_rate*dt*0.62*ease_in[ (forward - 9)/16 ]
-            x : vx*cos[ angle ] + vy*sin[ angle ]
-            vy = vy*cos[ angle ] - vx*sin[ angle ]
-            vx = x
         x : sin[ heading ]
         y : cos[ heading ]
         along : vx*x + vy*y
@@ -553,7 +556,8 @@ element europaplay : trinity
             el [ along > 0 ] drive = -38
             el drive = -13*clamp[ 1 + along/20, 0, 1 ]
         el [ throttle && along < -1 ] drive = 38
-        grip : (sliding) ? 1.7 : 7.2
+        traction : 1 + 0.5*lift
+        grip : 7.2*traction
         if [ airborne ]
             grip = 0
             drive *= 0.2
@@ -563,16 +567,7 @@ element europaplay : trinity
             vy -= g*slope.y*dt
         if [ road.rift && (started || airborne) ]
             vy -= GRAVITY*rift_frame[ world_x, world_y ].z*dt
-        limit : max[ 68.0, speed*1.08 ]
-        if [ !airborne && steer[] != 0 && road.track
-            && road.track.coil && road.field[ distance, offset ] ]
-            bank : road_bank[ road.track, distance ]
-            across : abs[ offset ]/cos[ bank ]
-            rise : ease_in[ (across - HULL_X)/(PLASMA_X - HULL_X) ]
-            turn : (sliding) ? 0.2 : 0.5
-            traction : 1 + turn*rise*field_open[ road.track, distance ]
-            grip *= traction
-            limit *= traction
+        limit : max[ 68.0, speed*1.08 ]*traction
         side : clamp[ slip*grip, 0.0 - limit, limit ]
         vx += (x*drive - y*side)*dt
         vy += (y*drive + x*side)*dt
@@ -1134,14 +1129,13 @@ expect func t_drift_speed [] -> bool
     pace : f32 0
     for [ pass: i32 0, pass < 4, pass += 1 ]
         game.reset_run[]
-        game.throttle = true
         game.speed = (pass == 0) ? 0.0 : 60.0
         game.heading = 0
         game.vy = game.speed
         for [ i: i32 0, i < 1200, i += 1 ]
             game.turn_right = (pass == 1 || pass == 2) && i < 54
             game.turn_left = pass == 3 && i < 54
-            game.drift = pass >= 2 && i < 54
+            game.throttle = pass < 2 || i >= 54
             game.powertrain[ 1.0/120, flat ]
             game.speed = sqrt[ game.vx*game.vx + game.vy*game.vy ]
             if [ game.speed > BOOST_SPEED + 0.001 ] return false
@@ -1150,9 +1144,11 @@ expect func t_drift_speed [] -> bool
                 dir : atan2[ game.vx, game.vy ]
                 log 'After 0.45 s, path turned {dir} rad about Z, drift time {game.charge} s'
                 if [ pass == 1 ] usual = dir
-                if [ pass >= 2 && (abs[ dir ] < usual*1.35
-                    || dir*game.slide >= 0 || game.boost > 0) ]
-                    return false
+                if [ pass >= 2 && (abs[ dir ] < usual*1.65
+                    || dir*game.slide >= 0 || game.charge < MIN_SLIDE
+                    || game.boost > 0) ] return false
+            if [ i == 54 && pass >= 2 ]
+                if [ game.boost <= 0 || game.charge > 0 ] return false
             if [ i == 179 ]
                 if [ pass == 1 ] pace = game.speed
                 if [ pass >= 2 && game.speed < pace + 12 ] return false
@@ -1161,31 +1157,76 @@ expect func t_drift_speed [] -> bool
         if [ pass == 0 ] log 'Straight after 10 s {game.speed} m/s'
     return true
 
+expect func t_lift_keys [] -> bool
+    game : europaplay [ road: Course [] ]
+    racing : game.racing
+    game.racing = true
+    ok : true
+    ev : Event []
+    for [ side: i32 -1, side <= 1, side += 2 ]
+        game.reset_run[]
+        game.speed = 60
+        game.place[]
+        gas : (side < 0) ? 87 : 265
+        ev.key.state = 1
+        ev.key.unicode = (side < 0) ? 65 : 262
+        game.on_key[ ev ]
+        ev.key.unicode = (side < 0) ? 340 : 344
+        game.on_key[ ev ]
+        ev.key.unicode = gas
+        game.on_key[ ev ]
+        ev.key.unicode = (side < 0) ? 265 : 87
+        game.on_key[ ev ]
+        ev.key.state = 0
+        game.on_key[ ev ]
+        for [ i: i32 0, i < 48, i += 1 ]
+            game.powertrain[ 1.0/120, vec2f [ 0, 0 ] ]
+        ok = ok && game.charge == 0 && game.throttle
+        ev.key.unicode = gas
+        game.on_key[ ev ]
+        for [ i: i32 0, i < 36, i += 1 ]
+            game.powertrain[ 1.0/120, vec2f [ 0, 0 ] ]
+        ok = ok && game.charge >= MIN_SLIDE && game.boost == 0
+        ev.key.state = 1
+        game.on_key[ ev ]
+        game.powertrain[ 1.0/120, vec2f [ 0, 0 ] ]
+        ok = ok && game.charge == 0 && game.boost > 0
+    game.release_keys[]
+    game.racing = racing
+    return ok
+
 expect func t_drift_bonus [] -> bool
     game : europaplay [ road: Course [] ]
     game.reset_run[]
-    game.throttle = true
     game.speed = CRUISE_SPEED
-    game.drift = true
     dt : 1.0/120
     for [ i: i32 0, i < 120, i += 1 ]
         game.slide_power[ dt, game.speed, 0 ]
     if [ game.charge > 0 || game.slide != 0 ] return false
     game.turn_left = true
-    game.airborne = true
+    for [ i: i32 0, i < 5, i += 1 ]
+        game.charge = MIN_SLIDE
+        game.airborne = i == 0
+        game.braking = i == 1
+        game.touching = i == 2
+        forward : game.speed
+        if [ i == 3 ] forward = -20
+        if [ i == 4 ] forward = DRIFT_SPEED
+        game.slide_power[ dt, forward, 15 ]
+        if [ game.charge > 0 || game.boost > 0 ] return false
     game.slide_power[ dt, game.speed, 15 ]
-    game.airborne = false
-    game.slide_power[ dt, -20, 15 ]
-    if [ game.charge > 0 ] return false
+    game.throttle = true
     game.slide_power[ dt, game.speed, 15 ]
-    game.drift = false
-    game.slide_power[ dt, game.speed, 15 ]
-    if [ game.boost > 0 ] return false
-    game.drift = true
+    if [ game.boost > 0 || game.charge > 0 ] return false
+    game.throttle = false
     for [ i: i32 0, i < 120, i += 1 ]
         game.slide_power[ dt, game.speed, 15 ]
     if [ game.charge != FULL_SLIDE ] return false
     game.turn_left = false
+    for [ i: i32 0, i < 30, i += 1 ]
+        game.slide_power[ dt, game.speed, 0 ]
+    if [ game.charge != FULL_SLIDE || game.boost > 0 ] return false
+    game.throttle = true
     game.place[]
     for [ i: i32 0, i < 120, i += 1 ]
         game.powertrain[ dt, vec2f [ 0, 0 ] ]
@@ -1261,13 +1302,11 @@ expect func t_chase [] -> bool
         game.vy = game.speed*cos[ game.heading ]
         game.turn_left = side < 0
         game.turn_right = side > 0
-        game.throttle = true
-        game.drift = true
         for [ i: i32 0, i < 174, i += 1 ]
             if [ i == 54 ]
                 game.turn_left = false
                 game.turn_right = false
-                game.drift = false
+                game.throttle = true
             last : game.camera
             game.powertrain[ dt, flat ]
             game.speed = sqrt[ game.vx*game.vx + game.vy*game.vy ]
@@ -1446,21 +1485,26 @@ expect func t_bank_view [] -> bool
 expect func t_drift [] -> bool
     game : europaplay [ road: Course [] ]
     game.reset_run[]
-    game.throttle = true
+    game.speed = 20
+    game.place[]
+    game.started = true
     game.turn_left = true
-    game.drift = true
+    earned : f32 0
     slip : f32 0
     while [ game.heading > -2.97 && game.elapsed < 2 ]
         game.advance[ 1.0/120 ]
         slide : game.vx*cos[ game.heading ]
         slide -= game.vy*sin[ game.heading ]
         slip = max[ slip, abs[ slide ] ]
+        earned = max[ earned, game.charge ]
+        if [ game.boost > 0 ] return false
     game.turn_left = false
-    game.drift = false
+    game.throttle = true
     for [ i: i32 0, i < 132, i += 1 ]
         game.advance[ 1.0/120 ]
     log 'Moving U-turn in {game.elapsed} s, peak sideways speed {slip} m/s, world Y speed {game.vy} m/s, shocks {game.shocks}'
-    return slip > 6 && game.vy < -15 && game.shocks == 0
+    return earned >= MIN_SLIDE && slip > 3
+        && game.vy < -15 && game.shocks == 0
         && abs[ game.heading ] > 3.05 && game.laps == 0
 
 expect func t_coast [] -> bool
@@ -1636,33 +1680,38 @@ expect func t_canyon_drive [] -> bool
             return false
     return true
 
-expect func t_side_grip [] -> bool
+expect func t_lift_grip [] -> bool
     game : europaplay [ road: Course [] ]
-    if [ !game.road.canyon.coil ] return true
     for [ hand: i32 -1, hand <= 1, hand += 2 ]
-        base : f32 0
-        for [ i: i32 0, i < 5, i += 1 ]
-            game.reset_run[]
-            game.distance = 81
-            game.offset = hand*10
-            if [ i == 0 ] game.offset = 0
-            if [ i == 2 ] game.offset = hand*(RAIL_X + 1)
-            if [ i == 3 ] game.airborne = true
-            if [ i != 4 ]
-                game.turn_left = hand < 0
-                game.turn_right = hand > 0
-            game.vx = -5*hand
-            game.vy = 60
-            game.speed = 60
-            game.powertrain[ 1.0/120, vec2f [ 0, 0 ] ]
-            gain : 5 + hand*game.vx
-            if [ i == 0 ] base = gain
-            if [ i == 1 ]
-                log 'Turn X in 1/120 s, middle {base}, side {gain} m/s'
-                if [ gain < base*1.4 ] return false
-            if [ i == 2 && abs[ gain - base ] > 0.001 ] return false
-            if [ i == 3 && gain > 0.01 ] return false
-            if [ i == 4 && gain > base ] return false
+        centre : f32 0
+        for [ edge: i32 0, edge < 2, edge += 1 ]
+            base : f32 0
+            for [ i: i32 0, i < 5, i += 1 ]
+                game.reset_run[]
+                game.distance = 81
+                game.offset = edge*hand*(PLASMA_X + 2)
+                game.throttle = i == 0
+                game.airborne = i == 2
+                game.braking = i == 3
+                if [ i != 4 ]
+                    game.turn_left = hand < 0
+                    game.turn_right = hand > 0
+                game.heading = 0
+                game.vx = -5*hand
+                game.vy = 60
+                game.speed = sqrt[ game.vx*game.vx + game.vy*game.vy ]
+                game.powertrain[ 1.0/120, vec2f [ 0, 0 ] ]
+                gain : 5 + hand*game.vx
+                if [ i == 0 ]
+                    base = gain
+                    if [ abs[ gain - 0.314 ] > 0.002 ] return false
+                if [ i == 1 ]
+                    log 'At X {game.offset} m change in sideways speed in 1/120 s under power {base} m/s and on lift-off {gain} m/s'
+                    if [ abs[ gain/base - 1.5 ] > 0.025 ] return false
+                    if [ edge == 0 ] centre = gain
+                    el [ gain != centre ] return false
+                if [ i == 2 && gain > 0.01 ] return false
+                if [ i >= 3 && gain > base ] return false
     return true
 
 expect func t_valley_slope [] -> bool
@@ -1692,7 +1741,7 @@ expect func t_low_curb [] -> bool
         if [ fence[ game.road.canyon, lane, game.distance,
             hand, bend ] != RUNWAY ] return false
         bank : road_bank[ lane, game.distance ]
-        game.offset = hand*11*cos[ bank ]
+        game.offset = hand*(RAIL_X - 3)*cos[ bank ]
         game.height_m = game.support[]
         game.sideways = hand*16
         game.speed = 44
@@ -1710,7 +1759,13 @@ expect func t_shock [] -> bool
     for [ i: i32 0, i < 8, i += 1 ]
         game.reset_run[]
         sign : (i % 2 == 0) ? -1.0 : 1.0
-        if [ i % 4 > 1 ] game.distance = game.road.metres - 200
+        if [ i % 4 > 1 ]
+            road : game.road
+            game.distance = road.metres - 200
+            while [ low_curb[ road.canyon, road.track,
+                game.distance, sign ] ]
+                game.distance -= 1
+                if [ game.distance < road.metres - 300 ] return false
         bank : road_bank[ game.road.track, game.distance ]
         axis : game.road.tangent[ game.distance ]
         edge : RAIL_X - HULL_X - BEAM_HALF + 0.13
@@ -1788,7 +1843,8 @@ expect func t_surface_jump [] -> bool
             left : lane.metres - lane.merge
             game.distance = lane.metres - left*0.48
             sign : (i % 2 == 0) ? -1.0 : 1.0
-            if [ inward ] game.offset = sign*21.5
+            game.offset = sign*(RAIL_X - 14)
+            if [ inward ] game.offset = sign*(RAIL_X + 7.5)
             game.speed = speed
             game.sideways = (inward) ? -27.0*sign : 27.0*sign
             game.place[]
@@ -1856,8 +1912,12 @@ expect func t_field_landing [] -> bool
 expect func t_bank_exit [] -> bool
     game : europaplay [ road: Course [] ]
     game.reset_run[]
-    game.distance = game.road.track.fork + 80
     if [ game.road.track.coil ] game.distance = 6640
+    el
+        # The lower path drops away before we reach the rail.
+        game.lower = false
+        game.road.choose[ false ]
+        game.distance = game.road.track.fork + 80
     game.speed = 65
     game.lean = road_bank[ game.road.track, game.distance ]
     game.height_m = game.road.height[ game.distance, 0 ] + HOVER

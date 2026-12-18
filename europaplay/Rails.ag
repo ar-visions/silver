@@ -34,7 +34,8 @@ func field_open [ lane: RaceLine, d: f32 ] -> f32
     if [ lane.rift || lane.orbit ] return 1
     if [ !lane.coil ] return 0
     span : min[ abs[ lane.fork - d ], abs[ lane.merge - d ] ]
-    if [ d > lane.fork && d < lane.merge ] span -= 58
+    if [ d > lane.fork && d < lane.merge ]
+        span = min[ d - lane.divider.x, lane.divider.y - d ]
     return ease_in[ span/112 ]
 
 func field_pull [ lane: RaceLine, d: f32 ] -> f32
@@ -83,6 +84,7 @@ func cross_slope [ x: f32, frame: vec4f, pull: f32 ] -> f32
 
 BANK_STEP : f32 [ 2.0 ]
 BANK_RADIUS : i32 [ 22 ]
+CANYON_RADIUS : i32 [ 36 ]
 RETURN_RADIUS : i32 [ 38 ]
 
 # Leave room to level out at the fork, arch and drop.
@@ -96,7 +98,7 @@ func bank_goal [ lane: RaceLine, d: f32, turn: f32 ] -> vec2f
     if [ lane.coil ] base = 0.95
     flat : vec2f [ 0, base ]
     reach : RETURN_RADIUS*BANK_STEP
-    room : min[ d - lane.fork - 66, abs[ d - lane.merge ] - reach ]
+    room : min[ d - lane.divider.x, abs[ d - lane.merge ] - reach ]
     if [ lane.io && d < lane.fork ]
         room = min[ d - 28, lane.fork - d - 32 ]
     room = min[ room, lane.metres - d - reach ]
@@ -113,7 +115,8 @@ func bank_goal [ lane: RaceLine, d: f32, turn: f32 ] -> vec2f
     bend : (a.x*b.y - b.x*a.y)/sin[ radians[ 23.0 ] ]
     goal : MAX_BANK*open*clamp[ bend, -1.0, 1.0 ]
     fall : RAIL_X*sin[ goal ]
-    lift : sqrt[ fall*fall + 2.0 ] - sqrt[ 2.0 ]
+    soft : (lane.coil) ? 2.0 : 1.2
+    lift : sqrt[ fall*fall + soft ] - sqrt[ soft ]
     if [ lane.coil ] lift *= 0.82
     return vec2f [ goal, base + lift ]
 
@@ -135,9 +138,12 @@ func bank_curve [ lane: RaceLine ] -> vec vec4f
         lift : f32 0
         bend : f32 0
         weight : f32 0
-        radius : BANK_RADIUS
+        span : BANK_RADIUS
         if [ lane.metres - i*BANK_STEP > lane.merge ]
-            radius = RETURN_RADIUS
+            span = RETURN_RADIUS
+        # Smooth the extra lift of Canyon's wider banks.
+        radius : (lane.coil) ? span : max[ span, CANYON_RADIUS ]
+        angular : f32 0
         for [ j: i32 1 - radius, j < radius, j += 1 ]
             k : clamp[ i + j, 0, count ]
             goal : goals[ k ]
@@ -145,7 +151,13 @@ func bank_curve [ lane: RaceLine ] -> vec vec4f
             u /= radius
             w : 1.0 - u*u
             w = w*w*w
-            angle += w*goal.x
+            tilt : w
+            if [ radius > span ]
+                u = f32[ j ]/span
+                tilt = max[ 0.0, 1.0 - u*u ]
+                tilt = tilt*tilt*tilt
+            angular += tilt
+            angle += tilt*goal.x
             lift += w*goal.y
             bend += w*goal.z
             weight += w
@@ -171,7 +183,7 @@ func bank_curve [ lane: RaceLine ] -> vec vec4f
         level : lane.hop_level[ d ]
         high = between[ high, 2.75, level ]
         depth = between[ depth*open, 0.24, level ]
-        bank : angle/weight*(1 - level)
+        bank : angle/angular*(1 - level)
         curve.push[ vec4f [ bank, high, bend*(1 - level), depth ] ]
     return curve
 
@@ -250,6 +262,8 @@ expect func t_rails [] -> bool
     net : Canyon []
     d : net.rim.fork + 5.0
     limit : RAIL_X - BEAM_HALF - HULL_X
+    angle : road_bank[ net.cave, net.cave.lip ]
+    log 'Bank at takeoff about track Y is {angle} rad'
     return has_beam[ net, net.rim, d, false ]
         && !has_beam[ net, net.rim, d, true ]
         && has_beam[ net, net.cave, d, true ]
@@ -264,5 +278,5 @@ expect func t_rails [] -> bool
         && !hit_beam[ RAIL_X, -0.50, 0, 0, 0 ]
         && hit_beam[ RAIL_X, 1.19, 0, 0, 0 ]
         && !hit_beam[ RAIL_X, 1.21, 0, 0, 0 ]
-        && road_bank[ net.cave, net.cave.lip ] == 0
+        && angle == 0
         && abs[ road_bank[ net.cave, net.cave.metres - 200 ] ] > 0.1

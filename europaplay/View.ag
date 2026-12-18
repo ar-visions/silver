@@ -113,14 +113,14 @@ expect func t_car_lights [] -> bool
     car : lane.point[ start ]
     lamps : kit.bulbs
     if [ lamps.arches.count != 2 ] return false
-    far : fixture_lights[ lamps.arches, car, 28 ]
+    far : fixture_lights[ lamps.arches, car, 42 ]
     for [ i: i32 3, i < 16, i += 4 ]
         if [ far.m[ i ] != 0 ] return false
     car = rift_world[ car ]
-    roof : fixture_lights[ lamps.arches, car, 28 ]
-    if [ roof.m[ 3 ] != 120 || roof.m[ 7 ] != 120 ] return false
+    roof : fixture_lights[ lamps.arches, car, 42 ]
+    if [ roof.m[ 3 ] != 60 || roof.m[ 7 ] != 60 ] return false
     if [ roof.m[ 2 ] <= car.z || roof.m[ 6 ] <= car.z ] return false
-    tiles : fixture_lights[ lamps.deck_left, car, 20 ]
+    tiles : fixture_lights[ lamps.deck_left, car, 30 ]
     log 'At track Y {start} m, arch Z is {roof.m[ 2 ]} m'
     return tiles.m[ 3 ] == LIGHT_TILE && tiles.m[ 7 ] == 0
 
@@ -147,33 +147,12 @@ func high_eye [ lane: RaceLine, d: f32, eye: vec3f ] -> vec3f
     return vec3f [ eye.x - pull*x*axis.y, eye.y + pull*x*axis.x,
         eye.z - pull*z ]
 
-# Yaw about the hull's own Z axis keeps it on the bank.
-func shoulder_yaw [ offset: f32, bank: f32, rate: f32,
-    forward: f32 ] -> f32
-    x : abs[ offset ]/cos[ bank ]
-    steel : ease_in[ (x - PLASMA_X + HULL_X)/(2*HULL_X) ]
-    steel *= ease_in[ (RAIL_X - x)/HULL_X ]
-    turn : clamp[ rate, -1.25, 1.25 ]
-    return radians[ 23.0 ]*turn*steel*ease_in[ forward/BOOST_SPEED ]
+Render RoadMirror
+    public filtered : Texture
 
-expect func t_shoulder_yaw [] -> bool
-    for [ hand: i32 -1, hand <= 1, hand += 2 ]
-        bank : hand*MAX_BANK
-        x : -10*hand*cos[ bank ]
-        rate : hand*0.92
-        slow : hand*shoulder_yaw[ x, bank, rate, 20 ]
-        fast : hand*shoulder_yaw[ x, bank, rate, CRUISE_SPEED ]
-        log 'Extra turn about car Z at 20 m/s {slow} rad, at 78 m/s {fast} rad'
-        if [ slow <= 0 || slow > 0.08 || fast < 0.3 ] return false
-        if [ shoulder_yaw[ x, bank, 0, CRUISE_SPEED ] != 0
-            || shoulder_yaw[ x, bank, rate, -20 ] != 0
-            || shoulder_yaw[ 0, bank, rate, CRUISE_SPEED ] != 0
-            || shoulder_yaw[ RAIL_X, bank, rate, CRUISE_SPEED ] != 0 ]
-            return false
-        seam : PLASMA_X*cos[ bank ]
-        half : hand*shoulder_yaw[ seam, bank, rate, CRUISE_SPEED ]
-        if [ abs[ half - fast*0.5 ] > 0.001 ] return false
-    return true
+    public func draw []
+        draw_with[ models ]
+        render_mips[ a, color, filtered ]
 
 class RaceVista
     public target : Render
@@ -201,7 +180,7 @@ element RaceView
     mutable fleet : vec RaceCar [ CAR_COUNT ]
     mutable racers : map Model[string]
     mutable reflections : map Model[string]
-    mutable mirror : Render
+    mutable mirror : RoadMirror
     mutable reflection : RosePaint
     mutable reflected : vec RaceLight
     mutable plasma : Plasma
@@ -218,7 +197,8 @@ element RaceView
 
     func rock_map [ w: Window, cliff: bool ] -> Texture
         return Texture [ vk: w.vk, w: w, sampler: ice_relief[ cliff ],
-            mip_levels: 11, wrap_u: true, wrap_v: true, linear: true ]
+            mip_levels: 11, anisotropy: 8, linear: true,
+            wrap_u: true, wrap_v: true ]
 
     func build_open [ cv: Canvas, w: Window, road: Course,
         meshes: vec Model ] -> GltfModel
@@ -313,8 +293,13 @@ element RaceView
         bounce : vehicle.model[ w, reflection, vehicle.mirror ]
         reflections[ vehicle.asset ] = bounce
         images.push[ bounce ]
-        mirror = Render [ vk: cv.vk, w: w, width: 832, height: 468,
+        mirror = RoadMirror [ vk: cv.vk, w: w,
+            width: 832, height: 468,
             use_depth: true, tag: 'lake', models: images ]
+        mirror.filtered = Texture [ vk: cv.vk, w: w,
+            width: mirror.width, height: mirror.height,
+            vk_format: mirror.color.vk_format, mip_levels: 6,
+            anisotropy: 4, tag: 'lake-mips' ]
         mirror.owner = a
         w.element_targets[ 'lake_{id}' ] = mirror
         wall : rock_wall[ w, field ]
@@ -349,7 +334,7 @@ element RaceView
         meshes.push[ Model [ vk: cv.vk, w: w, s: lake,
             id: field.floor_ice.model[ 'floor' ], cull_none: true,
             blend: BlendState [],
-            samplers: map Au[string] [ 'color': mirror.color,
+            samplers: map Au[string] [ 'color': mirror.filtered,
                 'normal': stone, 'height': sun ] ] ]
         return glacier.rails.model[ 'plasma' ]
 
@@ -757,16 +742,16 @@ element RaceView
                 car : vec3f [ x, y, game.height_m ]
                 if [ lane.rift ] car = rift_world[ car ]
                 ship.rail_left = fixture_lights[
-                    lamps.left, car, 20 ]
+                    lamps.left, car, 30 ]
                 ship.rail_right = fixture_lights[
-                    lamps.right, car, 20 ]
+                    lamps.right, car, 30 ]
                 ship.deck_left = fixture_lights[
-                    lamps.deck_left, car, 20 ]
+                    lamps.deck_left, car, 30 ]
                 ship.deck_right = fixture_lights[
-                    lamps.deck_right, car, 20 ]
+                    lamps.deck_right, car, 30 ]
                 if [ lane.rift || lane.orbit ]
                     ship.arches = fixture_lights[ lamps.arches,
-                        car, 28 ]
+                        car, 42 ]
                 ship.pickups = pickup_lights[ game ]
                 ship.flare = vec4f [ game.signal_kind, game.pulse,
                     (game.shield) ? 1.0 : 0.0, 1 ]
@@ -784,18 +769,6 @@ element RaceView
             side : game.vx*cos[ game.heading ]
             side -= game.vy*sin[ game.heading ]
             share *= ease_in[ (forward + 2)/2 ]
-            swing : shoulder_yaw[ game.offset, bank, game.yaw_rate,
-                forward ]
-            swing *= field_open[ lane, d ]*near*(1 - front)
-            if [ swing != 0 ]
-                spin.w = 0 - swing
-                body = body.rotate[ quatf [ spin ] ]
-                # The wake travels in the hull's local axes.
-                c : cos[ swing ]
-                s : sin[ swing ]
-                across : side*c - forward*s
-                forward = forward*c + side*s
-                side = across
             jets.flow = vec4f [ side/CRUISE_SPEED,
                 forward/CRUISE_SPEED, share, game.wake_m ]
             wake_frame[ game, body, nose, rise, width*cos[ bank ] ]
@@ -1088,6 +1061,8 @@ element RaceView
         if [ game.charge > 0 || game.boost > 0 ]
             charging : game.charge > 0
             state : (charging) ? 'DRIFT' : 'BOOST'
+            if [ game.charge >= MIN_SLIDE && game.steer[] == 0 ]
+                state = 'READY'
             tint : rgba [ '#ffbc59' ]
             if [ purple && game.pad_time > 0 ] tint = violet
             if [ charging ] tint = rgba [ '#59faff' ]
@@ -1102,9 +1077,11 @@ element RaceView
         cars : (game.road.items) ? 'C  CARS / WORLDS' : 'C  CARS'
         menu : 'Q  CAMERA    {cars}'
         if [ !game.started || game.paused ]
-            bar[ cv, mid - 368*u, y - 19*u, 736*u, 44*u, '#06091dd5' ]
+            half : (game.paused) ? 368.0 : 400.0
+            bar[ cv, mid - half*u, y - 19*u, 2*half*u, 44*u,
+                '#06091dd5' ]
             keys : 'W  DRIVE   A D  TURN   S  BRAKE / REVERSE'
-            hint : '{keys}   SHIFT  DRIFT   SPACE  JUMP'
+            hint : '{keys}   RELEASE W TO DRIFT   SPACE  JUMP'
             if [ game.paused ] hint = 'PAUSED   P  RESUME   R  RESTART'
             words[ cv, '{hint}   {menu}', mid, y+2*u, 19*u,
                 0.5, '#f8f8ff' ]

@@ -258,9 +258,9 @@ IceLight FrozenLake
         vec3 v=normalize(ubo.eye.xyz-pos);
         float dist=length(ubo.eye.xyz-pos);
         vec2 q=pos.xy;
-        float grain=noise(q*78.);
+        float grain=filtered_noise(q*78.);
         float snow=clouds(q*.33);
-        float scuff=noise(uv*vec2(73.,1.6));
+        float scuff=filtered_noise(uv*vec2(73.,1.6));
         vec2 waves=vec2(clouds(q*3.1),clouds(q*6.3+7.))-.5;
         float frost=smoothstep(.42,.75,snow+waves.y*.16);
         float aa=1.-smoothstep(20.,105.,dist);
@@ -315,6 +315,7 @@ IceLight FrozenLake
     }
 
 RaceLight RailMount
+    mutable panel : vec2f [ SIDE_SCALE, BAY_SCALE ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
     attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
@@ -405,7 +406,7 @@ RaceLight RailMount
             vec2 plate=vec2(floor(path/7.),step(1.97,x));
             float cut=-.009*(1.-smoothstep(.0,.055,seam));
             cut-=.006*(1.-smoothstep(.038,.084,bolt));
-            vec4 finish=alloy(pos,uv*1.5,plate,cut);
+            vec4 finish=alloy(pos,uv*ubo.panel,plate,cut*fine);
             vec3 chrome=finish.rgb;
             vec3 night=vec3(.046,.053,.078)+.12*chrome;
             night+=finish.a*.21;
@@ -415,9 +416,10 @@ RaceLight RailMount
                 c=chrome*(kind==2 ? 1.04 : .78);
                 if (kind==2 && x>2.) {
                     float white=mod(floor(y/1.75),2.);
-                    c=mix(night,chrome,white);
+                    float show=1.-smoothstep(.35,1.75,width.y);
+                    c=mix(night,chrome,mix(.5,white,show));
                     float cut=abs(mod(y+.875,1.75)-.875);
-                    c*=.42+.58*smoothstep(.0,.03+b,cut);
+                    c*=1.-.58*show*(1.-smoothstep(.0,.03+b,cut));
                 }
                 float d=max(abs(local)-.214,abs(x-3.64)-.108);
                 if (kind==2) {
@@ -546,7 +548,8 @@ RaceLight RailMount
             fragColor=vec4(mix(c,haze,fog),1.-mask*(1.-fog));
             return;
         }
-        float brushed=noise(uv*vec2(178.,1.5));
+        vec2 grainUV=uv*vec2(178.,1.5);
+        float brushed=filtered_noise(grainUV);
         vec3 metal=vec3(.32,.43,.55)*(.83+.28*brushed);
         vec3 slate=vec3(.045,.069,.115)+.036*brushed;
         if (x>=3.) {

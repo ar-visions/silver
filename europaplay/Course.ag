@@ -331,8 +331,8 @@ expect func t_plasma_curve [] -> bool
         room : f32 100
         for [ d: f32 0, d < lane.metres, d += 0.5 ]
             frame : lane.profile[ d ]
-            x : 4*cos[ frame.x ]
-            z : 4*sin[ frame.x ]
+            x : 6*cos[ frame.x ]
+            z : 6*sin[ frame.x ]
             west : road.rise[ d, 0 - x ] + z
             east : road.rise[ d, x ] - z
             bias : east - west
@@ -343,18 +343,18 @@ expect func t_plasma_curve [] -> bool
             bend : a.x*b.y - b.x*a.y
             if [ bend > 0.1 ] left = max[ left, bias ]
             if [ bend < -0.1 ] right = max[ right, 0 - bias ]
-            for [ i: i32 -8, i <= 8, i += 1 ]
+            for [ i: i32 -12, i <= 12, i += 1 ]
                 gap : road.rise[ d, i*cos[ frame.x ] ]
                 gap += ice_drop[ lane, d, i*cos[ frame.x ] ]
                 room = min[ room, gap ]
         flat : (route == 2) ? 390.0 : 81.0
         centre : road.rise[ flat, 0 ]
         depth : road.rise[ flat, PLASMA_X ] - centre
-        mid : road.rise[ flat, 4 ] - centre
+        mid : road.rise[ flat, 6 ] - centre
         side : road.rise[ flat, RAIL_X ] - centre
-        log 'Route {route} at X 4 m, left {left} m, right {right} m'
+        log 'Route {route} at X 6 m, left {left} m, right {right} m'
         log 'Per 0.5 m on track Y, change {jump} m, low Z {room} m'
-        log 'At Y {flat} m, rise on Z at X 4 m, 8 m and 14 m'
+        log 'At Y {flat} m, rise on Z at X 6 m, 12 m and 21 m'
         log '{mid} m, {depth} m and {side} m'
         above : centre + ice_drop[ lane, flat, 0 ]
         if [ abs[ above - 0.33 ] > 0.001 ] good = false

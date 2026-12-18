@@ -6,6 +6,7 @@ import json
 import struct
 import sys
 
+import bmesh
 import bpy
 import numpy as np
 
@@ -156,11 +157,66 @@ def route(scene, graph, plan):
     print(f"Guide length {length[-1]:.3f} m. Samples {count}.")
 
 
+def road_piece(mesh, name):
+    """Lengthen repeating parts on Blender's straight X/Y grid."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    remove, rings = [], []
+    for root in bm.verts:
+        if root.tag:
+            continue
+        part = [root]
+        root.tag = True
+        for point in part:
+            for edge in point.link_edges:
+                other = edge.other_vert(point)
+                if not other.tag:
+                    other.tag = True
+                    part.append(other)
+
+        rows = sorted({p.co.y for p in part})
+        if rows[0] == 0 and rows[-1] == track.LENGTH:
+            if len(rows) not in (33, 129):
+                continue
+            # Leave both ends and the joint at the midpoint.
+            odd = set(rows[1:-1:2])
+            rings.extend(e for p in part if p.co.y in odd
+                         for e in p.link_edges if e.verts[0] == p
+                         and e.verts[1].co.y == p.co.y)
+        elif name not in ('Arrow', 'Rumble', 'Wall', 'Low', 'Rail',
+                          'Vault', 'Channel'):
+            continue
+        elif rows[-1] <= track.LENGTH / 2:
+            for p in part:
+                p.co.y *= 2
+        elif name == "Arrow" and rows[-1] == track.LENGTH:
+            # The last plate closes the trailing chevron.
+            for p in part:
+                p.co.y = 2 * p.co.y - track.LENGTH
+        else:
+            remove.extend(part)
+    if remove:
+        bmesh.ops.delete(bm, geom=remove, context='VERTS')
+    if rings:
+        bmesh.ops.dissolve_edges(bm, edges=rings, use_verts=True)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+
+
 def circuit():
     folder = here / "outputs" / "europa"
     scene = bpy.data.scenes["Europa"]
     bpy.context.window.scene = scene
     plan = track.arrangement(folder)
+    for obj in bpy.data.scenes["Palette"].objects:
+        if "palette_key" in obj:
+            road_piece(obj.data, obj["palette_key"])
+    for key, (name, fits) in plan.items():
+        # The crop is in palette space, before the X scale.
+        plan[key] = name, [(x * 1.5, w * 1.5, h, crop,
+                            pivot * 1.5, angle, visible)
+                           for x, w, h, crop, pivot, angle, visible in fits]
     track.apply(scene, plan, False)
     groups = [[] for _ in range(track.COUNT)]
     for obj in scene.objects:

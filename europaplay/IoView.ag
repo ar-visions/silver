@@ -68,7 +68,7 @@ ArcLight IoVault
         c+=band*(.027+.13*beat)*mist;
         float shift=2.2*sin(a*3.+d*.047+gallery*2.);
         float wave=d+shift;
-        float ring=abs(mod(wave+8.,16.)-8.);
+        float ring=abs(mod(wave+16.,32.)-16.);
         float aa=max(.092,fwidth(wave)*.48);
         float arch=.62*exp(-1.26*ring)+.35*exp(-4.*ring);
         arch+=exp(-ring*ring/(aa*aa))*.36/aa;
@@ -280,6 +280,7 @@ IceLight IoRock
     }
 
 IceLight IoGround
+    mutable edge : vec2f [ PLASMA_X - 1.5, RAIL_X - 0.5 ]
     attrib color : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ rgba8 ] ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
@@ -324,7 +325,7 @@ IceLight IoGround
         c+=vec3(2.68,.29,.009)*glow*(.39+pulse);
         c+=vec3(1.,.79,.21)*glow*glow*pulse;
         c+=vec3(.61,.51,.065)*heat;
-        float under=1.-smoothstep(6.5,13.5,uv.x);
+        float under=1.-smoothstep(ubo.edge.x,ubo.edge.y,uv.x);
         c*=1.-under*(.53-.21*cave);
         c=car_light(pos,c);
         vec3 haze=mix(vec3(.63,.34,.183),vec3(.06,.01,.057),cave);

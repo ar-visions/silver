@@ -101,6 +101,12 @@ ModelViewProject RaceLight
             mix(seed(a+vec2(0,1)),seed(a+1.),f.x),f.y);
     }
 
+    func filtered_noise [ p: vec2f ] -> FragGLSL float {
+        vec2 width=fwidth(p);
+        float fade=smoothstep(.24,1.,max(width.x,width.y));
+        return mix(noise(p),.5,fade);
+    }
+
     # Return height and both slopes of the filtered grain.
     func grain [ p: vec2f, rate: vec2f, width: vec2f ]
         -> FragGLSL vec3f {
@@ -354,15 +360,15 @@ RaceLight EuropaRoad
         float facing = abs(dot(n,v));
         float gloss = pow(1.-facing,3.);
         float x = mod(uv.x,16.)-1.;
-        float y = uv.y;
+        float y = .5*uv.y;
         int id = int(floor(uv.x/16.));
         vec2 tile = vec2(x,y);
         float line = abs(fract(x/1.92+.5)-.5)*1.92;
         float aa = max(fwidth(x),.001);
         float seam = 1.-smoothstep(.002,.022+aa,line);
         float stripe = sin(y*1.570796);
-        float streak = noise(tile*vec2(43.,.7));
-        float grain = noise(tile*26.)-.5;
+        float streak = filtered_noise(tile*vec2(43.,.7));
+        float grain = filtered_noise(tile*26.)-.5;
         float steel = .6+.27*streak+.21*grain+.09*stripe;
         float edge = .42*gloss+.3*pow(1.-abs(n.z),.5);
         vec3 blue = vec3(.26,.39,.66);
@@ -379,8 +385,8 @@ RaceLight EuropaRoad
             c += .13*blue*exp(-120.*abs(line-.03));
             c += .33*glow*exp(-x*3.)*gloss;
             if (id==5) c *= vec3(1.22,1.,1.19);
-            if (y<1. || y>767.) {
-                float check = mod(floor(x*2.)+floor(y*2.),2.);
+            if (uv.y<1. || uv.y>767.) {
+                float check = mod(floor(x*2.)+floor(uv.y*2.),2.);
                 c = mix(c,vec3(.8),.77*check);
             }
         }
@@ -389,13 +395,15 @@ RaceLight EuropaRoad
         if (id==3 || id==4) {
             vec3 kerb = id==3 ? vec3(.78,.072,.115)
                               : vec3(.84,.86,.94);
-            float grooves = smoothstep(.1,.3,fract(y*9.));
+            float pitch=fwidth(y)*9.;
+            float grooves=mix(smoothstep(.1,.3,fract(y*9.)),
+                .8,smoothstep(.2,.9,pitch));
             c = kerb*(.79+.12*grooves+.14*grain);
             c *= .45+.55*abs(n.z);
             c += blue*edge*.53;
         }
         if (id==6) {
-            float wave = noise(tile*6.-vec2(0,ubo.time*1.6));
+            float wave = filtered_noise(tile*6.-vec2(0,ubo.time*1.6));
             c = mix(vec3(.34,.15,1.),vec3(1.,.18,.63),wave);
             c += vec3(.52,.52,.7)*smoothstep(.45,.7,wave);
             c += vec3(.48,.44,.76)*gloss;
@@ -497,15 +505,15 @@ RaceLight RosePaint
             if (wall==1 || wall==5) lamp=red*1.35;
             if (wall==4 || wall==9) lamp=amber*2.8;
             if (wall==8) lamp=amber*1.12;
-            glow=spill(rail,lamp,400.,face,ray);
+            glow=spill(rail,lamp,900.,face,ray);
         }
         int deck=int(strip.w);
         if (deck==1 || deck==3) {
-            glow+=spill(strip,red*1.38,400.,face,ray);
+            glow+=spill(strip,red*1.38,900.,face,ray);
         } else if (deck==2 || deck==5 || deck==7) {
             vec3 lamp=deck==7 ? amber : blue;
             glow+=spill(strip,lamp*(deck==5 ? 1.38 : .61),
-                400.,face,ray);
+                900.,face,ray);
         }
         return glow;
     }
@@ -715,7 +723,7 @@ RaceLight RosePaint
                         float flux=.23+1.19*arch_pulse(arch.w);
                         lamp=vec3(.24,.88,1.)*flux*4.8;
                     }
-                    rail+=spill(arch,lamp,784.,n,h);
+                    rail+=spill(arch,lamp,1764.,n,h);
                 }
                 vec4 bulb=ubo.pickups[i];
                 if (bulb.w==0.) continue;

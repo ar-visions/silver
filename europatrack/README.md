@@ -34,11 +34,11 @@ pads that add 50% to your speed up to 513 km/h. Both boosts last
 1.65 s. Braking ends the boost. Jumping over a pad or braking
 as you cross it leaves it unused.
 
-Drive through 100 metal rings spaced 106 m along track Y.
-The first ring is blue, 26.5 m from the starting line. Neon
+Drive through 50 metal rings spaced 212 m along track Y.
+The first ring is blue, 53 m from the starting line. Neon
 strips inside the rim and on both faces alternate blue and
 yellow from ring to ring. At 684 km/h you pass a ring
-every 0.56 seconds.
+every 1.12 seconds.
 
 The first time you select Jupiter, the graphics card draws eight
 360° cloud panoramas at 8,192 by 2,048 pixels each and keeps them
@@ -60,8 +60,9 @@ a radius of about 44 m in the world XY plane.
 On Rift, steer left as you climb the silver road. At the summit,
 follow the red lights through the ice. Two bends with a radius of
 100 m join a 220 m vertical dive along world Z to the glass tunnel
-420 m below the crest. The HUD shows depth below the summit in
-metres. Look to either side and overhead for the five leviathans.
+420 m below the crest. The glass tunnel has 72 sections, each
+about 21 m along track Y. The HUD shows depth below the summit
+in metres. Look to either side and overhead for the five leviathans.
 The return climbs through the ice to the same start line. The
 side rails keep the car on the track even during a jump.
 
@@ -96,17 +97,22 @@ Release the steering key to keep that heading. The car can slide
 while its grip pulls it into the turn. S brakes and then backs up.
 On level ice the car reaches about 280 km/h under normal thrust.
 
-Hold W and turn with Shift and A or D to drift. Side thrust
-bends your path into the turn while the tail slides out.
-Cyan sparks fan from the outside wing. Above 50 km/h, the
-DRIFT meter fills while you slide forwards on the surface.
-The white mark is 0.15 s of sliding. Keep W down and release
-Shift or straighten the steering after the mark to boost.
+To drift, let go of W or Up and steer into the turn. The car
+turns more sharply and grips harder across the whole road.
+The centre and both extensions use the same steering and grip.
+At a forward speed of 14 m/s or more the steering rate rises
+by 55% and the sideways grip by 50%. Both ease in at low speed.
+
+Above 14 m/s, the DRIFT meter fills while the tail slides out.
+After 0.15 s of sliding you reach the white mark. Press W or Up
+again to boost, even while steering. If you straighten first,
+READY shows that the charge is yours until you accelerate,
+brake, leave the ground, hit an obstacle or slow to 14 m/s.
 
 The gold jets and BOOST meter show the bonus. A full charge
 takes 0.75 s of sliding and gives 1.7 s of extra thrust.
 You can reach 342 km/h. Braking or hitting a rail or rock
-cancels the bonus. Holding Shift on its own earns nothing.
+cancels the bonus.
 
 Coil has gold arrows, red mines and two kinds of power-up.
 The first arrows are 26 m along track Y. Cross them forwards
@@ -130,9 +136,7 @@ Pressing R resets the course and clears both power-ups.
 
 For a U-turn, slow to a roll and hold A or D until you face back
 down the canyon, then accelerate. From a stop, start moving
-before you turn. You can also hold W, Shift and a steering key
-together for about a second from a standing start to swing
-around under power.
+before you turn. Release the throttle for a tighter turn.
 
 On Canyon the fork comes earlier, 170 m from the start along
 track Y. On either course you can change your mind while the
@@ -161,33 +165,33 @@ over the line and driving forward again keeps the clock running.
 
 The plasma road banks into each turn by up to 24° about track Y.
 The road takes its tilt and height from the bends ahead and
-behind along track Y. It samples 44 m in each direction on the
-fork routes and 76 m on the return so the car can lean smoothly
-from one turn into the next. The outside rail rises and the
-inside rail drops. Gravity pulls the car towards the inside.
-The ice keeps its own slope. Each beam face stays 1 m tall
-along the bank's Z axis.
+behind along track Y. On the fork routes it smooths the tilt
+over 44 m in each direction. Height uses the same stretch on
+Coil and 72 m on Canyon. On the return, both use 76 m each way.
+The outside rail rises and the inside rail drops. Gravity pulls
+the car towards the inside. The ice keeps its own slope. Each
+beam face stays 1 m tall along the bank's Z axis.
 
 | Course | Rail spacing on bank X | Rise on world Z at 24° |
 | --- | --- | --- |
-| Coil | 28 m | 11.39 m |
-| Canyon | 24 m | 9.76 m |
+| Coil | 42 m | 17.08 m |
+| Canyon | 36 m | 14.64 m |
 
-On Coil, the middle 16 m along road X are plasma. The metal
-shoulders each span 6 m along road X. Deck panels and rail
-sections run about 10.5 m along road Y. Their lengths vary
-slightly to fit each stretch between junctions.
+Coil, Rift, Caldera and Orbit span 42 m across road X. The
+plasma occupies the middle 24 m, with a 9 m metal shoulder on
+each side. Deck panels and rail sections run about 21 m along
+road Y. Their lengths vary to fit between junctions. The game
+keeps the half-metre mesh spacing where a pad meets the deck.
 
-At the start the centre is 95 cm above the ice along world Z.
-The sides curve up another 2.85 m at the rails. The curve
+At the Coil start, the centre sits at −0.60 m on world Z.
+The road rises 5.33 m from the centre to each rail. The curve
 flattens where the two routes meet and gets shallower near
 the open ice for jumps.
 
-The silver inner channel matches part Q. It stands 55.6 cm
-along road Z with an 11 cm bevel across road X. The opening
-is 36.5 cm high along Z and reaches 29.1 cm into the deck
-along X. All four plasma layers meet the 13.6 cm cyan lens
-on each side of the road.
+The silver inner channel stands 69.2 cm along road Z with an
+11 cm bevel across road X. The opening is 50.1 cm high along
+Z and reaches 29.1 cm into the deck along X. All four plasma
+layers meet the 40.8 cm cyan lens on each side of the road.
 
 At the grid, each side has twin rails and cyan light tiles.
 Follow the red sills to the tapered divider at the fork. On
@@ -201,10 +205,14 @@ merge on track Y and runs for 340 m. Look through the glass
 on the right for the Leviathan. It uses the same model and
 glow as the standalone viewer. P pauses the swim and the race.
 
-On Canyon, the plasma spans the full 24 m along road X. The
+On Canyon, the plasma spans the full 36 m along road X. The
 centre starts 2.15 m above the ice along world Z and lowers to
 95 cm for surface jumps. On both courses the anchors lean
-forward 45° in side view, about 24 m apart along track Y.
+forward 45° in side view, about 48 m apart along track Y.
+
+The ice and lava use six resolutions for the reflected scene,
+starting at 832 by 468 pixels. The shaders fade fine scratches
+and lamp seams as they get smaller than a screen pixel.
 
 The car follows the bank of the road. Its extra tilt about
 local Y follows sideways acceleration in the world XY plane.
@@ -251,8 +259,8 @@ touch either side of a beam. Clearing it avoids the shock.
 | Accelerate | W or Up |
 | Turn left or right | A and D or Left and Right |
 | Brake, then reverse | Hold S or Down |
-| Drift | Hold Shift while turning |
-| Drift boost | Keep W down and release Shift past the white mark |
+| Drift | Release W or Up and steer |
+| Drift boost | Press W or Up again after the white mark |
 | Use a stored turbo on Coil, Rift or Caldera | Hold W or Up and tap E |
 | Jump | Space |
 | Pause or resume | P |
@@ -324,8 +332,8 @@ open Bézier curves. Keep each object's `section` property.
 In Coil the pink Return curve forms the bends after the arch.
 Gold marks the rim and blue marks the cavern. The hidden
 `Road width preview` object in Blender shows the original
-24 m across local X. Allow 2 m more on each side for Coil's
-28 m in the game. The game reads only the centre lines.
+24 m across local X. Allow another 9 m on each side for Coil
+and 6 m for Canyon. The game reads only the centre lines.
 On the first 950 m of the return along track Y,
 [Network.ag](../europaplay/Network.ag) adds a 14 m rise and
 a 28 m descent along world Z, then returns to the guide.
@@ -354,10 +362,10 @@ exports the world positions of the anchors and handles to
 `install/share/europa/coil.bin` or `install/share/europa/canyon.bin`.
 Silver samples the curves every 50 cm along the horizontal
 route and follows their joins.
-When drawing a hairpin, allow 28 m across road X on Coil and
-24 m on Canyon. With 36 m between the centre lines in world XY,
-the gap between the two inner rail centres is 8 m on Coil and
-12 m on Canyon. Both roads can share the same ice wall.
+When drawing a hairpin, allow 42 m across road X on Coil and
+36 m on Canyon. With 54 m between the centre lines in world XY,
+the gap between the two inner rail centres is 12 m on Coil and
+18 m on Canyon. Both roads can share the same ice wall.
 
 The ground at each point uses the shortest horizontal distance
 to any section of either route, including the opposite side of
@@ -388,6 +396,11 @@ spreadsheet and all three cars. It builds both Silver modules and
 exports the game files to `install/share/europa`. On all three
 axes X, Y and Z, Rosewing and Scarab race at 56% of the exported
 size and Vesper at 67.2%.
+
+The game export keeps all 24 layout rows and the 768 m centre
+line. It widens the road by 50% along local X and doubles the
+length of repeating kerb and wall pieces along local Y. The
+saved Blender scene and spreadsheet keep their original sizes.
 
 ## Inspect the original circuit mesh
 

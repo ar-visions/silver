@@ -16,6 +16,8 @@ func opening [ lane: RaceLine, d: f32 ] -> f32
             slope : ease_in[ (run - 100) / 146 ]
             h : 38.0 - slope * 26.0
             h += 4.0 * ease_in[ (run - 165.0) / 75.0 ]
+            if [ !lane.coil ]
+                h += 5.5*ease_in[ (d - lane.landing - 64)/38 ]
             entry : (63.0 - run)*0.9
             mouth : max[ 0.0, max[ entry, 95 - left ] ]
             roof = lane.floor_z[ d ] + h + mouth*mouth*0.11
@@ -26,7 +28,7 @@ func opening [ lane: RaceLine, d: f32 ] -> f32
         along : d - lane.merge
         end : min[ along - GALLERY_IN, GALLERY_OUT - along ]
         flare : max[ 0.0, 22 - end ]
-        roof = lane.floor_z[ d ] + 23.0 + 0.12*flare*flare
+        roof = lane.floor_z[ d ] + 30.0 + 0.12*flare*flare
     return roof
 
 # Breaks are fixed in the ice as the camera moves.
@@ -432,7 +434,7 @@ class IceField
     # One height per metre of world XY, even inside a bend.
     func relief [ p: vec3f, dist: f32, low: f32 ] -> f32
         edge : shelf_edge[ p ]
-        snow : ease_in[ (dist - edge + 0.6)/1.3 ]
+        snow : ease_in[ (dist - edge + 1.3)/1.3 ]
         shelf : (1.55 + 0.08*sin[ p.x*0.12 + p.y*0.23 ])*snow
         if [ low >= 1 ] return shelf
         a : p.x
@@ -670,9 +672,11 @@ expect func t_carve [] -> bool
                 bump = max[ bump, ground - base ]
     log 'Highest ice above the floor between beams on world Z {bump} m'
     if [ bump > 0.01 ] return false
+    lip : opening[ lane, lane.landing ]
+    deep : opening[ lane, lane.landing + 70 ]
+    log 'Cavern roof on world Z at landing Y {lane.landing} m is {lip} m, then {deep} m after 70 m'
     return peaks > 2000 && tall > 500
-        && opening[ lane, lane.landing ] < 16
-        && opening[ lane, lane.landing + 70 ] < 5
+        && lip < 16 && deep < 5
         && opening[ lane, lane.merge + 31 ] < 20
 
 expect func t_roof [] -> bool

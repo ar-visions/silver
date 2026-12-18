@@ -431,6 +431,34 @@ is still the user's word alone.
 
 ---
 
+## Fourth Europa car (Dec 18 2026)
+
+1. CHECKED the F1 nose, short canards and chamfered shoulders.
+2. REJECTED the exposed arms and fixed rear corners.
+3. CHECKED the blue housing, hinge sleeve and upper fin form
+   one continuous surface on each side. Each housing carries
+   two vertically stacked jets, 550 mm apart on Z.
+4. CHECKED each housing is 658 mm wide on X. Jet diameter is
+   470 mm. Pivot to exhaust rim along Y is 1,091.5 mm, half
+   the previous length. The central radiator stays fixed.
+5. CHECKED the Blender 4.5.14 and 4.0.2 previews over 144 frames.
+   All 61 steering positions from -15 to +15 degrees around Z
+   cleared the body and radiator. The smallest sampled gap to
+   the radiator was 230 mm. No game changes.
+
+---
+
+## Europa car views (Dec 18 2026)
+
+1. CHECKED EuropaPlay offers Rosewing, Vesper and Scarab.
+2. CHECKED all three from overhead and from the side in Blender.
+   Each pair lines up at the nose and tail within 1 pixel along
+   image X. The overhead images are 2048 by 1664 pixels and
+   the side images are 2048 by 1024 pixels.
+3. CHECKED Europa GT separately. It is outside the game lineup.
+
+---
+
 ## Scarab in Blender (Dec 17 2026)
 
 1. CHECKED the approved green car preview. Five yellow slats

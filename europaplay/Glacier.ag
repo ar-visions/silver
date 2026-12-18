@@ -192,7 +192,7 @@ func deck_end [ metal: IceMesh, lane: RaceLine, d: f32, way: f32,
         z : frame.y + x*sin[ frame.x ] + plasma_rise[ x, pull, frame ]
         at : across[ p, v, x*cos[ frame.x ], z ]
         # Six lit cells span the full opening.
-        run : BAY_Y*(0.5 + x/(2*PLASMA_X))
+        run : 6*1.75*(0.5 + x/(2*PLASMA_X))
         start : metal.vertex[ slab.position[ k+1 ],
             tag + CHANNEL_BASE - CHANNEL_TOP, run ]
         for [ j: i32 0, j <= CHANNEL_RIM, j += 1 ]
@@ -233,7 +233,7 @@ func channel_scale [ span: f32 ] -> f32
 
 # The return panels are shared by both routes.
 func light_run [ net: Canyon, lane: RaceLine, d: f32 ] -> f32
-    if [ !lane.coil ] return d
+    if [ !lane.coil ] return d*0.5
     # Snap pairs of panels at the start, fork and merge.
     pair : 2*BAY_Y
     fork : 14*round[ lane.fork/pair ]
@@ -489,7 +489,7 @@ class Glacier
         c : cos[ profile.x ]
         s : sin[ profile.x ]
         for [ i: i32 -17, i <= 17, i += 1 ]
-            x : i*0.5
+            x : i*PLASMA_X/16
             trim : f32 0
             if [ abs[ i ] == 16 ] x *= 0.975
             if [ abs[ i ] == 17 ]
@@ -514,7 +514,7 @@ class Glacier
     func sheet [ lane: RaceLine, start: f32, end: f32,
         split: bool, upper_lip: bool ]
         count : i32 [ ceil[ (end - start) * 2 ] ]
-        spacing : (end - start) / max[ 1.0, round[ (end - start)/24 ] ]
+        spacing : (end - start) / max[ 1.0, round[ (end - start)/48 ] ]
         station : start + 5.0
         gap : RailEnd [ glow: -1, metal: -1 ]
         last_l : gap
@@ -537,9 +537,11 @@ class Glacier
             d : start + (end - start) * (f32[ i ] / count)
             if [ i == count ] d = end
             pad : nearby_deck[ lane, d ]
-            if [ lane.orbit && pad == -1 && i < count ]
-                # Steps of 6 m narrow to 2 m on bends.
-                stride : (abs[ lane.profile[ d ].x ] > 0) ? 4 : 12
+            # Keep half-metre rows where decks meet the field.
+            if [ pad == -1 && i < count ]
+                stride : i32 2
+                if [ lane.orbit ]
+                    stride = (abs[ lane.profile[ d ].x ] > 0) ? 8 : 24
                 if [ i % stride != 0 ] continue
             p : lane.point[ d ]
             v : lane.floor_direction[ d ]
@@ -720,9 +722,9 @@ expect func t_sheets [] -> bool
         rail : ice.mounts.position[ 39 ]
         deck : horizontal[ edge, rail ]
         log 'Coil shoulder across track X {deck} m'
-        if [ abs[ deck - 6 ] > 0.001 ] return false
+        if [ abs[ deck - 9 ] > 0.001 ] return false
         if [ abs[ rail.x + RAIL_X ] > 0.001 ] return false
-        if [ abs[ span - 16 ] > 0.001 ] return false
+        if [ abs[ span - 24 ] > 0.001 ] return false
         depth : horizontal[ lower, back ]
         slot : upper.z - lower.z
         log 'Coil channel across X {depth} m and opening on Z {slot} m'
@@ -764,7 +766,7 @@ expect func t_return_lights [] -> bool
     panels : light_run[ net, low, low.fork ]/7
     pitch : low.fork/panels
     log 'Coil approach panels along track Y {pitch} m'
-    if [ abs[ pitch - 10.5 ] > 0.05 ] return false
+    if [ abs[ pitch - 21 ] > 0.1 ] return false
     for [ d: f32 0, d < low.metres - low.merge, d += 0.5 ]
         left : light_run[ net, low, low.merge + d ]
         right : light_run[ net, high, high.merge + d ]
@@ -828,10 +830,10 @@ expect func t_anchors [] -> bool
         for [ hand: i32 -1, hand <= 1, hand += 2 ]
             kit.side = hand
             start : kit.metal.vertices.count/kit.metal.stride
-            kit.panel[ 0, 7, SILL, 0 ]
+            kit.panel[ 0, BAY_Y, SILL, 0 ]
             base : kit.metal.position[ start ]
             top : kit.metal.position[ start + 7 ]
-            cap : start + 48
+            cap : start + 8*(block_steps[ BAY_Y ] + 1)
             lip : kit.metal.position[ cap ]
             rear : kit.metal.position[ cap+3 ]
             if [ abs[ hand*(rear.x - lip.x) - 1.2 ] > 0.001 ]
@@ -910,16 +912,25 @@ expect func t_banks [] -> bool
     anchors : i32 0
     for [ i: i32 3, i < deck.count, i += step ]
         if [ deck[ i ] == -1 && deck[ i+1 ] == 0.5 ] anchors += 1
+    triangles : (ice.mounts.indices.count + ice.rails.indices.count)/3
+    log 'Road triangles before barriers {triangles}'
     log '{anchors} anchors, {turns} beam positions banked over 8 degrees, elapsed {elapsed} microseconds'
     rise : 2.0*width*sin[ radians[ 24.0 ] ]
     rim : ice.net.rim
     length : ice.net.cave.metres + rim.merge - rim.fork
     # The inner beams stop at the fork and merge.
     if [ anchors == 0 ] return false
-    spacing : 2*length/anchors
+    metres : 2*length
+    for [ lane: RaceLine ] in vec RaceLine [] [ ice.net.cave, rim ]
+        metres -= lane.divider.x - lane.fork
+        metres -= lane.merge - lane.divider.y
+    spacing : metres/anchors
+    log 'Mean anchor spacing along the rails on track Y {spacing} m'
+    log 'Rise across the road on Z ranges from {low} to {high} m, limit {rise} m'
     return abs[ high - rise ] < 0.002 && abs[ low + rise ] < 0.002
-        && turns > 100 && spacing > 23.5 && spacing < 25
-        && spans > length*1.8*FIELD_LAYERS
+        && turns > 100 && spacing > 47 && spacing < 50
+        && spans > length*0.9*FIELD_LAYERS
+        && spans < length*1.1*FIELD_LAYERS
 
 # Each end begins with the two feet of the crossbar.
 func count_ends [ mesh: IceMesh, cols: i32 ] -> i32
@@ -951,12 +962,19 @@ func count_ends [ mesh: IceMesh, cols: i32 ] -> i32
     return total
 
 expect func t_boost_decks [] -> bool
-    for [ route: i32 0, route < 3, route += 1 ]
-        road : Course [ rift: route == 1, orbit: route == 2 ]
+    for [ route: i32 0, route < 4, route += 1 ]
+        road : Course [ rift: route == 1, orbit: route == 2,
+            io: route == 3 ]
         if [ !road.items ] continue
         ice : Glacier [ net: road.canyon, items: road.items ]
+        start : Au.epoch_micros[]
         ice.surface[]
+        elapsed : Au.epoch_micros[] - start
         mesh : ice.parts.metal
+        count : ice.mounts.indices.count + ice.rails.indices.count
+        glass : ice.parts.panes.indices.count/3
+        total : (count + mesh.indices.count)/3 + glass
+        log 'Road triangles on route {route} including barriers {total}, glass {glass}, elapsed {elapsed} microseconds'
         data : mesh.vertices
         rows : vec i32 [ road.items.count ]
         worst : f32 0

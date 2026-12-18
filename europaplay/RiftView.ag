@@ -201,7 +201,7 @@ func rift_crystal [ mesh: IceMesh, p: vec3f, axis: vec3f,
         mesh.quad[ k, k+3, k+4, k+5 ]
 
 VAULT_STEPS : i32 [ 120 ]
-VAULT_PITCH : f32 [ 1.5 ]
+VAULT_PITCH : f32 [ 3.0 ]
 
 # The opening rolls from one shoulder to the other.
 func ice_opening [ d: f32 ] -> vec2f
@@ -285,7 +285,7 @@ func rift_cave [ mesh: IceMesh, lane: RaceLine ]
 
 func rift_deck [ lane: RaceLine, mesh: IceMesh, start: f32,
     end: f32, deck: i32 ]
-    rows : i32 [ ceil[ end - start ] ]
+    rows : i32 [ ceil[ (end - start)/2 ] ]
     first : mesh.vertices.count/mesh.stride
     for [ i: i32 0, i <= rows, i += 1 ]
         d : between[ start + END_INSET, end - END_INSET, 1.0*i/rows ]
@@ -297,10 +297,10 @@ func rift_deck [ lane: RaceLine, mesh: IceMesh, start: f32,
             x : PLASMA_X*(j/8.0 - 1)
             z : bank.y + x*sin[ bank.x ] + plasma_rise[ x, pull, bank ]
             q : across[ p, v, x*cos[ bank.x ], z - 0.21 ]
-            u : 40 + 10*deck + abs[ x ]*0.5
-            k : mesh.vertex[ q, u, d/SIDE_SCALE ]
+            u : 40 + 10*deck + 4*abs[ x ]/PLASMA_X
+            k : mesh.vertex[ q, u, d/BAY_SCALE ]
             q.z = p.z + z + CHANNEL_BASE
-            mesh.vertex[ q, 3.78, d/SIDE_SCALE ]
+            mesh.vertex[ q, 3.78, d/BAY_SCALE ]
             if [ i && j ]
                 mesh.quad[ k - 36, k - 34, k, k - 2 ]
                 mesh.quad[ k - 35, k - 1, k+1, k - 33 ]
@@ -562,7 +562,7 @@ expect func t_rift_ice [] -> bool
     if [ !steel.indices.count ] return false
     if [ count_ends[ steel, 16 ] != 4 ] return false
     for [ i: i32 0, i < steel.vertices.count, i += steel.stride ]
-        d : steel.vertices[ i+4 ]*SIDE_SCALE
+        d : steel.vertices[ i+4 ]*BAY_SCALE
         if [ d > tube_start[] + BAY_Y && d < RIFT_BACK - BAY_Y ]
             return false
     v : mesh.vertices
@@ -629,7 +629,8 @@ expect func t_rift_piers [] -> bool
                 high = max[ high, q.z - z ]
                 low = min[ low, q.z - z ]
     log 'Rift on {count} corners, minimum pier burial on Z {depth} m, top contact relative to deck on Z from {low} m to {high} m'
-    return count > 320 && depth > 0.2 && high < -0.025 && low > -0.38
+    return count > 160 && count < 208
+        && depth > 0.2 && high < -0.025 && low > -0.38
 
 expect func t_swimming [] -> bool
     lane : rift_lane[]

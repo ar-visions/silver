@@ -287,14 +287,14 @@ func io_vault [ lane: RaceLine ] -> GltfModel
         if [ pass ]
             start = lane.merge + GALLERY_IN
             end = lane.merge + GALLERY_OUT
-            height = 16.5
-        for [ d: f32 start, d <= end, d += 4 ]
+            height = 24.0
+        for [ d: f32 start, d <= end, d += 8 ]
             p : lane.point[ d ]
             p.z = lane.floor_z[ d ]
             axis : lane.floor_direction[ d ]
             for [ i: i32 0, i <= 48, i += 1 ]
                 angle : (i - 24)*0.069
-                q : across[ p, axis, 19.8*sin[ angle ],
+                q : across[ p, axis, (RAIL_X + 5.8)*sin[ angle ],
                     1.4 + height*cos[ angle ] ]
                 k : mesh.vertex[ q, d, angle ]
                 if [ d > start && i ]
@@ -386,7 +386,7 @@ expect func t_io_turns [] -> bool
     log 'Io approach changes turn direction {turns - 1} times, total turn {sweep} rad around world Z, bank {bank} rad'
     return turns >= 7 && sweep > 20 && bank > 0.15
 
-LAVA_X : f32 [ 17.5 ]
+LAVA_X : f32 [ SHELF_X ]
 LAVA_Z : f32 [ 0.09 ]
 
 # Track Y in metres from the grid to each pair of lips.
@@ -410,7 +410,7 @@ expect func t_io_hops [] -> bool
         log 'Io fork, maximum height change on Z per metre along track Y {steep} m'
         if [ steep > 0.085 ] return false
         for [ cut: vec2f ] in lane.hops
-            for [ x: f32 -12, x <= 12, x += 4 ]
+            for [ x: 0 - RAIL_X, x <= RAIL_X, x += 3 ]
                 if [ !road.field[ cut.x, x ] ] return false
                 if [ !road.field[ cut.y, x ] ] return false
                 d : (cut.x + cut.y)*0.5

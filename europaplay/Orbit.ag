@@ -60,29 +60,31 @@ func orbit_stage [ d: f32 ] -> string
     gap : i32 [ ceil[ ORBIT_RUN - u ] ]
     return 'LEFT TURN IN {gap} m'
 
-ORBIT_RINGS : i32 [ 100 ]
+ORBIT_RINGS : i32 [ 50 ]
 RING_GAP : f32 [ 2*ORBIT_HALF/ORBIT_RINGS ]
 RING_SIDES : i32 [ 128 ]
-# Seven rings each way cover the 520 m view on bends.
-RING_REACH : i32 [ 7 ]
+# Allow for shorter sight lines across the bends.
+RING_REACH : i32 [ 4 ]
+RING_LAMP : f32 [ RAIL_X + 0.46 ]
 
 func orbit_ring [] -> IceMesh
     mesh : IceMesh []
-    # Radius and half depth along track Y, in metres.
+    # Distance out from the rail and half depth in metres.
     edge : vec vec2f [] [
-        vec2f [ 14.46, 0 ], vec2f [ 14.46, 0.44 ],
-        vec2f [ 14.28, 0.55 ], vec2f [ 14.28, 0.89 ],
-        vec2f [ 14.54, 1.16 ], vec2f [ 14.70, 1.16 ],
-        vec2f [ 14.82, 1.02 ], vec2f [ 15.84, 1.02 ],
-        vec2f [ 15.96, 1.16 ], vec2f [ 16.22, 1.16 ],
-        vec2f [ 16.51, 0.91 ], vec2f [ 16.51, 0 ] ]
+        vec2f [ 0.46, 0 ], vec2f [ 0.46, 0.44 ],
+        vec2f [ 0.28, 0.55 ], vec2f [ 0.28, 0.89 ],
+        vec2f [ 0.54, 1.16 ], vec2f [ 0.70, 1.16 ],
+        vec2f [ 0.82, 1.02 ], vec2f [ 1.84, 1.02 ],
+        vec2f [ 1.96, 1.16 ], vec2f [ 2.22, 1.16 ],
+        vec2f [ 2.51, 0.91 ], vec2f [ 2.51, 0 ] ]
     end : edge.count - 1
     for [ j: i32 0 - end, j <= end, j += 1 ]
         cut : edge[ (j < 0) ? 0 - j : j ]
+        r : RAIL_X + cut.x
         y : (j < 0) ? 0 - cut.y : cut.y
         for [ i: i32 0, i <= RING_SIDES, i += 1 ]
             a : 6.28318531*(i % RING_SIDES)/RING_SIDES
-            p : vec3f [ cut.x*cos[ a ], y, cut.x*sin[ a ] ]
+            p : vec3f [ r*cos[ a ], y, r*sin[ a ] ]
             k : mesh.vertex[ p, j, 32.0*i/RING_SIDES ]
             if [ i > 0 && j > 0 - end ]
                 prev : k - RING_SIDES - 1
@@ -99,8 +101,8 @@ func ring_frames [ lane: RaceLine, lamps: TrackLamps ] -> vec vec4f
         p.z += bank.y + field_pull[ lane, d ]
         frames += vec4f [ p.x, p.y, p.z, bank.x ]
         frames += vec4f [ v.x, v.y, v.z, i+1 ]
-        h : 14.46*cos[ bank.x ]/sqrt[ 1 + v.z*v.z ]
-        q : across[ p, v, -14.46*sin[ bank.x ], h ]
+        h : RING_LAMP*cos[ bank.x ]/sqrt[ 1 + v.z*v.z ]
+        q : across[ p, v, 0 - RING_LAMP*sin[ bank.x ], h ]
         q.x -= h*v.z*v.x
         q.y -= h*v.z*v.y
         lamps.arches += vec4f [ q.x, q.y, q.z, i+1 ]
@@ -185,7 +187,7 @@ expect func t_orbit_ring [] -> bool
     if [ lamps.arches.count != ORBIT_RINGS
         || frames.count != ORBIT_RINGS*2 ] return false
     # The last light and the first must differ.
-    if [ ORBIT_RINGS % 2 || RING_GAP != 106 ] return false
+    if [ ORBIT_RINGS % 2 || RING_GAP != 212 ] return false
     for [ i: i32 0, i < ORBIT_RINGS, i += 1 ]
         if [ frames[ 2*i+1 ].w != i+1 ] return false
         if [ lamps.arches[ i ].w != i+1 ] return false

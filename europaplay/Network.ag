@@ -1,10 +1,11 @@
 extend europaplay
 
 JOIN_METRES : f32 [ 0.05 ]
-PLASMA_X : f32 [ 8.0 ]
-SIDE_SCALE : f32 [ 1.5 ]
-BAY_Y : f32 [ 7*SIDE_SCALE ]
-RAIL_X : f32 [ (coil_track[]) ? (PLASMA_X + 4*SIDE_SCALE) : 12.0 ]
+PLASMA_X : f32 [ 12.0 ]
+SIDE_SCALE : f32 [ 2.25 ]
+BAY_Y : f32 [ 21.0 ]
+BAY_SCALE : f32 [ BAY_Y/7 ]
+RAIL_X : f32 [ (coil_track[]) ? (PLASMA_X + 4*SIDE_SCALE) : 18.0 ]
 BEAM_HALF : f32 [ 0.276 ]
 SHELF_X : f32 [ RAIL_X + 3.5 ]
 
@@ -173,7 +174,6 @@ class RaceLine
             if [ next == curves[ 0 ] ] break
             merge = metres
             here = next
-        banks = bank_curve[ a ]
 
     # A cubic spline keeps the tilt and its rate smooth.
     func profile [ d: f32 ] -> vec4f
@@ -255,7 +255,7 @@ class Canyon
             cave = (orbit) ? orbit_lane[] : rift_lane[]
             rim = cave
             return
-        coil = coil_track[]
+        coil = io || coil_track[]
         curves : vec CanyonSpline []
         if [ io ] curves = io_routes[]
         el
@@ -280,7 +280,6 @@ class Canyon
             'The two paths must share the approach and return'
         expect cave.landing > cave.lip && cave.lip > cave.fork,
             'The lower route needs a drop after the fork'
-        if [ !coil ] return
         for [ lane: RaceLine ] in vec RaceLine [] [ cave, rim ]
             start : lane.fork
             end : lane.merge
@@ -289,6 +288,7 @@ class Canyon
             while [ end > start && divide[ lane, end ] < RAIL_X+0.45 ]
                 end -= 0.1
             lane.divider = vec2f [ start, end ]
+            lane.banks = bank_curve[ lane ]
 
     func route [ lower: bool ] -> RaceLine
         if [ lower ] return cave
@@ -328,8 +328,10 @@ expect func t_routes [] -> bool
         && close_join[ low.point[ low.merge ],
             high.point[ high.merge ] ]
         && close_join[ low.point[ low.metres ], high.point[ 0 ] ]
-        && net.divide[ low, low.fork + 60.0 ] > RAIL_X
-        && net.divide[ high, high.merge - 60.0 ] > RAIL_X
+        && low.divider.x > low.fork && low.divider.x < low.lip
+        && high.divider.y < high.merge && high.divider.y > high.fork
+        && net.divide[ low, low.divider.x ] >= RAIL_X + 0.45
+        && net.divide[ high, high.divider.y ] >= RAIL_X + 0.45
 
 expect func t_plain [] -> bool
     net : Canyon []

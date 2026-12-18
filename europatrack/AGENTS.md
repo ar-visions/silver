@@ -1,5 +1,40 @@
 # Orion Europa track (Dec 15 2026)
 
+## Europa lift-off drift (Dec 18 2026)
+
+1. CHECKED In 0.45 s from 60 m/s, the path turned 12.6°
+   under power and 22.7° on lift-off about world Z. The grip
+   change was identical at track X 0 m, −14 m and +14 m.
+2. CHECKED Removed the extra shoulder turn about car Z.
+   At 78 m/s it added 19.4°. With Rosewing's heading fixed
+   over the steel, all 51,800 pixels around it now match.
+3. CHECKED Lift off and steer to drift. Past the white mark
+   a charge stays ready when the steering straightens. W or
+   Up takes the boost. Shift no longer drifts. Tested both
+   throttle keys together. Checked the HUD and jets in all
+   three cars. All 90 checks passed in each launch mode.
+
+## Europa roads (Dec 18 2026)
+
+1. CHECKED Repeated sections along track Y doubled. Coil has
+   21.07 m panels on approach. Rift has 72 glass sections.
+   Orbit has 50 rings every 212 m. Classic keeps all 24
+   layout rows and doubles the length of repeating pieces.
+2. CHECKED The road meshes went from 16,513,102 triangles
+   to 8,915,250 across all six courses. These counts exclude
+   scenery and the separate Orbit rings. Ice and lava use
+   six reflection resolutions. Looked at all six courses at
+   1,280 by 720 pixels. Moving samples ran at 59 to 60 fps.
+3. CHECKED Across track X the four main courses went from
+   28 to 42 m, Canyon from 24 to 36 m. Classic's wall spacing
+   grew by 50% with all 3,072 guide samples unchanged.
+   All 90 player checks passed in all three launch modes.
+4. CHECKED The wider forks, jumps and tunnels. The chase
+   camera cleared Canyon's roof by 2.92 m on world Z. The
+   nine lap tests finished with no rail shocks. The track
+   generator passed all eight checks. Preparing the game
+   left all three cars' export files identical.
+
 ## Europa paint, lighting, handling and cameras (Dec 18 2026)
 
 1. CONFIRMED All three exports gave both surfaces roughness
