@@ -21,13 +21,12 @@ enum DisplayMode
     Window : 2
     Screen : 3
 
-# how much a recording keeps: stream and high are 4:2:0 for upload;
-# stage and lossless keep every pixel's colour (4:4:4)
+# Each preset doubles as its encoder QP.
 enum RecQuality
-    stream:   0
-    high:     1
+    stream:   10
+    high:     4
     stage:    2
-    lossless: 3
+    lossless: 0
 
 enum Direction
     inward  : 0
@@ -221,8 +220,7 @@ ielement element
     # --record_mic: the microphone goes into the recording, mixed with
     # the app's sound
     public [ Live ] record_mic : bool
-    # --rec_qp: stream, high, stage (full colour, near lossless) or
-    # lossless (the default)
+    # --rec_qp accepts 0 to 51 or a RecQuality name.
     public [ Live ] rec_qp : RecQuality [ RecQuality.lossless ]
     # --rec_scale 2: a take at twice the window's pixels
     public [ Launch ] rec_scale : i32 [ 1 ]

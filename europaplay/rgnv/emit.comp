@@ -1,0 +1,31 @@
+#version 450
+layout(local_size_x=256) in;
+layout(push_constant) uniform Camera {
+    mat4 view;
+    vec4 lens;
+    ivec2 size;
+    uint groups, first;
+    uvec4 ends;
+} cam;
+layout(std430,binding=1) readonly buffer Indices { uint ids[]; };
+layout(std430,binding=3) readonly buffer Batches { uvec2 batch[]; };
+layout(std430,binding=6) readonly buffer Masks { uint masks[]; };
+layout(std430,binding=7) readonly buffer Counts { uint offsets[]; };
+layout(std430,binding=8) writeonly buffer Output { uint outputData[]; };
+shared uint sizes[8];
+
+void main() {
+    uint lane = gl_LocalInvocationIndex, group = gl_WorkGroupID.x;
+    if (lane<8) sizes[lane] = bitCount(masks[group*8+lane]);
+    barrier();
+    uint word = lane/32;
+    uint mask = masks[group*8+word], bit = 1u<<(lane%32);
+    if ((mask&bit)==0) return;
+    uint at = offsets[group]+bitCount(mask&(bit-1));
+    for (uint j=0; j<word; ++j) at += sizes[j];
+    uint src = (batch[group].x+lane)*3;
+    uint dest = 20+at*3;
+    outputData[dest] = ids[src];
+    outputData[dest+1] = ids[src+1];
+    outputData[dest+2] = ids[src+2];
+}

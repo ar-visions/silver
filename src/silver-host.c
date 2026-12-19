@@ -3201,9 +3201,10 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "%s: product rebuilt — reload staged, waiting for apply\n", name);
             }
         }
-        // mtime 0: the linker has the product unlinked, not a build
-        if (force || (!reload_off && !defer && !compile_pid && cur && cur != last_mtime
-                      && reload_job.state == 0 && tested_ok)) {   // one load at a time
+        // A second build must not replace a live reload job.
+        if (reload_job.state == 0 && (force ||
+                (!reload_off && !defer && !compile_pid && cur &&
+                 cur != last_mtime && tested_ok))) {
             last_mtime = cur;
             if (tested_gate) tested_m = tm_now;
             // a library under it rebuilt since launch: the app reloads

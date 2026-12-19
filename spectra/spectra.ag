@@ -665,6 +665,11 @@ audio_quiet : bool
 # the host calls it before it frees the app
 func spectra_quiet [] -> none
     audio_quiet = true
+    # A pending write can outlive the library.
+    while [ mixers && mixers.count > 0 ]
+        m : mixers[ mixers.count - 1 ]
+        m.close[]
+    ifdef [ apple ] sp_av_close[]
 
 # an output's block at its level: silent once the app is closing
 func audio_level [ buf: @i16, n: i32, out: AudioOut ]
@@ -1352,6 +1357,8 @@ class Voice
     public active : bool
     # the right ear's own gain; below zero it is gain's
     public gain_right : f32 [ -1.0 ]
+    intern last_left : f32
+    intern last_right : f32
 
 class AudioMixer
     public sample_rate : i32 [ 44100 ]
@@ -1359,12 +1366,16 @@ class AudioMixer
     intern voices : vec Voice
     intern acc    : @i32
     intern stop   : bool
+    intern worker : u64
     intern streams : vec AudioStream
     intern slock  : mutex
     # apple: coreaudio is mixing; the pthread path below never starts
     intern av     : bool
 
     func start [] -> bool
+        if [ worker || av ] return true
+        if [ audio_quiet ] return false
+        stop = false
         ifdef [ apple ]
             av = sp_av_open[ sample_rate ]
             if [ av ] return true
@@ -1372,6 +1383,8 @@ class AudioMixer
         out = AudioOut [ sample_rate: sample_rate, channels: 2,
                          buffer_size: 1024 ]
         if [ !out.open[] ]
+            if [ out.buffer ] free[ out.buffer ]
+            out.buffer = null
             log 'mixer: audio device unavailable'
             return false
         voices = vec Voice []
@@ -1384,9 +1397,33 @@ class AudioMixer
             voices += Voice [ ]
         # C memory: a pool array here is freed by the next drain
         acc = calloc[ out.buffer_size * 2, 4 ]
-        tid : local u64 [ 1 ]
-        pthread_create[ tid, null, @mix_entry, a ]
+        if [ pthread_create[ @worker, null, @mix_entry, a ] != 0 ]
+            worker = 0
+            out.close[]
+            close[]
+            log 'mixer: unable to start the audio thread'
+            return false
+        if [ !mixers ] mixers = vec AudioMixer []
+        mixers.push[ a ]
         return true
+
+    public func close []
+        if [ worker ]
+            stop = true
+            pthread_join[ worker, null ]
+            worker = 0
+        if [ acc ]
+            free[ acc ]
+            acc = null
+            free[ out.buffer ]
+            out.buffer = null
+            voices.drop[]
+            streams.drop[]
+            voices = null
+            streams = null
+        if [ mixers ]
+            i : mixers.index_of[ a ]
+            if [ i >= 0 ] mixers.remove[ i ]
 
     # agent 'listen' support: one line per ACTIVE voice with its level
     public func report [] -> vec string
@@ -1399,22 +1436,7 @@ class AudioMixer
         return r
 
     func play_p [ c: AudioClip, loop2: bool, gain2: f32, pitch2: f32 ]
-        if [ !c ] return
-        ifdef [ apple ]
-            if [ av ]
-                sp_av_play[ c.pcm, c.frames, c.rate, c.channels, loop2,
-                            gain2, pitch2 ]
-                return
-        if [ !out || !out.active ] return
-        for [ v: Voice ] in voices
-            if [ !v.active ]
-                v.pos = 0.0
-                v.clip = c
-                v.gain = gain2
-                v.pitch = pitch2
-                v.loop = loop2
-                v.active = true
-                return
+        play_voice[ c, loop2, gain2, pitch2 ]
 
     func play [ c: AudioClip, loop: bool, gain: f32 ]
         play_p[ c, loop, gain, 1.0 ]
@@ -1437,6 +1459,8 @@ class AudioMixer
                 v.clip = c
                 v.gain = gain2
                 v.gain_right = -1.0
+                v.last_left = v.gain
+                v.last_right = v.gain
                 v.pitch = pitch2
                 v.loop = loop2
                 v.active = true
@@ -1536,6 +1560,15 @@ class AudioMixer
                     f64[ c.rate ] / f64[ sample_rate ]
                     * f64[ v.pitch ] ]
                 ch : i32 [ c.channels ]
+                # A single volume step clicks at the block edge.
+                left : v.last_left
+                right : v.last_right
+                gain : v.gain
+                ear : v.gain_right
+                v.last_left = gain
+                v.last_right = (ear < 0.0) ? gain : ear
+                dl : (gain - left) / n
+                dr : (v.last_right - right) / n
                 for [ i: i32 0, i < n, i += 1 ]
                     lim : f64 [ c.frames - 1 ]
                     if [ v.pos >= lim ]
@@ -1550,14 +1583,15 @@ class AudioMixer
                     b1 : i64 [ (i0 + 1) * ch ]
                     l0 : f32 [ c.pcm[ b0 ] ]
                     l1 : f32 [ c.pcm[ b1 ] ]
-                    ls : f32 [ (l0 + (l1 - l0) * fr) * v.gain ]
-                    rg : f32 [ (v.gain_right < 0.0) ? v.gain
-                               : v.gain_right ]
-                    rs : f32 [ (l0 + (l1 - l0) * fr) * rg ]
+                    left += dl
+                    right += dr
+                    sample : l0 + (l1 - l0) * fr
+                    ls : sample * left
+                    rs : sample * right
                     if [ ch > 1 ]
                         r0 : f32 [ c.pcm[ b0 + 1 ] ]
                         r1 : f32 [ c.pcm[ b1 + 1 ] ]
-                        rs = (r0 + (r1 - r0) * fr) * rg
+                        rs = (r0 + (r1 - r0) * fr) * right
                     li : i32 [ ls ]
                     ri : i32 [ rs ]
                     acc[ i * 2 ] += li
@@ -1585,6 +1619,8 @@ class AudioMixer
         if [ v && v.active ]
             v.gain = left
             v.gain_right = right
+
+mixers : vec AudioMixer
 
 func fft [ re: @f32, im: @f32, n: i32 ]
     if [ n <= 1 ]

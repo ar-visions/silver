@@ -34,6 +34,7 @@ wayfarer
 *.sfc
 *.srm
 *.wav
+!europaplay/sounds/Europa-*.wav
 *.spc
 *.txt
 *.ptc

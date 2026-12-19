@@ -4,8 +4,15 @@ import vec
 import img
 import gltf
 import trinity
+import spectra
 import devices
 import leviathan
+import facebook:zstd/v1.5.7 <zstd.h>
+    -S {root_path}/checkout/facebook/zstd/build/cmake
+    -DZSTD_BUILD_PROGRAMS=OFF
+    -DZSTD_BUILD_TESTS=OFF
+    -DZSTD_BUILD_STATIC=OFF
+    -lzstd
 import <stdio.h>
 import <stdlib.h>
 import <string.h>
@@ -18,6 +25,7 @@ import Barriers
 import Glacier
 import Carve
 import Sight
+import Rgnv
 import Light
 import Alloy
 import Bloom
@@ -26,6 +34,7 @@ import Items
 import ItemView
 import Rift
 import Jet
+import Engine
 import Ice
 import Showroom
 import RiftView
@@ -46,8 +55,13 @@ VESPER : i32 [ 1 ]
 SCARAB : i32 [ 2 ]
 HORNET : i32 [ 3 ]
 CAR_COUNT : i32 [ 4 ]
-CAR_LEFT : f32 [ 130.0 ]
-CAR_WIDTH : f32 [ 156.0 ]
+TRACK_WIDTH : f32 [ 156.0 ]
+
+func car_name [ slot: i32 ] -> string
+    if [ slot == HORNET ] return 'hornet'
+    if [ slot == SCARAB ] return 'scarab'
+    if [ slot == VESPER ] return 'vesper'
+    return 'rosewing'
 
 NOSE_VIEW : i32 [ 1 ]
 HIGH_VIEW : i32 [ 2 ]
@@ -64,6 +78,10 @@ element europaplay : trinity
     height : i32 [ 720 ]
     public title : string [ 'Orion Europa' ]
     mutable road : Course
+    mutable visibility : Rgnv
+    public rgnv : bool [ true ]
+    public rgnv_region : i32 [ -1 ]
+    public rgnv_mirror : i32 [ -1 ]
     mutable courses : vec Course
     persist rift : bool
     persist io : bool
@@ -82,7 +100,7 @@ element europaplay : trinity
     mutable screen_size : vec2f
     persist last_mouse : vec2f
     persist dragging : bool
-    persist pressed_car : i32 [ -1 ]
+    persist race_pressed : bool
     persist distance : f32
     persist offset : f32 [ 2.6 ]
     persist height_m : f32
@@ -100,6 +118,7 @@ element europaplay : trinity
     persist race_time : f64
     persist race_best : f64
     persist time_s : f32
+    persist jet_phase : f64
     persist wake_m : f64
     persist rumble_phase : f32
     persist swim_s : f32
@@ -140,9 +159,17 @@ element europaplay : trinity
     persist grade : f32
     persist gate : i32
     persist landed : f32
+    persist hop_pending : bool
+    persist arrow_pending : i32
+    persist lap_pending : bool
+    persist wall_pending : bool
+    persist lava_pending : bool
+    persist wall_ready : f32
+    persist landing_speed : f32
     persist contact : f32
     persist lower : bool [ true ]
     persist shock_side : f32
+    persist shock_rail : f32
     persist touching : bool
     persist shocks : i32
     persist ready : bool
@@ -151,10 +178,12 @@ element europaplay : trinity
     persist braking : bool
     persist turn_left : bool
     persist turn_right : bool
+    mutable engine : JetAudio
     mutable tick : i64
     persist debt : f64
 
     func reset_run []
+        if [ paused ] tick = 0
         release_keys[]
         end_slide[]
         lower = true
@@ -163,6 +192,7 @@ element europaplay : trinity
         offset = (road.track) ? 0.0 : 2.6
         height_m = road.height[ distance, offset ] + HOVER
         climb = 0
+        jet_phase = 0
         wake_m = 0
         rumble_phase = 0
         swim_s = 0
@@ -192,8 +222,17 @@ element europaplay : trinity
         gate = 0
         place[]
         landed = 0
+        hop_pending = false
+        arrow_pending = 0
+        lap_pending = false
+        wall_pending = false
+        lava_pending = false
+        wall_ready = 0
+        if [ engine ] engine.reset_cues[]
+        landing_speed = 0
         contact = 0
         shock_side = 0
+        shock_rail = 0
         touching = false
         shocks = 0
         ready = true
@@ -207,7 +246,7 @@ element europaplay : trinity
         turn_right = false
 
     func can_choose [] -> bool
-        return ready && !racing && !road.classic && coil_track[]
+        return ready && road && !racing && !road.classic && coil_track[]
 
     func world [] -> i32
         if [ orbit ] return JUPITER
@@ -249,15 +288,46 @@ element europaplay : trinity
     func change_course []
         swap_best[ track_slot[] ]
         dragging = false
-        pressed_car = -1
+        race_pressed = false
         load_course[]
         reset_run[]
 
     func car_asset [] -> string
-        if [ car_slot == HORNET ] return 'hornet'
-        if [ car_slot == SCARAB ] return 'scarab'
-        if [ car_slot == VESPER ] return 'vesper'
-        return 'rosewing'
+        return car_name[ car_slot ]
+
+    func paint_for [ slot: i32 ] -> i32
+        if [ slot == car_slot ] return choice
+        key : (slot == ROSEWING) ? car_slot : slot
+        if [ key == HORNET ] return hornet_paint
+        if [ key == SCARAB ] return scarab_paint
+        return vesper_paint
+
+    func restore_paints []
+        file : paint_file[]
+        if [ !file.exists[] ] return
+        data : string file.load[ typeid[string], null ]
+        if [ !data ] return
+        paints : data.trim[]
+        if [ !valid_paints[ paints ] ] return
+        choice = paints[ ROSEWING ] - '0'
+        vesper_paint = paints[ VESPER ] - '0'
+        scarab_paint = paints[ SCARAB ] - '0'
+        hornet_paint = paints[ HORNET ] - '0'
+        swap_paint[ car_slot ]
+
+    func choose_paint [ slot: i32 ]
+        if [ slot < 0 || slot >= FINISHES || racing ] return
+        if [ choice == slot ] return
+        choice = slot
+        file : paint_file[]
+        next : path '{file}.new'
+        rose : paint_for[ ROSEWING ]
+        vesper : paint_for[ VESPER ]
+        scarab : paint_for[ SCARAB ]
+        hornet : paint_for[ HORNET ]
+        colors : '{rose}{vesper}{scarab}{hornet}\n'
+        if [ !next.save[ colors, null ] || !next.move[ file ] ]
+            log 'Could not save car colors to {file}'
 
     # Rosewing's paint stays in the selected car's slot.
     func swap_paint [ slot: i32 ]
@@ -279,27 +349,26 @@ element europaplay : trinity
         car_slot = slot
         swap_paint[ car_slot ]
         dragging = false
-        pressed_car = -1
+        race_pressed = false
 
     func start_race []
         if [ !ready ] return
         dragging = false
-        pressed_car = -1
+        race_pressed = false
         release_keys[]
         racing = true
-
-    func under_mouse [ ev: Event ] -> i32
-        return dock_slot[ screen_size.x, screen_size.y,
-            ev.mouse.pos.x, ev.mouse.pos.y, choice ]
 
     public func on_press [ ev: Event ]
         if [ racing || ev.mouse.button != 0 ] return
         u : min[ screen_size.x/1280.0, screen_size.y/720.0 ]
         if [ u <= 0 ] return
+        dragging = false
+        race_pressed = race_hit[ screen_size, ev.mouse.pos ]
+        if [ race_pressed ] return
         y : ev.mouse.pos.y/u
-        tab : (ev.mouse.pos.x/u - CAR_LEFT)/CAR_WIDTH
-        if [ tab >= 0 && tab < CAR_COUNT && y >= 16 && y < 73 ]
-            select_car[ i32[ tab ] ]
+        paint : paint_slot[ ev.mouse.pos.x/u, y ]
+        if [ paint >= 0 ]
+            choose_paint[ paint ]
             return
         if [ can_choose[] ]
             x : (screen_size.x - ev.mouse.pos.x)/u - 38
@@ -308,21 +377,23 @@ element europaplay : trinity
                     select_world[ 2 - i32[ x/104 ] ]
                     return
                 if [ y >= 78 && y < 135 ]
-                    select_track[ (x < 156) ? 1 : 0 ]
+                    select_track[ (x < TRACK_WIDTH) ? 1 : 0 ]
                     return
-        pressed_car = under_mouse[ ev ]
-        if [ pressed_car >= 0 ] choice = pressed_car
-        dragging = pressed_car < 0
+        slot : dock_slot[ screen_size.x, screen_size.y,
+            ev.mouse.pos.x, ev.mouse.pos.y, car_slot ]
+        if [ slot >= 0 ]
+            select_car[ slot ]
+            return
+        dragging = true
         last_mouse = vec2f [ ev.mouse.pos.x, ev.mouse.pos.y ]
 
     public func on_release [ ev: Event ]
         if [ ev.mouse.button != 0 ] return
         dragging = false
-        if [ !racing && pressed_car >= 0
-            && under_mouse[ ev ] == pressed_car ]
-            choice = pressed_car
+        if [ race_pressed && !racing
+            && race_hit[ screen_size, ev.mouse.pos ] ]
             start_race[]
-        pressed_car = -1
+        race_pressed = false
 
     public func on_move [ ev: Event ]
         if [ racing ] return
@@ -334,9 +405,6 @@ element europaplay : trinity
         if [ dragging && ev.mouse.state == 0 ] dragging = false
         if [ dragging ]
             azimuth += dx * 6.283185 / max[ screen_size.x, 1.0 ]
-            return
-        slot : under_mouse[ ev ]
-        if [ slot >= 0 ] choice = slot
 
     # X weights the nose camera and Y the high camera.
     func view_mix [] -> vec2f
@@ -359,6 +427,7 @@ element europaplay : trinity
         spin_from = spin_mix[]
         view_mode = mode
         view_left = VIEW_SECONDS
+        if [ paused ] tick = 0
         if [ spin_from == 0 ] finish_angle = 0
 
     public func on_key [ ev: Event ]
@@ -371,9 +440,9 @@ element europaplay : trinity
             if [ k == 265 || k == 264 ] select_track[ (rift) ? 0 : 1 ]
             if [ k == 49 || k == 50 ] select_track[ k - 49 ]
             if [ k == 65 || k == 263 ]
-                choice = (choice + FINISHES - 1) % FINISHES
+                choose_paint[ (choice + FINISHES - 1) % FINISHES ]
             if [ k == 68 || k == 262 ]
-                choice = (choice + 1) % FINISHES
+                choose_paint[ (choice + 1) % FINISHES ]
             if [ k == 257 || k == 335 ] start_race[]
             return
         if [ ev.key.state == 1 && ready ]
@@ -401,6 +470,7 @@ element europaplay : trinity
         if [ ev.key.state != 1 || !ready ] return
         if [ k == 80 ]
             paused = !paused
+            tick = 0
             release_keys[]
         if [ k == 32 && !paused && !airborne ] jump[]
         if [ k == 69 && !paused ] use_turbo[]
@@ -465,6 +535,7 @@ element europaplay : trinity
         return (turn_left) ? -1.0 : 1.0
 
     func missed [ cut: vec2f, dt: f32 ]
+        above : lava_s == 0 || height_m > LAVA_Z
         if [ lava_s == 0 ]
             end_slide[]
             airborne = true
@@ -498,9 +569,11 @@ element europaplay : trinity
         vy = axis.y*speed
         climb -= GRAVITY*dt
         height_m = max[ -1.8, height_m + climb*dt ]
+        if [ above && height_m <= LAVA_Z ] lava_pending = true
         pitch = max[ -0.51, pitch - dt ]
 
     func jump []
+        hop_pending = true
         climb = grade + JUMP_SPEED
         airborne = true
         if [ !road.track ] return
@@ -529,6 +602,32 @@ element europaplay : trinity
             rim : 1 - u*u
             more : extra_dip[ frame, field_pull[ lane, distance ] ]
             climb += more*rim*rim/0.4
+
+    func on_deck [] -> bool
+        if [ airborne || lava_s > 0 ] return false
+        return road.classic || road.field[ distance, offset ]
+
+    func arrow_rise [] -> f32
+        items : road.items
+        if [ !items || braking || contact > 0 || !on_deck[] ]
+            return 0
+        axis : road.tangent[ distance ]
+        forward : vx*axis.x + vy*axis.y
+        if [ forward <= 0 ] return 0
+        # Project the lateral position at the pad's leading edge.
+        run : forward*ARROW_LEAD
+        flag : i64 1
+        for [ i: i32 0, i < items.count, i += 1 ]
+            item : items[ i ]
+            if [ (spent & (flag << i)) != 0 || !item.arrows[] ]
+                continue
+            gap : 0.0 - item.gap[ a ] - PAD_RUN
+            if [ gap <= 0 || gap >= run ] continue
+            x : offset + sideways*gap/forward
+            angle : road_bank[ item.lane, item.y - PAD_RUN ]
+            if [ abs[ x/cos[ angle ] - item.x ] <= PAD_HALF ]
+                return 1 - gap/run
+        return 0
 
     func shoulder [] -> f32
         if [ airborne || lava_s > 0 ] return 0
@@ -703,16 +802,21 @@ element europaplay : trinity
         return vec2f [ axis.x*along + axis.y*across,
             axis.y*along - axis.x*across ]
 
-    func rebound [ x: f32, y: f32, depth: f32, beam: bool ]
+    func rebound [ x: f32, y: f32, depth: f32, beam: bool ] -> bool
         world_x += x*depth
         world_y += y*depth
         incoming : vx*x + vy*y
-        if [ incoming >= 0 ] return
+        if [ incoming >= 0 ] return false
+        shock : beam && !touching && contact <= 0
+        if [ shock || !beam ]
+            # Scraping a wall is a single impact.
+            if [ time_s >= wall_ready ] wall_pending = true
+            wall_ready = time_s + SHOCK_TIME
         end_slide[]
         vx -= x*incoming
         vy -= y*incoming
         bounce : 0.26
-        if [ beam && !touching && contact <= 0 ]
+        if [ shock ]
             contact = SHOCK_TIME
             shocks += 1
             vx *= 0.84
@@ -722,6 +826,7 @@ element europaplay : trinity
             vy += y*5
         vx -= x*incoming*bounce
         vy -= y*incoming*bounce
+        return shock
 
     func barrier [ axis: vec3f, old_x: f32 ]
         side : (offset > 0) ? 1.0 : -1.0
@@ -749,16 +854,18 @@ element europaplay : trinity
             && !low_curb[ road.canyon, lane, distance, side ] ]
             z : height_m - lane.floor_z[ distance ]
             z -= profile.y + field_pull[ lane, distance ]
-            tilt : lean*cos[ yaw ] + pitch*sin[ yaw ]
+            facing : cos[ yaw ]
+            tilt : lean*facing + pitch*sin[ yaw ]
             hit = hit_beam[ abs[ offset ], z, yaw, tilt*side,
                 bank*side ]
             # A low hull can hit the rail backing.
             if [ road.rift || road.orbit || z < offset*tan[ bank ] ]
                 hit = true
             if [ hit ]
-                if [ !touching && contact <= 0 ] shock_side = side
-                rebound[ axis.y*normal, 0.0 - axis.x*normal,
-                    depth, true ]
+                if [ rebound[ axis.y*normal, 0.0 - axis.x*normal,
+                    depth, true ] ]
+                    shock_rail = 0.0 - normal
+                    shock_side = (facing < 0) ? normal : shock_rail
                 offset += depth*normal
         touching = hit
 
@@ -901,6 +1008,8 @@ element europaplay : trinity
             if [ gap <= 0 && rate <= 0 ]
                 airborne = false
                 landed = 0.28
+                if [ on_deck[] && shoulder[] < 0.5 ]
+                    landing_speed = 0.0 - rate
         el
             grade = (target - before)/dt
             if [ !field ] grade = clamp[ grade, -18, 18 ]
@@ -954,6 +1063,7 @@ element europaplay : trinity
                 if [ vx*axis.x + vy*axis.y <= 0 ] continue
                 signal_kind = hit
                 pad_time = PAD_DURATION
+                arrow_pending = hit
                 extra : arrow_factor[] - 1
                 kick[ vx*extra, vy*extra, PAD_DURATION ]
             el [ hit == MINE ]
@@ -996,6 +1106,7 @@ element europaplay : trinity
                     release_keys[]
                     change_view[ ORBIT_VIEW ]
                 el
+                    lap_pending = true
                     spent = 0
                     elapsed = 0
             gate = 0
@@ -1003,9 +1114,13 @@ element europaplay : trinity
         el [ sector == gate + 1 && prev*4 < sector ] gate = sector
         el [ sector < gate ] gate = sector
 
+    func jet_power [] -> f32
+        return max[ thrust, 0.68*abs[ slide ] ]
+
     func advance [ dt: f32 ]
         if [ finished[] ] return
         time_s += dt
+        jet_phase += dt*3*(3.3 + 3.2*jet_power[])
         if [ road.rift ] swim_s += dt
         el [ !road.io && !road.orbit && road.track && road.track.coil ]
             along : distance - road.track.merge
@@ -1079,9 +1194,21 @@ element europaplay : trinity
             world_y = p.y
             height_m = support[]
 
+    func moving [] -> bool
+        return !paused || view_left > 0
+
+    public func on_unload []
+        if [ visibility ] visibility.close[]
+        visibility = null
+        if [ engine ] engine.close[]
+        engine = null
+
     public func on_frame [ w: Window ]
+        if [ moving[] ] w.will_animate = true
         if [ !road ] load_course[]
-        if [ !ready ] reset_run[]
+        if [ !ready ]
+            restore_paints[]
+            reset_run[]
         el [ !free_drive ]
             gate = floor[ 4*lap_fraction[] ]
             place[]
@@ -1104,6 +1231,11 @@ element europaplay : trinity
             while [ debt >= 1.0 / 120.0 ]
                 advance[ 1.0 / 120.0 ]
                 debt -= 1.0 / 120.0
+        if [ racing && !paused && !engine ]
+            engine = JetAudio []
+            engine.start[]
+        if [ engine && engine.update[ a, min[ 0.1, dt ] ] ]
+            w.will_animate = true
         tick = now
 
     public readings : string
@@ -1135,23 +1267,28 @@ element europaplay : trinity
         }
 
     public func render [] -> Elements
-        return Elements [ 'track': RaceView [ animated: true ] ]
+        return Elements [ 'track': RaceView [ animated: moving[] ] ]
 
 expect func t_wake_travel [] -> bool
     game : europaplay [ road: Course [] ]
     game.reset_run[]
     game.advance[ 1.0/120 ]
     if [ game.wake_m != 0 ] return false
+    if [ abs[ 120*game.jet_phase - 9.9 ] > 0.001 ] return false
     game.throttle = true
     metres : f64 0
     for [ i: i32 0, i < 240, i += 1 ]
         if [ i == 150 ] game.braking = true
+        start : game.jet_phase
         game.advance[ 1.0/120 ]
+        rate : 120*(game.jet_phase - start)
+        if [ rate < 9.899 || rate > 19.501 ] return false
+        if [ i == 150 && rate < 19.49 ] return false
         metres += game.speed/120
         if [ abs[ 25*game.wake_m - 4*metres ] > 0.001 ]
             return false
     game.reset_run[]
-    return metres > 10 && game.wake_m == 0
+    return metres > 10 && game.wake_m == 0 && game.jet_phase == 0
 
 expect func t_three_laps [] -> bool
     game : europaplay [ road: Course [] ]
@@ -1167,6 +1304,7 @@ expect func t_three_laps [] -> bool
 
 func check_finish [ game: europaplay ] -> bool
     game.reset_run[]
+    jet : JetAudio [ mixer: AudioMixer [] ]
     game.started = true
     game.throttle = true
     line : game.road.finish_y[]
@@ -1175,6 +1313,7 @@ func check_finish [ game: europaplay ] -> bool
     game.distance = line + 1
     game.progress[ 0.99 ]
     if [ game.laps != 0 || game.race_time != 0 ] return false
+    if [ game.lap_pending ] return false
     for [ i: i32 0, i < 3, i += 1 ]
         game.elapsed = (i == 1) ? 32.25 : 36.75
         for [ part: i32 1, part < 4, part += 1 ]
@@ -1187,6 +1326,9 @@ func check_finish [ game: europaplay ] -> bool
         game.distance = line + 1
         game.progress[ prev ]
         if [ game.laps != i + 1 ] return false
+        if [ game.lap_pending != (i < 2) ] return false
+        jet.cues[ game, !game.finished[] ]
+        if [ game.lap_pending ] return false
         if [ i < 2 && (game.finished[] || game.elapsed != 0) ]
             return false
     if [ !game.finished[] || game.race_best != 32.25
@@ -1548,6 +1690,7 @@ expect func t_chase [] -> bool
 expect func t_select_car [] -> bool
     game : europaplay []
     size : game.screen_size
+    if [ game.can_choose[] ] return false
     ev : Event []
     ev.key.unicode = 86
     ev.key.state = 1
@@ -1564,12 +1707,16 @@ expect func t_select_car [] -> bool
     game.on_key[ ev ]
     pink : game.car_slot == ROSEWING && game.choice == 3
     game.screen_size = vec2f [ 960, 540 ]
-    ev.mouse.pos = vec2f [ 390, 32 ]
+    ev.mouse.pos = vec2f [ 490, 474 ]
     game.on_press[ ev ]
+    game.on_release[ ev ]
     yellow : game.car_slot == SCARAB && game.choice == 1
-    ev.mouse.pos = vec2f [ 507, 32 ]
+        && game.paint_for[ ROSEWING ] == 3 && !game.racing
+    ev.mouse.pos = vec2f [ 650, 474 ]
     game.on_press[ ev ]
     violet : game.car_slot == HORNET && game.choice == 4
+        && game.paint_for[ SCARAB ] == 1
+        && game.paint_for[ VESPER ] == 5
     game.choice = 1
     game.select_car[ VESPER ]
     blue : game.car_slot == VESPER && game.choice == 5
@@ -2067,7 +2214,7 @@ expect func t_low_curb [] -> bool
 
 expect func t_shock [] -> bool
     game : europaplay [ road: Course [] ]
-    for [ i: i32 0, i < 8, i += 1 ]
+    for [ i: i32 0, i < 16, i += 1 ]
         game.reset_run[]
         sign : (i % 2 == 0) ? -1.0 : 1.0
         if [ i % 4 > 1 ]
@@ -2086,16 +2233,23 @@ expect func t_shock [] -> bool
         game.speed = 50
         game.sideways = sign*5
         game.place[]
-        if [ i >= 4 ]
+        turned : i % 8 >= 4
+        if [ turned ]
             game.heading += 3.14159
             game.lean = 0.0 - bank
+        if [ i >= 8 ]
+            game.vx -= 100*axis.x
+            game.vy -= 100*axis.y
         game.barrier[ axis, game.offset ]
         game.barrier[ axis, game.offset ]
         along : game.vx*axis.x + game.vy*axis.y
         side : game.vx*axis.y - game.vy*axis.x
-        if [ game.shocks != 1 || game.shock_side != sign
-            || abs[ along - 42.0 ] > 0.01 || side*sign >= 0 ]
-            log 'Contact {i}, shocks {game.shocks}, track X speed {side} m/s, Y speed {along} m/s'
+        hull : (turned) ? 0.0 - sign : sign
+        speed_y : (i >= 8) ? -42.0 : 42.0
+        if [ game.shocks != 1 || game.shock_side != hull
+            || game.shock_rail != sign || side*sign >= 0
+            || abs[ along - speed_y ] > 0.01 ]
+            log 'Contact {i}, shocks {game.shocks}, car side {game.shock_side}, rail side {game.shock_rail}, track X speed {side} m/s, Y speed {along} m/s'
             return false
         game.offset = 0
         game.barrier[ axis, game.offset ]

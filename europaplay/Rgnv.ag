@@ -1,0 +1,100 @@
+extend europaplay
+
+func rgnv_open [ owner: handle, dir: cstr, cache: cstr, name: cstr,
+    road: @f32 ] -> handle
+func rgnv_mesh [ scene: handle, points: @f32, n: u32, stride: u32,
+    ids: @u32, count: u32 ] -> none
+func rgnv_bytes [] -> u32
+func rgnv_prepare [ scene: handle, output: handle, cmd: handle ] -> i32
+func rgnv_uploaded [ scene: handle ] -> none
+func rgnv_close [ scene: handle ] -> none
+func rgnv_ranges [ scene: handle, part: u32, runs: @i32,
+    n: u32 ] -> none
+func rgnv_record [ scene: handle, cmd: handle, pass: u32,
+    width: u32, height: u32, view: @f32, lens: @f32, metres: f32,
+    lower: i32 ] -> i32
+
+class Rgnv
+    mutable scene : handle
+    mutable output : Buffer
+    mutable parts : vec Sight
+    mutable name : string
+
+    func open [ vk: vk_context, road: Course ]
+        name = 'Coil'
+        if [ road.rift ] name = 'Rift'
+        if [ road.io ] name = 'Caldera'
+        parts = vec Sight []
+        cave : road.canyon.cave
+        rim : road.canyon.rim
+        routes : vec f32 [] [ cave.fork, cave.merge, cave.metres,
+            rim.fork, rim.merge, rim.metres ]
+        dir : path '{path.path_share_path[]}/rgnv'
+        cache : path.path_cache[ path.path_share_name[] ]
+        scene = rgnv_open[ vk.allocator_handle[], dir.chars,
+            cache.chars, name.chars, @routes[ 0 ] ]
+
+    func add [ mesh: IceMesh, group: Sight ]
+        if [ !scene ] return
+        parts.push[ group ]
+        stride : mesh.stride
+        data : mesh.vertices
+        ids : mesh.indices
+        rgnv_mesh[ scene, @data[ 0 ], data.count/stride,
+            stride, @ids[ 0 ], ids.count ]
+
+    func close []
+        if [ scene ] rgnv_close[ scene ]
+        scene = null
+        if [ output ] output.destroy_now[]
+        output = null
+        parts = null
+
+    func upload [ vk: vk_context ]
+        if [ !scene ] return
+        start : Au.epoch_micros[]
+        output = Buffer [ vk: vk, size: rgnv_bytes[],
+            u_storage: true, u_index: true, u_indirect: true,
+            m_device_local: true ]
+        cmd : Command [ vk: vk ]
+        cmd.begin[]
+        ok : rgnv_prepare[ scene, output.buffer_handle[], cmd.buffer[] ]
+        cmd.submit[]
+        cmd.finish[]
+        if [ !ok ]
+            close[]
+            return
+        rgnv_uploaded[ scene ]
+        ms : (Au.epoch_micros[] - start)/1000.0
+        log 'RGNV loaded 64 regions for {name} in {ms} ms'
+
+    func apply [ target: Render, pass: i32, view: mat4f, lens: mat4f,
+        game: europaplay ] -> i32
+        if [ !scene || !game.rgnv ] return -1
+        for [ i: i32 0, i < parts.count, i += 1 ]
+            group : parts[ i ]
+            n : group.spans.count
+            if [ !n || (pass && !group.mirror) ]
+                rgnv_ranges[ scene, i, null, 0 ]
+            el
+                rgnv_ranges[ scene, i, @group.spans[ 0 ], n ]
+        slot : rgnv_record[ scene, target.before_draw[], pass,
+            target.width, target.height, @view.m[ 0 ], @lens.m[ 0 ],
+            game.distance, game.lower ]
+        if [ slot < 0 ] return -1
+        for [ i: i32 0, i < parts.count, i += 1 ]
+            group : parts[ i ]
+            model : (pass) ? group.mirror : group.normal
+            if [ !model || !model.run_n ] continue
+            model.run_n = 0
+            pipe : model.pipelines[ 0 ]
+            pipe.indirect = output
+            pipe.indirect_at = i*20
+        return slot
+
+    func clear []
+        if [ !scene ] return
+        for [ part: Sight ] in parts
+            part.normal.pipelines[ 0 ].indirect = null
+            if [ part.mirror ]
+                part.mirror.pipelines[ 0 ].indirect = null

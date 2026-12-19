@@ -181,7 +181,7 @@ class JovianClouds
         atlas.seal[]
         return atlas
 
-    func sky [ w: Window ] -> map Au[string]
+    func sky [ w: Window, eddies: Texture ] -> map Au[string]
         if [ !even ]
             shape : CloudRelief [ vk: w.vk, name: 'cloud-relief' ]
             # Alpha stores fine lighting across each cloud.
@@ -192,7 +192,7 @@ class JovianClouds
             disk.draw[]
             disk.seal[]
             maps : map Au[string] [ 'color': disk.color,
-                'normal': plume_noise[ w ] ]
+                'normal': eddies ]
             even = bake[ w, maps, 0 ]
             odd = bake[ w, maps, 1 ]
         return map Au[string] [ 'color': even.color,

@@ -296,7 +296,7 @@ func rift_deck [ lane: RaceLine, mesh: IceMesh, start: f32,
         for [ j: i32 0, j <= 16, j += 1 ]
             x : PLASMA_X*(j/8.0 - 1)
             z : bank.y + x*sin[ bank.x ] + plasma_rise[ x, pull, bank ]
-            q : across[ p, v, x*cos[ bank.x ], z - 0.21 ]
+            q : across[ p, v, x*cos[ bank.x ], z + CHANNEL_FLOOR ]
             u : 40 + 10*deck + 4*abs[ x ]/PLASMA_X
             k : mesh.vertex[ q, u, d/BAY_SCALE ]
             q.z = p.z + z + CHANNEL_BASE
@@ -307,6 +307,28 @@ func rift_deck [ lane: RaceLine, mesh: IceMesh, start: f32,
     cuts : road_section[]
     deck_end[ mesh, lane, start, 1, cuts, mesh, first, 16 ]
     deck_end[ mesh, lane, end, -1, cuts, mesh, first + 34*rows, 16 ]
+
+expect func t_rift_deck [] -> bool
+    net : Canyon [ rift: true ]
+    lane : net.cave
+    ice : Glacier [ net: net, rails: IceMesh [] ]
+    gap : f32 100
+    for [ d: f32 ] in vec f32 [] [ RIFT_MOUTH + END_INSET, 3046 ]
+        mesh : IceMesh []
+        kind : (d < RIFT_BACK) ? GRAPHITE : GRATING
+        rift_deck[ lane, mesh, d - END_INSET, d + 2, kind ]
+        dock : (d < RIFT_BACK) ? 1.0 : 0.0
+        first : ice.field[ lane.point[ d ], lane.floor_direction[ d ],
+            RAIL_X, RAIL_X, lane.profile[ d ], field_pull[ lane, d ],
+            dock, -1 ]
+        for [ i: i32 0, i <= 4, i += 1 ]
+            light : ice.rails.position[ first + i*FIELD_STEPS/4 ]
+            top : mesh.position[ i*8 ]
+            bottom : mesh.position[ i*8 + 1 ]
+            if [ top.z <= bottom.z ] return false
+            gap = min[ gap, light.z - top.z ]
+    log 'Rift minimum clearance on road Z from steel to plasma {gap} m'
+    return gap > 0.14
 
 # The deck ends at the same ribs that start the glass.
 func rift_ribs [ lane: RaceLine ] -> vec2f

@@ -32,13 +32,13 @@ RaceLight IceShelf
     func dock [ rgb: vec3f, p: vec2f ] -> FragGLSL vec3f {
         vec3 c = rgb;
         float x = abs(p.x);
-        float y = p.y-75.;
+        float y = p.y-81.;
         float pitch = ubo.flight.w;
-        float span = pitch*3.66;
+        float span = 602.;
         float dx = p.x-ubo.flight.z;
         float focus = exp(-.00017*dx*dx);
-        float d = max(x-span,abs(y)-45.);
-        d = max(d,(x-span+abs(y)-19.)*.707);
+        float d = max(x-span,abs(y)-51.);
+        d = max(d,(x-span+abs(y)-25.)*.707);
         float aa = max(.55,fwidth(d));
         float a = 1.-smoothstep(-aa,aa,d);
         vec3 glow = ubo.tint.rgb*.69+vec3(.15,.21,.31);
@@ -50,18 +50,15 @@ RaceLight IceShelf
         float rim = exp(-.8*abs(d+1.2));
         glass += vec3(.34,.55,.73)*rim*(.65+.005*y);
         glass += vec3(.08,.17,.26)*exp(-.9*abs(y+39.));
-        float cell = mod(p.x+pitch*.5,pitch)-pitch*.5;
-        float s = dot(vec2(cell,y+14.)/vec2(55.,6.),
-                     vec2(cell,y+14.)/vec2(55.,6.));
-        if (x<span-32.) glass *= 1.-.69*exp(-s);
-        float led = abs(y+29.);
-        float strip = 1.-smoothstep(45.,48.,abs(dx));
+        float offset=p.x-ubo.strike.z;
+        float cell=mod(offset+pitch*.5,pitch)-pitch*.5;
+        bool car=offset>-.5*pitch && offset<3.5*pitch;
+        vec2 shade=vec2(cell,y+6.)/vec2(64.,7.);
+        if (car) glass*=1.-.69*exp(-dot(shade,shade));
+        float led = abs(y+42.);
+        float strip = 1.-smoothstep(52.,56.,abs(dx));
         glass += glow*focus*(exp(-.14*led)+.26*exp(-.044*led));
         glass += vec3(.88)*strip*(1.-smoothstep(1.,2.,led));
-        if (x<span-38.) {
-            float pip = length(vec2(cell,y+29.));
-            glass += vec3(.51,.7,.89)*(1.-smoothstep(1.2,2.6,pip));
-        }
         return mix(c,glass,a);
     }
 

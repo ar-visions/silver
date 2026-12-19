@@ -61,5 +61,5 @@ def export(factory, source):
                and not o.users_collection[0].name.startswith(("06", "07"))
                and "glazing joint" not in o.name]
     for obj in objects:
-        obj.modifiers[0].levels = 2
+        next(m for m in obj.modifiers if m.type == "SUBSURF").levels = 2
     subdivision.export(factory, "hornet", objects, add, fraction)

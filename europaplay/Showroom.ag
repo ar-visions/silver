@@ -1,8 +1,38 @@
 extend europaplay
 
 FINISHES : i32 [ 7 ]
-DOCK_PITCH : f32 [ 150.0 ]
+DOCK_PITCH : f32 [ 212.0 ]
+DOCK_FIRST : f32 [ -410.0 ]
+PAINT_LEFT : f32 [ 140.0 ]
+PAINT_STEP : f32 [ 56.0 ]
+RACE_X : f32 [ 465.0 ]
+RACE_Y : f32 [ 81.0 ]
 LIFT_SECONDS : f32 [ 0.23 ]
+
+func paint_file [] -> path
+    return path '{path.path_storage[ "europaplay" ]}/colors.txt'
+
+func valid_paints [ data: string ] -> bool
+    if [ data.count != CAR_COUNT ] return false
+    for [ i: i32 0, i < CAR_COUNT, i += 1 ]
+        if [ data[i] < '0' || data[i] >= '0' + FINISHES ] return false
+    return true
+
+func paint_slot [ x: f32, y: f32 ] -> i32
+    if [ y < 20 || y >= 66 ] return -1
+    t : (x + (y - 43)*0.25 - PAINT_LEFT)/PAINT_STEP
+    if [ t < 0 || t >= FINISHES ] return -1
+    return i32[ t ]
+
+func race_hit [ size: vec2f, p: vec2f ] -> bool
+    u : min[ size.x/1280.0, size.y/720.0 ]
+    if [ u <= 0 ] return false
+    y : (p.y - size.y)/u + RACE_Y
+    x : (p.x - size.x*0.5)/u - RACE_X + y*0.25
+    return abs[ y ] <= 34 && abs[ x ] <= 104
+
+func dock_x [ slot: i32 ] -> f32
+    return DOCK_FIRST + slot*DOCK_PITCH
 
 func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
     if [ slot == 0 ] return vec4f [ 0.9, 0.94, 1.0, studio ]
@@ -21,10 +51,10 @@ func dock_slot [ wide: f32, high: f32, x: f32, y: f32,
     chosen: i32 ] -> i32
     u : min[ wide / 1280.0, high / 720.0 ]
     if [ u <= 0.0 || y > high - 30*u ] return -1
-    t : (x - wide * 0.5) / (u * DOCK_PITCH) + FINISHES * 0.5
-    if [ t < 0 || t >= FINISHES ] return -1
+    t : ((x - wide*0.5)/u - DOCK_FIRST)/DOCK_PITCH + 0.5
+    if [ t < 0 || t >= CAR_COUNT ] return -1
     slot : i32 [ t ]
-    top : (slot == chosen) ? 176.0 : 120.0
+    top : (slot == chosen) ? 186.0 : 152.0
     if [ y < high - top*u ] return -1
     return slot
 
@@ -40,15 +70,19 @@ func turn_car [ yaw: f32, roll: f32, z: f32 ] -> mat4f
     return pose.rotate[ quatf [ vec4f [ 0.0, 1.0, 0.0, roll ] ] ]
 
 class DockCar
+    public body : RaceCar
     public coat : RosePaint
     public preview : Render
     public phase : f32
     public lift : f32
+    public painted : i32 [ -1 ]
 
-    func animate [ chosen: bool, dt: f32 ]
+    func animate [ chosen: bool, color: i32, dt: f32 ]
         goal : (chosen) ? 1.0 : 0.0
-        preview.skip = phase == goal
+        preview.skip = phase == goal && painted == color
         if [ preview.skip ] return
+        painted = color
+        coat.finish = finish_for[ body, color, 1.0 ]
         if [ phase < 0.0 ]
             phase = goal
         el [ chosen ]
@@ -76,7 +110,7 @@ class Showroom
     mutable active : RaceCar
     mutable sources : map Model[string] [ ]
 
-    # Share one geometry buffer across all nine views.
+    # The large car and its reflection share the same mesh.
     func share_car [ target: Render, paint: RosePaint ]
         source : mirror.models[ 0 ]
         shared : source.pipelines[ 0 ]
@@ -91,7 +125,7 @@ class Showroom
         target.models.push[ model ]
 
     func setup [ cv: Canvas, w: Window, host: element,
-        body: RaceCar, world: Texture ]
+        body: RaceCar, world: Texture, fleet: vec RaceCar ]
         active = body
         reflected = RosePaint [ vk: cv.vk, name: 'europa-car' ]
         copy : body.model[ w, reflected, showroom_mesh[ body.asset ] ]
@@ -112,38 +146,35 @@ class Showroom
         stage.owner = host
         w.element_targets[ 'showroom_{host.id}' ] = stage
         cars = vec DockCar []
-        for [ i: i32 0, i < FINISHES, i += 1 ]
+        for [ i: i32 0, i < CAR_COUNT, i += 1 ]
+            if [ !fleet[i] ]
+                fleet[i] = RaceCar [ asset: car_name[ i ] ]
+            car : fleet[i]
             paint : RosePaint [ vk: cv.vk, name: 'europa-car' ]
+            model : car.model[ w, paint, car.mesh ]
             tex : Render [ vk: cv.vk, w: w, width: 448, height: 252,
-                use_depth: true, tag: 'dock', models: vec Model [] ]
-            share_car[ tex, paint ]
+                use_depth: true, tag: 'dock', models: [ model ] ]
             tex.owner = host
             w.element_targets[ 'dock_{host.id}_{i}' ] = tex
-            cars.push[ DockCar [ coat: paint, preview: tex,
+            cars.push[ DockCar [ body: car, coat: paint, preview: tex,
                 phase: -1.0 ] ]
-        dock_cars[]
+            dock_camera[ car, paint ]
 
-    func dock_cars []
+    func dock_camera [ car: RaceCar, paint: RosePaint ]
         eye : vec3f [ -11.5, 5.9, 5.8 ]
         aim : vec3f [ 0.0, -0.39, 1.02 ]
         field : f32 0.38
-        if [ active.asset == 'hornet' ]
+        if [ car.asset == 'hornet' ]
             aim = vec3f [ 0, 0, 0.5 ]
             field = 0.455
-        el [ active.asset == 'scarab' ]
+        el [ car.asset == 'scarab' ]
             aim.z = 1.36
             field = 0.403
-        view : mat4f.look_at[ eye, aim, vec3f [ 0.0, 0.0, 1.0 ] ]
-        lens : studio_lens[ field, 1.777778 ]
-        for [ i: i32 0, i < FINISHES, i += 1 ]
-            item : cars[ i ]
-            item.coat.exhaust = active.exhaust[]
-            item.coat.jet_gap = active.jet_gap[]
-            item.coat.view = view
-            item.coat.proj = lens
-            item.coat.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
-            item.coat.finish = finish_for[ active, i, 1.0 ]
-            item.phase = -1.0
+        paint.exhaust = car.exhaust[]
+        paint.jet_gap = car.jet_gap[]
+        paint.view = mat4f.look_at[ eye, aim, vec3f [ 0, 0, 1 ] ]
+        paint.proj = studio_lens[ field, 1.777778 ]
+        paint.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
 
     func use_mesh [ target: Model ]
         source : mirror.models[ 0 ]
@@ -160,9 +191,6 @@ class Showroom
         mirror.models[ 0 ] = sources[ body.asset ]
         active = body
         use_mesh[ stage.models[ 1 ] ]
-        for [ item: DockCar ] in cars
-            use_mesh[ item.preview.models[ 0 ] ]
-        dock_cars[]
 
     func backdrop [ world: Texture ]
         base : stage.models[ 0 ]
@@ -217,7 +245,7 @@ class Showroom
         ice.tint = hero.finish
         ice.time = clock
         ice.strike = vec4f [ (game.io) ? 1.0 : 0.0,
-            (game.orbit) ? 1.0 : 0.0, 0, 0 ]
+            (game.orbit) ? 1.0 : 0.0, DOCK_FIRST, 0 ]
 
     func draw [ cv: Canvas, game: europaplay, wide: f32, high: f32 ]
         stage.skip = false
@@ -225,7 +253,7 @@ class Showroom
         display_car[ game, wide / high ]
         u : min[ wide / 1280.0, high / 720.0 ]
         dt : clamp[ game.show_time - last_time, 0.0, 0.1 ]
-        pos : (game.choice - FINISHES / 2) * DOCK_PITCH
+        pos : dock_x[ game.car_slot ]
         if [ last_time == 0.0 ] marker = pos
         marker += (pos - marker) * (1.0 - exp[ -19.0*dt ])
         last_time = game.show_time
@@ -234,13 +262,15 @@ class Showroom
         stage.update[]
         cv.draw_image[ stage.color, rect [ x: 0.0, y: 0.0,
             w: wide, h: high ] ]
-        for [ i: i32 0, i < FINISHES, i += 1 ]
+        for [ i: i32 0, i < CAR_COUNT, i += 1 ]
             item : cars[ i ]
-            item.animate[ i == game.choice, dt ]
-            x : wide * 0.5 + (i - FINISHES / 2) * DOCK_PITCH * u
+            item.animate[ i == game.car_slot, game.paint_for[ i ], dt ]
+            x : wide*0.5 + dock_x[ i ]*u
             x -= 5.4 * item.lift * u
-            y : high - (90.0 + 31.0*item.lift)*u
-            width : (143.0 + 96.0*item.lift)*u
+            y : high - (105.0 + 20.0*item.lift)*u
+            if [ i == SCARAB ] y -= 16*u
+            if [ i == VESPER ] y -= 11*u
+            width : (176.0 + 57.0*item.lift)*u
             height : width * 0.5625
             cv.draw_image[ item.preview.color,
                 rect [ x: x - width*0.5, y: y - height*0.5,
@@ -262,7 +292,17 @@ func check_showroom [ asset: string ] -> bool
 
 expect func t_dock [] -> bool
     for [ i: i32 0, i < FINISHES, i += 1 ]
-        x : 640.0 + (i - FINISHES / 2)*DOCK_PITCH
+        x : PAINT_LEFT + (i+0.5)*PAINT_STEP
+        if [ paint_slot[ x, 43 ] != i ] return false
+    if [ paint_slot[ 165, 100 ] >= 0 ] return false
+    if [ !valid_paints[ '3261' ] || valid_paints[ '3207' ]
+        || valid_paints[ '321' ] || valid_paints[ 'blue' ] ]
+        return false
+    screen : vec2f [ 1280, 720 ]
+    if [ !race_hit[ screen, vec2f [ 1105, 639 ] ]
+        || race_hit[ screen, vec2f [ 866, 639 ] ] ] return false
+    for [ i: i32 0, i < CAR_COUNT, i += 1 ]
+        x : 640.0 + dock_x[ i ]
         if [ dock_slot[ 1280, 720, x, 620, 3 ] != i ] return false
         if [ dock_slot[ 640, 360, x/2, 305, 3 ] != i ] return false
         if [ dock_slot[ 1920, 720, x+320, 620, 3 ] != i ]
@@ -270,5 +310,5 @@ expect func t_dock [] -> bool
     return dock_slot[ 1280, 720, 15, 640, 3 ] < 0
         && dock_slot[ 1280, 720, 640, 408, 3 ] < 0
         && dock_slot[ 1280, 720, 640, 712, 3 ] < 0
-        && dock_slot[ 1280, 720, 1090, 555, 3 ] < 0
-        && dock_slot[ 1280, 720, 1090, 555, 6 ] == 6
+        && dock_slot[ 1280, 720, 866, 555, 2 ] < 0
+        && dock_slot[ 1280, 720, 866, 555, 3 ] == 3

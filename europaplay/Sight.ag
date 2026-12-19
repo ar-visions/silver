@@ -1,8 +1,9 @@
 extend europaplay
 
-# Each tile covers 128 metres on world X and Y.
-TILE_M : f32 [ 128 ]
+# Each tile covers 64 metres on world X and Y.
+TILE_M : f32 [ 64 ]
 FAR_M : f32 [ 520 ]
+SPAN_INDICES : i32 [ 1024*6 ]
 
 struct IceTile
     centre : vec4f
@@ -15,9 +16,11 @@ class Sight
     public spans : vec i32
     public normal : Model
     public mirror : Model
+    mutable gridded : bool
 
     # Opaque quads can be reordered before the upload.
     func group [ mesh: IceMesh, grid: vec4f ]
+        gridded = true
         tiles = vec IceTile []
         spans = vec i32 []
         cols : i32 [ ceil[ 1/(grid.z*TILE_M) ] ]
@@ -51,12 +54,30 @@ class Sight
             memcpy[ @sorted[ k ], @ids[ i*6 ], 24 ]
             sizes[ bin ] += 6
         mesh.indices = sorted
+        measure[ mesh ]
+
+    # Consecutive quads keep the plasma layers in order.
+    func along [ mesh: IceMesh ]
+        gridded = false
+        tiles = vec IceTile []
+        spans = vec i32 []
+        ids : mesh.indices
+        for [ i: i32 0, i < ids.count, i += SPAN_INDICES ]
+            n : i32 [ min[ SPAN_INDICES, ids.count - i ] ]
+            p : mesh.position[ ids[ i + n/2 ] ]
+            tiles.push[ IceTile [ centre: vec4f [ p.x, p.y, p.z, 1 ],
+                first: i, count: n ] ]
+        measure[ mesh ]
+
+    func measure [ mesh: IceMesh ]
+        ids : mesh.indices
+        data : mesh.vertices
         for [ i: i32 0, i < tiles.count, i += 1 ]
             tile : tiles[ i ]
             high : f32 0
             end : tile.first + tile.count
             for [ j: i32 tile.first, j < end, j += 1 ]
-                k : sorted[ j ]*mesh.stride
+                k : ids[ j ]*mesh.stride
                 x : data[ k ] - tile.centre.x
                 y : data[ k+1 ] - tile.centre.y
                 z : data[ k+2 ] - tile.centre.z
@@ -74,9 +95,12 @@ class Sight
     func aim [ view: mat4f, below: mat4f, lens: mat4f ]
         spans.clear[]
         last : i32 -1
-        for [ tile: IceTile ] in tiles
+        # Grid rows follow world Y. Camera Z points back.
+        reverse : gridded && view.m[ 6 ] > 0
+        for [ i: i32 0, i < tiles.count, i += 1 ]
+            tile : tiles[ (reverse) ? tiles.count - 1 - i : i ]
             if [ !inside[ tile, view, lens ]
-                && !inside[ tile, below, lens ] ] continue
+                && (!mirror || !inside[ tile, below, lens ]) ] continue
             if [ last == tile.first ]
                 spans[ spans.count - 1 ] += tile.count
             el
@@ -85,11 +109,39 @@ class Sight
                 spans += tile.count
             last = tile.first + tile.count
         if [ !normal ] return
+        # Zero runs tells Trinity to draw the entire mesh.
+        active : (spans.count > 0) ? State.none : State.disable
+        normal.s.states = active
+        if [ mirror ] mirror.s.states = active
         normal.run_n = spans.count/3
         if [ mirror ] mirror.run_n = normal.run_n
         if [ !normal.run_n ] return
         normal.runs = @spans[ 0 ]
         if [ mirror ] mirror.runs = normal.runs
+
+expect func t_sight_order [] -> bool
+    mesh : IceMesh []
+    for [ i: i32 0, i < 3, i += 1 ]
+        z : (i == 1) ? FAR_M : -10.0
+        p : mesh.vertex[ vec3f [ 0, 0, z ], 0, 0 ]
+        q : mesh.vertex[ vec3f [ 1, 0, z ], 0, 0 ]
+        r : mesh.vertex[ vec3f [ 1, 1, z ], 0, 0 ]
+        s : mesh.vertex[ vec3f [ 0, 1, z ], 0, 0 ]
+        count : (i == 2) ? 6 : SPAN_INDICES
+        for [ j: i32 0, j < count, j += 6 ]
+            mesh.quad[ p, q, r, s ]
+    group : Sight []
+    group.along[ mesh ]
+    view : mat4f.identity[]
+    lens : mat4f.perspective[ 1.02, 16.0/9, 0.08, FAR_M ]
+    group.aim[ view, view, lens ]
+    runs : group.spans
+    if [ runs.count != 6 || runs[ 1 ] != 0
+        || runs[ 2 ] != SPAN_INDICES || runs[ 4 ] != 2*SPAN_INDICES
+        || runs[ 5 ] != 6 ] return false
+    away : view.translate[ vec3f [ 0, 0, FAR_M ] ]
+    group.aim[ away, view, lens ]
+    return group.spans.count == 0
 
 expect func t_sight [] -> bool
     field : IceField [ net: Canyon [], mesh: IceMesh [ stride: 8 ] ]
@@ -116,4 +168,9 @@ expect func t_sight [] -> bool
     for [ i: i32 2, i < cells.spans.count, i += 3 ]
         drawn += cells.spans[ i ]
     log 'At the start the camera draws {drawn/3} of {count/3} ice triangles, grouping elapsed {dt} microseconds'
-    return drawn > 0 && drawn*2 < count
+    if [ drawn <= 0 || drawn*2 >= count ] return false
+    back : mat4f.look_at[ at, eye, vec3f [ 0, 0, 1 ] ]
+    cells.aim[ back, back, lens ]
+    for [ i: i32 4, i < cells.spans.count, i += 3 ]
+        if [ cells.spans[ i ] >= cells.spans[ i - 3 ] ] return false
+    return cells.spans.count >= 6

@@ -66,6 +66,10 @@ in metres. Look to either side and overhead for the five leviathans.
 The return climbs through the ice to the same start line. The
 side rails keep the car on the track even during a jump.
 
+A lit arch casts a pool of light on the darker road about every
+63 m along track Y. Cyan arrows point ahead on both shoulders.
+Glowing amber arrows on the outside of each bend show where to turn.
+
 Rift is generated in [Rift.ag](../europaplay/Rift.ag). Its terrain
 and underwater scene are in [RiftView.ag](../europaplay/RiftView.ag).
 The Blender export commands below apply to the other courses.
@@ -542,9 +546,13 @@ each engine and uses 129,614 triangles, plus 8,234 for the ice
 reflection and 4 for screen effects. The second set of UV coordinates
 stores the fin and jet pivots in metres along local X and Y.
 
+In Blender's Edit Mode, edit the Hornet body on the positive X
+side. Mirror runs before subdivision. The nose top, side pods,
+outer skirts and spoiler top share the Marigold metallic clear coat.
+
 After a change to `Hornet/Hornet.blend` or `europatrack/hornet.py`,
-the launcher exports `hornet-showroom.glb` (2,502,208 triangles),
-`hornet.glb` (142,620) and `hornet-ice.glb` (12,782). Each pair of
+the launcher exports `hornet-showroom.glb` (2,468,480 triangles),
+`hornet.glb` (139,562) and `hornet-ice.glb` (12,792). Each pair of
 jets shares one oval opening. Their centres are 609.5 mm apart on
 local Z in the exported models. A change to the shared exporter
 `europatrack/subdivision.py` updates both Scarab and Hornet.

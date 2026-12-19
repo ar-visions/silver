@@ -487,6 +487,14 @@ class Render
                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ]
         recording = true
 
+    # Record a producer before the target's next draw.
+    public func before_draw [] -> handle
+        begin_record[]
+        if [ pass_open ]
+            vkCmdEndRenderPass[ vk_command_buffer ]
+            pass_open = false
+        return vk_command_buffer
+
     # clear inside this render's own batch: no submit, no wait
     public func clear_recorded [ c: vec4f ]
         if [ !color || !color.vk_image ] return
@@ -1446,6 +1454,8 @@ class vk_context
     # reads from another module land at shifted offsets past interns
     public func dev_handle [] -> handle
         return cast handle [ device ]
+    public func allocator_handle [] -> handle
+        return cast handle [ allocator ]
     public func queue_handle [] -> handle
         return cast handle [ queue ]
     public func pool_handle [] -> handle
@@ -3892,8 +3902,13 @@ class Pipeline
                                 offsets ]
         copies : u32 [ (instances > 1) ? instances : 1 ]
         if [ vbo.index ]
-            vkCmdBindIndexBuffer[ frame, vbo.index.vk_buffer, 0,
-                vbo.index_type[ ] ]
+            # The draw command and its indices may share a buffer.
+            if [ indirect && indirect.u_index ]
+                vkCmdBindIndexBuffer[ frame, indirect.vk_buffer, 0,
+                    VK_INDEX_TYPE_UINT32 ]
+            el
+                vkCmdBindIndexBuffer[ frame, vbo.index.vk_buffer, 0,
+                    vbo.index_type[ ] ]
             # a run of the indices (a count over 0), else them all
             if [ indirect ]
                 vkCmdDrawIndexedIndirect[ frame, indirect.vk_buffer,

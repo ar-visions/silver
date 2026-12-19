@@ -1,0 +1,26 @@
+#version 450
+layout(local_size_x=16,local_size_y=8) in;
+layout(push_constant) uniform Camera {
+    mat4 view;
+    vec4 lens;
+    ivec2 size;
+    uint groups, first;
+    uvec4 ends;
+} cam;
+layout(binding=4) uniform sampler2D image;
+layout(std430,binding=5) writeonly buffer Depths { float depth[]; };
+
+float farthest(ivec2 pixel) {
+    vec4 z = textureGather(image,vec2(pixel)/textureSize(image,0));
+    return max(max(z.x,z.y),max(z.z,z.w));
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 blocks = (cam.size+3)/4;
+    if (any(greaterThanEqual(p,blocks))) return;
+    ivec2 q = p*4+1;
+    float a = max(farthest(q),farthest(q+ivec2(2,0)));
+    float b = max(farthest(q+ivec2(0,2)),farthest(q+2));
+    // One empty pixel keeps the whole block open.
+    depth[p.y*blocks.x+p.x] = cam.lens.w/(max(a,b)+cam.lens.z);
+}

@@ -63,7 +63,7 @@ SeaPass SpeedBlur
         if (image.a>0. && span>.0001) {
             vec2 sweep=ray*(.28*span);
             vec2 size=vec2(textureSize(color,0));
-            float taps=clamp(ceil(.75*length(sweep*size)),1.,240.);
+            float taps=clamp(ceil(.75*length(sweep*size)),1.,96.);
             vec2 stepUV=sweep/taps;
             vec4 sum=vec4(0.);
             for (int i=0; i<int(taps); ++i) {
@@ -92,12 +92,13 @@ class TrackGlow
         layers.push[ target ]
         return target.color
 
-    func setup [ w: Window, host: element, scene: Render, car: Render ]
+    func setup [ w: Window, host: element, scene: Render, car: Render,
+        mask_scale: f32 ]
         layers = vec Render []
         mask : LampMask [ vk: w.vk, name: 'lamp-mask' ]
         pixels : Model [ w: w, vk: w.vk, s: mask, cull_none: true,
             samplers: map Au[string] [ 'color': scene.color ] ]
-        scale : scene.wscale*0.5
+        scale : mask_scale
         source : layer[ w, host, pixels, scale, true ]
         for [ i: i32 0, i < 4, i += 1 ]
             blur : Scatter [ vk: w.vk, name: 'leviathan-scatter' ]

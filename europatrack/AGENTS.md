@@ -1,5 +1,265 @@
 # Orion Europa track (Dec 15 2026)
 
+## Rift glass and joints (Dec 18 2026)
+
+1. CHECKED On the left ring at 1,145 m along track Y, moving
+   5 cm along Y changed green by 24 levels out of 255 at
+   the 99th percentile, down from 61 at 1280 × 720 pixels.
+2. CHECKED At 1,121 m along track Y, the lamp pulse changed
+   green by up to 57 levels out of 255 on the left glass
+   and 52 on the right, up from 14 on each side.
+3. CHECKED Glass with average tint now passes 78% of light
+   straight through and 56% at 75.5° from the surface normal.
+4. CHECKED Scratches vary from 11 cm to 2.72 m along track Y.
+   Returning to the same light and view at 991 m along Y
+   restored every pixel. Checked the race at 281 km/h.
+5. FIXED A call to seed before its definition stopped the
+   game during reload. Debug and release both opened Rift.
+   Default, Canyon and Classic each passed all 105 tests.
+
+## Rift tunnel bars and wall shocks (Dec 18 2026)
+
+1. CHECKED Cyan and amber bars on Rift's rings doubled along
+   track Y from 96 to 192 mm and from 42.24 to 84.48 mm.
+   At 991 m along track Y the inner cyan bar on the left
+   went from 2.2 to 4.3 pixels across image X at 1280 × 720.
+2. FIXED The car flashed on the wrong side after a U-turn or
+   a hit from outside the rail. The car and the road now
+   remember their own sides of the impact for 0.32 s.
+   At 50 m/s along track Y, the rebound still leaves 42 m/s
+   in either direction. All 16 contact cases passed.
+3. CHECKED Both sides in 12 impacts on Rift and 8 on Coil.
+   Reflections on ice matched all four cars on both sides.
+   Default, Canyon and Classic each passed 105 of 105 tests.
+
+## Europa engines (Dec 18 2026)
+
+1. CHECKED the original game was silent from rest to 101 m/s.
+2. DONE Three new 48 kHz stereo loops for motor, turbine and jets.
+   Speed sets the pulse rate, load changes the tone and the
+   turbine coasts on lift-off. No samples from Orion or the two
+   reference files. Measured 6.5 to 8.5 Hz in the Racer excerpt.
+3. CHECKED Scarab lifted at 52 m/s. After 0.19 s of drift, back
+   on the throttle, the boost had 0.805 s left. Its pulse went
+   from 7.0 to 8.2 Hz. Hornet reached 10.4 Hz on lap three.
+   All four cars played with no clipping in three test drives.
+4. CHECKED Pause, mute, finish and selection fell silent.
+   Half volume cut the level by 6 dB. Restart restored idle.
+5. FIXED Silver clamp now reads the inherited volume field's
+   value type. Compiler ABI 6. Spectra joins its mixer before
+   unload. The debugger showed a normal exit on the same drive.
+6. CHECKED Spectra tests passed. Europa passed all 100 tests
+   in each of the default, Canyon and Classic configurations.
+   Captured the Linux game output privately. No speaker test.
+7. CHECKED The oscillating turbine now plays at quarter gain
+   throughout the race. Scarab's idle measured 24.9% of its
+   earlier gain and 140 Hz instead of 280 Hz. The motor and
+   exhaust levels stayed within 0.01 dB of their old levels.
+8. CHECKED The pitch multiplier rises from 0.5 to 2 at 117 m/s,
+   the first lap's 78 m/s cruise times the arrow factor of 1.5.
+   On the second pad at 130 m/s the tone rose from 824 Hz to
+   1,653 Hz in matching drives. Neither clipped. All 100 tests
+   passed in each of the three game configurations.
+9. CHECKED Scarab's motor climbed from 60 to 275 Hz instead of
+   60 to 114 Hz on the same drive at 130 m/s. It follows speed,
+   thrust and boost. Hornet reached 281 Hz with manual turbo.
+10. CHECKED Filtered stereo white noise replaced the exhaust
+    whistle. The 323 to 333 Hz band fell from 43.4% to 1.3%
+    of its mono signal power. The turbine is unchanged.
+11. CHECKED No clipping or short writes on the two Linux drives.
+    Drift, manual turbo and both speed pads changed the sound.
+    Default, Canyon and Classic each passed 100 of 100 tests.
+12. CHECKED Replaced the bright roar, fast pulse and hiss with
+    three original loops. On the same two pads the drive fell
+    from -20.3 to -27.0 LUFS. Energy above 1 kHz on the second
+    pad fell from 21% to 0.33%. The strongest tone was 79 Hz.
+13. FIXED The software mixer stepped between volume levels in
+    one sample. It now ramps both channels over one block.
+    At 48 kHz the 1,024 samples take 21 ms. The largest jump in
+    sample slope in the debug test fell from -30 to -72 dBFS.
+14. CHECKED Spectra passed. Each of the three Europa runs passed
+    all 100 tests. Captured Scarab on two pads and in a drift,
+    then Hornet on lap three at 142.5 m/s with turbo. No clipped
+    samples or short writes. Tested through Linux audio capture.
+15. CHECKED Speed and yaw rate drive the turn sound. The car's
+    share of metal blends two stereo loops. At about 64 m/s,
+    no shocks in matching turns at track X 1.2 m on plasma
+    and 16.8 m on metal. Surface sounds stop in the air.
+16. CHECKED Landing on plasma played a low impact at 2.1 s.
+    Strength follows closing speed along Z relative to the road.
+    Landing at track X 16.4 m on metal did not play it.
+17. CHECKED Space at rest and again in midair gave one jump.
+    One copy of the rising hop measured at 1.30 s in the mix.
+18. CHECKED The charge rises in the last 0.4 s approaching an
+    unused arrow. The first pad still fired at track Y 18 m.
+    Tested braking, steering away, an already spent arrow,
+    missing the pad laterally and jumping over it.
+19. FIXED The jump test left race mode enabled for the car
+    selector. Restored the previous mode. All 102 tests passed
+    in each of the default, Canyon and Classic configurations.
+20. CHECKED Eight dry sources in the plasma sound. Rebuilding
+    from the generator matched the installed WAV byte for byte.
+21. CHECKED Crackling High Voltage #4 on plasma. Pitch follows
+    turn rate. At 64 m/s the sound above 2 kHz was 24 dB louder
+    on plasma than metal. Both turns cleared the barriers.
+    All 103 tests passed in the default configuration.
+22. CHECKED The first wind-up starts on approach. All 44
+    Orbit pads triggered once on a valid pass and stayed
+    silent on a miss. Accelerating from the grid gave
+    0.35 s between the charge and the first boost.
+23. CHECKED Steady Air #2 replaces the high voltage loop.
+    The 8 s loop crossed two seams in 11.6 s at 1.5 times
+    normal pitch. Checked the join at four playback rates.
+24. CHECKED Impact With Plasma #4 runs on entering laps two
+    and three. The grid and finish do not trigger it.
+    All 103 Europa checks passed in the module alone.
+25. CHECKED Detonation From Distance #3 fades from 0.55 s
+    to 0.80 s. A scrape lasting 120 physics steps gave one
+    sound. A separate hit played it again.
+26. CHECKED All 104 Europa tests passed in each of Default,
+    Canyon and Classic. The compiled mixer played one boost,
+    one wall hit and one lap cue in a 9.28 s scripted test.
+    Peak was -9.53 dBFS. At 78 m/s the turn sound rose from
+    528 Hz to 662 Hz on the tighter bend. No clipping.
+    The final windowed drive remains unverified.
+27. CHECKED Jet Idle #4 replaces Steady Air on plasma only.
+    Matched the previous 8 s loop's level within 0.01 dB.
+    Checked the join at four playback rates. At 78 m/s the
+    mixer gave 341 Hz on the gentle turn and 471 Hz on the
+    tight turn. Neither recording clipped. All 104 module
+    tests passed in Default, Canyon and Classic.
+28. CHECKED Lift-off slides raise the Jet Idle plasma pitch
+    by up to six semitones. At 78 m/s the recorded turn rose
+    from 477 Hz to 659 Hz. After throttle returned, pitch was
+    within 1% of normal in 0.27 s. The filter matched at 30,
+    60 and 120 frames per second. All three runs passed 104
+    tests each. Silver reported a product link error. The
+    link pointed to the tested library. The game was running,
+    so the open session and a build retry remain unchecked.
+29. CHECKED Low-frequency sci-fi #2 replaces Jet Idle on plasma.
+    Raised the source by one octave and matched its level to
+    Jet Idle. At 78 m/s the mixer played the base tone at
+    76 Hz on a gentle turn, 105 Hz on a tight turn and 148 Hz
+    sliding off throttle. Checked the loop at five speeds.
+    The first capture stopped early. Both full clips passed
+    on retry. All three configurations passed 104 tests each.
+30. CHECKED Pure stereo white noise replaces the plasma drone.
+    Matched the tight turn at -32.5 LUFS by lowering the noise
+    by 2.7 dB. The slide still changes playback speed, but
+    white noise has no clear pitch. Both mixer recordings had
+    zero clipped samples. All three runs passed 104 tests each.
+31. CHECKED Crackling Plasma Arc #2 loops over 4.8 s. The
+    200 Hz tone rose to 319 Hz on a full turn and 452 Hz on
+    lift-off. The tight turn matched white noise at -32.5 LUFS.
+    Both mixer clips had zero clipped samples.
+32. CHECKED Detonation From Distance #4 plays for 0.8 s at
+    the lava surface, 0.09 m on world Z. All 54 misses cued
+    once and all 36 successful jumps stayed clear. The engine
+    had faded to silence before the hull reached the lava.
+33. CHECKED Powerful Rocket Boost #4 fades over the 1.65 s
+    purple boost. The regular arrow mix was unchanged. The
+    purple recording matched the expected swap within two
+    sample values out of 32,768. Tested all 44 Orbit pads.
+34. CHECKED Restored the exact 8 s Jet Idle #4 plasma loop.
+    At 78 m/s the turn rose from 477 Hz to 659 Hz on lift-off.
+    The slide, lava and arrow clips had no clipped samples.
+    All 104 tests passed in Default, Canyon and Classic.
+35. CHECKED Plasma now starts at 1.00 times the recorded speed
+    instead of 0.70. A full turn reaches 2.28 times and a full
+    slide 3.23 times. Pitch rose 43% in both directions. No
+    clipping in either mixer recording. All three game
+    configurations passed 104 tests each.
+36. CHECKED Jet Idle now starts at 1.2 times recorded speed,
+    reaches 1.4 in a full turn and 1.98 on full lift-off.
+    At 78 m/s the plasma gain fell 30% in turns and slides.
+    Metal gain was unchanged. Both mixer recordings had zero
+    clipped samples. All three configurations passed 104 tests.
+
+## Europa static visibility (Dec 18 2026)
+
+1. CHECKED 64 regions along track Y for each standard track.
+   The two routes share the approach and the return. The bake
+   excludes moving objects and stores each winning triangle
+   once per region and view.
+2. CHECKED europatrack/pvs on the RTX 3060. With three views
+   per region at 256 by 144 pixels, the four files total
+   1,752,810 bytes. Baking each took 50 to 596 ms after
+   generating the original meshes and starting OpenGL.
+3. CHECKED 4,608 independent views for each of two sweeps.
+   The saved lists alone miss scenery. The GPU depth check
+   and final triangle selection matched every tested pixel
+   for triangle ID and depth after loading the lists.
+4. CHECKED Coil walls in 384 independent main views. With
+   five positions and three lateral cameras per region, the
+   original 746,075 triangles averaged 33,744 after checking
+   depth and 12,745 after keeping the visible triangles.
+5. DONE The installed game reads 64 RGNV regions for Coil,
+   Caldera and Rift. The three files total 3,670,345 bytes.
+   Orbit and the moving scenery stay on the old path.
+6. FIXED The plasma shared a list with static scenery.
+   Caldera's reflected lava needs the colors of earlier
+   layers. Only solid banks and frames hide its reflection.
+7. CHECKED The 192 game views at 1024 by 576 pixels matched
+   with RGNV on and off. Both canyon reflections followed
+   the main region while driving. Orbit used neither list.
+   Default, Canyon and Classic passed 105 of 105 tests each.
+8. CHECKED 4,481 frame intervals on the RTX 3060, with
+   another game running. At 2560 by 1440 pixels the mean
+   frame time fell from 14.22 to 12.64 ms on Coil, 13.86
+   to 13.38 ms on Caldera and 11.94 to 11.61 ms on Rift.
+   Eight positions per track. Some views were slower.
+9. CHECKED 30 more views at 1024 by 768 pixels and 30 at
+   1024 by 1024 pixels. All matched the original renderer.
+
+## EuropaPlay at 2560 by 1440 pixels (Dec 18 2026)
+
+1. CHECKED 11 views on the RTX 3060. The 4096 by 2304 pixel
+   scene cost 16.57 ms on Coil. With Hornet boost the wake
+   alone took 10.89 ms. Ten views ran below 60 fps.
+2. CHECKED the separate 1280 by 720 pixel wake. Coil reached
+   69 fps. In seven images at most 0.02% of pixels changed by
+   more than 10 levels out of 255 in any colour channel.
+3. CHECKED the 3072 by 1728 pixel scene still exceeds screen
+   width and height by 20%. The car uses up to two samples on
+   each scene axis. Shading the road before the walls cut wall
+   time at the tunnel entrance from 4.41 to 2.62 ms. Keeping
+   the same boost streak length with up to 96 samples cut
+   motion blur from 2.39 to 1.19 ms.
+4. CHECKED the 720p image matched after changing to 1440p,
+   1080p and back. Pause and camera return matched exactly.
+5. CHECKED the first 69 locations. At 1700 m along track Y
+   the Hornet at full boost averaged 58.9 fps. Drawing the
+   nearer rows of ice first in 64 m squares on world X and Y
+   brought it to 74.1 fps in the repeat at that location.
+6. CHECKED the repeat at 95 m/s every 100 m along track Y.
+   The slowest of 69 locations averaged 69.0 fps. Five of
+   3311 frame intervals exceeded 16.67 ms. In 11 matched
+   views mean GPU time fell from 19.86 to 7.74 ms per frame.
+7. CHECKED seven short drives. All 1466 measured intervals
+   finished in under 16.67 ms in the hidden game. All 100
+   tests passed in standard, canyon and classic.
+
+## Race drawing time (Dec 18 2026)
+
+1. CHECKED the live Rift race and 15 fixed views across
+   Coil, Rift, Caldera and Orbit. At 1280 by 720 pixels
+   the jet wake took 2.79 ms on Coil at 78 m/s.
+2. CHECKED the wake now takes 1.60 ms on Coil. Tunnel walls
+   fell from 4.68 to 2.37 ms and the reflection from 1.79 to
+   0.97 ms. The open Coil sky fell from 0.33 to 0.07 ms.
+3. CHECKED 15 views at 1280 by 720 pixels. Mean GPU time
+   fell from 7.88 to 5.30 ms per frame, 5.44 ms on repeat.
+   Six views at 1920 by 1080 pixels fell from 14.94 to
+   10.65 ms per frame, 10.86 ms on repeat. In 13 image pairs
+   the wake pattern and ice shading changed by 0.22 to 0.49
+   levels out of 255 per colour channel on average.
+4. CHECKED pause stopped all 120 redraws per second. Drawing
+   after the camera moved fixed the last step back to chase.
+   All three paused chase images matched. Resume reached
+   120 frames per second. Restart and showroom return passed.
+5. CHECKED 99 of 99 tests and moving races in each of the
+   standard, canyon and classic modes on the RTX 3060.
+
 ## Hornet in EuropaPlay (Dec 18 2026)
 
 1. CHECKED all four jet centres in the showroom, race and
@@ -27,6 +287,17 @@
    lower green levels out of 255 averaged 113 and 104 at
    idle, 204 and 200 on throttle and 227 and 232 on boost.
    Reset restored 113 and 104. All three modes passed 98/98.
+
+## Europa tunnel lighting (Dec 18 2026)
+
+1. CHECKED At 2,012 m along track Y, median road brightness
+   fell from 48 to 20, 85 to 31 and 63 to 25 out of 255
+   across the three laps. At the lit arch, brightness went
+   from 35 to 61 out of 255 in 1.2 seconds.
+2. CHECKED The glow beside the amber bend arrows rose from
+   41 to 88 out of 255. Checked cyan forward arrows on both
+   sides, all three driving cameras and a run at 280 km/h.
+   All 98 checks passed in each of the three launch modes.
 
 ## Lap speeds and extension rumble (Dec 18 2026)
 
@@ -108,6 +379,41 @@
    separately from the lens taper at a fork. It keeps the
    2 mm tolerance. All 90 checks passed in each of the
    three launch modes. All nine lap tests had no rail hits.
+4. CHECKED Amber signs and the light they cast on the car
+   share a five-sign cycle. The peak moved one sign every
+   125 ms at all seven steps across Rift's finish line.
+   Adjacent tunnel signs also peaked 125 ms apart.
+5. CHECKED Reflective arrow faces at track Y 4,080 m on
+   Rift. The closest sign ranged from 125 to 226 out of
+   255 in brightness. Pause and the speed pad matched
+   pixel for pixel. All 104 checks passed in three modes.
+6. CHECKED The clear coat on Hornet's upper nose, sides
+   and tail at six angles and in three driving cameras.
+   The game preview reached 60 frames per second.
+
+## Europa car dock (Dec 18 2026)
+
+1. CHECKED All four cars share the dock. A click selects
+   a car. Its preview lifts over 0.23 s.
+2. CHECKED Seven paints at the upper left. Hover keeps
+   the selection. A and D still cycle through the colors.
+3. CHECKED Each car kept its own color on relaunch.
+   The app saves all four choices in its colors.txt.
+4. CHECKED Race and Enter both start the selected car.
+   Dragging off Race before release cancels the click.
+5. CHECKED COLOR and CAR at 1280 by 720 and 960 by 540
+   pixels. The shortcut letters are gone.
+6. CHECKED Two simulated builds on successive frames
+   started one reload. All 97 values survived a 7 ms
+   switch. One debug exit timed out after 25 s. Both
+   repeat tests closed in 0.26 s.
+7. CHECKED Rift's steel moved down 579 mm on road Z.
+   The smallest gap at ten samples on the dive and
+   ascent went from 430.5 mm of overlap to 148.5 mm
+   of clearance. The side markers stayed in place.
+   At 265 m depth the green strip on the left grew
+   from 11 to 30 pixels on screen Y at 1280 by 720.
+   All 105 checks passed in each of three modes.
 
 ## Europa lift-off drift (Dec 18 2026)
 
@@ -996,6 +1302,15 @@ Reference for both the glass and the ice
 1. IN PROGRESS Integrate both jets and the road glow in one
    ray march. Wrap a curved saucer around the lower hull.
    Favour the sides and follow the force from the plasma.
+2. CHECKED All four cars use triple the jet pattern speed.
+   Travel along each plume went from 3.3 to 9.9 noise
+   cells per second at idle and from 6.5 to 19.5 at full
+   throttle. The plume shape matched at equal travel
+   during boost, slide and full throttle. Pause held.
+3. CHECKED Lift-off after 60 seconds no longer sends the
+   pattern backwards. It moved out 1.17 noise cells over
+   the next 66.7 ms. The game held 60 frames per second.
+   All 105 checks passed in each of three launch modes.
 
 ## EuropaPlay — plasma beside the car (Dec 17 2026)
 

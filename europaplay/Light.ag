@@ -32,6 +32,12 @@ ModelViewProject RaceLight
         return .905+.095*sin(.48*y-5.5*ubo.time);
     }
 
+    # Five divides both Rift's 200 and Orbit's 505 bays.
+    func sign_glow [ id: float ] -> FragGLSL float {
+        float age=mod(8.*ubo.time-id+1.5,5.)-1.5;
+        return 1.-.88*smoothstep(0.,3.,max(age,-2.*age));
+    }
+
     func car_light [ pos: vec3f, c: vec3f ] -> FragGLSL vec3f {
         vec3 car=(inverse(ubo.model)*vec4(pos,1.)).xyz;
         vec2 xy=car.xy/vec2(2.,2.93);
@@ -94,6 +100,13 @@ ModelViewProject RaceLight
         return smoothstep(.03,.98,beat);
     }
 
+    # One powered collar every third glass panel.
+    func arch_pool [ bay: float ] -> FragGLSL float {
+        float rib=3.*floor(bay/3.+.5);
+        float d=bay-rib;
+        return exp(-4.15*d*d)*(.36+.64*arch_pulse(rib));
+    }
+
     func orbit_neon [ bay: float ] -> FragGLSL vec3f {
         vec3 blue=vec3(.015,.28,1.);
         vec3 yellow=vec3(1.,.68,.012);
@@ -122,10 +135,32 @@ ModelViewProject RaceLight
             mix(seed(a+vec2(0,1)),seed(a+1.),f.x),f.y);
     }
 
+    func plasma_wisp [ p: vec2f ] -> FragGLSL float {
+        return noise(p*.46-vec2(.6,.9)*ubo.time);
+    }
+
     func filtered_noise [ p: vec2f ] -> FragGLSL float {
         vec2 width=fwidth(p);
         float fade=smoothstep(.24,1.,max(width.x,width.y));
         return mix(noise(p),.5,fade);
+    }
+
+    func prism_grain [ p: vec2f, width: vec2f, ray: vec3f ]
+        -> FragGLSL float {
+        vec2 grid=p*31.;
+        vec2 stepXY=vec2(1.,1.73205);
+        vec2 a=mod(grid,stepXY)-.5*stepXY;
+        vec2 b=mod(grid+.5*stepXY,stepXY)-.5*stepXY;
+        vec2 q=dot(a,a)<dot(b,b) ? a : b;
+        float size=max(width.x,width.y)*31.;
+        float show=1.-smoothstep(.15,.62,size);
+        float edge=max(abs(q.x),dot(abs(q),vec2(.5,.866)));
+        float seal=smoothstep(.405-.26*size,.49+.26*size,edge);
+        vec2 axis=normalize(vec2(.5,.866)+.72*ray.xy);
+        float facet=dot(q,axis)*sign(q.x);
+        vec2 cell=round(2.*(grid-q)/stepXY);
+        float jitter=fract(dot(cell,vec2(.38197,.20711)))-.5;
+        return show*(.23*facet-.13*seal+.09*jitter+.026);
     }
 
     # Return height and both slopes of the filtered grain.
@@ -548,7 +583,7 @@ RaceLight RosePaint
     }
 
     func fixtures [ rail: vec4f, strip: vec4f, face: vec3f,
-        ray: vec3f ] -> FragGLSL vec3f {
+        ray: vec3f, power: float ] -> FragGLSL vec3f {
         vec3 red=vec3(1.,.022,.048);
         vec3 blue=vec3(.01,.66,1.);
         vec3 amber=vec3(1.,.405,.012);
@@ -557,9 +592,10 @@ RaceLight RosePaint
         if (wall!=0) {
             vec3 lamp=blue*.76;
             if (wall==1 || wall==5) lamp=red*1.35;
-            if (wall==4 || wall==9) lamp=amber*2.8;
+            if (wall<0) lamp=amber*2.8;
             if (wall==8) lamp=amber*1.12;
             glow=spill(rail,lamp,900.,face,ray);
+            if (wall<0) glow*=power;
         }
         int deck=int(strip.w);
         if (deck==1 || deck==3) {
@@ -737,6 +773,21 @@ RaceLight RosePaint
                 c+=sqrt(paint)*(.14*sky+.26*edge+.21*roof)*spec;
                 c+=vec3(.48,.69,.9)*rim;
                 c+=gleam*(.52+.46*rim)*spec;
+                if (ubo.jet_gap>0. && coat.y<.2) {
+                    float top=smoothstep(.08,.6,base.z);
+                    float w=.016+.55*blur;
+                    float ridge=clouds(5.*h.xy)-.5;
+                    float rise=h.z-.23+.13*h.x-.29*ridge;
+                    float air=smoothstep(-w,w,rise);
+                    float strip=h.z-.69+.28*h.x-.12*h.y-.08*ridge;
+                    float light=exp(-abs(strip)/(.04+w));
+                    float glint=exp(-abs(rise)/w);
+                    vec3 tint=mix(vec3(.06,.13,.21),
+                        vec3(.31,.51,.71),air);
+                    vec3 lacquer=c*(.62+.24*air)+tint*(.16+.35*rim);
+                    lacquer+=vec3(.72,.89,1.)*(.33*glint+.58*light);
+                    c=mix(c,lacquer,top);
+                }
             }
         } else {
             c += vec3(1.,.72,.61)*pow(key,36.)*spec;
@@ -771,8 +822,11 @@ RaceLight RosePaint
         if (ubo.flare.w>0.) {
             vec3 rail=vec3(0.), local=vec3(0.);
             for (int i=0; i<4; ++i) {
-                rail+=fixtures(ubo.rail_left[i],ubo.deck_left[i],n,h);
-                rail+=fixtures(ubo.rail_right[i],ubo.deck_right[i],n,h);
+                vec4 left=ubo.rail_left[i],right=ubo.rail_right[i];
+                rail+=fixtures(left,ubo.deck_left[i],n,h,
+                    sign_glow(-left.w));
+                rail+=fixtures(right,ubo.deck_right[i],n,h,
+                    sign_glow(-right.w));
                 vec4 arch=ubo.arches[i];
                 if (ubo.strike.z>1.5 && arch.w>0.) {
                     vec3 lamp;
@@ -1046,7 +1100,7 @@ class RaceCar
         return Model [ vk: w.vk, w: w, s: paint, id: source,
             samplers: maps, cull_none: true ]
 
-    func frame [ camera: mat4f ] -> vec4f
+    func frame [ camera: mat4f, scale: f32 ] -> vec4f
         box : mesh.accessors[ 0 ]
         lo : vec2f [ 1, 1 ]
         hi : vec2f [ -1, -1 ]
@@ -1060,10 +1114,11 @@ class RaceCar
             lo.y = min[ lo.y, p.y/p.w ]
             hi.x = max[ hi.x, p.x/p.w ]
             hi.y = max[ hi.y, p.y/p.w ]
-        # Leave 1% clear at each edge of the car image.
+        # RoseBody reads two samples along each scene axis.
+        span : 0.98/scale
         return vec4f [ (lo.x+hi.x)*0.5, (lo.y+hi.y)*0.5,
-            1.96/max[ 0.4, hi.x - lo.x ],
-            1.96/max[ 0.4, hi.y - lo.y ] ]
+            1.96/max[ span, hi.x - lo.x ],
+            1.96/max[ span, hi.y - lo.y ] ]
 
 expect func t_fin_turn [] -> bool
     level : fin_turn[ 0, 0 ]
@@ -1147,8 +1202,11 @@ func check_vehicle [ car: RaceCar ] -> bool
     lens.m[ 5 ] = 0.0 - lens.m[ 5 ]
     pose : mat4f.identity[].scale[ car.race_scale[] ]
     camera : lens.mul[ view ].mul[ pose ]
-    crop : car.frame[ camera ]
+    crop : car.frame[ camera, 1.6 ]
     if [ crop.z < 3 || crop.w < 3 ] return false
+    full : car.frame[ camera, 1.2 ]
+    if [ abs[ full.z - 2.4 ] > 0.001 || abs[ full.w - 2.4 ] > 0.001
+        || full.x != crop.x || full.y != crop.y ] return false
     tip : camera.mul_v4[ vec4f [ box.max.x, box.min.y, box.max.z, 1 ] ]
     return abs[ (tip.x/tip.w - crop.x)*crop.z ] < 1
         && abs[ (tip.y/tip.w - crop.y)*crop.w ] < 1

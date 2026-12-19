@@ -20,14 +20,25 @@ RaceLight Fittings
 Fittings ScreenGlass
     attrib color : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ rgba8 ] ]
-    # Fine arcs of wear in metres along and around the pane.
-    func abrasion [ p: vec2f, k: float ] -> FragGLSL float {
-        vec2 q=fract(p)-.5;
-        float bend=.54*(k-.5);
-        float cut=q.y+bend*(q.x+.64*q.x*q.x)+.43*(k-.5);
-        float w=max(.009,fwidth(p.y)+abs(bend)*fwidth(p.x));
-        float mark=exp(-abs(cut)*2.3/w)*(.035/w);
-        return mark*smoothstep(.46,.94,k)*(1.-4.*q.x*q.x);
+    # Each scratch can cross into the adjoining cells.
+    func abrasion [ p: vec2f, corner: vec2f, k: float ]
+        -> FragGLSL float {
+        vec2 local=fract(p);
+        vec2 pixel=fwidth(p);
+        vec4 r=fract(k*vec4(31.73,97.23,11.7,54.13));
+        vec2 q=local-corner-(r.xy-.5)*vec2(.7,.98);
+        float span=.07+.57*r.z*r.z;
+        float t=q.x/span;
+        float tilt=.56*(r.w-.5);
+        float bow=.22*(fract(k*17.3)-.5);
+        float cut=q.y-t*(tilt+bow*t);
+        float size=pixel.y+pixel.x*abs(tilt+2.*bow*t)/span;
+        float w=.026+.68*size;
+        float mark=.09*exp(-cut*cut/(w*w))/w;
+        mark*=1.-smoothstep(.27,.72,size);
+        mark*=1.-smoothstep(.34,.5,abs(q.y));
+        mark*=1.-smoothstep(.31,1.,abs(t));
+        return mark*smoothstep(.09,.82,k);
     }
 
     func fragment [] -> GLSL none {
@@ -44,7 +55,10 @@ Fittings ScreenGlass
             float radius=length(part);
             float pitch=ubo.sizes.z, halfBay=.5*pitch;
             vec2 p=uv*vec2(pitch,radius);
-            vec2 slip=.19*drift/sqrt(1.31+facing*facing);
+            float cosine=clamp(facing,0.,1.);
+            // Glass has a refractive index of 1.5 here.
+            float refractScale=inversesqrt(1.25+cosine*cosine);
+            vec2 slip=.19*drift*refractScale;
             float seam=pitch*abs(fract(uv.x+.5)-.5);
             float outer=abs(mod(p.x+slip.x+halfBay,pitch)-halfBay);
             float band=abs(uv.y)>1.75 ? 2.72*radius : 10.6;
@@ -52,19 +66,26 @@ Fittings ScreenGlass
             float lip=abs(abs(p.y+slip.y)-band);
             float pixel=.5*fwidth(p.x);
             float aa=clamp(pixel,.009,.18);
-            float detail=1.-smoothstep(.13,.85,pixel);
+            float detail=1.-smoothstep(.09,.63,pixel);
+            float lining=mod(round(uv.x),3.)<.5 ? 1. : .38;
+            detail*=mix(lining,1.,smoothstep(.9,1.7,seam));
             float joint=min(abs(seam-.72),rim);
             float seal=detail*exp(-joint/(aa+.025));
             float twin=detail*exp(-min(abs(outer-.79),lip)/(.016+aa));
             float coat=clouds(p*vec2(.48,1.24));
-            vec2 rub=p*vec2(.54,5.4);
-            vec2 hair=vec2(p.x,p.y+.41*p.x)*vec2(1.3,12.);
-            float scuff=abrasion(rub,seed(floor(rub)));
-            scuff+=abrasion(hair,seed(floor(hair)));
+            vec2 rub=p*vec2(.47,4.8);
+            vec2 hair=vec2(p.x,p.y+.31*p.x)*vec2(1.22,8.9);
+            float scuff=0.;
+            for (int i=0;i<4;i++) {
+                vec2 c=vec2(i&1,i>>1);
+                scuff+=abrasion(rub,c,seed(floor(rub)+c));
+                scuff+=abrasion(hair,c,seed(floor(hair)+c));
+            }
+            scuff*=smoothstep(.14,.55,coat);
             float frost=smoothstep(.54,.84,coat)*(.42+.58*seal);
             float near=1.-smoothstep(20.,76.,length(v));
-            float wear=(scuff*(.22+coat)+frost*.64)*near;
-            float glint=pow(1.-clamp(facing,0.,1.),3.);
+            float wear=(scuff*(.28+coat)+frost*.54)*near;
+            float glint=.04+.96*pow(1.-cosine,5.);
             float sn=sin(uv.y), cs=cos(uv.y);
             float rx=drift.y*cs-facing*sn;
             float rz=-facing*cs-drift.y*sn;
@@ -83,14 +104,24 @@ Fittings ScreenGlass
             float arch=p.x+drift.x*bounce;
             float echo=abs(mod(arch+halfBay,pitch)-halfBay);
             float blur=.18+.018*bounce;
-            vec3 c=road*exp(-.037*path)*(.24+.58*glint);
-            c*=step(height*rz,0.);
+            road*=step(height*rz,0.)*exp(-.037*path);
+            vec3 c=road*(.24+.58*glint);
             float bay=round(arch/pitch);
             float power=mod(bay,3.)<.5 ? .13+.59*arch_pulse(bay) : .1;
             c+=vec3(.22,.53,.66)*exp(-echo/blur-.025*bounce)*power;
             c+=vec3(.24,.68,.85)*(.044+.21*glint+.37*twin);
-            c+=vec3(.61,.89,1.)*wear*(.38+.5*glint);
-            float shade=.07+.31*seal+.18*glint+.32*wear;
+            float pool=arch_pool(uv.x);
+            float shine=power*exp(-echo/(2.4*blur)-.008*bounce);
+            float spark=.32+.6*glint+.84*pool+1.9*shine;
+            c+=wear*(vec3(.64,.88,1.)*spark+.74*road);
+            float depth=.17+.07*coat+1.65*wear+.44*seal;
+            float shade=1.-(1.-glint)*exp(-1.5*refractScale*depth);
+            float under=smoothstep(1.72,2.25,abs(uv.y));
+            vec3 tint=vec3(.05,.57,.88)+.28*ubo.plasma_rgb;
+            float scatter=.83+.34*coat;
+            c*=1.-under*(.63-.42*pool);
+            c+=under*tint*pool*scatter*(.18+.21*glint);
+            shade+=under*(1.-shade)*(.61-.46*pool);
             if (facing<=0.) discard;
             fragColor=vec4(c,min(shade,.9));
             return;
@@ -136,33 +167,29 @@ Fittings Roadside
         return vec3(d,w,light);
     }
 
-    # The LEDs sit 19 mm behind the clear lens.
-    func chevron [ casing: vec3f, panel: vec2f, sight: vec2f,
-        pitch: float, d: float, pulse: float ] -> FragGLSL vec3f {
+    # The film returns light toward the car.
+    func chevron [ casing: vec3f, prism: float, view: vec3f,
+        n: vec3f, pitch: float, d: float, ink: float, pulse: float ]
+        -> FragGLSL vec3f {
         vec2 slope=vec2(dFdx(d),dFdy(d));
         float aa=max(.002,.65*length(slope));
         float side=dot(slope,vec2(-.48,-.88))/max(.002,length(slope));
+        float detail=1.-smoothstep(.023,.047,pitch);
         float rim=exp(-abs(d-.039)/(.009+aa));
         float seal=1.-smoothstep(.027-aa,.052+aa,d);
-        vec3 c=casing*(1.-.84*seal);
-        c+=vec3(.51,.39,.27)*rim*(.45+.52*side);
-        c+=vec3(1.,.39,.043)*pulse*(.37-.23*seal)
-            *exp(-6.1*abs(d));
-        vec2 cell=fract((panel-.019*sight)*16.)-.5;
-        float r=length(cell);
-        float cup=1.-smoothstep(.31,.51,r);
-        vec2 peak=cell-.105*sight;
-        float led=exp(-14.*dot(peak,peak));
-        float cells=1.-smoothstep(.18,.53,16.*pitch);
-        float flute=exp(-29.*abs(r-.38));
-        float bevel=exp(-abs(d+.018)/(.012+aa));
-        vec3 lamp=vec3(.962,.808,.15);
-        lamp+=cells*(vec3(.043,.27,.21)*(led-.19)
-            +vec3(.065,.137,.045)*(cup-.53)+.048*(flute-.15));
-        lamp+=bevel*vec3(.023,.13,.115)*(.21-.89*side);
-        lamp*=vec3(.94,.71,.66)+pulse*vec3(.06,.29,.34);
-        float ink=1.-smoothstep(-aa-.008,aa+.008,d-.006);
-        return mix(c,lamp,ink);
+        vec3 c=casing*(1.-.84*seal*detail);
+        c+=vec3(.75,.68,.52)*rim*(.45+.52*side)*detail;
+        vec3 lamp=normalize(ubo.model[3].xyz-pos);
+        float back=pow(clamp(dot(view,lamp),0.,1.),9.);
+        float flash=back*smoothstep(.04,.85,abs(dot(n,lamp)));
+        vec3 ray=reflect(-view,n);
+        float sheen=exp(-11.*abs(ray.z+.24*ray.y-.12));
+        vec3 foil=vec3(.43,.15,.01)+vec3(.36,.32,.15)*flash;
+        foil+=vec3(.19,.17,.12)*sheen;
+        foil+=vec3(.75,.75,.18)*pulse;
+        foil*=1.+prism*(1.+1.6*flash);
+        float edge=1.-smoothstep(-aa-.008,aa+.008,d-.006);
+        return mix(c,foil,mix(ink,edge,detail));
     }
 
     func fragment [] -> GLSL none {
@@ -313,34 +340,39 @@ Fittings Roadside
             float fine=1.-smoothstep(.025,.18,width);
             float wide=step(.8,part.y);
             float slot=abs(joint-.86);
-            float lip=exp(-9.*abs(u-3.12));
-            float face=step(4.,u);
-            float edge=exp(-13.*abs(u-4.07));
+            float span=.5*fwidth(uv.x);
+            float trim=1.-smoothstep(.08,1.1,span);
+            float lip=exp(-abs(u-3.12)/(.11+span))*.11/(.11+span);
+            float face=smoothstep(3.96-span,4.04+span,u);
+            float edge=exp(-abs(u-4.07)/(.077+span))*.077/(.077+span);
             float shade=.62+.32*cos(5.*uv.y+.7*part.z);
             vec3 c=vec3(.035,.075,.105);
             c+=vec3(.19,.28,.34)*smoothstep(.96,1.94,u);
             c*=1.-.56*face;
             c+=vec3(.46,.72,.83)*(lip+edge+.4*exp(-4.*abs(u-1.6)));
-            c*=shade*(1.-.76*fine*exp(-joint/(width+.032)));
+            c*=shade*(1.-.36*fine*exp(-joint/(width+.032)));
             c+=vec3(.03,.06,.08)*mix(.5,
                 noise(vec2(arc*21.,part.z)),fine);
             vec2 pin=vec2((u-2.53)*.2,joint-.15);
-            c+=fastener(length(pin)*part.y,.037,width)*fine;
+            c+=fastener(length(pin)*part.y,.037,width)*fine*trim;
+            float under=smoothstep(1.62,1.88,abs(uv.y));
+            vec3 seal=mix(vec3(.105,.28,.34),vec3(.03,.06,.12),under);
+            c=mix(seal*(.86+.24*shade),c,mix(.09+.43*trim,1.,wide));
             float inset=min(.17*u,abs(u-4.32)*.61);
             float len=.15+.44*wide;
-            float lamp=max(inset-.048,slot-len);
+            float lamp=max(.5*inset-.048,slot-len);
             float stripe=step(.5,mod(floor(arc/1.74),2.));
             float warm=wide*step(21.,arc)*stripe;
             vec3 hue=mix(vec3(.015,.69,1.),vec3(1.,.36,.036),warm);
             float pulse=arch_pulse(part.z);
-            float power=mix(.16*stripe,.23+1.19*pulse,wide);
+            float power=mix(.09*stripe,.23+1.19*pulse,wide);
             if (abs(uv.y)>1.75) {
                 hue=vec3(1.,.285,.016);
-                power=mix(.46+.27*stripe,.78+1.06*pulse,wide);
+                power=mix(.14+.09*stripe,.78+1.06*pulse,wide);
             }
             float blur=.012+min(.055,width);
             c+=power*beacon(hue,lamp,blur);
-            float mask=mix(.078*stripe,.035+.965*pulse*pulse,wide);
+            float mask=mix(.035*stripe,.035+.965*pulse*pulse,wide);
             mask*=1.-smoothstep(-.012,.069+blur,lamp);
             float fog=smoothstep(66.,316.,length(pos-ubo.eye.xyz));
             c=mix(c,vec3(.026,.11,.15),fog);
@@ -467,17 +499,22 @@ Fittings Roadside
                 float stepY=span.x*wide/group, stepZ=height/rate;
                 float slant=length(vec2(1./stepY,.6/stepZ));
                 float d=max((arm-.17)/slant,(abs(z)-.88)*stepZ);
-                vec3 lens=chevron(c,panel,sight,pitch,d,flow);
+                float glow=sign_glow(round(part.y));
+                float prism=prism_grain(.4*panel,.4*fwidth(panel),
+                    reflect(-view,n));
                 float arrow=max(arm-.17,abs(z)-.88);
                 float blur=.034+aa*group/wide;
                 float ink=1.-smoothstep(-.04,blur,arrow);
-                mask=max(mask,.29*ink*flow);
-                float aura=.34*exp(-4.*max(0.,arrow));
-                c+=flow*(amber*(ink*1.91+aura)
-                    +vec3(.68,.47,.124)*ink*ink);
-                c+=amber*.12*exp(-2.1*abs(z));
-                c=mix(lens,min(c,vec3(1.)),
-                    smoothstep(.023,.047,pitch));
+                c=chevron(c,prism,view,n,pitch,d,ink,glow);
+                mask=max(mask,.36*ink*glow);
+                float aura=.32*exp(-4.*max(0.,arrow));
+                c+=amber*glow*(aura+.12*exp(-2.1*abs(z)));
+                if (kind==5 && ubo.strike.z==2.) {
+                    float halo=exp(-2.6*max(0.,d));
+                    vec3 heat=vec3(.095,.21,.34)*ink*ink;
+                    c+=glow*(heat+vec3(.45,.15,.012)*halo);
+                    mask=max(mask,glow*(.77*ink+.23*halo));
+                }
             }
             if (face<.5) c=chrome*(.82-.4*wall);
         } else if (kind==11 || kind==14 || kind==8) {

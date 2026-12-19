@@ -1,0 +1,62 @@
+#version 450
+layout(local_size_x=256) in;
+layout(push_constant) uniform Camera {
+    mat4 view;
+    vec4 lens;
+    ivec2 size;
+    uint groups, first;
+    uvec4 ends;
+} cam;
+layout(std430,binding=0) readonly buffer Points { vec4 point[]; };
+layout(std430,binding=1) readonly buffer Indices { uint ids[]; };
+layout(std430,binding=3) readonly buffer Batches { uvec2 batch[]; };
+layout(std430,binding=5) readonly buffer Depths { float depth[]; };
+layout(std430,binding=6) writeonly buffer Masks { uint masks[]; };
+layout(std430,binding=7) writeonly buffer Counts { uint counts[]; };
+shared uint bits[8];
+
+vec3 project(uint i) {
+    vec3 p = (cam.view*point[ids[i]]).xyz;
+    return vec3(p.xy*cam.lens.xy,-p.z);
+}
+
+bool visible(uint i) {
+    vec3 a = project(i), b = project(i+1), c = project(i+2);
+    vec3 low = min(a,min(b,c)), high = max(a,max(b,c));
+    float nearZ = low.z-.01, farZ = high.z+.01;
+    if (farZ<.08 || nearZ>520. ||
+        any(greaterThan(max(low.xy,-high.xy),vec2(farZ)))) return false;
+    if (nearZ<.16) return true;
+    vec2 x = a.xy/a.z, y = b.xy/b.z, z = c.xy/c.z;
+    vec2 scale = vec2(cam.size)*.5;
+    vec2 lo = (min(x,min(y,z))+1.)*scale;
+    vec2 hi = (max(x,max(y,z))+1.)*scale;
+    // Allow for rounding between the two projection paths.
+    ivec2 first = max(ivec2(0),ivec2(ceil(lo-.6)));
+    ivec2 last = min(cam.size-1,ivec2(floor(hi-.4)));
+    if (any(greaterThan(first,last))) return false;
+    first /= 4;
+    last /= 4;
+    ivec2 span = last-first+1;
+    if (span.x*span.y>64) return true;
+    int width = (cam.size.x+3)/4;
+    for (int v=first.y; v<=last.y; v++)
+        for (int u=first.x; u<=last.x; u++)
+            if (depth[v*width+u]>=nearZ-.4) return true;
+    return false;
+}
+void main() {
+    uint lane = gl_LocalInvocationIndex, group = gl_WorkGroupID.x;
+    if (lane<8) bits[lane] = 0;
+    barrier();
+    uvec2 range = batch[group];
+    if (lane<range.y && visible((range.x+lane)*3))
+        atomicOr(bits[lane/32],1u<<(lane%32));
+    barrier();
+    if (lane<8) masks[group*8+lane] = bits[lane];
+    if (lane==0) {
+        uint n = 0;
+        for (int i=0; i<8; ++i) n += bitCount(bits[i]);
+        counts[group] = n;
+    }
+}

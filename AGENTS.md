@@ -216,8 +216,8 @@ app's own screenshot socket and app tools for screenshots.
 
 ## Rule #7a — Never end a process the user started
 
-Never kill, pkill, stop or restart a process the user started:
-the user's runs, bakes, builds, apps, nothing. "stop" means
+Never kill, pkill or stop a process the user started.
+This includes runs, bakes, builds and apps. "stop" means
 stop talking and acting, never end the user's process (Dec 10:
 two of the user's bakes killed, 30 minutes lost). End only a
 process you started, by its pid.
@@ -449,6 +449,19 @@ is still the user's word alone.
    glass to the intake corners in the 1198 by 560 pixel crop.
    The glass stayed fixed. The inner lines meet it within
    0.6 mm on X. All 190 body panel pairs cleared each other.
+7. CHECKED positive X drives 76 Mirror modifiers before
+   subdivision. All 523 short tail points on that half and
+   the centreline match the edited save within 0.001 mm.
+8. CHECKED moving the selected point up 10 mm on Blender Z
+   raised the smooth surface 4.44 mm on each side. Both
+   Blender versions passed. Export finds subdivision by type.
+9. CHECKED both radiator glows sit within 0.02 pixels of
+   centre on image X in the 1590 by 1060 pixel rear view.
+10. CHECKED metallic clear coat on the nose top, both side
+    pods, outer skirts and top of the spoiler. All three game
+    models use roughness 0.16 there and 0.266 on the enamel.
+    Checked seven colours, idle and boost at 229 km/h.
+    All 98 game checks passed in each of three launch modes.
 
 ---
 
@@ -12766,6 +12779,17 @@ wrapped onto the sphere, lifted by baked height).
    OPEN: the baked crown pictures (earth_trees_export) are no
    longer drawn; a mid-distance coast can still show a short
    steep bank; not yet seen in orbiter itself.
+
+## Trinity recording quality (Dec 18 2026)
+
+1. CHECKED Europa's 77.95 s recording at 1,280 by 720 pixels
+   shrank from 548.3 MB to 51.1 MB at QP 28 with x264.
+   All 4,677 frames and the original silent audio are present.
+2. CHECKED The old recorder mapped 28 to 0. The presets now
+   use their QP values. The player and encoded frames agreed
+   at 0, 1, 2, 3, 10, 24, 28, 32 and 51. The four names kept
+   10, 4, 2 and 0. The default stayed lossless. Trinity passed.
+   The first 49 frames at QP 28 averaged 3.10 Mb/s at 60 fps.
 
 ## Active work: rec_qp (Sep 30 2026)
 

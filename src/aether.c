@@ -13256,8 +13256,8 @@ AU_EXPORT enode aether_e_clamp(aether a, enode val, enode lo, enode hi) {
     a->is_const_op = false;
     bool v_arr = val->autype->elements > 0 && val->autype->src && val->autype->src->is_primitive;
 
-    Au_t v_elem = v_arr ? val->autype->src : val->autype;
-    etype common = determine_rtype(a, OPType__add, u(etype, v_elem), (etype)lo);
+    Au_t v_elem = v_arr ? val->autype->src : au_arg_type((Au)val);
+    etype common = determine_rtype(a, OPType__add, etype_prep(a, v_elem), (etype)lo);
     common = determine_rtype(a, OPType__add, common, (etype)hi);
 
     if (!v_arr) {

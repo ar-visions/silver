@@ -404,7 +404,8 @@ class Barrier
         if [ lane.rift ] p = rift_world[ p ]
         return vec4f [ p.x, p.y, p.z, kind ]
 
-    func lamps [ start: f32, end: f32, kind: i32, bend: f32 ]
+    func lamps [ start: f32, end: f32, kind: i32, bend: f32,
+        arrow: i32 ]
         mid : (start+end)*0.5
         turn : turn_side[ lane, mid ]
         deck : decking[ net, lane, mid, side, turn ]
@@ -421,22 +422,20 @@ class Barrier
                 phase : start/BAY_SCALE
                 if [ phase - 210*floor[ phase/210 ] >= 140 ]
                     source = ADAPTER
-            el [ lane.rift && side*turn > 0
-                && i32[ round[ start/(end - start) ] ] % 3 == 0 ]
-                source = RIM_FIN
+            el [ arrow > 0 ]
                 at = mid
                 h = 0.32 + 1.10*MARKER_SCALE
         el [ kind == ADAPTER ]
             reach : min[ (end - start)*0.5, 3.32*BAY_SCALE ]
             at = (bend < 0) ? start+reach : end - reach
         el [ kind == CAVE_WALL ]
-            if [ side*turn > 0 ]
-                source = RIM_FIN
-                h = 1.54
+            if [ arrow > 0 ] h = 1.54
             el h = 0.25
         el [ kind == RUNWAY ] h = 0.26
         el [ kind == DIVIDER ] h = 0.86
         if [ kind != RUMBLE ]
+            # A negative lamp ID identifies its sign.
+            if [ arrow > 0 ] source = 0 - arrow
             rail : emitter[ at, 0, h*sign_scale[ kind ], source ]
             if [ side < 0 ] bulbs.left.push[ rail ]
             el bulbs.right.push[ rail ]
@@ -455,8 +454,17 @@ class Barrier
         el bulbs.deck_right.push[ strip ]
 
     func panel [ start: f32, end: f32, kind: i32, bend: f32 ]
-        lamps[ start, end, kind, bend ]
+        bay : i32 [ round[ start/(end - start) ] ]
+        arrow : i32 0
+        if [ kind == RIM_FIN || kind == DIVIDER
+            || (kind == CAVE_WALL && side*bend > 0) ]
+            arrow = bay + 1
+        el [ kind == SCREEN && lane.rift && side*bend > 0
+            && bay % 3 == 0 ]
+            arrow = bay/3 + 1
+        lamps[ start, end, kind, bend, arrow ]
         tag = vec3f [ kind, bend*side, start/BAY_SCALE ]
+        if [ arrow > 0 ] tag.y = arrow
         if [ kind == SILL ]
             block[ start, end, -0.024, 1.05, 0, 0.85, 0.85, 0, SILL ]
             block[ start, end, -0.12, 1.2, 0.78, 1.2, 1.2, 0, 15 ]
@@ -474,9 +482,8 @@ class Barrier
         el [ kind == SCREEN ]
             deep : gallery[ lane, (start+end)*0.5 ]
             pane[ start, end, (deep) ? 7.6 : 3.25 ]
-            if [ lane.rift && side*bend > 0
-                && i32[ round[ start/(end - start) ] ] % 3 == 0 ]
-                tag.y = 1
+            if [ arrow > 0 ]
+                tag.y = arrow
                 block[ start + 0.34, end - 0.34, -0.26, 0.31,
                     0.32, 2.32, 2.32, 0, CAVE_WALL ]
         el [ kind == CAVE_WALL ]

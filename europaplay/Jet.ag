@@ -1,9 +1,16 @@
 extend europaplay
 
+SeaPass WakeLight
+    func fragment [] -> GLSL none {
+        fragColor=texture(color,uv);
+    }
+
 # All ray distances are in metres in the car frame.
 RaceLight PlasmaWake
     mutable hull : mat4f
     mutable turn : f32
+    # X is jet power. Y is travel in noise cells.
+    mutable burn : vec2f
     mutable car_uv : vec4f
     # XY velocity over cruise, pressure, wave travel in m.
     mutable flow : vec4f
@@ -15,6 +22,9 @@ RaceLight PlasmaWake
     mutable band : vec3f
     attrib color : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib eddies : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ],
+        volume: true ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
     attrib origin : VertexOutput [ type:typeid[ vec3f ] ]
@@ -29,22 +39,14 @@ RaceLight PlasmaWake
         gl_Position = vec4(a_pos.xy,0.,1.);
     }
 
-    func nhash [ p: vec3f ] -> GLSL float {
-        p = fract(p*.3183099+vec3(.1))*17.;
-        return fract(p.x*p.y*p.z*(p.x+p.y+p.z));
-    }
-
-    func vnoise [ p: vec3f ] -> GLSL float {
+    func vnoise [ p: vec3f ] -> FragGLSL float {
         vec3 i = floor(p), f = fract(p);
         f = f*f*(3.-2.*f);
-        vec3 x = vec3(1,0,0), y = vec3(0,1,0), z = vec3(0,0,1);
-        return mix(mix(mix(nhash(i),nhash(i+x),f.x),
-                       mix(nhash(i+y),nhash(i+x+y),f.x),f.y),
-                   mix(mix(nhash(i+z),nhash(i+x+z),f.x),
-                       mix(nhash(i+y+z),nhash(i+1.),f.x),f.y),f.z);
+        vec3 uvw = (i+f+.5)/vec3(textureSize(eddies,0));
+        return textureLod(eddies,uvw,0.).r;
     }
 
-    func fog [ p: vec3f ] -> GLSL float {
+    func fog [ p: vec3f ] -> FragGLSL float {
         return (.5*vnoise(p)+.25*vnoise(p*2.01))/.75;
     }
 
@@ -60,7 +62,7 @@ RaceLight PlasmaWake
         if (radial>spread*1.86) return vec4(0.);
 
         // Carry rolling eddies away from the lip.
-        float t=ubo.time*(3.3+3.2*power)+side*31.;
+        float t=ubo.burn.y+side*31.;
         float downstream=run*2.46-t;
         vec3 cell=vec3(pt*5.4,downstream);
         float curl=vnoise(cell+vec3(4.,7.,.3))-.5;
@@ -211,7 +213,7 @@ RaceLight PlasmaWake
 
     func fragment [] -> GLSL none {
         float unit = length(ubo.hull[0].xyz);
-        float power = max(ubo.flight.x,.68*abs(ubo.drift.x));
+        float power = ubo.burn.x;
         float span = .79+power*3.36+ubo.drift.y*2.68;
         float speed = length(ubo.flow.xy);
         vec2 dir = ubo.flow.xy/max(.001,speed);

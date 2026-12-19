@@ -704,8 +704,7 @@ abstract live_app media_app
     # streams live
     public  record      : string
     public  record_fps  : i32 [ 60 ]
-    # --rec_qp: stream, high, stage (full colour, near lossless) or
-    # lossless (the default)
+    # --rec_qp accepts 0 to 51 or a RecQuality name.
     public  rec_qp      : RecQuality [ RecQuality.lossless ]
     # --rec_scale 2: a take at twice the window's pixels
     public  rec_scale   : i32 [ 1 ]
@@ -874,9 +873,6 @@ abstract live_app media_app
                 (fmt == 'hls') ? RecQuality.stream : rec_qp ]
             if [ rq != rec_qp ]
                 log 'record: live streams use stream quality'
-            rqp   : i32 [ (rq == RecQuality.stream) ? 10 :
-                          (rq == RecQuality.high)   ? 4  :
-                          (rq == RecQuality.stage)  ? 2  : 0 ]
             full  : bool [ rq == RecQuality.stage
                            || rq == RecQuality.lossless ]
             # a stream is 4:2:0 h.264; full colour is h.265 in mp4
@@ -913,7 +909,7 @@ abstract live_app media_app
                     Au.live_record_set[ fd, tx.width, tx.height ]
             if [ record_mic ] wn.mic_start[]
             recorder = Recorder [ vk: vk, w: w, fd: fd,
-                                  fps: record_fps, qp: rqp, format: fmt,
+                                  fps: record_fps, qp: rq, format: fmt,
                                   chroma444: full,
                                   lossless: rq == RecQuality.lossless,
                                   scale: wn.rec_scale,

@@ -489,6 +489,7 @@ func hop_mesh [ lane: RaceLine ] -> GltfModel
 
 expect func t_io_lava [] -> bool
     game : europaplay [ road: Course [ io: true ] ]
+    jet : JetAudio [ mixer: AudioMixer [] ]
     lane : game.road.track
     jumps : i32 0
     misses : i32 0
@@ -531,7 +532,12 @@ expect func t_io_lava [] -> bool
                 crossed : false
                 for [ step: i32 0, step < 330, step += 1 ]
                     game.advance[ 1.0/120 ]
-                    if [ game.lava_s > 0 && game.height_m < LAVA_Z ]
+                    sunk : game.lava_s > 0 && game.height_m <= LAVA_Z
+                    if [ game.lava_pending != (sunk && !hit) ]
+                        return false
+                    if [ game.lava_pending ]
+                        jet.update[ game, 1.0/120 ]
+                        if [ game.lava_pending ] return false
                         hit = true
                     if [ game.distance >= cut.y ] crossed = true
                     if [ hit && game.lava_s == 0 ] break
