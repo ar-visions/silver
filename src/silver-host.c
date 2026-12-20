@@ -1956,28 +1956,6 @@ static int view_wants(const char* app, const char* key) {
     return 0;
 }
 
-// the module's export line `key: [ ... ]` names this word
-static int view_says(const char* app, const char* key, const char* word) {
-    char f[4300], buf[65536];
-    snprintf(f, sizeof(f), "%s/install/export/silver-%s.agi",
-             SILVER_ROOT, app);
-    FILE* fh = fopen(f, "r");
-    if (!fh) return 0;
-    size_t n = fread(buf, 1, sizeof(buf) - 1, fh);
-    fclose(fh);
-    buf[n] = 0;
-    size_t kl = strlen(key);
-    for (char* l = buf; l && *l;) {
-        char* end = strchr(l, '\n');
-        if (strncmp(l, key, kl) == 0 && l[kl] == ':') {
-            if (end) *end = 0;
-            return strstr(l + kl, word) != NULL;
-        }
-        l = end ? end + 1 : NULL;
-    }
-    return 0;
-}
-
 // signins: aura's cookies for each site the module names (and
 // its subdomains), read only, at their own paths
 static void view_signins(const char* app) {
@@ -2666,6 +2644,28 @@ static int broker_build_wait(int block, int* st) {
     return 1;
 }
 #endif
+
+// the module's export line `key: [ ... ]` names this word
+static int view_says(const char* app, const char* key, const char* word) {
+    char f[4300], buf[65536];
+    snprintf(f, sizeof(f), "%s/install/export/silver-%s.agi",
+             SILVER_ROOT, app);
+    FILE* fh = fopen(f, "r");
+    if (!fh) return 0;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fh);
+    fclose(fh);
+    buf[n] = 0;
+    size_t kl = strlen(key);
+    for (char* l = buf; l && *l;) {
+        char* end = strchr(l, '\n');
+        if (strncmp(l, key, kl) == 0 && l[kl] == ':') {
+            if (end) *end = 0;
+            return strstr(l + kl, word) != NULL;
+        }
+        l = end ? end + 1 : NULL;
+    }
+    return 0;
+}
 
 int main(int argc, char** argv) {
 #if defined(__linux__) && defined(SILVER_ROOT)
