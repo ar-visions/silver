@@ -28,5 +28,5 @@ def executable():
 
 if __name__ == "__main__":
     program = executable()
-    os.execv(program, [program, "-b", "-q", "--factory-startup",
+    os.execv(program, [program, "-b", "--factory-startup",
                        "--disable-autoexec", *sys.argv[1:]])
