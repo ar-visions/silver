@@ -38,7 +38,7 @@ import <sys/stat.h>
 import <signal.h>
 import <time.h>
 
-import Editor
+import BufferView
 import StackRows
 
 # silver's install folder
