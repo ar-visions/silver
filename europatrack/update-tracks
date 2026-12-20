@@ -73,8 +73,8 @@ def export(saved, guides):
             args = (stage, "--road")
         else:
             args = (stage / outputs[0],)
-        run("blender", "-b", "-q", "--factory-startup", "--disable-autoexec",
-            scene, "--python-exit-code", "1", "-P", sources[0], "--", *args)
+        run(sys.executable, here / "run_blender.py", scene, "--python-exit-code", "1",
+            "-P", sources[0], "--", *args)
         yield from paths
 
 
