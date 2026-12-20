@@ -422,6 +422,7 @@ expect func t_io_hops [] -> bool
     return true
 
 func hop_point [ lane: RaceLine, d: f32, x: f32, z: f32 ] -> vec3f
+    if [ lane.moon ] return moon_point[ moon_frame[ lane, d ], x, z ]
     frame : lane.profile[ d ]
     rise : plasma_rise[ x, field_pull[ lane, d ], frame ]
     top : frame.y + x*sin[ frame.x ] + rise + z
@@ -438,7 +439,8 @@ func hop_lip [ mesh: IceMesh, lane: RaceLine, d: f32, side: f32 ]
         k : mesh.ice[ top, x, 0, band ]
         mesh.ice[ back, x, 1, band ]
         mesh.ice[ top, x, 0, face ]
-        mesh.ice[ vec3f [ top.x, top.y, -0.4 ], x, top.z + 0.4, face ]
+        base : (lane.moon) ? top.z - 3.125 : -0.4
+        mesh.ice[ vec3f [ top.x, top.y, base ], x, top.z - base, face ]
         if [ i ]
             mesh.quad[ k - 4, k, k+1, k - 3 ]
             mesh.quad[ k - 2, k+2, k+3, k - 1 ]
@@ -461,11 +463,24 @@ func hop_lip [ mesh: IceMesh, lane: RaceLine, d: f32, side: f32 ]
                 if [ end && j >= 3 && j % 2 ]
                     mesh.quad[ k - j, k - 2, k - 1, k ]
 
+func hop_marks [ mesh: IceMesh, lane: RaceLine, lip: f32, side: f32 ]
+    for [ row: i32 0, row < 4, row += 1 ]
+        for [ i: i32 -20, i <= 20, i += 1 ]
+            x : i*0.32
+            d : lip - 3.4 - row*6 - abs[ x ]*0.53
+            tag : vec3f [ 4, side, row ]
+            k : mesh.ice[ hop_point[ lane, d, x, 0.12 ], x, 0, tag ]
+            q : hop_point[ lane, d - 0.94, x, 0.12 ]
+            mesh.ice[ q, x, 1, tag ]
+            if [ i > -20 ] mesh.quad[ k - 2, k, k+1, k - 1 ]
+
 func hop_mesh [ lane: RaceLine ] -> GltfModel
     mesh : IceMesh [ stride: 8 ]
     for [ cut: vec2f ] in lane.hops
         hop_lip[ mesh, lane, cut.x, 1 ]
         hop_lip[ mesh, lane, cut.y, -1 ]
+        hop_marks[ mesh, lane, cut.x, 1 ]
+        if [ lane.moon ] continue
         for [ i: i32 0, i <= 16, i += 1 ]
             d : between[ cut.x, cut.y, i/16.0 ]
             axis : lane.floor_direction[ d ]
@@ -476,15 +491,9 @@ func hop_mesh [ lane: RaceLine ] -> GltfModel
                 edge : min[ d - cut.x, cut.y - d ]
                 k : mesh.ice[ q, x, edge, vec3f [ 0, 0, LAVA_X ] ]
                 if [ i && hand > 0 ] mesh.quad[ k - 3, k - 2, k, k - 1 ]
-        for [ row: i32 0, row < 4, row += 1 ]
-            for [ i: i32 -20, i <= 20, i += 1 ]
-                x : i*0.32
-                d : cut.x - 3.4 - row*6 - abs[ x ]*0.53
-                tag : vec3f [ 4, 1, row ]
-                k : mesh.ice[ hop_point[ lane, d, x, 0.12 ], x, 0, tag ]
-                q : hop_point[ lane, d - 0.94, x, 0.12 ]
-                mesh.ice[ q, x, 1, tag ]
-                if [ i > -20 ] mesh.quad[ k - 2, k, k+1, k - 1 ]
+    if [ lane.shortcuts ]
+        for [ turn: vec2f ] in lane.shortcuts
+            hop_marks[ mesh, lane, turn.x + 2, -1 ]
     return mesh.model[ 'io-hops' ]
 
 expect func t_io_lava [] -> bool

@@ -1,6 +1,113 @@
 extend europaplay
 
-# A plate follows the road. Its floating sign faces the car.
+func pickup_surface [ mesh: IceMesh, items: vec TrackItem, glass: bool ]
+    sides : i32 48
+    rows : vec vec2f []
+    if [ glass ]
+        for [ i: i32 0, i < 16, i += 1 ]
+            angle : 1.57079633*i/16
+            rows += vec2f [ cos[ angle ], 0.21 + 0.5*sin[ angle ] ]
+    el
+        rows = vec vec2f [] [
+            vec2f [ 1.10, -0.06 ], vec2f [ 1.13, 0.026 ],
+            vec2f [ 1.08, 0.05 ], vec2f [ 1.03, 0.06 ],
+            vec2f [ 1.03, 0.165 ], vec2f [ 1.09, 0.175 ],
+            vec2f [ 1.09, 0.195 ], vec2f [ 1.05, 0.21 ],
+            vec2f [ 0.92, 0.21 ], vec2f [ 0.84, 0.16 ] ]
+    for [ i: i32 0, i < items.count, i += 1 ]
+        item : items[ i ]
+        if [ item.arrows[] ] continue
+        frame : item.mount[]
+        r : item.radius[]
+        top : (glass) ? 0.71 : 0.16
+        tag : vec3f [ i, item.kind, top ]
+        tip : frame.mul_v4[ vec4f [ r*top, 0, 0, 1 ] ]
+        # Glass normals occupy layers 3 through 7.
+        normal : frame.mul_v4[ vec4f [ 2, 0, 0, 0 ] ]
+        if [ glass ] tag.z = 5 + normal.z
+        u : (glass) ? normal.x : 0.0
+        v : (glass) ? normal.y : 0.0
+        apex : mesh.ice[ vec3f [ tip.x, tip.y, tip.z ], u, v, tag ]
+        for [ row: vec2f ] in rows
+            for [ j: i32 0, j < sides, j += 1 ]
+                a : 6.28318531*j/sides
+                x : row.x*cos[ a ]
+                y : row.x*sin[ a ]
+                q : frame.mul_v4[ vec4f [ r*row.y, r*y, -r*x, 1 ] ]
+                tag.z = row.y
+                if [ glass ]
+                    up : 4*(row.y - 0.21)
+                    normal = frame.mul_v4[ vec4f [ up, y, -x, 0 ] ]
+                    tag.z = 5 + normal.z
+                    x = normal.x
+                    y = normal.y
+                k : mesh.ice[ vec3f [ q.x, q.y, q.z ], x, y, tag ]
+                if [ k <= apex + sides ] continue
+                next : (j + 1 == sides) ? k + 1 - sides : k + 1
+                mesh.quad[ k - sides, next - sides, next, k ]
+        last : apex + 1 + (rows.count - 1)*sides
+        for [ j: i32 0, j < sides, j += 1 ]
+            mesh.indices += last + j
+            mesh.indices += last + (j + 1)%sides
+            mesh.indices += apex
+
+func pickup_mesh [ items: vec TrackItem ] -> GltfModel
+    mesh : IceMesh [ stride: 8 ]
+    pickup_surface[ mesh, items, false ]
+    return mesh.model[ 'pickup-bases' ]
+
+RaceLight PickupLight
+    mutable used : vec4f
+    mutable approach : vec2f
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib shell : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib state : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        int id=int(a_normal.x);
+        int bits=int(ubo.used[id/16]);
+        float d=distance(ubo.eye.xyz,a_pos);
+        if ((bits & (1 << (id%16)))!=0) {
+            gl_Position=vec4(0.,0.,-1.,1.);
+            return;
+        }
+        pos=a_pos;
+        shell=vec3(a_uv,a_normal.z);
+        float hit=abs(ubo.approach.x-a_normal.x)<.5
+            ? ubo.approach.y : 0.;
+        state=vec3(a_normal.y,hit,1.-smoothstep(135.,210.,d));
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        if (state.z<=0.) discard;
+        vec3 hue=item_hue(state.x);
+        float gain=1.+state.y*(1.7+.35*sin(27.*ubo.time));
+        float z=shell.z;
+        vec3 eye=normalize(ubo.eye.xyz-pos);
+        vec3 face=normalize(cross(dFdx(pos),dFdy(pos)));
+        float facing=clamp(abs(dot(face,eye)),0.,1.);
+        float r=length(shell.xy);
+        float a=atan(shell.y,shell.x);
+        float cells=cos(24.*a);
+        float h=abs(z-.1125)*6.3;
+        float aa=clamp(fwidth(h)*.6,.016,.24);
+        float field=1.-smoothstep(.32,.39,h);
+        float wave=.91+.09*sin(16.*a-ubo.time*9.);
+        vec3 beam=plasma_beam(h,aa,hue)+.33*hue;
+        float rib=smoothstep(.76,.93,cells)*smoothstep(.9,1.,r);
+        float rim=pow(1.-facing,3.);
+        vec3 c=vec3(.21,.29,.42)*(.38+rim+.25*rib);
+        c+=field*beam*wave*gain*(1.-.84*rib)*smoothstep(.9,1.,r);
+        c+=hue*gain*(.6*exp(-90.*abs(z-.022))
+            +.65*exp(-32.*abs(r-.88))+.21+.22*r*r);
+        fragColor=vec4(c,1.)*state.z;
+    }
+
 func item_quad [ mesh: IceMesh, p: vec3f, tag: vec3f ]
     k : mesh.ice[ p, -1, -1, tag ]
     mesh.ice[ p, 1, -1, tag ]
@@ -27,17 +134,20 @@ func item_mesh [ items: vec TrackItem ] -> GltfModel
                     mesh.quad[ prev - 1, prev, k, k - 1 ]
         tag.z = 1
         item_quad[ mesh, item.centre[], tag ]
+    pickup_surface[ mesh, items, true ]
     item_quad[ mesh, vec3f [ 0, 0, 0 ], vec3f [ 0, 0, 2 ] ]
     return mesh.model[ 'coil-items' ]
 
 RaceLight ItemLight
     mutable used : vec4f
     mutable effect : vec4f
+    mutable approach : vec2f
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
     attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
     attrib info : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib world : VertexOutput [ type:typeid[ vec3f ] ]
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
     func vertex [] -> GLSL none {
@@ -51,21 +161,36 @@ RaceLight ItemLight
         float dist=distance(ubo.eye.xyz,a_pos);
         float fade=1.-smoothstep(135.,215.,dist);
         vec4 point=ubo.view*vec4(a_pos,1.);
-        if (layer>1.5) {
+        world=a_pos;
+        if (layer>2.5) {
+            if (done) {
+                gl_Position=vec4(0.,0.,-1.,1.);
+                return;
+            }
+            burst=abs(id-ubo.approach.x)<.5 ? ubo.approach.y : 0.;
+        } else if (layer>1.5) {
             if (ubo.effect.z<.49 && ubo.effect.w<.5) {
                 gl_Position=vec4(0.,0.,-1.,1.);
                 return;
             }
             point=ubo.view*vec4(ubo.model[3].xyz,1.);
-            point.xy+=a_uv*3.7;
+            point.xy+=a_uv*(ubo.effect.y==2. ? 5.4 : 3.7);
             fade=1.;
-        } else if (done && burst<=0.) {
+        } else if (done ? burst<=0. : layer>.5) {
             gl_Position=vec4(0.,0.,-1.,1.);
             return;
         } else if (layer>.5) {
-            float size=kind<2.5 ? 2.3 : 2.62;
-            point.y+=.13*sin(3.2*ubo.time+id);
+            float size=2.62;
+            if (ubo.effect.y==2.) {
+                float car=(ubo.view*ubo.model[3]).z;
+                fade*=smoothstep(-4.4,.2,car-point.z);
+                fade*=smoothstep(1.6,5.,-point.z);
+                point.z=min(point.z,car-2.4);
+                size=6.5;
+            }
             point.xy+=a_uv*size;
+        } else if (abs(id-ubo.approach.x)<.5) {
+            burst=-ubo.approach.y;
         }
         gl_Position=ubo.proj*point;
         info=vec4(kind,layer,burst,fade);
@@ -74,73 +199,13 @@ RaceLight ItemLight
     func target [ p: vec2f, tint: vec3f ] -> FragGLSL vec4f {
         float r=length(p);
         float angle=atan(p.y,p.x);
-        float turn=ubo.time*2.;
-        float flash=.65+.35*sin(ubo.time*8.);
-        float split=step(-.5,sin(6.*angle+turn));
-        float line=exp(-9.*abs(r-2.25))*.58;
-        line+=split*exp(-6.*abs(r-1.87));
-        if (info.x<2.5) {
-            float crossbar=abs(abs(p.x)-abs(p.y));
-            line+=flash*(1.-smoothstep(.12,.33,crossbar))
-                *(1.-smoothstep(1.65,1.86,r));
-        }
-        float shade=.66*(1.-smoothstep(1.65,2.4,r));
-        vec3 c=tint*(.54*exp(-.3*r*r)+line*1.7);
-        return vec4(c,shade);
-    }
-
-    func hazard [ p: vec2f, tint: vec3f ] -> FragGLSL vec4f {
-        float r=length(p);
-        float a=atan(p.y,p.x)+.6*ubo.time;
-        float pulse=.5+.5*sin(8.*ubo.time);
-        float ray=abs(fract(a*1.59155+.5)-.5);
-        float spike=max(ray-.415+r*.49,r-.84);
-        float d=min(spike,r-.435);
-        float aa=clamp(fwidth(r),.01,.1);
-        float mask=1.-smoothstep(-aa,aa,d);
-        float z=sqrt(max(0.,1.-r*r*5.3));
-        vec3 n=vec3(p/.44,z);
-        float sun=clamp(dot(n,vec3(-.58,.73,.38)),0.,1.);
-        vec3 metal=mix(vec3(.08,.01,.04),vec3(.62,.27,.18),sun);
-        vec3 c=metal*mask;
-        c+=tint*(1.2*exp(-26.*abs(d))+.48*exp(-5.*abs(d)));
-        float core=1.-smoothstep(.15,.2,r);
-        c+=tint*(.52+.48*pulse)*exp(-12.*r*r);
-        c+=vec3(1.,.76,.52)*core*(.66+.57*pulse);
-        c+=tint*exp(-28.*abs(r-.31))*1.65;
-        c+=vec3(1.,.27,.04)*exp(-40.*abs(r-.43));
-        return vec4(c,mask);
-    }
-
-    func token [ p: vec2f, tint: vec3f ] -> FragGLSL vec4f {
-        float r=length(p);
-        float angle=atan(p.y,p.x);
-        float hex=max(abs(p.x),dot(abs(p),vec2(.5,.866)));
-        float rim=hex-.526;
-        float aa=clamp(fwidth(r),.009,.1);
-        float mask=1.-smoothstep(-aa,aa,rim);
-        float turn=angle-ubo.time*1.7;
-        float glint=.65+.35*sin(3.*turn);
-        float dash=smoothstep(-.5,-.25,cos(3.*turn));
-        float orbit=exp(-44.*abs(r-.745))*dash;
-        float edge=exp(-36.*abs(rim));
-        vec3 c=(vec3(.016,.043,.1)+tint*(.13+.28*hex))*mask;
-        c+=tint*(orbit+edge*1.6+.4*exp(-7.*abs(rim)));
-        c+=vec3(.7,.89,1.)*glint*exp(-52.*abs(rim+.046));
-        float glyph;
-        if (info.x<3.5) {
-            float x=abs(p.x);
-            float side=max(x-.3,.4*x+p.y-.38);
-            float cut=max(-p.y-.39,.95*x-.42-p.y);
-            float shield=max(side,cut);
-            glyph=max(shield,-shield-.106);
-        } else {
-            vec2 q=p.y>0. ? p : -p;
-            float bolt=max(-q.x-.24+.86*q.y,q.x-.057-.31*q.y);
-            glyph=max(bolt,q.y-.39);
-        }
-        c+=vec3(1.)*(1.-smoothstep(-aa,aa,glyph));
-        return vec4(c,mask);
+        float wave=.85+.15*sin(8.*angle-ubo.time*3.);
+        float edge=info.x<2.5 ? 1.62 : 2.11;
+        float ring=exp(-17.*abs(r-edge));
+        float floor=exp(-3.2*abs(r-edge));
+        vec3 c=tint*(.88*ring+.45*floor)*wave;
+        c-=tint*info.z*(2.2*ring+1.64*floor);
+        return vec4(c,.48*floor);
     }
 
     func impact [ p: vec2f, hue: vec3f ] -> FragGLSL vec4f {
@@ -158,19 +223,83 @@ RaceLight ItemLight
         return vec4(c,0.);
     }
 
+    func sparks [ p: vec2f, age: f32 ] -> FragGLSL vec3f {
+        p.y+=1.8*age*age;
+        float angle=atan(p.y,p.x)*8.91;
+        float ray=floor(angle);
+        vec3 h=fract(sin((ray+12.)*vec3(7.3,21.9,63.2))*4375.);
+        float r=length(p);
+        float along=r-.22-age*(.74+2.4*h.x);
+        float spread=abs(fract(angle)-.18-.64*h.y);
+        float line=exp(-spread*(12.+42.*r));
+        float tail=exp(-abs(along)*(along>0. ? 140. : 14.));
+        float cinder=line*tail*(1.-smoothstep(.11,.35,age));
+        return mix(vec3(5.,.83,.13),vec3(7.,4.,1.),h.z)*cinder;
+    }
+
     func fragment [] -> GLSL none {
         float kind=info.x;
         vec3 tint=item_hue(kind);
         vec4 c;
-        if (info.y>1.5) c=impact(uv,item_hue(ubo.effect.y));
+        if (info.y>2.5) {
+            vec3 normal=vec3(uv,info.y-5.);
+            vec3 n=normalize(normal);
+            vec3 eye=normalize(ubo.eye.xyz-world);
+            float facing=dot(n,eye);
+            if (facing<=0.) discard;
+            float rise=sqrt(max(0.,(dot(normal,normal)-1.)/3.));
+            float side=pow(1.-facing,2.);
+            vec3 ref=reflect(-eye,n);
+            float t=ubo.time;
+            float wisp=plasma_wisp(world.xy*3.);
+            float h=rise-.16-.09*(wisp-.5);
+            float aa=clamp(fwidth(h)*.55,.015,.18);
+            vec3 beam=plasma_beam(abs(h),aa,tint);
+            float power=1.+info.z*(1.8+.28*sin(t*27.));
+            float glow=.34+.2*wisp+.14*sin(5.*rise-t*3.);
+            vec3 light=tint*(.074+side*(.8+glow));
+            light+=beam*(.66+.45*wisp)*exp(-1.2*rise);
+            light+=tint*glow*info.z*.86;
+            float streak=exp(-42.*abs(ref.z-.28));
+            float sun=max(0.,dot(ref,normalize(vec3(-.6,-.2,.8))));
+            vec3 sky=vec3(.53,.79,1.)*(.39*streak+pow(sun,24.));
+            c=vec4(light*power+sky,.11+.34*side);
+        } else if (ubo.effect.y==2. && info.y>1.5) {
+            float t=.85-ubo.effect.z;
+            c=vec4(sparks(uv,t),0.);
+        } else if (kind==2. && info.z>0. && ubo.effect.y==2.) {
+            float age=.85-info.z;
+            float wave=1.-exp(-9.*age);
+            float f=1.-smoothstep(.05,.62,age);
+            vec2 p=uv;
+            if (info.y<.5) p*=.21;
+            else p.y-=.51*age;
+            float r=length(p);
+            vec2 q=p/(.26+.8*wave);
+            float gas=noise(3.7*q+vec2(.5,-age*4.));
+            gas+=.43*noise(q*12.6+age*3.);
+            gas+=.19*noise(q*37.-age*4.);
+            float fire=.12+.37*wave-r+.38*(gas-.64);
+            float core=smoothstep(-.09,.35,fire)*f;
+            float flash=exp(-6.*r-13.*age);
+            vec3 hot=vec3(2.4,.36,.035)*core;
+            hot+=vec3(2.5,1.8,.55)*(core*core*core+flash);
+            float front=abs(r-.14-wave*.71);
+            hot+=vec3(2.1,.59,.09)*exp(-55.*front-5.*age);
+            float smoke=smoothstep(-.21,.035,fire)*f;
+            hot+=vec3(.15,.061,.033)*smoke;
+            if (info.y>.5) hot+=sparks(p,age);
+            else hot*=.32;
+            c=vec4(hot,smoke*.76);
+        } else if (info.y>1.5) c=impact(uv,item_hue(ubo.effect.y));
         else if (info.z>0.) {
             float age=1.-info.z/.85;
             float r=length(uv)*(info.y>.5 ? 1. : .28);
             float ring=exp(-24.*abs(r-.1-.82*sqrt(age)));
             c=vec4(item_hue(ubo.effect.y)*ring*2.*(1.-age),0.);
         } else if (info.y<.5) c=target(uv,tint);
-        else if (kind<2.5) c=hazard(uv,tint);
-        else c=token(uv,tint);
-        if (info.y>.5) c*=1.-smoothstep(.85,1.,length(uv));
+        else discard;
+        if (info.y>.5 && info.y<2.5)
+            c*=1.-smoothstep(.85,1.,length(uv));
         fragColor=c*info.w;
     }

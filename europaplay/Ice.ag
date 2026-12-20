@@ -52,7 +52,7 @@ RaceLight IceShelf
         glass += vec3(.08,.17,.26)*exp(-.9*abs(y+39.));
         float offset=p.x-ubo.strike.z;
         float cell=mod(offset+pitch*.5,pitch)-pitch*.5;
-        bool car=offset>-.5*pitch && offset<3.5*pitch;
+        bool car=offset>-.5*pitch && offset<(ubo.strike.w-.5)*pitch;
         vec2 shade=vec2(cell,y+6.)/vec2(64.,7.);
         if (car) glass*=1.-.69*exp(-dot(shade,shade));
         float led = abs(y+42.);
@@ -71,7 +71,8 @@ RaceLight IceShelf
         vec3 blue=vec3(.22,.54,.91);
         float light=exp(-3.*abs(sky.x-.51));
         float evening=exp(-4.*abs(sky.x+.52));
-        bool volcanic=ubo.strike.x>.5;
+        bool lunar=ubo.strike.x>1.5;
+        bool volcanic=ubo.strike.x>.5 && !lunar;
         if (y<0. && ubo.strike.y<.5) {
             vec3 v = normalize(ray);
             vec3 hit = ubo.eye.xyz - v*ubo.eye.z/min(-.02,v.z);
@@ -94,7 +95,11 @@ RaceLight IceShelf
             vec2 shore=vec2(uv.x,.83-uv.y)+.017*ripple;
             vec3 peaks=texture(landscape,max(vec2(0.),shore)).rgb;
             peaks*=1.-smoothstep(.65,.83,uv.y);
-            if (volcanic) {
+            if (lunar) {
+                float dust=.25+.33*snow+.25*rough+.18*grain;
+                ice=vec3(.32,.31,.35)*dust;
+                ice+=vec3(.26,.28,.34)*haze*dust;
+            } else if (volcanic) {
                 ice=crust(q*4.)*(.56+.41*haze);
                 ice+=vec3(.31,.11,.015)*exp(5.*y)*snow;
                 ice+=vec3(1.14,.38,.031)*crack*pow(snow,3.);
@@ -112,13 +117,14 @@ RaceLight IceShelf
             fade *= smoothstep(0.,114.,p.y);
             ice *= 1.-ghost.a*fade*.65;
             ice += ghost.rgb*fade*vec3(.89,.96,1.);
-            vec2 exhaust = abs(car)-abs(ubo.exhaust.xy);
+            vec2 exhaust = vec2(jet_offset(car.x),
+                abs(car.y)-abs(ubo.exhaust.y));
             exhaust/=vec2(.46,.8);
             if (car.y<0.) {
                 float heat = exp(-dot(exhaust,exhaust));
                 ice += vec3(.41,.02,.12)*heat*sheen;
             }
-            if (!volcanic) {
+            if (!volcanic && !lunar) {
                 ice+=vec3(.41,.76,1.)*crack*(.07+.42*snow);
                 ice+=vec3(.3,.61,.77)*pow(snow,5.)*rough;
                 ice+=vec3(.15,.35,.56)*haze;
@@ -126,7 +132,7 @@ RaceLight IceShelf
             c=mix(c,ice,smoothstep(0.,.097,-y));
         }
         c *= 1.-.33*smoothstep(.65,1.08,length(sky));
-        float side=1.-smoothstep(345.,523.,.5*frame.x-p.x);
+        float side=1.-smoothstep(445.,604.,.5*frame.x-p.x);
         float top=smoothstep(126.,230.,frame.y-p.y);
         c*=1.-.84*side*(1.-top);
         if (p.y<175.) c = dock(c,p);

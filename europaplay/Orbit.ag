@@ -221,7 +221,7 @@ expect func t_orbit_pads [] -> bool
         if [ abs[ pad.x ] + PAD_HALF > PLASMA_X ] return false
         axis : road.tangent[ pad.y ]
         c : cos[ road_bank[ road.track, pad.y ] ]
-        for [ pace: f32 ] in vec f32 [] [ 42, 95, 160 ]
+        for [ pace: f32 ] in vec f32 [] [ 42, BOOST_SPEED, 160 ]
             game.reset_run[]
             game.distance = pad.y
             game.speed = pace
@@ -239,7 +239,7 @@ expect func t_orbit_pads [] -> bool
             game.offset = pad.x*c
             game.use_items[ axis ]
             game.use_items[ axis ]
-            top : min[ pace, 95.0 ]*((bend) ? 1.5 : 2.0)
+            top : min[ pace, BOOST_SPEED ]*((bend) ? 1.55 : 2.10)
             if [ abs[ game.speed - top ] > 0.001 ]
                 log 'At track Y {pad.y} m, expected {top} m/s, got {game.speed} m/s'
                 return false

@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Refresh the EuropaPlay tracks without exporting cars or starting a race."""
+
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+from time import monotonic
+
+here = Path(__file__).resolve().parent
+root = here.parent
+game = root / "europaplay"
+scenes = here / "outputs/europa"
+assets = root / "install/share/europa"
+build = root / "install/build"
+stage = build / "europa-tracks"
+pvs = here / "pvs"
+baked = ("Coil", "Caldera", "Rift")
+generator = Path(os.getenv("EUROPA_GENERATOR", build / "europatrack"))
+
+
+def run(*args, **options):
+    subprocess.run(args, check=True, **options)
+
+
+def idle(module):
+    for name in (module, module + "-dbg"):
+        query = subprocess.run(["pgrep", "-x", name], stdout=subprocess.DEVNULL)
+        if query.returncode == 0:
+            sys.exit(f"{name} is running. Run the update after it exits.")
+        if query.returncode != 1:
+            sys.exit(f"Could not check whether {name} is running.")
+
+
+def inputs(guides):
+    files = [here / "export_play.py", here / "track.py", here / "guides.py",
+             scenes / "Sections.xlsx", generator, *here.glob("*.ag")]
+    files.extend(scenes / f"{name}.blend" for name in ("Europa", "Coil", "Canyon"))
+    if not guides:
+        files.extend(game.glob("*.ag"))
+        files.extend(game.glob("*.cc"))
+        files.append(build / "libsilver-europaplay.so")
+        files.extend(p for p in pvs.iterdir()
+                     if p.suffix in (".c", ".cpp", ".hpp", ".sh"))
+    return {p: p.stat().st_mtime_ns for p in files}
+
+
+def export(saved, guides):
+    jobs = [
+        ("Europa", ("road.glb", "guide.bin"),
+         [here / "export_play.py", here / "track.py", scenes / "Sections.xlsx", generator]),
+        ("Coil", ("coil.bin",), [here / "guides.py"]),
+        ("Canyon", ("canyon.bin",), [here / "guides.py"]),
+    ]
+    for course, outputs, sources in jobs:
+        scene = scenes / f"{course}.blend"
+        latest = max(saved[p] for p in [scene, *sources])
+        paths = [assets / name for name in outputs]
+        if guides and all(p.is_file() and p.stat().st_size and
+                          p.stat().st_mtime_ns >= latest for p in paths):
+            continue
+        print(f"Reading {scene}", flush=True)
+        for name in outputs:
+            (stage / name).unlink(missing_ok=True)
+        if course == "Europa":
+            args = (stage, "--road")
+        else:
+            args = (stage / outputs[0],)
+        run("blender", "-b", "-q", "--factory-startup", "--disable-autoexec",
+            scene, "--python-exit-code", "1", "-P", sources[0], "--", *args)
+        yield from paths
+
+
+def generate():
+    run("sh", pvs / "build-visibility.sh", cwd=stage,
+        env=dict(os.environ, SILVER_ROOT=str(root)))
+    tool = stage / "visibility"
+    env = dict(os.environ, EUROPA_ASSETS=str(stage))
+    for key in ("EUROPA_CLASSIC", "EUROPA_CANYON"):
+        env.pop(key, None)
+    for course in ("Classic", "Canyon", "Breach", "Orbit", "Earthrise",
+                   "Moon Hopper"):
+        run(tool, "--geometry", course, env=env)
+    for course in baked:
+        target = game / "rgnv" / f"{course}.rgnv"
+        (stage / target.name).unlink(missing_ok=True)
+        for mode in ("check", "reload"):
+            print(f"{course} visibility {mode}", flush=True)
+            run(tool, course, stage / target.name, "3072", "5", "3", mode, env=env)
+        yield target
+
+
+def install(paths):
+    for path in paths:
+        source = stage / path.name
+        if not source.is_file() or not source.stat().st_size:
+            sys.exit(f"Missing or empty output {source}. No track files installed.")
+    assets.mkdir(parents=True, exist_ok=True)
+    replaced = {}
+    try:
+        for path in paths:
+            backup = None
+            if path.exists():
+                backup = stage / (path.name + ".previous")
+                os.link(path, backup)
+            replaced[path] = backup
+            (stage / path.name).replace(path)
+    except BaseException:
+        for path, backup in replaced.items():
+            if backup:
+                backup.replace(path)
+                # Renaming two hard links can be a no-op.
+                backup.unlink(missing_ok=True)
+            else:
+                path.unlink(missing_ok=True)
+        raise
+    for backup in replaced.values():
+        if backup:
+            backup.unlink()
+
+
+def update(guides):
+    started = monotonic()
+    idle("europatrack")
+    if not guides:
+        idle("europaplay")
+    run("silver", "--build", "europatrack")
+    if not guides:
+        run("silver", "--build", "europaplay")
+    stage.mkdir(exist_ok=True)
+    saved = inputs(guides)
+    paths = list(export(saved, guides))
+    if not guides:
+        paths.extend(generate())
+    if inputs(guides) != saved:
+        sys.exit("A track input changed during the update. No track files installed.")
+    install(paths)
+    result = "Blender track export" if guides else "All nine courses checked"
+    print(f"{result}. Installed {len(paths)} files. Elapsed {monotonic()-started:.2f} s.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--guides", action="store_true",
+                        help="only refresh missing or outdated Blender track files")
+    options = parser.parse_args()
+    os.chdir(root)
+    with open(__file__) as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("Another track update is running.")
+        try:
+            update(options.guides)
+        except subprocess.CalledProcessError as error:
+            sys.exit(f"{error.cmd[0]} failed. No track files installed.")
+        except OSError as error:
+            sys.exit(str(error))

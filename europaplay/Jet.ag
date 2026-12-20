@@ -8,7 +8,6 @@ SeaPass WakeLight
 # All ray distances are in metres in the car frame.
 RaceLight PlasmaWake
     mutable hull : mat4f
-    mutable turn : f32
     # X is jet power. Y is travel in noise cells.
     mutable burn : vec2f
     mutable car_uv : vec4f
@@ -31,6 +30,10 @@ RaceLight PlasmaWake
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
     func vertex [] -> GLSL none {
+        if (ubo.jet_count==0.) {
+            gl_Position=vec4(2.,0.,0.,1.);
+            return;
+        }
         mat4 bodySpace = inverse(ubo.view*ubo.hull);
         vec4 v = inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
         float unit = length(ubo.hull[0].xyz);
@@ -124,7 +127,7 @@ RaceLight PlasmaWake
         float path = mix(p.y,ahead,smoothstep(.02,.24,speed));
         float run = path+ubo.flow.w;
 
-        // The wake skims the road below both jets.
+        // The wake skims the road below the jets.
         float bed = 1.-smoothstep(.02,.22,abs(level+.12));
         bed *= 1.-smoothstep(.72,1.54,abs(axis.x));
         bed *= (1.-smoothstep(-.95,.65,ahead))*(1.-sweep*sweep*sweep);
@@ -214,12 +217,13 @@ RaceLight PlasmaWake
     func fragment [] -> GLSL none {
         float unit = length(ubo.hull[0].xyz);
         float power = ubo.burn.x;
-        float span = .79+power*3.36+ubo.drift.y*2.68;
         float speed = length(ubo.flow.xy);
         vec2 dir = ubo.flow.xy/max(.001,speed);
         speed = min(1.5,speed);
+        float lengthen = 1.+.8*max(0.,speed-1.);
+        float span = .79+power*3.36*lengthen+ubo.drift.y*2.68;
         vec3 d = normalize(ray);
-        float width=2.32+abs(ubo.turn)*1.08;
+        float width=2.32+abs(ubo.jet_yaw.x)*1.08;
         vec3 lo = unit*vec3(-width,ubo.exhaust.y-span,-.64);
         vec3 hi = unit*vec3(width,ubo.exhaust.y+.17,1.95);
         bool wet = ubo.band.z>0.;
@@ -255,23 +259,17 @@ RaceLight PlasmaWake
             float travel=.17-pt.y;
             float h=travel/(span+.17);
             if (h>=0. && h<1.) {
-                // Only gas at the mouth follows the full yaw.
-                float aft=max(0.,-pt.y);
-                float bend=.46*(1.-exp(-aft/.46));
-                float arm=.3932-min(.17,max(0.,pt.y))+bend;
-                pt.x-=arm*ubo.turn;
+                vec2 path=jet_path(pt.y);
                 float wind=clamp(ubo.flow.x,-.18,.18);
-                pt.x+=wind*(aft-bend);
+                pt.x+=wind*path.y-path.x;
                 vec2 hub=vec2(ubo.exhaust.x,0.);
                 vec2 left=(pt.xz+hub)/ubo.exhaust.w;
                 vec2 right=(pt.xz-hub)/ubo.exhaust.w;
                 float run=travel/ubo.exhaust.w;
                 gas+=plume(left,run,h,-1.,unit,power);
                 gas+=plume(right,run,h,1.,unit,power);
-                if (ubo.jet_gap>0.) {
-                    vec2 gap=vec2(0.,ubo.jet_gap/ubo.exhaust.w);
-                    gas+=plume(left-gap,run,h,-2.,unit,power);
-                    gas+=plume(right-gap,run,h,2.,unit,power);
+                if (ubo.jet_count>2.) {
+                    gas+=plume(pt.xz/ubo.exhaust.w,run,h,0.,unit,power);
                 }
             }
             float opacity = 1.-exp(-gas.a*dt);

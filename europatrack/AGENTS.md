@@ -1,4 +1,233 @@
+Never make or keep secret plans. Tell the user what you will do before acting. Save project memory only when the user explicitly asks.
 # Orion Europa track (Dec 15 2026)
+
+## Building editable cars in Blender (Redemptor, Dec 20 2026)
+
+Use the approved car views for the shape. Use the saved Redemptor
+at `/src/silver/Red/Red.blend` as the example of how to build it.
+Start a fresh design from its own images when requested.
+
+1. Block out the silhouette in metres. In Blender, X runs across
+   the car, the nose points along negative Y and Z points up.
+   Work on positive X. Keep the centre seam at X 0 m. Use a live
+   X Mirror followed by Catmull-Clark subdivision. Keep both
+   editable. Redemptor uses that order on all 146 vehicle meshes.
+2. Use a sparse quad cage. Lay out the main curves first. Move
+   the smallest set of points that controls each bend. Check
+   against the front, top, side and rear views before detailing.
+   Keep the dense surface in the subdivision modifier. A row of
+   controls should move a whole curve without leaving dents.
+3. Split the panels where the reference changes direction. Fit
+   their edges together so each part lifts off independently.
+   Follow the fender arch into the shoulder and the seam into
+   the nose. Keep the glass, seal, intake lips, lamp surrounds,
+   slats and fasteners separately editable. Name the edge groups.
+4. Use edge creases to control subdivision and Mark Sharp for
+   shading breaks. Use local support loops for a rounded return,
+   especially at the nose. Check a moving strip of reflected
+   light for pinching before adding any more edges.
+
+Redemptor has 704 points and 577 quads across four body cages
+before Mirror and subdivision. Use these as a scale reference.
+A car with a separate centre body and two outer pods can use a
+few more controls at the openings and the joins. Let one half
+of the cage drive the opposite pod through Mirror.
+
+| Editable panel | Points | Quads |
+| --- | ---: | ---: |
+| Nose, canopy frame and vent surrounds | 237 | 189 |
+| Headlamp fender | 77 | 60 |
+| Side sill | 134 | 104 |
+| Tail and full-width wing | 256 | 224 |
+
+These panels use subdivision level 2 in the viewport, level 3
+for rendering and 4 mm of Solidify thickness after subdivision.
+Keep the wing mounts out at the sides and the neutral jets
+parallel on Redemptor. Each jet pivots about its own vertical Z
+axis. Sweep both from −9° to +9° and check clearance to the fixed
+wing, slats and body. Check the exhaust stays centred on each rim.
+
+Test editability in a disposable Blender session. Moving one
+fender point 10 mm up along Z raised the smooth panel 4.44 mm
+on both sides. Undo the move and verify the starting shape.
+Keep the editable cockpit in the source. Keep reductions for
+the racing and reflection meshes in the exporter.
+
+For the EuropaPlay cars, save the working `.blend` and run
+`./europatrack/export-cars` from `/src/silver`. It reads the four
+saved masters. Check the path and save time before exporting.
+Never use a preview, backup or older open Blender window as the
+source. Inspect the showroom, race and ice reflection in game.
+The exporter omits Redemptor's 34 interior meshes because the
+game canopy is opaque. The Blender file keeps all 34.
+
+## Hornet export at 10:25 (Dec 19 2026)
+
+1. CHECKED Hornet/Hornet-Twin.blend saved at 10:25:00.
+   Export took 1.74 s. All three assets changed. The counts
+   stayed at 2,395,008 showroom triangles, 149,506 race
+   triangles and 10,302 triangles for the ice reflection.
+2. CHECKED The wing and both exhaust surrounds in the game.
+   At image X 400 px in the 1280 by 720 px rear view, the
+   wing edge moved from Y 226 to 201 px. The two thrust
+   rings stayed within 0.04 mm of their light centres on
+   local X and Z in the showroom and race models.
+3. CHECKED All three cameras at 300 km/h, acceleration to
+   311 km/h and returning to selection. All 117 tests passed
+   in default, Canyon and Classic. The Blender save and the
+   other cars' nine game assets stayed unchanged.
+
+## Lap speeds (Dec 19 2026)
+
+1. FIXED The camera narrowed as the car accelerated across
+   the lap line. The view, edge blur, jets and wake now
+   track road speed. The speed bar has one scale per car.
+2. CHECKED On Breach from track Y 6,580 m, Rosewing covered
+   137.86, 172.32 and 206.76 m along Y in 1.767 s on laps
+   1, 2 and 3 with zero impacts. The view at the start of
+   those runs measured 66.18, 70.04 and 73.91 degrees.
+3. CHECKED At 1280 by 720 px, the speed bar grew along
+   image X from 96 to 120 to 144 px. It was 144 px on all
+   three laps. The jet pattern ran 25% and 50% faster.
+4. CHECKED Both lap lines on Orbit, all three cameras,
+   and 15 starts across all five tracks. All 117 checks
+   passed in default, Canyon and Classic. Breach kept its
+   508 m jump and took 346.175 s over three laps.
+
+## Ocean tunnel visibility (Dec 19 2026)
+
+1. CHECKED At track Y 3,734 m the other purple rail vanished.
+   Its bright pixels fell from 231 to zero at image X 0 to
+   229 px and Y 210 to 362 px in the 1280 by 720 px view.
+2. CHECKED The leviathan now shows above the glass in place
+   of the other bend's ice. The glass shares one mesh across
+   both draws. GPU memory returned from 1,002 to 986 MB.
+3. CHECKED Both spirals, all three racing cameras, the exit
+   and switching between Breach, Rift and Coil.
+4. FIXED Rift's visibility check hid ice behind distant rails.
+   After limiting the depth check to ice, all nine views match
+   pixel for pixel with RGNV on and off at 1280 by 720 px.
+5. CHECKED All 116 tests in default, Canyon and Classic.
+   Three Breach laps took 346.175 s with no impacts.
+6. CHECKED At track Y 4,010 m, a hard cutoff left a dark edge.
+   Breach now fades the ice into the sea from 75 to 145 m
+   along track Y. The same view and both nearby views cleared.
+   The glass still shows the scratches and the local lights.
+
+## Rosewing speed arrows (Dec 19 2026)
+
+1. CHECKED Rosewing gains 55% on yellow and 110% on purple
+   for 1.65 s. At 78 m/s a yellow pad gives 120.9 m/s.
+   All four cars passed both colours on all three laps.
+2. CHECKED all 44 Orbit pads in 64.46 s, down from 67.02 s.
+   Rosewing reached 199.5 m/s. The Breach launcher kept
+   153.56 m/s at the centre of the lip on lap 1.
+3. FIXED a false jump crossing the Breach lap line.
+   At track X of -12, 0 and 12 m, the largest change along Z
+   per 25 cm along track Y was 8.4 mm. In three laps the
+   car made three jumps and three landings with no impacts.
+4. CHECKED all 116 tests in default, Canyon and Classic.
+
+## Lift-off steering (Dec 19 2026)
+
+1. CHECKED Rosewing turns 15% more on lift-off and Scarab
+   20% more. From 60 m/s in 0.45 s the path turned 26.12°
+   and 27.26° respectively about world Z in both directions.
+2. CHECKED Vesper and Hornet kept 22.71°. Under power
+   Rosewing kept 12.59°. The full changes apply from 14 m/s.
+3. CHECKED all 114 tests in default, Canyon and Classic.
+
+## Hornet showroom surfaces (Dec 19 2026)
+
+1. IN PROGRESS smooth the dents visible in car selection.
+2. IN PROGRESS compare panel widths and gaps with Scarab.
+3. IN PROGRESS check the mirrored cages and game views.
+
+## Hornet Twin game export (Dec 19 2026)
+
+1. CHECKED Hornet/Hornet-Twin.blend saved at 07:00:28.
+   Export took 1.76 s. The showroom has 2,395,008 triangles,
+   the race 149,506 and the reflection on ice 10,302.
+   The Blender file and the other three cars stayed unchanged.
+2. CHECKED seven fins in each hexagonal jet. Both light
+   centres are within 0.04 mm on local X and Z in the race
+   and showroom files and 0.5 mm in the ice file.
+3. CHECKED all seven paints, selection by V and by mouse,
+   the nose, high and chase cameras and C to return.
+   At 1280 by 720 pixels the jet centres measured 89 and 86
+   on the green channel out of 255 at idle and 253 on both
+   at 300 km/h with turbo.
+4. CHECKED Hornet passed in all three launch modes. On the
+   07:16 build, 110 of 111 checks passed per mode. Breach
+   landed 0.67 m from the starting X in default and classic
+   and 1.18 m in canyon. The test allows 0.10 m on track X.
+
+## Hornet speed (Dec 19 2026)
+
+1. CHECKED Hornet reaches 323, 404 and 485 km/h on the three laps.
+2. CHECKED At cruise, the regular and purple arrows add 30.43%
+   and 73.91% on Hornet. Both keep their original speed limits.
+3. CHECKED Hornet kept accelerating on lap three. All 18 jumps
+   from track X -11.9, 0 and 11.9 m landed without an impact.
+4. CHECKED Both extensions at track X -16 and 16 m had no boost.
+   Crossing X ±12 m cuts the field and returning restores it.
+   Only the first crossing plays the launch sound.
+5. CHECKED The chase camera stayed behind Hornet for 1.9 s,
+   then swung overhead as the car approached the high point.
+6. CHECKED The sky lights up behind the purple exit arrows
+   and spills onto the ice. The light fades after launch.
+7. CHECKED The edge shading fades in above Z -180 m so the
+   dials remain readable against the sunlit ice.
+8. CHECKED The blue-white bloom reaches the ice above the arch.
+   In the 1280 by 720 pixel chase view, 73 m before launch,
+   mean blue rose from 56 to 225 out of 255 at image X 570
+   to 699 px and Y 180 to 211 px. The arrows stayed purple.
+9. CHECKED All 116 tests passed in each of three launch modes.
+   Breach took 346.175 s for three laps with zero impacts.
+
+## Breach launch (Dec 19 2026)
+
+1. CHECKED The lane climbs 360 m on Z over 634 m on track Y.
+   It powers all 791 m of the slope up to about 553 km/h.
+2. CHECKED Nine straight flights held X at -16, 0 or 16 m.
+   A sideways speed of 4 m/s carried 4 m in one second.
+   A missed jump now retries on the straight. With no
+   steering the car landed within 3 mm of centre on X.
+3. CHECKED The 64.33 degree exit clears a 508 m gap on Y
+   under 36 m/s² of gravity on Z. Flights lasted 8.12 s
+   and peaked 266 to 269 m above the ice. Three laps took
+   346.992 s with three landings and zero impacts.
+4. CHECKED Twelve normal pads in the main tube, up from six.
+5. CHECKED Two rows of purple pads each 7.6 m wide on X.
+   All three cameras showed the arrows and the exit gate.
+6. CHECKED Aluminum strips flank the climb. Each side has
+   36 arrow panels. The last six long panels on each side
+   were split in two. Spacing along the slope stays under
+   30 m. At 543 km/h in the 1280 by 720 pixel chase view,
+   each side had 641 bright amber pixels near the gate.
+7. CHECKED All 112 tests passed in default, canyon and
+   classic modes. At 12 s on level road the three lap
+   speeds were 281, 351 and 421 km/h.
+
+## Breach on Europa (initial build, Dec 19 2026)
+
+1. CHECKED Track 3 runs 10,594.8 m along track Y. It stays
+   below world Z -300 m for 9,344 m of that distance.
+2. CHECKED The purple exit launches the car 336 m along Y.
+   Nine flights from X -16, 0 and 16 m across three speeds
+   peaked at world Z 67.2 to 68.9 m. All nine landed.
+3. CHECKED Two 540 degree turns span 126 m each on Z.
+   The three laps took 341.867 s with three launches, three
+   landings and no wall impacts. The largest track Y error
+   along the centreline was less than 0.1 mm.
+4. CHECKED Rift's carving leaves bare ice for 480 m on the
+   climb and 483 m on the dive along track Y. The closest
+   sampled rock lies 69 cm outside the glass. Ten Rift
+   views matched pixel for pixel at 1280 by 720 pixels.
+5. CHECKED All 109 Europa checks passed in each of the
+   default, canyon and classic runs. Three driving cameras
+   showed the ring on approach. The arrows stayed purple
+   at 424 m along track Y from the exit at 245 km/h.
 
 ## Rift glass and joints (Dec 18 2026)
 
@@ -16,6 +245,13 @@
 5. FIXED A call to seed before its definition stopped the
    game during reload. Debug and release both opened Rift.
    Default, Canyon and Classic each passed all 105 tests.
+6. CHECKED Scratches catch cyan and amber light from the rings
+   and the lap color where the road reflects in the glass.
+   At 991 m along track Y and −8 m across X, blue contrast
+   fell from 17 to 2 levels out of 255 in shadow and rose
+   from 39 to 45 under the cyan bar. Repeating the view
+   restored every pixel at 1280 × 720 pixels. Checked at
+   281 km/h. All three launch modes passed all 105 tests.
 
 ## Rift tunnel bars and wall shocks (Dec 18 2026)
 

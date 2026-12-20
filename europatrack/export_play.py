@@ -2,7 +2,9 @@
 
 from pathlib import Path
 from time import perf_counter
+from importlib import import_module
 import json
+import os
 import struct
 import sys
 
@@ -14,10 +16,26 @@ here = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(here))
 import track
-from rosewing import game_parts
 
 destination = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 step_count = 128
+cars = {
+    "rosewing": "Rosewing/Rosewing-Swept.blend",
+    "redemptor": "Red/Red.blend",
+    "scarab": "Scarab/Scarab.blend",
+    "hornet": "Hornet/Hornet-Aurea.blend",
+}
+pending = {}
+triangles = {}
+
+
+def output(name):
+    path = destination / name
+    if "--cars" not in sys.argv:
+        return path
+    # Each Blender run writes its own files until checked.
+    pending[path] = path.with_name(f".{os.getpid()}-{name}")
+    return pending[path]
 
 
 def field(items, attr, size, dtype=np.float32):
@@ -32,7 +50,7 @@ class Mesh:
         self.detail = []
         self.vertices = self.count = 0
 
-    def add(self, obj, section=None, *, fin=False):
+    def add(self, obj, section):
         mesh = obj.data
         points = field(mesh.vertices, "co", 3)
         normal = field(mesh.vertices, "normal", 3)
@@ -41,48 +59,20 @@ class Mesh:
         transform = np.array(obj.matrix_world, np.float32)
         points = points @ transform[:3, :3].T + transform[:3, 3]
         normal = normal @ np.linalg.inv(transform[:3, :3])
-        if section is None:
-            points[:, :2] *= -1
-            normal[:, :2] *= -1
-            material = mesh.materials[0]
-            shade = material.name.split("  |")[0]
-            code = {"Peony": 1, "Cassis": 2, "Silk": 2,
-                    "Grenache": 2, "Cockpit": 3, "Platinum": 4,
-                    "Titanium": 5, "Light pipe": 6}.get(shade, 0)
-            # The two movable fins share the body paint.
-            if fin:
-                code = 7
-            uv = np.full((len(points), 2), (code, material.roughness),
-                         np.float32)
-            layer = mesh.uv_layers.active
-            if layer:
-                corners = field(tris, "loops", 3, np.int32)
-                coords = field(layer.data, "uv", 2)[corners.ravel()]
-                coords[:, 1] = 1 - coords[:, 1]
-                # A UV seam needs both copies of the vertex.
-                keys = np.column_stack((indices.ravel(), coords))
-                keys, remap = np.unique(keys, axis=0, return_inverse=True)
-                at = keys[:, 0].astype(np.int32)
-                points, normal, uv = points[at], normal[at], uv[at]
-                indices = remap.reshape(-1, 3)
-                self.detail.append(keys[:, 1:].astype("<f4"))
-            else:
-                self.detail.append(np.zeros_like(uv))
-        else:
-            attrs = mesh.attributes
-            local = field(attrs["part_m"].data, "vector", 3)
-            faces = field(tris, "polygon_index", 1, np.int32)
-            roles = field(attrs["surface_id"].data, "value", 1, np.int32)
-            ids = roles[faces.ravel(), 0]
-            # A vertex on a cut may belong to two surfaces.
-            keys = indices.astype(np.int64) + ids[:, None] * len(points)
-            keys, remap = np.unique(keys.ravel(), return_inverse=True)
-            surface, at = np.divmod(keys, len(points))
-            indices = remap.reshape(-1, 3)
-            points, normal = points[at], normal[at]
-            uv = local[at, :2].copy()
-            uv[:, 0] += surface * 16 + 1
-            uv[:, 1] += section * track.LENGTH
+        attrs = mesh.attributes
+        local = field(attrs["part_m"].data, "vector", 3)
+        faces = field(tris, "polygon_index", 1, np.int32)
+        roles = field(attrs["surface_id"].data, "value", 1, np.int32)
+        ids = roles[faces.ravel(), 0]
+        # A vertex on a cut may belong to two surfaces.
+        keys = indices.astype(np.int64) + ids[:, None] * len(points)
+        keys, remap = np.unique(keys.ravel(), return_inverse=True)
+        surface, at = np.divmod(keys, len(points))
+        indices = remap.reshape(-1, 3)
+        points, normal = points[at], normal[at]
+        uv = local[at, :2].copy()
+        uv[:, 0] += surface * 16 + 1
+        uv[:, 1] += section * track.LENGTH
         self.indices.append((indices + self.vertices).astype("<u4"))
         self.pos.append(points)
         self.normal.append(normal)
@@ -123,12 +113,13 @@ class Mesh:
                     buffers=[dict(byteLength=offset)])
         meta = json.dumps(gltf).encode()
         meta += b" " * (-len(meta) % 4)
-        with (destination / (name + ".glb")).open("wb") as out:
+        with output(name + ".glb").open("wb") as out:
             out.write(struct.pack("<4sIIII", b"glTF", 2, 28 + len(meta) + offset,
                                   len(meta), 0x4e4f534a))
             out.write(meta)
             out.write(struct.pack("<II", offset, 0x004e4942))
             out.writelines(chunks)
+        triangles[name] = self.count // 3
         print(f"{name} has {self.vertices} vertices and {self.count//3} triangles.")
 
 
@@ -236,45 +227,79 @@ def circuit():
     road.save("road")
 
 
-def rosewing():
-    bpy.ops.wm.open_mainfile(filepath=str(here.parent / "Rosewing" /
-                                         "Rosewing.blend"), load_ui=False)
-    objects = bpy.data.collections["ROSEWING   /   01"].all_objects
-    for obj in objects:
-        for mod in obj.modifiers:
-            if mod.type == "SUBSURF":
-                mod.levels = mod.render_levels
-    graph = bpy.context.evaluated_depsgraph_get()
-    # The race bake changes materials in the open scene.
-    showroom = Mesh()
-    for obj in objects:
-        showroom.add(obj.evaluated_get(graph))
-    showroom.save("rosewing-showroom")
-    del showroom
+def export_car(name):
+    source = here.parent / cars[name]
+    print(f"Exporting {name} from {source}", flush=True)
+    import_module(name).export(Mesh, source)
 
-    body, mirror = game_parts(objects, graph, destination)
-    for name, parts in (("rosewing", body), ("rosewing-ice", mirror)):
-        mesh = Mesh()
-        for part in parts:
-            name_root = part.name.partition(".")[0]
-            mesh.add(part, fin=name_root == "Horizontal stabilizer")
-        mesh.save(name)
+
+def inputs(name):
+    yield here.parent / cars[name]
+    yield here / "export_play.py"
+    yield here / f"{name}.py"
+    if name == "hornet":
+        yield here / "scarab.py"
+    yield here / "subdivision.py"
+
+
+def products(name):
+    for suffix in (".glb", "-showroom.glb", "-ice.glb"):
+        yield destination / (name + suffix)
+
+
+def check_car(name):
+    race = triangles[name]
+    ice = triangles[name + "-ice"]
+    if not race or not ice or triangles[name + "-showroom"] < 2_000_000:
+        raise ValueError(f"Incomplete game meshes for {name}.")
+    if name != "scarab" and (race > 150000 or ice > 13000):
+        raise ValueError(f"{name} exceeds 150000 race or 13000 ice triangles.")
+    if name in ("scarab", "rosewing") and (race < 100000 or ice >= race):
+        raise ValueError(f"Check the race and reflection counts for {name}.")
+    for path in products(name):
+        if not pending[path].stat().st_size:
+            raise ValueError(f"Empty export for {path.name}.")
+
+
+def export_cars(changed):
+    saved = {p: p.stat().st_mtime_ns for name in cars for p in inputs(name)}
+    try:
+        for name in cars:
+            latest = max(saved[p] for p in inputs(name))
+            if changed and all(p.is_file() and p.stat().st_size
+                               and p.stat().st_mtime_ns >= latest
+                               for p in products(name)):
+                continue
+            export_car(name)
+            check_car(name)
+        for path, stamp in saved.items():
+            if path.stat().st_mtime_ns != stamp:
+                raise RuntimeError(f"{path} changed during export. "
+                                   "No files installed. Run export-cars again.")
+        for path, staged in pending.items():
+            staged.replace(path)
+        if pending:
+            print(f"Installed {len(pending)} car files in {destination}.")
+        else:
+            print("All four cars are up to date.")
+    finally:
+        for staged in pending.values():
+            staged.unlink(missing_ok=True)
 
 
 start = perf_counter()
 destination.mkdir(parents=True, exist_ok=True)
-if "--vesper" in sys.argv:
+if "--cars" in sys.argv:
+    export_cars("--changed" in sys.argv)
+elif "--vesper" in sys.argv:
     import vesper
     vesper.export(Mesh, here.parent / "Vesper" / "Vesper.blend")
-elif "--scarab" in sys.argv:
-    import scarab
-    scarab.export(Mesh, here.parent / "Scarab" / "Scarab.blend")
-elif "--hornet" in sys.argv:
-    import hornet
-    hornet.export(Mesh, here.parent / "Hornet" / "Hornet.blend")
+elif any("--" + name in sys.argv for name in cars):
+    for name in cars:
+        if "--" + name in sys.argv:
+            export_car(name)
 else:
-    if "--rosewing" not in sys.argv:
-        circuit()
+    circuit()
     if "--road" not in sys.argv:
-        rosewing()
+        export_car("rosewing")
 print(f"Europa game export elapsed time {perf_counter()-start:.2f} s.")

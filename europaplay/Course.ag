@@ -5,13 +5,15 @@ JUMP_SPEED : f32 [ 14.0 ]
 SIDE_LIFT : f32 [ 2.4 ]
 HOVER : f32 [ 0.48 ]
 GRID_LINE : f32 [ 4.72 ]
-CRUISE_SPEED : f32 [ 78.0 ]
-BOOST_SPEED : f32 [ 95.0 ]
+SPEED_SCALE : f32 [ 1.30 ]
+CRUISE_SPEED : f32 [ 78.0*SPEED_SCALE ]
+BOOST_SPEED : f32 [ 95.0*SPEED_SCALE ]
 MIN_SLIDE : f32 [ 0.15 ]
 FULL_SLIDE : f32 [ 0.75 ]
-BOOST_TIME : f32 [ 1.7 ]
+DRIFT_TIME : f32 [ 1.7 ]
+BOOST_TIME : f32 [ 3.4 ]
 PAD_FACTOR : f32 [ 1.5 ]
-PAD_DURATION : f32 [ 1.65 ]
+PAD_DURATION : f32 [ 3.3 ]
 
 CHASE_LIFT : f32 [ 2.83 ]
 CHASE_NEAR : f32 [ 1.25 ]
@@ -20,6 +22,8 @@ func chase_back [ zoom: f32 ] -> f32
     return 9.4 + zoom*0.9
 
 func race_file [ name: string ] -> path
+    assets : getenv[ "EUROPA_ASSETS" ]
+    if [ assets ] return path [ '{assets}/{name}' ]
     return path [ '{path.path_install[]}/share/europa/{name}' ]
 
 func wrap_angle [ angle: f32 ] -> f32
@@ -53,6 +57,7 @@ class Course
     public io : bool
     public orbit : bool
     public rift : bool
+    public breach : bool
     public classic : bool
     public canyon : Canyon
     public track : RaceLine
@@ -63,7 +68,12 @@ class Course
     public joints : vec f32
     public ice : IceMap
     public items : vec TrackItem
+    public moon : bool
+    public hopper : bool
     mutable common : i32
+
+    func ocean [] -> bool
+        return rift || breach
 
     func choose [ lower: bool ]
         if [ !canyon ] return
@@ -72,10 +82,15 @@ class Course
 
     func init []
         if [ !classic ]
-            canyon = Canyon [ rift: rift, io: io, orbit: orbit ]
+            if [ hopper ] moon = true
+            canyon = Canyon [ rift: rift, breach: breach,
+                io: io, orbit: orbit, moon: moon, hopper: hopper ]
             if [ rift ] items = rift_items[ canyon.cave ]
+            el [ breach ] items = breach_items[ canyon.cave ]
             el [ io ] items = io_items[ canyon ]
             el [ orbit ] items = orbit_items[ canyon.cave ]
+            el [ hopper ] items = hopper_items[ canyon.cave ]
+            el [ moon ] items = moon_items[ canyon.cave ]
             el [ canyon.coil ] items = coil_items[ canyon ]
             choose[ true ]
             guide = vec vec3f []

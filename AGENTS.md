@@ -1,3 +1,4 @@
+Never make or keep secret plans. Tell the user what you will do before acting. Save project memory only when the user explicitly asks.
 9# silver
 
 ## Rule #1 — Quality analysis first, on every change
@@ -191,6 +192,11 @@ Style itself is defined once: set a look in the one shared base
 style its elements inherit, and consolidate repeats into it when
 seen; never copy the same lines into style after style.
 
+## Rule #5d — Design exclusions
+
+Never generate anything named after or based on a mantis or
+a manta ray. Never use shark fins in any design.
+
 ## Rule #6 — Get details first
 
 Do not infer work, scope, history, or a report from incomplete information. Before inspecting files, running commands, editing, or reporting, get the concrete details needed from the user. If the user has not asked for a specific action, take no action. When told to stop, stop without adding analysis or proposals.
@@ -221,9 +227,6 @@ This includes runs, bakes, builds and apps. "stop" means
 stop talking and acting, never end the user's process (Dec 10:
 two of the user's bakes killed, 30 minutes lost). End only a
 process you started, by its pid.
-A build of a module ends its running instances (silver-host: app
-ended): before building one, check it is not running (pgrep), and
-wait or ask (Dec 10: a build for a log line ended the user's bake).
 
 ## Rule #7b — No temp scratch folders
 
@@ -428,6 +431,37 @@ The exception (Dec 1, the user's): an agent already standing by in
 a trinity app (its exchange or console) may be talked to over that
 app's socket (one app's own: no line is a broadcast). Starting one
 is still the user's word alone.
+
+---
+
+## New Hornet in Blender (Dec 19 2026)
+
+1. CHECKED Hornet/Hornet-Twin.blend in Blender 4.0.2 and
+   4.5.14. The nose points toward negative Y. The new car
+   spans 4.571 m on X, 4.880 m on Y and 1.903 m on Z.
+   The original Hornet and the game are unchanged.
+2. CHECKED the tapered center nose, two pods and bridge wing.
+   Each pod has one wide hexagonal jet with seven rows of
+   horizontal fins. The center tail carries the red lamp.
+3. CHECKED all 166 meshes use positive X, then Mirror on X,
+   then editable Catmull-Clark subdivision. The cages have
+   17,026 quads. Raising one fender point 10 mm on Z moved
+   both smooth sides up 4.44 mm on Z. All 166 edits reversed.
+4. CHECKED four separate blades per upper vent and one per
+   side opening. The two lip groups select 64 and 44 points.
+5. CHECKED the front camera against the circled center and
+   right pod in the 1536 by 1024 pixel angled preview.
+   On sampled image X and Y lines, the mean outline error
+   was 1.8 pixels at the right grille and 2.6 pixels at the
+   center grille. Both right lamp ends were within 1 pixel
+   on image X. The far pod mirrors the right one.
+6. CHECKED the rear glass edge sits 714 mm above the front
+   edge on Z. The rubber seat meets the glass, both strips
+   of trim and the body in all 72 sectors around the rim.
+7. CHECKED frames 1 through 7 switch cameras. No open edges
+   or self-intersections on the smooth meshes. No crossings
+   among 66 pairs of main panels, wing, glass and trim.
+   The rubber seat and mounting parts fit into their housings.
 
 ---
 

@@ -13,8 +13,10 @@ ModelViewProject RaceLight
     mutable flight : vec4f
     mutable strike : vec4f
     mutable drift : vec2f
-    mutable jet_gap : f32
+    mutable jet_count : f32
     mutable exhaust : vec4f
+    # Tangent of yaw and pivot distance on local Y in m.
+    mutable jet_yaw : vec2f
     mutable plasma_rgb : vec3f
 
     # Fraction of a footprint covered by the lit lens cells.
@@ -38,13 +40,28 @@ ModelViewProject RaceLight
         return 1.-.88*smoothstep(0.,3.,max(age,-2.*age));
     }
 
+    # Signed offset from the nearest exhaust on local X.
+    func jet_offset [ x: float ] -> FragGLSL float {
+        float side=abs(x)-ubo.exhaust.x;
+        if (ubo.jet_count>2. && abs(x)<abs(side)) return x;
+        return side;
+    }
+
+    # X follows the nozzle, Y is travel exposed to wind.
+    func jet_path [ y: float ] -> FragGLSL vec2f {
+        float aft=max(0.,-y);
+        float bend=.46*(1.-exp(-aft/.46));
+        float arm=ubo.jet_yaw.y-clamp(y,0.,.17)+bend;
+        return vec2(arm*ubo.jet_yaw.x,aft-bend);
+    }
+
     func car_light [ pos: vec3f, c: vec3f ] -> FragGLSL vec3f {
         vec3 car=(inverse(ubo.model)*vec4(pos,1.)).xyz;
         vec2 xy=car.xy/vec2(2.,2.93);
         float down=exp(-.24*max(0.,abs(car.z)-.86));
         c*=1.-.89*exp(-dot(xy,xy))*down;
-        vec2 wash=vec2(abs(car.x)-ubo.exhaust.x,
-            (car.y-ubo.exhaust.y+.93)*.24);
+        float y=car.y-ubo.exhaust.y;
+        vec2 wash=vec2(jet_offset(car.x-jet_path(y).x),(y+.93)*.24);
         float fire=exp(-dot(wash,wash)*2.);
         vec3 plume=mix(vec3(1.,.035,.28),vec3(.03,.69,1.),
             abs(ubo.drift.x));
@@ -114,6 +131,21 @@ ModelViewProject RaceLight
         return lamp*(.94+.23*arch_pulse(bay));
     }
 
+    func arrow_gold [] -> FragGLSL vec3f {
+        return vec3(1.,.48,.018);
+    }
+
+    func approach_hue [ base: vec3f, gain: f32 ] -> FragGLSL vec3f {
+        return mix(base,arrow_gold(),smoothstep(0.,1.,gain));
+    }
+
+    func plasma_beam [ z: f32, aa: f32, hue: vec3f ]
+        -> FragGLSL vec3f {
+        float beam=1.-smoothstep(.058,.076+aa,z);
+        vec3 c=(.67+.29*hue)*beam;
+        return c+hue*(1.35*exp(-9.*z)+.43*exp(-3.*z));
+    }
+
     func item_hue [ kind: f32 ] -> FragGLSL vec3f {
         if (kind>5.5) return vec3(.45,.047,1.);
         if (kind<1.5) return vec3(1.,.57,.035);
@@ -179,10 +211,10 @@ ModelViewProject RaceLight
     }
 
     # UV runs across and along each sheet in metres.
-    func alloy [ pos: vec3f, uv: vec2f, plate: vec2f, cut: float ]
-        -> FragGLSL vec4f {
+    func brushed [ pos: vec3f, uv: vec2f, plate: vec2f, cut: float,
+        normal: vec3f ] -> FragGLSL vec4f {
         vec3 x=dFdx(pos), y=dFdy(pos);
-        vec3 base=normalize(cross(x,y));
+        vec3 base=normalize(normal);
         vec3 axis=abs(base);
         vec2 end=axis.x>axis.y ? pos.zy : pos.zx;
         if (axis.z>max(axis.x,axis.y)) end=pos.xy;
@@ -224,6 +256,11 @@ ModelViewProject RaceLight
         c+=.15*grazing+polish*.37;
         c*=mix(vec3(1.),vec3(.31,.48,.57),ubo.strike.y);
         return vec4(c,polish);
+    }
+
+    func alloy [ pos: vec3f, uv: vec2f, plate: vec2f, cut: float ]
+        -> FragGLSL vec4f {
+        return brushed(pos,uv,plate,cut,cross(dFdx(pos),dFdy(pos)));
     }
 
     func clouds [ p: vec2f ] -> FragGLSL float {
@@ -285,111 +322,134 @@ ModelViewProject RaceLight
         return c;
     }
 
+    func sunset [ v: vec3f, disk: float ] -> FragGLSL vec3f {
+        vec3 sun=vec3(-.45,.893,.344);
+        if (ubo.strike.z<.5) sun=vec3(-.183,.983,.313);
+        if (ubo.strike.z==.5) sun=vec3(-.586,.81,.218);
+        if (ubo.strike.z>1.5) sun=vec3(.67,.742,.313);
+        if (ubo.strike.z>2.1) sun=vec3(-.59,.807,.313);
+        float d=distance(v,normalize(sun));
+        float glow=.45*exp(-16.*d)+disk*.00027/(.00013+d*d);
+        vec3 haze=vec3(.128,.081,.052)*exp(-4.3*d);
+        return haze+vec3(1.,.65,.41)*glow;
+    }
+
+    func ice_air [ v: vec3f ] -> FragGLSL vec3f {
+        return vec3(.285,.38,.525)+sunset(v,0.);
+    }
+
     func paper [] -> FragGLSL float {
         return (seed(floor(gl_FragCoord.xy))-.5)*.039;
     }
 
-    func planet [ normal: vec3f ] -> FragGLSL vec3f {
-        vec3 n = normal;
-        if (ubo.strike.z>0.) n.xz=mat2(.95,-.31,.31,.95)*n.xz;
-        float h = n.z + .17*n.x;
-        vec2 p = vec2(n.x, h);
-        vec2 vortex = (p-vec2(.32, -.24))*vec2(1.,2.);
-        float d = length(vortex);
-        float spin = 5.*exp(-30.*d*d);
-        p.y += sin(spin)*vortex.x*.43;
-        p.x -= sin(spin)*vortex.y*.6;
-        vec2 q = vec2(p.x*4.,p.y*13.);
-        q.y += .65*clouds(q)+.18*clouds(q*4.);
-        float fine = clouds(q*vec2(5.,13.));
-        float band = noise(vec2(q.y*1.4,0.))*.45;
-        band += .3*noise(vec2(q.y*4. + fine,11.));
-        band += .14*sin(q.y*2.45) + .39*fine;
-        vec3 sand = vec3(.98,.82,.65);
-        vec3 rust = vec3(.46,.20,.14);
-        vec3 c = mix(rust, sand, smoothstep(.26,.81,band));
-        c += vec3(.12,.1,.13)*smoothstep(.6,.8,fine);
-        c = mix(c, rust*vec3(1.63,1.55,1.),
-            (1.-smoothstep(.09,.16,d))*(.7+.3*fine));
-        vec3 sun = normalize(vec3(-.7,-.1,.55));
-        if (ubo.strike.z>0.) {
-            float facing=dot(n,normalize(vec3(.92,.29,.37)));
-            float lit=smoothstep(-.33,.56,facing);
-            vec3 night=vec3(.132,.174,.164)+.075*band;
-            vec3 ochre=mix(vec3(.49,.37,.22),vec3(1.,.92,.69),
-                smoothstep(.08,.76,band));
-            return mix(night,ochre,lit);
-        }
-        float day = smoothstep(-.24,.74,dot(sun,n));
-        return c*(.09+.91*day)+vec3(.016,.022,.055);
-    }
-
 RaceLight EuropaSky
+    attrib belts : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib screen : VertexOutput [ type:typeid[ vec2f ] ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
     func vertex [] -> GLSL none {
-        vec2 xy = a_pos.xy;
-        vec4 v = inverse(ubo.proj) * vec4(xy, .5, 1.);
-        ray = transpose(mat3(ubo.view)) * v.xyz;
-        gl_Position = vec4(xy, .999999, 1.);
+        screen=.5+.5*a_pos.xy;
+        vec4 v=inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray=transpose(mat3(ubo.view))*v.xyz;
+        gl_Position=vec4(a_pos.xy,.999999,1.);
+    }
+
+    # The map's storm centre is at X 3486 px, Y 1282 px.
+    func planet [ disk: vec2f ] -> FragGLSL vec3f {
+        vec3 n=vec3(disk,sqrt(max(0.,1.-dot(disk,disk))));
+        vec3 globe=n;
+        globe.xy=mat2(.985,-.174,.174,.985)*globe.xy;
+        globe.y*=1.35;
+        globe.yz=mat2(.755,.656,-.656,.755)*globe.yz;
+        float lon=atan(globe.x,globe.z);
+        float lat=atan(globe.y,length(globe.xz));
+        vec2 uv=vec2(.927+.159155*lon,.5-.31831*lat);
+        vec2 dx=dFdx(uv),dy=dFdy(uv);
+        vec3 gas=textureGrad(belts,uv,dx-round(dx),dy-round(dy)).rgb;
+        float local=gas.g-textureLod(belts,uv,3.).g;
+        float pearl=clamp((gas.g-.576)*3.56+1.32*local,0.,1.);
+        float ochre=smoothstep(.032,.224,gas.r-gas.b);
+        vec3 milk=mix(vec3(.32,.41,.55),vec3(1.),pearl);
+        vec3 clay=mix(vec3(.43,.194,.13),vec3(1.,.79,.64),pearl);
+        vec3 albedo=mix(milk,clay,ochre);
+        float storm=length((uv-vec2(.851,.626))*vec2(42.,32.));
+        vec3 red=mix(vec3(.62,.15,.094),vec3(1.,.54,.26),pearl);
+        albedo=mix(albedo,red,1.-smoothstep(.23,1.1,storm));
+        float light=dot(n,vec3(-.95,.31,-.08));
+        float day=smoothstep(-.5,1.12,light);
+        vec3 shade=vec3(.043,.063,.099);
+        vec3 c=shade+albedo*(.054+.84*day)*vec3(1.,.95,.93);
+        float haze=day*exp(-3.55*n.z*n.z);
+        return mix(c,vec3(1.06,.92,.82),.82*haze);
+    }
+
+    func evening [ v: vec3f, axis: vec3f, sun: vec3f ]
+        -> FragGLSL vec3f {
+        vec3 right=normalize(vec3(axis.y,-axis.x,0.));
+        vec3 up=cross(right,axis);
+        bool io=ubo.strike.z==.5;
+        float low=exp(-3.6*(v.z+sqrt(v.z*v.z+.007)));
+        vec3 c=vec3(.017,.032,.057)+vec3(.27,.15,.16)*low+sun;
+        float radius=io ? .66 : .48;
+        if (ubo.strike.z>2.1) radius=.59;
+        vec2 disk=vec2(dot(v,right),dot(v,up))/radius;
+        float r=length(disk);
+        float lit=max(0.,-disk.x);
+        float width=.65*fwidth(r)+.006*lit;
+        if (dot(v,axis)>0.) {
+            c+=vec3(.23,.145,.085)*lit*exp(-17.*abs(r-1.));
+            // Sample past the rim for texture gradients.
+            if (r<1.+3.*width)
+                c=mix(c,planet(disk),1.-smoothstep(1.-width,
+                    1.+width,r));
+        }
+        vec3 fog=io ? vec3(.63,.31,.14) : vec3(.36,.38,.49);
+        return mix(c,fog,.66*low);
     }
 
     func fragment [] -> GLSL none {
-        vec3 v = normalize(ray);
-        vec2 p = vec2(atan(v.x,v.y),asin(v.z));
-        if (ubo.strike.z>0.) {
-            float air=1.-smoothstep(0.,.52,abs(v.z));
-            float dust=clouds(p*9.);
-            vec3 sky=vec3(.174,.16,.111);
-            sky+=vec3(.23,.45,.54)*air*(.85+.3*dust);
-            sky+=vec3(1.,.9,.68)*(.12*stars(42.*p)+.2*stars(79.*p));
-            vec3 axis=normalize(vec3(-.164,1.,.24));
-            float r=.05;
-            float mu=dot(v,axis);
-            vec3 limb=v*mu-axis;
-            float d=length(limb)/r;
-            if (mu>0. && d<1.15) {
-                float z=sqrt(max(0.,1.-d*d));
-                vec3 n=limb/r-v*z;
-                vec3 c=planet(n);
-                float edge=exp(-38.*abs(1.-d));
-                float gleam=clamp(.54+.41*n.z+.3*n.x,.04,1.);
-                c+=vec3(1.,.96,.74)*edge*gleam;
-                sky+=vec3(.34,.33,.24)*edge*gleam;
-                sky=mix(sky,c,1.-smoothstep(.984,1.016,d));
-            }
-            fragColor=vec4(sky+paper(),1.);
+        bool sea=ubo.strike.z>1.5;
+        if (sea && ubo.eye.z< -300.) {
+            fragColor=vec4(1.16*texture(color,screen).rgb,1.);
             return;
         }
-        vec3 sky = vec3(.008,.012,.04);
-        float span = v.z-.22-.22*v.x+.15*v.y;
-        float f = clouds(p*6.);
-        float veil = exp(-28.*pow(abs(span+.46*(f-.5)),2.));
-        sky += mix(vec3(.085,.13,.38),vec3(.38,.075,.38),f)
-             * veil*pow(clouds(p*17.)*1.22,2.);
-        sky += vec3(.86,.9,1.)*(stars(46.*p)+.55*stars(93.*p));
-        vec3 axis = normalize(vec3(.54,1.,.12));
-        float mu = dot(v, axis);
-        float r = .377;
-        float hh = mu*mu-1.+r*r;
-        if (mu>0.) {
-            sky += vec3(.68,.38,.22)*exp(-110.*abs(hh))*.32;
-            if (hh>0.) {
-                vec3 n = (v*(mu-sqrt(hh))-axis)/r;
-                vec3 c = planet(n);
-                float rim = exp(-8.*sqrt(hh));
-                c += vec3(.85,.66,.47)*rim*clamp(c.r, .06,.8);
-                sky = mix(sky,c,smoothstep(0.,.0011,hh));
-            }
+        vec3 v=normalize(ray);
+        vec3 axis=vec3(.145,1.,.19);
+        if (ubo.strike.z<.5) axis=vec3(.52,1.,.154);
+        if (ubo.strike.z==.5) axis=vec3(.31,1.,.232);
+        if (sea) axis=vec3(1.,.174,.245);
+        if (ubo.strike.z>2.1) axis=vec3(.032,1.,1.03);
+        vec3 c=evening(v,normalize(axis),sunset(v,1.));
+        if (!sea) {
+            fragColor=vec4(c+.3*paper(),1.);
+            return;
         }
-        float haze = exp(-20.*abs(v.z));
-        sky += vec3(.125,.128,.25)*haze;
-        vec2 uv = (ubo.proj*vec4(mat3(ubo.view)*v,0.)).xy;
-        float side = smoothstep(.2, .8, abs(uv.x));
-        float edge = smoothstep(.48, .98, -uv.y);
-        fragColor = vec4(sky*(1.-.69*side*edge),1.);
+        float night=1.-smoothstep(-260.,-176.,ubo.eye.z);
+        if (ubo.strike.z>2.1) {
+            float depth=-ubo.eye.z-520.*v.z;
+            float water=1.-smoothstep(45.,158.,ubo.eye.z);
+            night=max(night,water*smoothstep(0.,96.,depth));
+        }
+        c=mix(c,vec3(.008,.072,.11),night);
+        float glare=0.;
+        if (ubo.strike.z>2.1 && ubo.eye.y<0.) {
+            // Let the gate and its arrows occlude the sky.
+            vec3 up=normalize(vec3(0.,1.,2.08));
+            float beam=max(0.,dot(v,up));
+            float exposure=smoothstep(-298.,-205.,ubo.eye.z);
+            exposure*=1.-smoothstep(-16.,44.,ubo.eye.z);
+            glare=exposure*pow(beam,6.);
+            vec3 ice=mix(vec3(.38,.79,1.),vec3(1.,.99,.91),
+                pow(beam,34.));
+            c=mix(c,ice,glare)+.15*glare;
+        }
+        // The bright core feeds the track's bloom filters.
+        fragColor=vec4(c+.3*paper(),1.-.54*glare*glare);
     }
 
 RaceLight EuropaRoad
@@ -475,7 +535,8 @@ RaceLight EuropaRoad
         }
         vec2 shadow = bodySpace.xy/vec2(2.05,3.52);
         c *= 1.-.91*exp(-dot(shadow,shadow)-.15*abs(bodySpace.z));
-        float trail = abs(abs(bodySpace.x)-ubo.exhaust.x);
+        vec2 path=jet_path(bodySpace.y-ubo.exhaust.y);
+        float trail = abs(jet_offset(bodySpace.x-path.x));
         float delta = abs(bodySpace.y-ubo.exhaust.y+.43);
         float heat = exp(-1.5*trail*trail-.4*delta);
         heat *= (.32+ubo.flight.x)*exp(-.4*abs(bodySpace.z));
@@ -495,7 +556,7 @@ func fin_turn [ lean: f32, pitch: f32 ] -> vec4f
     return vec4f [ cos[ left ], sin[ left ],
         cos[ right ], sin[ right ] ]
 
-func scarab_turn [ yaw: f32, speed: f32 ] -> vec4f
+func jet_turn [ yaw: f32, speed: f32 ] -> vec4f
     # Match the Blender limit of 9 degrees around Z.
     turn : yaw/steering_rate[ speed ]
     angle : clamp[ turn, -1.0, 1.0 ]*0.15707963
@@ -503,6 +564,7 @@ func scarab_turn [ yaw: f32, speed: f32 ] -> vec4f
 
 RaceLight RosePaint
     mutable hinge : vec4f
+    mutable steering : vec4f
     mutable finish : vec4f
     mutable store_depth : f32
     mutable lenses : mat4f
@@ -513,8 +575,6 @@ RaceLight RosePaint
     mutable arches : mat4f
     mutable pickups : mat4f
     mutable flare : vec4f
-    attrib relief : LayoutBinding [ type:typeid[ Surface ],
-        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
@@ -523,7 +583,6 @@ RaceLight RosePaint
     attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
     attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
     attrib coat : VertexOutput [ type:typeid[ vec2f ] ]
-    attrib detail : VertexOutput [ type:typeid[ vec2f ] ]
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
     # The centre spine shades the opposite wing.
@@ -613,41 +672,8 @@ RaceLight RosePaint
         return mat2(arm,vec2(-arm.y,arm.x))*p;
     }
 
-    # Shade the Vesper shroud and the twelve recessed vanes.
-    func turbine [ hub: vec2f, r: float, paint: vec3f,
-        hue: vec3f ] -> FragGLSL vec3f {
-        float angle=atan(hub.y,hub.x);
-        float y=point.y-ubo.exhaust.y;
-        float plates=abs(sin(8.*angle));
-        float lip=abs(y-.098);
-        vec3 steel=paint*vec3(.81,.85,.96);
-        steel*=.33+.67*smoothstep(.025,.108,plates);
-        steel*=.35+.65*smoothstep(.007,.019,lip);
-        steel+=.12*exp(-180.*abs(lip-.018));
-        steel+=.22*exp(-160.*abs(r-.361));
-        float blade=abs(sin(6.*angle));
-        float drive=max(ubo.flight.x,abs(ubo.drift.x));
-        float pulse=.5+.5*cos(ubo.time*4.6+sign(point.x)*.61);
-        float power=.85+.76*max(drive,ubo.drift.y)+.22*pulse;
-        float iris=1.-smoothstep(.085,.106,r);
-        float halo=exp(-144.*abs(r-.111));
-        float rim=exp(-170.*abs(r-.152));
-        float ring=exp(-133.*abs(r-.272));
-        float slot=1.-smoothstep(.045,.13,blade);
-        float rib=exp(-23.*abs(blade-.145));
-        vec3 vanes=steel*(.18+smoothstep(.245,.31,r)*.68);
-        vanes+=vec3(.64,.58,.61)*rib*.51;
-        vanes+=hue*(.16+.27*ring+.07*blade);
-        vanes*=1.-.91*slot;
-        vanes+=power*hue*(.46*rim+.14*ring+.16*rib);
-        vanes+=power*hue*(halo+.26*exp(-21.*abs(r-.1)));
-        vec3 core=mix(hue,vec3(1.,.92,1.),.92);
-        vanes=mix(vanes,core*(1.07*power+.2),iris);
-        return mix(vanes,steel,smoothstep(.336,.353,r));
-    }
-
     # The inner and outer rings share the jet's colour.
-    func nozzle [ hub: vec2f, r: float, lamp: float,
+    func nozzle [ hub: vec2f, r: float,
         paint: vec3f, hue: vec3f ] -> FragGLSL vec3f {
         float drive=max(ubo.flight.x,abs(ubo.drift.x)*.68);
         float power=max(drive,ubo.drift.y);
@@ -660,7 +686,7 @@ RaceLight RosePaint
         float iris=1.-smoothstep(.086,.119,r);
         float rim=1.-smoothstep(.009,.025,abs(r-.304));
         float ports=smoothstep(.09,.37,vanes);
-        float ring=max(lamp,iris)*(.82+.18*pulse);
+        float ring=iris*(.82+.18*pulse);
         ring+=fan*vanes*vanes*(.27+.72*sweep);
         ring+=rim*ports*(.44+.54*sweep);
         float heat=ring*(1.31+1.34*power+.48*pulse);
@@ -671,23 +697,23 @@ RaceLight RosePaint
     }
 
     func vertex [] -> GLSL none {
+        if (ubo.jet_count==0.) {
+            gl_Position=vec4(2.,0.,0.,1.);
+            return;
+        }
         point = a_pos;
         normal = a_normal;
-        detail = a_detail;
-        if (a_uv.x==7.) {
-            vec2 root=vec2(-2.56,.54);
-            point.yz=root+deflect(point.yz-root);
+        if (ubo.finish.w==0. && a_detail.y>0.) {
+            point.yz=a_detail+deflect(point.yz-a_detail);
+            normal.yz=deflect(normal.yz);
         }
         vec3 p=point;
-        if (a_uv.x>=11. && detail.y<0.) {
+        if (ubo.finish.w==0. && a_detail.y<0.) {
             // Keep lighting in the unturned jet frame.
-            if (ubo.finish.w==0.) {
-                vec2 arm=ubo.hinge.xy;
-                mat2 yaw=mat2(arm,vec2(-arm.y,arm.x));
-                p.xy=detail+yaw*(p.xy-detail);
-                normal.xy=yaw*normal.xy;
-            }
-            detail=vec2(0.);
+            vec2 arm=ubo.steering.xy;
+            mat2 yaw=mat2(arm,vec2(-arm.y,arm.x));
+            p.xy=a_detail+yaw*(p.xy-a_detail);
+            normal.xy=yaw*normal.xy;
         }
         pos = (ubo.model*vec4(p,1.)).xyz;
         coat = a_uv;
@@ -696,22 +722,10 @@ RaceLight RosePaint
 
     func fragment [] -> GLSL none {
         vec3 base = normalize(normal);
-        vec4 texel = vec4(0.);
-        if (ubo.finish.w==0. && detail!=vec2(0.))
-            texel = texture(relief,detail);
-        vec3 baked = texel.rgb*2.-1.;
-        float weight = smoothstep(.55,.95,dot(base,baked));
-        weight *= 1.-smoothstep(1.02,1.2,length(baked));
-        if (detail==vec2(0.)) weight=0.;
-        vec3 face=mix(base,baked,weight);
         int id=int(coat.x+.5);
         bool radiator=id==24 || id==25;
         if (radiator) id=id==24 ? 15 : 5;
-        if (id==7) {
-            face.yz=deflect(face.yz);
-            id=1;
-        }
-        vec3 n=normalize(mat3(ubo.model)*face);
+        vec3 n=normalize(mat3(ubo.model)*base);
         vec3 v = normalize(ubo.eye.xyz-pos);
         vec3 h = reflect(-v,n);
         vec3 sun = normalize(vec3(-.8,.25,.62));
@@ -719,13 +733,10 @@ RaceLight RosePaint
         float rim = pow(1.-min(1.,abs(dot(v,n))),3.5);
         float d = .19+.42*max(0.,n.z)+.5*max(0.,dot(n,sun));
         vec3 paint = vec3(.055,.059,.093);
-        float mask = detail==vec2(0.) ? 0. : texel.a;
         bool enamel=id==1 || id==19;
+        bool candy=enamel && ubo.finish.g==0.;
         bool glass=id==20;
-        if (enamel) {
-            float layer = mask>.01 ? min(mask/.7,1.) : 1.;
-            paint = mix(paint,ubo.finish.rgb,layer);
-        }
+        if (enamel) paint = ubo.finish.rgb;
         if (id==2) paint = ubo.finish.rgb*vec3(.44,.413,.283);
         if (id==3 || glass) paint = vec3(.035,.055,.084);
         if (id==4) paint = vec3(.67,.66,.7);
@@ -734,10 +745,7 @@ RaceLight RosePaint
         if (id==14) paint=vec3(.52,.51,.49);
         if (id==22) paint=vec3(.018,.033,.071);
         if (id==23) paint=vec3(.63,.29,.083);
-        if (id==5 || id==9 || id==16) {
-            float metal = mask>.01 ? clamp(mask,.06,.66) : .16;
-            paint = vec3(metal,metal*.88,metal+.04);
-        }
+        if (id==5 || id==16) paint = vec3(.16,.1408,.20);
         vec3 c = paint*d;
         float spec = 1.-.67*coat.y;
         float key = max(0.,dot(h,sun));
@@ -773,7 +781,11 @@ RaceLight RosePaint
                 c+=sqrt(paint)*(.14*sky+.26*edge+.21*roof)*spec;
                 c+=vec3(.48,.69,.9)*rim;
                 c+=gleam*(.52+.46*rim)*spec;
-                if (ubo.jet_gap>0. && coat.y<.2) {
+                if (candy) {
+                    float gloss=pow(max(roof,edge),4.);
+                    c+=vec3(1.,.97,.94)*(2.25*gloss*spec);
+                }
+                if (ubo.jet_count>2.) {
                     float top=smoothstep(.08,.6,base.z);
                     float w=.016+.55*blur;
                     float ridge=clouds(5.*h.xy)-.5;
@@ -880,22 +892,22 @@ RaceLight RosePaint
                 float blur=.14+.19*ubo.strike.w;
                 float line=mix(lens_cover(glint,blur,0.),
                     lens_cover(glint,blur,1.),edge);
-                vec3 hue=1.36*mix(ubo.plasma_rgb,vec3(1.),.5);
+                vec3 tint=approach_hue(ubo.plasma_rgb,ubo.lenses[3].z);
+                vec3 hue=1.36*mix(tint,vec3(1.),.5);
                 float strength=glass ? .39 : (enamel ? .93 : .64);
                 vec3 bounce=lens_spill(n,h,rim,hue,wash,line);
                 c+=bounce*strength*spec*lens_power(y);
             }
         }
-        vec2 hub=vec2(abs(point.x),point.z)-ubo.exhaust.xz;
-        if (hub.y>.5*ubo.jet_gap) hub.y-=ubo.jet_gap;
+        vec2 hub=vec2(jet_offset(point.x),point.z-ubo.exhaust.z);
         hub/=ubo.exhaust.w;
         float r=length(hub);
         float tail = smoothstep(-.57,.1,ubo.exhaust.y-point.y);
         float hot = .34+.31*ubo.flight.x;
         c += vec3(1.,.085,.39)*exp(-8.*r)*tail*hot*2.;
-        float lamp = id==6 ? 1. : 0.;
-        if (id==1 || id==5) lamp = smoothstep(.71,.97,mask);
-        vec3 light = vec3(1.,.36,.61)+ubo.flight.z*.33;
+        float lamp = id==6 || id==7 ? 1. : 0.;
+        vec3 light = id==7 ? vec3(1.7,1.,1.24) : vec3(1.,.36,.61);
+        light += ubo.flight.z*.33;
         light += vec3(.2,.49,.28)*tail*(1.-smoothstep(.07,.12,r));
         c=mix(c,light,lamp);
         float skid=abs(ubo.drift.x);
@@ -909,6 +921,11 @@ RaceLight RosePaint
         c=mix(c,gold,.94*boost*lamp);
         c+=gold*boost*tail*exp(-3.*r);
         if (id==3) c += vec3(.09,.13,.22)*max(h.z,0.);
+        if (candy) {
+            // Clear reflections sit above the red tint.
+            float clear=smoothstep(.025,.75,c.g);
+            c.gb*=mix(vec2(.07,.11),vec2(1.),clear);
+        }
         if (ubo.finish.w>0. || enamel || glass) {
             vec3 excess = max(c-.67,vec3(0.));
             c += .33*(1.-exp(-excess/.33))-excess;
@@ -930,23 +947,6 @@ RaceLight RosePaint
         float alpha = ubo.store_depth>0. ? 1.-gl_FragCoord.z : 1.;
         c=clamp(c,0.,1.);
         if (id==8) c=vec3(.87,.96,1.);
-        if (id==21) {
-            // Vesper's two lamps share a ribbed diffuser.
-            float x=abs(point.x);
-            float offset=x-.38;
-            float core=exp(-27.*offset*offset);
-            float edge=1.-smoothstep(.54,.79,x);
-            float ribs=1.-smoothstep(.008,.025,fwidth(x));
-            float lens=.83+.17*ribs*cos(173.*x);
-            float level=smoothstep(.46,.72,point.z);
-            float rear=smoothstep(1.1,2.7,-point.y);
-            float power=(.45+.6*rear)*level*edge*lens;
-            power*=1.+.44*ubo.flight.x+.82*ubo.flight.z;
-            vec3 ruby=vec3(1.,.009,.074)+core*vec3(0.,.041,.13);
-            vec3 tint=mix(mix(ruby,cyan,skid),gold,boost);
-            c=.06*c+tint*power*(.39+.91*core);
-            if (ubo.store_depth<=0.) c/=max(1.,max(c.r,c.g));
-        }
         if (id==11) c+=vec3(.24,.043,.003);
         if (id==12) c*=.43;
         if (id==22) c=paint*(.44+d)+.22*c;
@@ -966,11 +966,10 @@ RaceLight RosePaint
             well*=smoothstep(.78,.94,point.z);
             float lip=point.z-1.37-.24*x+y*(.06+.055*y);
             if (radiator) {
-                // Hornet's lamps sit behind the two blade banks.
-                float z=point.z<.94 ? .58075 : 1.30065;
-                ray=vec3(-.58*point.x,-2.64-point.y,z-point.z);
+                // The radiator sits below the centre tail lamp.
+                ray=vec3(-point.x,-2.79-point.y,.49-point.z);
                 span=dot(ray.xy,ray.xy);
-                well=1.-smoothstep(.036,.207,span+2.*ray.z*ray.z);
+                well=1.-smoothstep(.018,.079,span+ray.z*ray.z);
                 lip=ray.z;
             }
             if (well>0.) {
@@ -999,19 +998,14 @@ RaceLight RosePaint
             float wall=id==18 ? 1.32 : .42;
             float heat=wall+.13*pulse+.8*ubo.flight.x;
             vec3 fire=vec3(1.,.024,.009);
-            if (ubo.jet_gap>0.) {
-                fire=vec3(1.,.31,.014);
-                fire+=vec3(.0,.53,.4)*exp(-170.*r*r);
-            }
             c=.14*c+mix(mix(fire,cyan,skid),gold,boost)*heat;
             c+=vec3(.83,.39,.15)*exp(-102.*r*r)*ubo.flight.x;
             if (ubo.store_depth<=0.) c/=max(1.,max(c.r,c.b));
         }
-        if (id==9 || (id==5 && point.y<ubo.exhaust.y+.08 && r<.343)) {
+        if (id==5 && point.y<ubo.exhaust.y+.08 && r<.343) {
             vec3 hue=mix(vec3(1.,.086,.42),cyan,skid);
             hue=mix(hue,gold,boost);
-            if (id==9) c=turbine(hub,r,c,hue);
-            else c=nozzle(hub,r,lamp,c,hue);
+            c=nozzle(hub,r,c,hue);
             if (ubo.store_depth<=0.) c/=max(1.,max(c.r,c.b));
         }
         fragColor=vec4(c*alpha,alpha);
@@ -1052,7 +1046,6 @@ class RaceCar
     public asset : string [ 'rosewing' ]
     mutable mesh : GltfModel
     mutable mirror : GltfModel
-    mutable maps : map Au[string]
 
     func init []
         mesh = GltfModel.open[ race_file[ '{asset}.glb' ] ]
@@ -1060,45 +1053,37 @@ class RaceCar
         expect mesh && mirror, 'Run europatrack/play first'
 
     func size_factor [] -> f32
-        if [ asset == 'hornet' ] return 1.15
-        return (asset == 'vesper') ? 1.2 : 1.0
+        if [ asset == 'redemptor' ] return 0.90
+        return (asset == 'hornet') ? 1.15 : 1.0
 
     func race_scale [] -> vec3f
         unit : 0.56 * size_factor[]
         return vec3f [ unit, unit, unit ]
 
+    # Distance from the pivot to the plume on local Y in m.
+    func jet_arm [] -> f32
+        if [ asset == 'redemptor' ] return 0.166
+        if [ asset == 'scarab' || asset == 'rosewing' ] return 0.3932
+        if [ asset == 'hornet' ] return 0.27524
+        return 0
+
     # Local X, Y and Z in metres, then relative nozzle size.
     func exhaust [] -> vec4f
+        if [ asset == 'redemptor' ]
+            return vec4f [ 1.6512, -3.226, 0.8292, 1.32 ]
         if [ asset == 'hornet' ]
-            return vec4f [ 1.6514, -3.30625, 0.575, 0.62 ]
+            return vec4f [ 1.2925, -3.73866, 0.58762, 0.85995 ]
         if [ asset == 'scarab' ]
             return vec4f [ 0.918, -2.93, 0.6144, 1.2285 ]
-        if [ asset == 'vesper' ]
-            return vec4f [ 1.27305, -3.294, 0.7128, 0.94 ]
         return vec4f [ 0.698, -3.07, 0.655, 1.0 ]
 
-    # Vertical distance between nozzle centres in metres.
-    func jet_gap [] -> f32
-        return (asset == 'hornet') ? 0.6095 : 0.0
-
-    func normals [] -> Image
-        if [ asset != 'rosewing' ]
-            return Image [ width: 1, height: 1, format: Pixel.rgba8,
-                linear: true ]
-        file : race_file[ 'rosewing-normal.png' ]
-        return Image [ uri: file, linear: true ]
+    func jet_count [] -> f32
+        return (asset == 'hornet') ? 3.0 : 2.0
 
     func model [ w: Window, paint: RosePaint,
         source: GltfModel ] -> Model
-        if [ !maps ]
-            surface : normals[]
-            expect surface.width > 0, 'Run europatrack/play first'
-            # Eight pixels of padding protect four mip levels.
-            relief : Texture [ vk: w.vk, w: w, sampler: surface,
-                linear: true, mip_levels: (surface.width == 1) ? 1 : 4 ]
-            maps = map Au[string] [ 'normal': relief ]
         return Model [ vk: w.vk, w: w, s: paint, id: source,
-            samplers: maps, cull_none: true ]
+            cull_none: true ]
 
     func frame [ camera: mat4f, scale: f32 ] -> vec4f
         box : mesh.accessors[ 0 ]
@@ -1144,18 +1129,38 @@ expect func t_fin_turn [] -> bool
 
 expect func t_rosewing [] -> bool
     car : RaceCar []
-    image : car.normals[]
-    if [ image.width != 2048 || image.height != 2048 ] return false
+    jets : car.exhaust[]
+    if [ abs[ jets.x - 0.698 ] > 0.0001 ] return false
+    if [ abs[ jets.y + car.jet_arm[] + 2.6768 ] > 0.0001 ]
+        return false
+    if [ abs[ jets.z - 0.655 ] > 0.0001 ] return false
+    show : showroom_mesh[ car.asset ]
+    full : show.accessors[ 0 ]
+    # The running light and tail must stay within 5 mm.
+    for [ mesh: GltfModel ] in vec GltfModel [] [ car.mesh, car.mirror ]
+        box : mesh.accessors[ 0 ]
+        if [ abs[ box.max.x - full.max.x ] > 0.005
+            || abs[ box.min.x - full.min.x ] > 0.005
+            || abs[ box.max.y - full.max.y ] > 0.005
+            || abs[ box.min.y - full.min.y ] > 0.005
+            || abs[ box.max.z - full.max.z ] > 0.005 ] return false
     return check_vehicle[ car ]
+
+expect func t_jet_turn [] -> bool
+    left : jet_turn[ -2.42, 0 ]
+    right : jet_turn[ 2.42, 0 ]
+    level : jet_turn[ 0, 60 ]
+    if [ abs[ right.y - 0.156434 ] > 0.00001 ] return false
+    if [ left.y != 0 - right.y || left.x != right.x ] return false
+    half : jet_turn[ steering_rate[ 60 ]*0.5, 60 ]
+    if [ abs[ half.y - 0.078459 ] > 0.00001 ] return false
+    return level.x == 1 && level.y == 0
 
 expect func t_scarab [] -> bool
     car : RaceCar [ asset: 'scarab' ]
-    left : scarab_turn[ -2.42, 0 ]
-    right : scarab_turn[ 2.42, 0 ]
-    level : scarab_turn[ 0, 60 ]
-    if [ abs[ right.y - 0.156434 ] > 0.00001 ] return false
-    if [ left.y != 0 - right.y || left.x != right.x ] return false
-    if [ level.x != 1 || level.y != 0 ] return false
+    jets : car.exhaust[]
+    if [ abs[ jets.y + car.jet_arm[] + 2.5368 ] > 0.0001 ]
+        return false
     return check_vehicle[ car ]
 
 expect func t_hornet [] -> bool
@@ -1164,16 +1169,26 @@ expect func t_hornet [] -> bool
     if [ abs[ size.x - 0.644 ] > 0.00001 ] return false
     if [ size.x != size.y || size.y != size.z ] return false
     jets : car.exhaust[]
-    if [ abs[ jets.z - 0.575 ] > 0.00001 ] return false
-    if [ abs[ jets.z + car.jet_gap[] - 1.1845 ] > 0.00001 ]
+    if [ abs[ jets.x - 1.2925 ] > 0.0001 ] return false
+    if [ abs[ jets.y + car.jet_arm[] + 3.46342 ] > 0.0001 ]
         return false
+    if [ abs[ jets.z - 0.58762 ] > 0.0001 ] return false
+    if [ abs[ jets.w - 0.85995 ] > 0.0001 ] return false
+    if [ car.jet_count[] != 3 ] return false
     return check_vehicle[ car ]
 
-expect func t_vesper [] -> bool
-    car : RaceCar [ asset: 'vesper' ]
+expect func t_redemptor [] -> bool
+    car : RaceCar [ asset: 'redemptor' ]
     size : car.race_scale[]
-    if [ abs[ size.x - 0.672 ] > 0.00001 ] return false
+    if [ abs[ size.x - 0.504 ] > 0.00001 ] return false
     if [ size.x != size.y || size.y != size.z ] return false
+    jets : car.exhaust[]
+    if [ abs[ jets.y + car.jet_arm[] + 3.06 ] > 0.0001 ]
+        return false
+    if [ abs[ jets.x - 1.6512 ] > 0.0001 ] return false
+    if [ abs[ jets.y + 3.226 ] > 0.0001 ] return false
+    if [ abs[ jets.z - 0.8292 ] > 0.0001 ] return false
+    if [ car.jet_count[] != 2 ] return false
     return check_vehicle[ car ]
 
 func check_vehicle [ car: RaceCar ] -> bool
@@ -1184,12 +1199,10 @@ func check_vehicle [ car: RaceCar ] -> bool
     reflection : car.mirror.meshes[ 0 ].primitives[ 0 ]
     extra : car.mirror.accessors[ reflection.indices ].count
     if [ !count || !extra || count % 3 || extra % 3 ] return false
-    # Two triangles for the car image and two for the jets.
-    if [ car.asset == 'scarab' ]
+    if [ car.asset == 'scarab' || car.asset == 'rosewing' ]
         if [ count < 100000*3 || extra >= count ] return false
-    el [ car.asset == 'hornet' ]
+    if [ car.asset != 'scarab' ]
         if [ count > 150000*3 || extra > 13000*3 ] return false
-    el [ count + extra + 4*3 > 8000*3 ] return false
     mapped : false
     for [ value: @i64, key: string ] in prim.attributes
         if [ key == 'TEXCOORD_1' ]

@@ -1,3 +1,4 @@
+Never make or keep secret plans. Tell the user what you will do before acting. Save project memory only when the user explicitly asks.
 # earth_terrain
 
 ## Super clusters — the design (the user's, Dec 10 2026)

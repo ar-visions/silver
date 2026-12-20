@@ -1,17 +1,20 @@
 # RGNV triangle visibility in EuropaPlay
 
-Build a potentially visible set for the four standard EuropaPlay tracks.
+Run `./europatrack/update-tracks` from the Silver root for the complete
+update. It builds the tool, checks all nine courses and installs the
+three visibility files used by EuropaPlay.
+
 Each file has 64 regions total along track Y in metres. Both routes use
 the same regions before the split and after the merge. The two paths
 have their own regions between those points. Coil and Caldera have
-separate main and reflected views. Rift and Orbit have one view each.
+separate main and reflected views. Rift has one view.
 
 EuropaPlay loads the three files under `europaplay/rgnv` on Coil,
-Caldera and Rift. Orbit stays on its original path. Classic and the
-older Canyon have no RGNV files. The OpenGL tool builds the data.
+Caldera and Rift. Earthrise, Moon Hopper, Orbit, Breach, Classic
+and Canyon have no RGNV files. The OpenGL tool builds the data.
 The game uses Vulkan and does not need OpenGL to read it.
 
-## Build and run
+## Check one course separately
 
 Use a working directory outside the source tree. The script writes
 `visibility` and `europa-native.o` there. Set `SILVER_ROOT` if the
@@ -21,13 +24,17 @@ and NVIDIA EGL. It opens no window.
 
 ```sh
 sh /src/silver/europatrack/pvs/build-visibility.sh
-for course in Coil Caldera Rift
-do
-    ./visibility "$course" "$course.rgnv" 3072 5 3 check &&
-    ./visibility "$course" "$course.rgnv" 3072 5 3 reload &&
-    cp "$course.rgnv" /src/silver/europaplay/rgnv/ || exit 1
-done
+./visibility --geometry Breach
+./visibility --geometry Earthrise
+./visibility --geometry "Moon Hopper"
+./visibility Coil Coil.rgnv 3072 5 3 check
+./visibility Coil Coil.rgnv 3072 5 3 reload
 ```
+
+`--geometry` accepts any of the nine courses and needs no graphics
+device. It uses installed guides by default. During an update,
+`EUROPA_ASSETS` points the checker at the new files in
+`install/build/europa-tracks` until the batch passes.
 
 The game expects a 3072 by 1728 pixel bake with five positions
 along track Y per region and three cameras per position. These sit

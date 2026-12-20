@@ -53,9 +53,19 @@ void testRoute(Course *road, const vector<Region> &layout) {
 }
 
 int main(int argc, char **argv) try {
+    if (argc == 3 && string(argv[1]) == "--geometry") {
+        if (string(argv[2]) == "Canyon")
+            setenv("EUROPA_CANYON", "1", 1);
+        else
+            unsetenv("EUROPA_CANYON");
+        init(argc, argv);
+        Track track(argv[2], true);
+        return 0;
+    }
     if (argc < 3 || argc > 7 || getenv("EUROPA_CANYON"))
         throw runtime_error(
-            "Use visibility TRACK OUTPUT [width] [steps] [lanes] [check|reload]");
+            "Use visibility --geometry TRACK or "
+            "visibility TRACK OUTPUT [width] [steps] [lanes] [check|reload]");
     string path = argv[2];
     int w = argc > 3 ? atoi(argv[3]) : 256;
     int steps = argc > 4 ? atoi(argv[4]) : 3;

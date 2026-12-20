@@ -13,8 +13,8 @@ func paint_file [] -> path
     return path '{path.path_storage[ "europaplay" ]}/colors.txt'
 
 func valid_paints [ data: string ] -> bool
-    if [ data.count != CAR_COUNT ] return false
-    for [ i: i32 0, i < CAR_COUNT, i += 1 ]
+    if [ data.count != 4 && data.count != 5 ] return false
+    for [ i: i32 0, i < data.count, i += 1 ]
         if [ data[i] < '0' || data[i] >= '0' + FINISHES ] return false
     return true
 
@@ -39,6 +39,8 @@ func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
     if [ slot == 1 && body.asset == 'hornet' ]
         return vec4f [ 1.0, 0.465, 0.012, studio ]
     if [ slot == 1 ] return vec4f [ 1.0, 0.61, 0.035, studio ]
+    if [ slot == 2 && body.asset == 'redemptor' ]
+        return vec4f [ 0.515, 0.0, 0.003, studio ]
     if [ slot == 2 ] return vec4f [ 1.0, 0.108, 0.023, studio ]
     if [ slot == 3 ] return vec4f [ 1.0, 0.046, 0.24, studio ]
     if [ slot == 4 ] return vec4f [ 0.49, 0.104, 0.99, studio ]
@@ -167,11 +169,11 @@ class Showroom
         if [ car.asset == 'hornet' ]
             aim = vec3f [ 0, 0, 0.5 ]
             field = 0.455
-        el [ car.asset == 'scarab' ]
+        el [ car.asset == 'scarab' || car.asset == 'redemptor' ]
             aim.z = 1.36
             field = 0.403
         paint.exhaust = car.exhaust[]
-        paint.jet_gap = car.jet_gap[]
+        paint.jet_count = car.jet_count[]
         paint.view = mat4f.look_at[ eye, aim, vec3f [ 0, 0, 1 ] ]
         paint.proj = studio_lens[ field, 1.777778 ]
         paint.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
@@ -213,6 +215,9 @@ class Showroom
             spin += 3.141593
             eye.z = 4.0
             aim.z = 0.92
+        el [ active.asset == 'redemptor' ]
+            eye = vec3f [ -11.0, -8.8, 5.35 ]
+            aim.z = 0.69
         el [ active.asset == 'scarab' ]
             eye.z = 5.01
             aim.z = 1.05
@@ -224,10 +229,11 @@ class Showroom
         fov : 2.0 * atan[ 0.273 * max[ 1.0, 1.777778 / aspect ] ]
         lens : studio_lens[ fov, aspect ]
         hero.exhaust = active.exhaust[]
-        hero.jet_gap = active.jet_gap[]
+        hero.jet_count = active.jet_count[]
         ice.exhaust = hero.exhaust
+        ice.jet_count = hero.jet_count
         reflected.exhaust = hero.exhaust
-        reflected.jet_gap = hero.jet_gap
+        reflected.jet_count = hero.jet_count
         hero.view = view
         hero.model = pose
         hero.proj = lens
@@ -244,8 +250,10 @@ class Showroom
         ice.car = pose
         ice.tint = hero.finish
         ice.time = clock
-        ice.strike = vec4f [ (game.io) ? 1.0 : 0.0,
-            (game.orbit) ? 1.0 : 0.0, DOCK_FIRST, 0 ]
+        terrain : (game.io) ? 1.0 : 0.0
+        if [ game.moon ] terrain = 2
+        ice.strike = vec4f [ terrain,
+            (game.orbit) ? 1.0 : 0.0, DOCK_FIRST, CAR_COUNT ]
 
     func draw [ cv: Canvas, game: europaplay, wide: f32, high: f32 ]
         stage.skip = false
@@ -268,17 +276,25 @@ class Showroom
             x : wide*0.5 + dock_x[ i ]*u
             x -= 5.4 * item.lift * u
             y : high - (105.0 + 20.0*item.lift)*u
-            if [ i == SCARAB ] y -= 16*u
-            if [ i == VESPER ] y -= 11*u
-            width : (176.0 + 57.0*item.lift)*u
+            if [ i == SCARAB || i == REDEMPTOR ] y -= 16*u
+            width : (160.0 + 48.0*item.lift)*u
             height : width * 0.5625
             cv.draw_image[ item.preview.color,
                 rect [ x: x - width*0.5, y: y - height*0.5,
                     w: width, h: height ] ]
 
 expect func t_showroom_mesh [] -> bool
-    return check_showroom[ 'rosewing' ] && check_showroom[ 'vesper' ]
-        && check_showroom[ 'scarab' ] && check_showroom[ 'hornet' ]
+    for [ i: i32 0, i < CAR_COUNT, i += 1 ]
+        if [ !check_showroom[ car_name[ i ] ] ] return false
+    return true
+
+expect func t_red_paint [] -> bool
+    car : RaceCar [ asset: car_name[ REDEMPTOR ] ]
+    red : finish_for[ car, 2, 1 ]
+    race : finish_for[ car, 2, 0 ]
+    if [ red.x <= 0.5 || red.y > 0.01 || red.z > 0.01 ]
+        return false
+    return race.x == red.x && race.y == red.y && race.z == red.z
 
 func check_showroom [ asset: string ] -> bool
     mesh : showroom_mesh[ asset ]
@@ -287,7 +303,6 @@ func check_showroom [ asset: string ] -> bool
     if [ parts.count != 1 ] return false
     count : mesh.accessors[ parts[ 0 ].indices ].count
     if [ count % 3 || count == 0 ] return false
-    if [ asset == 'vesper' ] return count <= 35000*3
     return count >= 2000000*3
 
 expect func t_dock [] -> bool
@@ -296,6 +311,7 @@ expect func t_dock [] -> bool
         if [ paint_slot[ x, 43 ] != i ] return false
     if [ paint_slot[ 165, 100 ] >= 0 ] return false
     if [ !valid_paints[ '3261' ] || valid_paints[ '3207' ]
+        || !valid_paints[ '32612' ] || valid_paints[ '32617' ]
         || valid_paints[ '321' ] || valid_paints[ 'blue' ] ]
         return false
     screen : vec2f [ 1280, 720 ]
@@ -307,8 +323,10 @@ expect func t_dock [] -> bool
         if [ dock_slot[ 640, 360, x/2, 305, 3 ] != i ] return false
         if [ dock_slot[ 1920, 720, x+320, 620, 3 ] != i ]
             return false
+    last : 640 + dock_x[ HORNET ]
+    if [ last + DOCK_PITCH*0.5 >= 640 + RACE_X - 113 ] return false
     return dock_slot[ 1280, 720, 15, 640, 3 ] < 0
         && dock_slot[ 1280, 720, 640, 408, 3 ] < 0
         && dock_slot[ 1280, 720, 640, 712, 3 ] < 0
-        && dock_slot[ 1280, 720, 866, 555, 2 ] < 0
-        && dock_slot[ 1280, 720, 866, 555, 3 ] == 3
+        && dock_slot[ 1280, 720, last, 555, SCARAB ] < 0
+        && dock_slot[ 1280, 720, last, 555, HORNET ] == HORNET

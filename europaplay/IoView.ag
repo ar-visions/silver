@@ -92,71 +92,6 @@ ArcLight IoVault
         fragColor=vec4(c*reach,0.);
     }
 
-RaceLight IoSky
-    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
-    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
-
-    func vertex [] -> GLSL none {
-        vec2 xy = a_pos.xy;
-        vec4 v = inverse(ubo.proj) * vec4(xy, .5, 1.);
-        ray = transpose(mat3(ubo.view)) * v.xyz;
-        gl_Position = vec4(xy, .999999, 1.);
-    }
-
-    func fragment [] -> GLSL none {
-        vec3 v=normalize(ray);
-        vec2 p=vec2(atan(v.x,v.y),asin(v.z));
-        float dust=clouds(p*7.);
-        float light=stars(p*83.)+.48*stars(p*146.);
-        vec3 c=vec3(.004,.004,.012);
-        c+=vec3(.079,.048,.112)*pow(dust,4.);
-        c+=vec3(.73,.87,1.)*light*(1.8+2.*dust);
-        vec3 axis=normalize(vec3(-.29,1.,.215));
-        float along=dot(v,axis);
-        vec3 delta=(v*along-axis)/.203;
-        float r=length(delta);
-        if (along>0.) {
-            c+=vec3(.12,.09,.057)*exp(-13.*abs(r-1.));
-            if (r<1.) {
-                vec3 n=delta-v*sqrt(1.-r*r);
-                vec3 pole=normalize(vec3(.25,.01,.97));
-                vec2 chart=vec2(dot(n,vec3(.92,.27,-.24)),dot(n,pole));
-                vec2 vortex=(chart-vec2(.26,-.21))*vec2(1.,2.12);
-                float spot=length(vortex);
-                float spin=5.4*exp(-28.*spot*spot);
-                float swirl=sin(spin)*vortex.x+cos(spin)*vortex.y;
-                chart+=vec2(-vortex.y*sin(spin),.47*(swirl-vortex.y));
-                vec2 q=chart*vec2(6.,16.);
-                q.y+=.84*(clouds(q)-.5)+.23*clouds(4.*q);
-                float fine=clouds(q*vec2(5.,11.));
-                float belt=.44*noise(vec2(q.y*1.45,0.));
-                belt+=.28*noise(vec2(q.y*3.8+fine,3.3))+.31*fine;
-                belt+=.14*cos(q.y*1.74);
-                vec3 clay=vec3(.44,.19,.065);
-                vec3 milk=vec3(1.,.92,.79);
-                vec3 bands=mix(clay,milk,smoothstep(.15,.66,belt));
-                bands+=vec3(.03,.071,.11)*smoothstep(.5,.7,fine);
-                bands=mix(bands,vec3(.86,.31,.12)*(.7+.5*fine),
-                    1.-smoothstep(.09,.155,spot+.034*(fine-.5)));
-                float sun=dot(normalize(vec3(-.89,.62,.63)),n);
-                float day=smoothstep(-.31,.73,sun);
-                float limb=1.-abs(dot(n,normalize(vec3(-.29,1.,.215))));
-                vec3 jupiter=bands*(.17+.89*day);
-                jupiter+=vec3(.09,.07,.047)*limb*limb;
-                float arc=pow(limb,6.)*smoothstep(-.19,.45,sun);
-                jupiter+=vec3(1.8,1.09,.58)*arc;
-                c=mix(c,jupiter,smoothstep(0.,.009,1.-r));
-            }
-        }
-        vec3 sun=normalize(vec3(-1.,1.,.62));
-        float flare=length(v-sun);
-        c+=vec3(1.,.69,.26)*(.0016/(.00026+flare*flare));
-        float veil=exp(-max(v.z,0.)*12.);
-        c=mix(c,vec3(.67,.315,.097),veil*(.31+.42*dust));
-        fragColor=vec4(c+.22*paper(),1.);
-    }
-
 IceLight IoRock
     attrib blocks : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ rgba8 ] ]
@@ -273,7 +208,8 @@ IceLight IoRock
             float stain=cover*(1.-.32*rise);
             c=mix(c,salt,stain);
         }
-        vec3 haze=mix(vec3(.23,.15,.126),vec3(.052,.009,.068),cave);
+        vec3 air=vec3(.23,.15,.126)+sunset(-view,0.);
+        vec3 haze=mix(air,vec3(.052,.009,.068),cave);
         float fog=1.-exp(-mix(.00071,.00125,cave)*max(0.,dist-27.));
         float mask=.84*sqrt(heat)*(1.-fog);
         fragColor=vec4(mix(c,haze,fog)+.46*paper(),1.-mask);
@@ -335,9 +271,10 @@ IceLight IoGround
     }
 
 func canyon_sky [ w: Window, road: Course ] -> RaceLight
+    if [ road.moon ]
+        return EarthSky [ vk: w.vk, name: 'earth-sky',
+            crescent: (road.hopper) ? 1 : 0 ]
     if [ road.orbit ] return OrbitSky [ vk: w.vk, name: 'orbit-sky' ]
-    if [ road.io ] return IoSky [ vk: w.vk, name: 'io-sky' ]
-    if [ road.rift ] return RiftSky [ vk: w.vk, name: 'rift-sky' ]
     return EuropaSky [ vk: w.vk, name: 'europa-sky' ]
 
 func rock_wall [ w: Window, field: IceField ] -> IceLight
@@ -418,32 +355,56 @@ Fittings IoPlume
         return (-b+vec2(-1.,1.)*sqrt(h))/a;
     }
 
-    # Measure the fine forks across the ray between samples.
+    # Four independent gradients share the ash texture.
+    func perlin [ x: float, key: float ] -> FragGLSL vec4f {
+        int i=int(floor(x));
+        ivec2 row=ivec2(64.*fract(key*vec2(1.,7.19)));
+        vec4 a=2.*texelFetch(ash,ivec3(i&63,row),0)-1.;
+        vec4 b=2.*texelFetch(ash,ivec3((i+1)&63,row),0)-1.;
+        float f=fract(x);
+        float w=f*f*f*(f*(6.*f-15.)+10.);
+        return mix(a*f,b*(f-1.),w);
+    }
+
+    # The cloud glows longer than the discharge.
+    func flash [ age: float ] -> FragGLSL vec2f {
+        vec2 peak=vec2(.078,.107);
+        vec2 rise=smoothstep(vec2(0.),peak,vec2(age));
+        vec2 fall=max(vec2(0.),age-peak);
+        return rise*exp(-fall*fall*vec2(128.,35.));
+    }
+
     func arc [ ray: vec3f, a: vec3f, b: vec3f, key: float ]
-        -> FragGLSL float {
+        -> FragGLSL vec2f {
         vec3 last=a-ray*dot(a,ray);
-        float best=dot(last,last);
+        float width=max(.024,.0045*length(a));
+        vec2 glow=vec2(0.);
+        float prev=0.;
         vec3 axis=b-a;
         float span=length(axis);
         axis/=span;
         for (int i=1;i<=15;i++) {
             float f=float(i)/15.;
-            vec3 p=mix(a,b,f);
+            vec3 p=b;
             if (i<15) {
-                ivec3 cell=ivec3(i,int(key*63.),int(61.*fract(key*7.)));
-                vec3 bend=texelFetch(ash,cell,0).xyz-.5;
-                bend-=axis*dot(axis,bend);
-                p+=bend*min(.119,.18*span);
+                vec4 wave=perlin(f*6.25+17.*key,key);
+                f+=.108*wave.w;
+                vec3 bend=wave.xyz-axis*dot(axis,wave.xyz);
+                p=mix(a,b,f)+bend*min(.195,.29*span);
             }
             vec3 next=p-ray*dot(p,ray);
             vec3 v=next-last;
             float u=clamp(-dot(last,v)/max(1e-7,dot(v,v)),0.,1.);
             vec3 gap=last+u*v;
-            float taper=1.+1.8*f*f;
-            best=min(best,dot(gap,gap)*taper);
+            float along=mix(prev,f,u);
+            prev=f;
+            float taper=1.-smoothstep(.26,1.,along);
+            float r=dot(gap,gap)/(width*width);
+            vec2 blur=1./(1.+r*vec2(1.,.085));
+            glow=max(glow,taper*blur*blur);
             last=next;
         }
-        return sqrt(best);
+        return glow;
     }
 
     func fragment [] -> GLSL none {
@@ -474,21 +435,25 @@ Fittings IoPlume
         if (start>=stop) discard;
         float t=ubo.time+uv.y*7.;
         float vent=floor(part.x+.5);
-        float period=2.45+.91*fract(vent*.037);
+        float period=1.225+.455*fract(vent*.037);
         float timer=ubo.time+period*fract(vent*.17);
         vec2 key=vec2(vent,floor(timer/period));
-        float onset=seed(key);
-        float age=timer-period*key.y-.08-(period-.7)*onset;
+        float field=fract(vent*.1137);
+        vec4 storm=perlin(.456*key.y+13.*field,field);
+        storm+=.52*perlin(.837*key.y+29.*field,field+.171);
+        float delay=clamp(.5+1.7*storm.y,0.,1.);
+        float age=timer-period*key.y-.08-(period-.7)*delay;
         vec4 bolt=vec4(0.);
-        if (age>0. && age<.46) {
-            float pulse=smoothstep(0.,.021,age)*exp(-12.*age);
+        float spark=0.;
+        // Leave 620 ms for both pulses before the next key.
+        if (storm.x>0. && age>0. && age<.62) {
             float echo=seed(key+vec2(0.,31.));
-            float after=age-.11-.08*echo;
-            if (echo>.43 && after>0.)
-                pulse+=.65*smoothstep(0.,.018,after)*exp(-13.*after);
-            pulse*=1.-smoothstep(.32,.46,age);
-            float force=.98+.64*seed(key+vec2(0.,53.));
-            bolt=vec4(seed(key+vec2(0.,17.)),echo,onset,pulse*force);
+            vec2 pulse=flash(age);
+            if (echo>.43) pulse+=.7*flash(age-.12-.08*echo);
+            pulse*=.79+.29*seed(key+vec2(0.,53.));
+            pulse*=1.-smoothstep(.44,.62,age);
+            spark=pulse.x;
+            bolt=vec4(seed(key+vec2(0.,17.)),echo,seed(key),pulse.y);
         }
         vec3 knot=vec3(.43+.69*bolt.x,.34*bolt.y-.17,1.12+.23*bolt.z);
         vec3 foot=vec3(.18+.17*bolt.x,0.,.61+.23*bolt.y);
@@ -519,7 +484,7 @@ Fittings IoPlume
                 vec3 c=p-mix(knot,foot,.57);
                 float fire=exp(-7.*dot(a,a))+.62*exp(-13.*dot(b,b));
                 fire+=.52*exp(-19.*dot(c,c));
-                light+=vec3(.96,1.28,3.15)*fire*bolt.w;
+                light+=vec3(.53,.78,1.75)*fire*bolt.w;
             }
             float weight=through*(1.-trans);
             color+=weight*light;
@@ -531,14 +496,12 @@ Fittings IoPlume
         if (bolt.w>0. && cool>0.) {
             vec3 join=knot-eye;
             vec3 fork=vec3(.26,.18-.31*bolt.x,1.39)-eye;
-            float gap=arc(ray,join,foot-eye,bolt.x);
-            gap=min(gap,arc(ray,join,tip-eye,bolt.y));
-            gap=min(gap,1.6*arc(ray,join,fork,bolt.z));
-            float width=max(.004,length(eye)*.00135);
-            float wire=exp(-gap*gap/(width*width));
-            vec3 volts=vec3(.34,.49,1.5)*exp(-gap*36.);
-            volts+=vec3(3.2,3.5,4.)*wire;
-            color+=volts*bolt.w*cool;
+            vec2 glow=arc(ray,join,foot-eye,bolt.x);
+            glow=max(glow,arc(ray,join,tip-eye,bolt.y));
+            glow=max(glow,.64*arc(ray,join,fork,bolt.z));
+            vec3 core=vec3(.56,.68,.84)*spark*glow.x;
+            vec3 haze=vec3(.16,.25,.49)*bolt.w*glow.y;
+            color+=(core+haze)*cool;
         }
         fragColor=vec4(color,1.-through)*reach;
     }
@@ -574,7 +537,9 @@ Fittings IoHops
                 : vec3(.021,.73,1.);
             float x=abs(uv.x);
             float y=uv.y;
-            float cell=abs(fract(x*.5)-.5);
+            bool moon=ubo.strike.z==1.25;
+            float bay=3.5*x/ubo.sizes.y;
+            float cell=abs(fract(moon ? bay+.5 : x*.5)-.5);
             float edge=1.-smoothstep(.46,.499,cell);
             float pulse=.79+.21*sin(t*7.+part.z*1.62);
             float lit=0.;
@@ -583,11 +548,18 @@ Fittings IoHops
                 c*=.46+edge*.41;
                 c+=vec3(.22,.25,.31)*exp(-42.*abs(y-.41));
                 c+=vec3(.59,.058,.007)*exp(-pos.z*1.36);
-                float vent=abs(fract(y*4.)-.5);
+                float row=y*(moon ? 1.6 : 4.);
+                float vent=abs(fract(row)-.5);
+                float slat=step(vent,.1);
+                if (moon) {
+                    float aa=clamp(.5*fwidth(row),.01,.4);
+                    slat=1.-smoothstep(.1-aa,.1+aa,vent);
+                }
                 lit=edge*(1.-smoothstep(.084,.13,abs(y-.21)));
-                lit+=.31*step(.64,y)*step(cell,.39)*step(vent,.1);
+                lit+=.31*step(.64,y)*step(cell,.39)*slat;
             } else if (part.x<2.5) {
-                c+=lamp*.77*step(.5,fract(x*.73+y*.43));
+                float stripe=moon ? 2.*bay : x*.73;
+                c+=lamp*.77*step(.5,fract(stripe+y*.43));
                 lit=1.-smoothstep(.21,.31,y);
             } else if (part.x<3.5) {
                 c*=1.+.63*cos(uv.x*1.57);

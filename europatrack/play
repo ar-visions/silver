@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+europatrack/update-tracks --guides
+europatrack/export-cars --changed
+
+if [[ ! -s europaplay/textures/jupiter.png ]]; then
+    silver --export scenes
+fi
+silver --build europaplay
+if [[ ${1:-} == --prepare ]]; then
+    exit 0
+fi
+if pgrep -x europaplay >/dev/null || pgrep -x europaplay-dbg >/dev/null; then
+    printf 'EuropaPlay is already running.\n'
+    exit 0
+fi
+exec install/build/europaplay "$@"

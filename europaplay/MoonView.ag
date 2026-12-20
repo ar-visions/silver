@@ -1,0 +1,382 @@
+extend europaplay
+
+func moon_map [ w: Window, file: path ] -> Texture
+    src : Image [ uri: file ]
+    return Texture [ w: w, vk: w.vk, sampler: src.resize[ 4096, 2048 ],
+        linear: true, wrap_u: true, mip_levels: 13 ]
+
+RaceLight EarthSky
+    mutable crescent : f32
+    attrib continents : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib weather : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib cities : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.height, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        vec4 v=inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray=transpose(mat3(ubo.view))*v.xyz;
+        gl_Position=vec4(a_pos.xy,.999999,1.);
+    }
+
+    func earth [ disk: vec2f ] -> FragGLSL vec3f {
+        float z=sqrt(max(0.,1.-dot(disk,disk)));
+        vec3 n=vec3(disk,z);
+        vec3 g=n;
+        g.yz=mat2(.999,-.04,.04,.999)*g.yz;
+        vec2 uv=vec2(.337+atan(g.x,g.z)*.159155,
+            .5-.31831*atan(g.y,length(g.xz)));
+        vec2 dx=dFdx(uv),dy=dFdy(uv);
+        vec3 a=textureGrad(continents,uv,dx,dy).rgb;
+        float cloud=textureGrad(weather,uv,dx,dy).r;
+        float water=1.-smoothstep(.032,.17,max(a.r,a.g));
+        vec3 sea=vec3(.012,.14,.41)+a*vec3(.1,.5,1.4);
+        vec3 land=a*vec3(1.34,1.42,1.24)+vec3(.02,.07,.13);
+        vec3 albedo=mix(land,sea,water);
+        float day=dot(n,normalize(vec3(-.88,.42,.55)));
+        float light=smoothstep(-.14,.8,day);
+        if (ubo.crescent>.5) {
+            day=dot(n,normalize(vec3(-.68,.733,-.86)));
+            light=smoothstep(-.065,.48,day);
+        }
+        vec3 sun=vec3(1.06,1.04,1.)*light+vec3(.025,.042,.084);
+        float lamps=textureGrad(cities,uv,dx,dy).r;
+        vec3 c=mix(albedo,vec3(.88,.91,.95),pow(cloud,1.19))*sun;
+        c+=vec3(1.45,.79,.31)*sqrt(lamps)*(1.-light)*(1.-.8*cloud);
+        float rim=pow(1.-z,3.);
+        c+=vec3(.09,.36,.83)*(.11+rim)*(.21+light);
+        c+=vec3(.45,.76,1.)*pow(1.-z,14.)*(.25+light);
+        return c;
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=normalize(ray);
+        vec3 axis=normalize(vec3(.033,1.,.055));
+        bool eclipse=ubo.crescent>.5;
+        if (eclipse) axis=normalize(vec3(.26,1.,-.094));
+        vec3 east=normalize(vec3(axis.y,-axis.x,0.));
+        vec2 disk=vec2(dot(v,east),dot(v,cross(east,axis)));
+        disk/=.531*max(.01,dot(v,axis));
+        float r=length(disk);
+        vec3 c=vec3(.003,.005,.012);
+        float points=stars(v.xy*97.)*abs(v.z);
+        points+=stars(v.xz*90.)*abs(v.y)+stars(v.yz*92.)*abs(v.x);
+        c+=vec3(.51,.69,.86)*points;
+        if (dot(v,axis)>.5) {
+            float air=exp(-87.*abs(r-1.));
+            c+=vec3(.05,.39,1.)*air*clamp(.69-disk.x,.16,1.);
+            if (r<=1.) c=earth(disk);
+        }
+        vec3 lamp=normalize(vec3(-.899,1.,.285));
+        if (eclipse) {
+            vec3 rim=-.68*east+.733*cross(east,axis);
+            lamp=normalize(axis+.535*rim);
+        }
+        float d=length(v-lamp);
+        float halo=.15*exp(-6.*d)+.46*exp(-26.*d);
+        vec2 uv=vec2(v.x-lamp.x,v.z-lamp.z);
+        float a=atan(uv.y,uv.x);
+        halo+=pow(abs(cos(a*7.)),21.)*.4*exp(-23.*d);
+        halo+=2.6*exp(-74.*d)+2.*(1.-smoothstep(.011,.02,d));
+        if (eclipse) {
+            float streak=exp(-440.*abs(uv.y)-6.5*d);
+            float ray=pow(abs(cos(a*4.+.23)),64.);
+            halo+=1.8*streak+ray*exp(-16.*d)+.62*exp(-10.*d);
+            c+=vec3(.21,.36,.78)*exp(-125.*abs(r-1.))
+                *exp(-4.6*d);
+            c+=vec3(.28,.35,.68)*exp(-72.*d);
+        }
+        c+=vec3(1.,.67,.42)*halo;
+        fragColor=vec4(c,1.);
+    }
+
+func moon_light [ laps: i32 ] -> vec3f
+    if [ laps == 1 ] return vec3f [ 0.055, 0.28, 1.06 ]
+    if [ laps >= 2 ] return vec3f [ 1.08, 0.09, 0.048 ]
+    return vec3f [ 0.008, 0.85, 0.51 ]
+
+# Fit the whole cross section to the roll at this row.
+func moon_fold [ mesh: IceMesh, lane: RaceLine, d: f32, first: i32 ]
+    f : moon_frame[ lane, d ]
+    data : mesh.vertices
+    for [ k: i32 first*mesh.stride, k < data.count, k += mesh.stride ]
+        p : moon_point[ f, data[ k ], data[ k+2 ] ]
+        data[ k ] = p.x
+        data[ k+1 ] = p.y
+        data[ k+2 ] = p.z
+
+func moon_normals [ mesh: IceMesh ]
+    ids : mesh.indices
+    for [ i: i32 0, i < ids.count, i += 6 ]
+        mesh.slope[ ids[ i ], ids[ i+1 ], ids[ i+2 ], ids[ i+5 ] ]
+
+func moon_noise [ x: f32, y: f32 ] -> f32
+    u : floor[ x ]
+    v : floor[ y ]
+    k : u + 347*v
+    left : ease_in[ x - u ]
+    a : between[ chip[ k ], chip[ k + 1 ], left ]
+    b : between[ chip[ k + 347 ], chip[ k + 348 ], left ]
+    return between[ a, b, ease_in[ y - v ] ]
+
+func moon_bowl [ x: f32, y: f32, radius: f32 ] -> f32
+    r : sqrt[ x*x + y*y ]/radius
+    if [ r > 1.7 ] return 0
+    bowl : ease_in[ (r - 0.72)/0.28 ] - 1
+    rim : 1 - ease_in[ abs[ r - 1 ]/0.64 ]
+    return 0.32*bowl + 0.084*rim
+
+func moon_ground [ x: f32, y: f32 ] -> f32
+    wide : moon_noise[ x/143, y/143 ]
+    grit : moon_noise[ x/26, y/23 ]
+    grain : moon_noise[ x/8, y/8 ]
+    ridge : moon_noise[ x/64, y/71 ]
+    rock : 39*wide + 22*ridge + 9*grit + 5*grain
+    distance : sqrt[ x*x + y*y ]
+    far : ease_in[ (distance - 420)/640 ]
+    base : -42 + rock
+    base += far*(rock*1.65 - 19)
+    east : ease_in[ (x - 86 - 24*ridge)/84 ]
+    east *= ease_in[ (y - 76)/130 ]
+    west : ease_in[ (-280 - x)/248 ]
+    ridge_m : max[ east, west*(1 - far) ]
+    base += ridge_m*(1.3*rock + 14)
+    base += 33*ease_in[ (y - 380)/270 ]*(1 - far)
+    # The near lip opens down to the floor of the basin.
+    dx : x + 76
+    dy : y - 151
+    r : sqrt[ dx*dx + dy*dy ] + 6*grit + 4*grain
+    wall : ease_in[ (r - 138)/26 ]
+    basin : -12.5 + 0.009*rock + 26*moon_bowl[ x + 69, y - 213, 26 ]
+    crest : 14*ease_in[ (y - 95)/140 ]
+    base = between[ basin, crest + base, wall ]
+    base += 210*moon_bowl[ x + 667, y + 566, 210 ]
+    base += 367*moon_bowl[ x + 370, y + 941, 367 ]
+    base += 146*moon_bowl[ x + 1090, y - 336, 146 ]
+    base += 124*moon_bowl[ x - 92, y + 544, 124 ]
+    return base
+
+MOON_STEP : i32 [ 4 ]
+MOON_W : i32 [ 604 ]
+MOON_H : i32 [ 810 ]
+MOON_X : i32 [ 1856 ]
+MOON_Y : i32 [ 1952 ]
+
+# The distant ground uses wider cells on X and Y.
+func moon_edge [ v: f32, low: f32, high: f32 ] -> f32
+    extra : v - clamp[ v, low, high ]
+    return v + extra*abs[ extra ]*0.048
+
+# Each crater has a centre on XY, radius and rim height.
+func hopper_craters [ lane: RaceLine ] -> vec vec4f
+    pits : vec vec4f [] [
+        vec4f [ -1088, 526, 197, 18 ], vec4f [ -1070, 90, 128, 2 ],
+        vec4f [ -827, -45, 88, 9 ], vec4f [ -971, -860, 138, 17 ],
+        vec4f [ -1245, -1215, 108, 12 ], vec4f [ -1116, -1300, 44, 2 ],
+        vec4f [ -1164, -42, 36, 15 ], vec4f [ -263, -303, 152, 4 ],
+        vec4f [ -404, -930, 136, 15 ], vec4f [ -419, 321, 112, 4 ],
+        vec4f [ -1316, -965, 56, 12 ], vec4f [ -1505, -800, 55, 10 ],
+        vec4f [ -1326, -605, 53, 5 ], vec4f [ -1065, -394, 60, -10 ],
+        vec4f [ -252, -600, 67, -8 ], vec4f [ -811, -1283, 69, 3 ],
+        vec4f [ -666, 528, 63, 12 ], vec4f [ -340, 45, 28, 11 ] ]
+    for [ gap: vec2f ] in lane.hops
+        p : lane.point[ (gap.x + gap.y)*0.5 ]
+        pits += vec4f [ p.x, p.y, (gap.y - gap.x)*0.5 + 8, p.z - 14 ]
+    for [ cut: vec2f ] in lane.shortcuts
+        p : lane.point[ cut.x ]
+        q : lane.point[ cut.y ]
+        pits += vec4f [ p.x, (p.y + q.y)*0.5, 46, p.z - 14 ]
+    return pits
+
+func hopper_ground [ x: f32, y: f32, pits: vec vec4f ] -> vec2f
+    wide : moon_noise[ x/143, y/143 ]
+    grit : moon_noise[ x/26, y/23 ]
+    grain : moon_noise[ x/8, y/8 ]
+    ridge : moon_noise[ x/64, y/71 ]
+    rock : 39*wide + 22*ridge + 9*grit + 5*grain
+    coast : max[ abs[ x + 790 ] - 634, abs[ y + 330 ] - 1140 ]
+    wall : ease_in[ (coast + 33*ridge)/113 ]
+    ridge_m : ease_in[ (128 - abs[ x + 1210 ])/86 ]
+    wall = max[ wall, ease_in[ (y + 600)/220 ]*ridge_m ]
+    if [ x < -1400 ] wall *= ease_in[ (abs[ y + 800 ] - 70)/300 ]
+    base : -46 + 1.8*rock + wall*(2.2*rock + 18)
+    relief : f32 0
+    for [ pit: vec4f ] in pits
+        dx : x - pit.x
+        if [ abs[ dx ] > 1.58*pit.z ] continue
+        dy : y - pit.y
+        if [ abs[ dy ] > 1.58*pit.z ] continue
+        r : sqrt[ dx*dx + dy*dy ]/pit.z
+        if [ r > 1.56 ] continue
+        r += 0.08*(grit - 0.5) + 0.04*(grain - 0.5)
+        rim : ease_in[ (r - 0.48)/0.52 ]
+        peak : 1 - ease_in[ r/0.24 ]
+        bed : pit.w + pit.z*(0.51*(rim - 1) + 0.09*peak)
+        bed += (grain + grit - 1)*(1.45 + 4*rim)
+        fade : ease_in[ (r - 1)/0.5 ]
+        base = between[ bed, base, fade ]
+        ring : 1 - ease_in[ abs[ r - 1 ]/0.21 ]
+        relief = between[ ring + rim - 1, relief, fade ]
+    return vec2f [ base, relief ]
+
+func moon_terrain [ lane: RaceLine ] -> IceMesh
+    pits : vec vec4f null
+    if [ lane.shortcuts ] pits = hopper_craters[ lane ]
+    lane.elevations = vec f32 [ MOON_W*MOON_H ]
+    limit : new f32 [ MOON_W*MOON_H ]
+    for [ i: i32 0, i < MOON_W*MOON_H, i += 1 ] limit[ i ] = 1000
+    for [ d: f32 0, d < lane.metres, d += 4 ]
+        f : moon_frame[ lane, d ]
+        p : f.centre
+        bottom : p.z - RAIL_X*abs[ f.right.z ] - 10
+        if [ f.up.z < 0 ] bottom -= 9
+        col : i32 [ (p.x + MOON_X)/MOON_STEP ]
+        row : i32 [ (p.y + MOON_Y)/MOON_STEP ]
+        for [ y: i32 row - 22, y <= row + 22, y += 1 ]
+            dy : y*MOON_STEP - MOON_Y - p.y
+            for [ x: i32 col - 22, x <= col + 22, x += 1 ]
+                dx : x*MOON_STEP - MOON_X - p.x
+                free : max[ 0.0, sqrt[ dx*dx + dy*dy ] - 26 ]
+                k : y*MOON_W + x
+                limit[ k ] = min[ limit[ k ], bottom + free*2.4 ]
+    mesh : IceMesh [ stride: 8 ]
+    for [ y: i32 0, y < MOON_H, y += 1 ]
+        py : moon_edge[ y*MOON_STEP - MOON_Y, -1712, 1020 ]
+        for [ x: i32 0, x < MOON_W, x += 1 ]
+            px : moon_edge[ x*MOON_STEP - MOON_X, -1616, 312 ]
+            top : limit[ y*MOON_W + x ]
+            rough : chip[ x + y*397 ]
+            rock : (pits) ? hopper_ground[ px, py, pits ]
+                : vec2f [ moon_ground[ px, py ], rough ]
+            z : rock.x
+            z = min[ z, top + (rough - 0.5)*min[ 6.0, 1000 - top ] ]
+            lane.elevations[ y*MOON_W + x ] = z
+            i : mesh.ice[ vec3f [ px, py, z ], 0, rock.y, vec3f [] ]
+            if [ x && y ]
+                mesh.ice_quad[ i - MOON_W - 1, i - MOON_W, i, i - 1 ]
+    # Sweep sunlight from the north-west across the ridges.
+    data : mesh.vertices
+    for [ y: i32 MOON_H - 1, y >= 0, y -= 1 ]
+        for [ x: i32 0, x < MOON_W, x += 1 ]
+            k : y*MOON_W + x
+            i : k*mesh.stride
+            z : data[ i + 2 ]
+            top : z
+            if [ x > 0 && y + 1 < MOON_H ]
+                prev : k + MOON_W - 1
+                j : prev*mesh.stride
+                dx : data[ i ] - data[ j ]
+                dy : data[ j + 1 ] - data[ i + 1 ]
+                h : limit[ prev ] - 0.23*sqrt[ dx*dx + dy*dy ]
+                top = max[ top, h ]
+            limit[ k ] = top
+            data[ i + 3 ] = top - z
+    return mesh
+
+# Use the same diagonal as the visible ground triangles.
+func lunar_floor [ lane: RaceLine, x: f32, y: f32 ] -> f32
+    if [ !lane.elevations ] moon_terrain[ lane ]
+    z : lane.elevations
+    u : (x + MOON_X)/MOON_STEP
+    v : (y + MOON_Y)/MOON_STEP
+    col : i32 [ floor[ u ] ]
+    row : i32 [ floor[ v ] ]
+    a : u - col
+    b : v - row
+    k : col + row*MOON_W
+    h : z[ k ]*(1 - max[ a, b ]) + z[ k + MOON_W + 1 ]*min[ a, b ]
+    if [ a > b ] return h + z[ k + 1 ]*(a - b)
+    return h + z[ k + MOON_W ]*(b - a)
+
+LunarLight MoonRock
+    mutable hopper : f32
+    attrib relief : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib regolith : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        normal=normalize(a_normal);
+        pos=a_pos;
+        uv=a_uv;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 n=normalize(normal);
+        vec3 face=normalize(cross(dFdx(pos),dFdy(pos)));
+        if (face.z<0.) face=-face;
+        n=normalize(n+.49*face);
+        vec3 blend=pow(abs(n),vec3(4.));
+        blend/=dot(blend,vec3(1.));
+        vec3 p=pos*vec3(.022,.022,.018);
+        vec4 r=texture(relief,p.xy)*blend.z;
+        r+=texture(relief,p.zy)*blend.x;
+        r+=texture(relief,p.xz)*blend.y;
+        vec2 st=pos.xy+pos.z*vec2(.34,.93);
+        vec2 bed=pos.xy-vec2(-76.,151.);
+        float basin=1.-smoothstep(127.,147.,length(bed));
+        float crater=length(pos.xy-vec2(-69.,213.));
+        float lip=1.-smoothstep(2.,9.,abs(crater-26.));
+        if (ubo.hopper>.5) {
+            basin=max(-uv.y,0.);
+            lip=max(uv.y,0.);
+        }
+        float still=basin*(1.-.86*lip);
+        vec2 tilt=texture(regolith,st*.0072).xy-.5;
+        vec2 dust=texture(regolith,st*.058).xy-.5;
+        vec2 bump=(r.xy-.5)*1.03+tilt*.72+dust*.42;
+        bump*=1.-.91*still;
+        vec3 slope=vec3(bump,dot(bump,vec2(-.66,.85)));
+        vec3 sun=normalize(vec3(-.92,1.,.316));
+        vec3 view=normalize(ubo.eye.xyz-pos);
+        vec3 grain=normalize(n+slope);
+        float light=max(0.,dot(grain,sun));
+        float shadow=1.-smoothstep(.03,2.6,uv.x);
+        shadow=max(shadow,lip*.89);
+        float steep=clamp(n.z,0.,1.);
+        float ash=filtered_noise(st*.026);
+        float rock=ubo.hopper>.5 ? ash : uv.y;
+        float grit=.48+.44*r.z+.28*rock+.24*ash;
+        grit*=.58+.45*r.a+.36*tilt.y+.19*dust.x;
+        float bedrock=pos.z+.12*pos.x+.08*pos.y+3.2*ash;
+        float strata=filtered_noise(vec2(bedrock*.64,st.x*.011));
+        grit*=1.+.42*(strata-.5)*(1.-steep);
+        float dusting=smoothstep(.28,.97,steep);
+        vec3 stone=mix(vec3(.42,.41,.42),vec3(.8,.77,.74),dusting);
+        vec3 sky=vec3(.116,.14,.20)*(.56+.62*steep);
+        sky+=vec3(.072,.083,.113)*max(0.,dot(grain,view));
+        vec3 c=sky+vec3(1.12,1.02,.93)*sqrt(light)*shadow;
+        c*=stone*grit*(1.-.41*basin);
+        float pit=1.-smoothstep(17.,26.,crater);
+        if (ubo.hopper>.5) {
+            pit=basin;
+            c+=vec3(.42,.45,.51)*lip*(.42+.58*light);
+        }
+        float grey=.176+.098*ash+.044*shadow+.047*light;
+        vec3 soil=vec3(.87,.91,1.)*grey*(1.-.69*pit);
+        c=mix(c,soil,still*.92);
+        c+=.035*filtered_noise(st*1.67)*(1.-.77*still);
+        float t=ubo.impact.w;
+        if (t>0.) {
+            vec3 delta=pos-ubo.impact.xyz;
+            float d=length(delta);
+            float heat=exp(-3.9*t)/(1.+.021*d*d);
+            float ring=abs(d-34.*t);
+            float pulse=exp(-1.1*ring-2.8*t);
+            c+=vec3(4.3,1.1,.19)*heat*(.5+grit);
+            c+=vec3(.42,2.3,4.1)*pulse;
+        }
+        fragColor=vec4(c,1.);
+    }

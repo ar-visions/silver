@@ -1,6 +1,9 @@
 *
 !*/
 !*.*
+!europatrack/play
+!europatrack/export-cars
+!europatrack/update-tracks
 import
 install
 dbg.cmd

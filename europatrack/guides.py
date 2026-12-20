@@ -32,4 +32,4 @@ for name in order:
         for v in (point.handle_left, point.co, point.handle_right):
             data.extend(struct.pack("<3f", *(matrix @ v)))
 target.write_bytes(data)
-print(f"Exported {len(curves)} canyon guides to {target}")
+print(f"Exported {len(curves)} curves from {Path(bpy.data.filepath).name} to {target}")

@@ -1,0 +1,116 @@
+extend europaplay
+
+func blast_mesh [] -> GltfModel
+    cloud : IceMesh []
+    counts : vec i32 [] [ 112, 44, 1, 94, 640 ]
+    for [ layer: i32 0, layer < counts.count, layer += 1 ]
+        for [ i: i32 0, i < counts[ layer ], i += 1 ]
+            seed : vec3f [ layer, i, chip[ i + layer*53 ] ]
+            k : cloud.vertex[ seed, -1, -1 ]
+            cloud.vertex[ seed, 1, -1 ]
+            cloud.vertex[ seed, 1, 1 ]
+            cloud.vertex[ seed, -1, 1 ]
+            cloud.quad[ k, k+1, k+2, k+3 ]
+    return cloud.model[ 'lunar-blast' ]
+
+RaceLight LunarLight
+    mutable impact : vec4f
+
+LunarLight LunarBlast
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib part : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        float t=ubo.impact.w;
+        if (t<=0.) {
+            gl_Position=vec4(2.,0.,0.,1.);
+            return;
+        }
+        uv=a_uv;
+        float k=a_pos.x;
+        float r=a_pos.z;
+        float f=fract(a_pos.y*.618034+17.71*r);
+        float g=fract(r*137.57);
+        float a=a_pos.y*2.39996+r*.29;
+        vec2 dir=vec2(cos(a),sin(a));
+        vec3 vel=vec3(dir*(8.+13.*f),5.+8.*r);
+        float size=(.6+2.8*t)*(.56+g);
+        float fade=1.-smoothstep(.57,1.26,t);
+        if (k==1.) {
+            vel=vec3(dir*(2.+11.*r),4.+g*13.);
+            size=(.73+min(2.3,9.*t))*(.63+f*.54);
+            fade=1.-smoothstep(.18,.48+.43*g,t);
+        } else if (k==2.) {
+            vel=vec3(0.,0.,6.);
+            size=5.+t*12.;
+            fade=exp(-6.1*t);
+        } else if (k>=3.) {
+            vel=vec3(dir*(5.+20.*f),5.+19.*r);
+            size=.07+g*.25;
+            if (k==4.) {
+                vel*=1.+g*.92;
+                size=.024+.055*r;
+                fade*=1.-smoothstep(.18,.35+f*.84,t);
+            }
+        }
+        vec3 p=ubo.impact.xyz+vel*t;
+        p.z+=.64-9.*t*t;
+        vec4 eye=ubo.view*vec4(p,1.);
+        vec2 unit=vec2(1.,0.);
+        vec2 span=vec2(size);
+        if (k==3.) {
+            float spin=a+t*(g-.5)*29.;
+            unit=vec2(cos(spin),sin(spin));
+            span.y*=.24+.56*abs(cos(1.71*spin));
+        } else if (k==4.) {
+            vel.z-=18.*t;
+            vec2 v=(ubo.view*vec4(vel,0.)).xy;
+            unit=normalize(v+vec2(.001));
+            span.x+=length(v)*min(.034,t)*(.45+g);
+        }
+        eye.xy+=mat2(unit,vec2(-unit.y,unit.x))*(uv*span);
+        gl_Position=ubo.proj*eye;
+        part=vec3(k,r,fade);
+    }
+
+    func fragment [] -> GLSL none {
+        float t=ubo.impact.w;
+        float k=part.x;
+        float r=part.y;
+        float d=length(uv);
+        if (d>1. || part.z<=0.) discard;
+        float alpha=part.z;
+        vec3 c;
+        if (k<1.5) {
+            vec2 p=uv*2.84+r*126.+vec2(.3,2.2)*t;
+            float v=.52*noise(p)+.32*noise(p*2.4)+.16*noise(p*6.);
+            float w=1.-smoothstep(.26,1.,d+.77*(v-.5));
+            alpha*=w;
+            if (k<.5) {
+                alpha*=.43;
+                c=vec3(.27,.30,.39)*(.56+v);
+                c+=vec3(1.,.43,.11)*exp(-3.6*t);
+            } else {
+                float heat=clamp(w*.42+v*.9+.47-1.4*t,0.,1.);
+                c=mix(vec3(.18,.047,.025),vec3(2.3,.29,.02),heat);
+                c+=vec3(1.2,1.8,.64)*smoothstep(.49,.91,heat);
+                c+=vec3(1.,1.,2.)*smoothstep(.86,1.,heat);
+            }
+        } else if (k<2.5) {
+            float spike=exp(-52.*abs(uv.y)-1.7*d);
+            alpha*=exp(-4.*d)+spike;
+            c=vec3(3.1,5.2,8.);
+        } else if (k<3.5) {
+            if (uv.y<uv.x*.7-.58) discard;
+            c=mix(vec3(.045,.058,.085),vec3(.49,.63,.87),r);
+            c+=vec3(2.,.52,.08)*exp(-2.6*t);
+            c+=vec3(.76,.92,1.)*step(.7,uv.y);
+        } else {
+            alpha*=1.-d*d;
+            c=r>.3 ? vec3(4.,1.36,.13) : vec3(.38,2.5,5.);
+        }
+        fragColor=vec4(c*alpha,min(alpha,1.));
+    }

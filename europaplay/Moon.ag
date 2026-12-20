@@ -1,0 +1,450 @@
+extend europaplay
+
+# Distances along the guide are horizontal metres.
+CRATER_IN : f32 [ 680 ]
+CRATER_OUT : f32 [ 925 ]
+EARTH_IN : f32 [ 5770 ]
+EARTH_OUT : f32 [ 6220 ]
+MOON_FAR : f32 [ 4800 ]
+MOON_GRAVITY : f32 [ GRAVITY/2 ]
+
+func moon_lane [] -> RaceLine
+    path : CanyonSpline []
+    path.begin[ vec3f [ 0, 0, 0 ] ]
+    path.arc[ vec3f [ 0, 24, 0 ], vec3f [ 9, 44, -5.5 ],
+        vec3f [ 22, 62, -5.8 ] ]
+    path.arc[ vec3f [ 35, 80, -6.1 ], vec3f [ 58, 95, -5 ],
+        vec3f [ 73, 120, 3 ] ]
+    path.arc[ vec3f [ 118, 195, 27 ], vec3f [ 73, 282, 49 ],
+        vec3f [ -18, 338, 18 ] ]
+    path.arc[ vec3f [ -109, 394, -13 ], vec3f [ -300, 431, 115 ],
+        vec3f [ -482, 497, 76 ] ]
+    path.arc[ vec3f [ -664, 563, 37 ], vec3f [ -766, 800, 13 ],
+        vec3f [ -1000, 800, 18 ] ]
+    path.arc[ vec3f [ -1250, 800, 23 ], vec3f [ -1420, 498, 56 ],
+        vec3f [ -1280, 230, 36 ] ]
+    path.arc[ vec3f [ -1140, -38, 16 ], vec3f [ -880, 0, 30 ],
+        vec3f [ -880, -335, 8 ] ]
+    path.arc[ vec3f [ -880, -645, -14 ], vec3f [ -1410, -680, 16 ],
+        vec3f [ -1410, -964, 45 ] ]
+    path.arc[ vec3f [ -1410, -1330, 82 ], vec3f [ -1040, -1510, 0 ],
+        vec3f [ -630, -1510, 27 ] ]
+    path.arc[ vec3f [ -220, -1510, 54 ], vec3f [ -30, -1380, 10 ],
+        vec3f [ -20, -1070, 68 ] ]
+    path.arc[ vec3f [ -10, -760, 126 ], vec3f [ -170, -573, 141 ],
+        vec3f [ -61, -310, 56 ] ]
+    path.arc[ vec3f [ -19.5, -210, 23.7 ], vec3f [ 0, -106, 0 ],
+        path.first ]
+    return RaceLine [ coil: true, moon: true, metres: path.metres,
+        legs: vec CanyonSpline [] [ path ] ]
+
+# Positive roll raises the right edge along world Z.
+func moon_roll [ d: f32 ] -> f32
+    if [ d < CRATER_IN ]
+        angle : 7*ease_in[ d/48 ] + 43*ease_in[ (d - 90)/105 ]
+        angle -= 41*ease_in[ (d - 217)/178 ]
+        angle += 171*ease_in[ (d - 425)/(CRATER_IN - 425) ]
+        return radians[ angle ]
+    if [ d <= CRATER_OUT + 330 ]
+        return radians[ 180*(1 - ease_in[ (d - CRATER_OUT)/330 ]) ]
+    if [ d < EARTH_IN - 340 ]
+        angle : 23*ease_in[ (d - 1255)/250 ]
+        angle -= 47*ease_in[ (d - 2030)/380 ]
+        angle += 46*ease_in[ (d - 2640)/350 ]
+        angle -= 48*ease_in[ (d - 3120)/420 ]
+        angle += 26*ease_in[ (d - 5110)/320 ]
+        return radians[ angle ]
+    enter : ease_in[ (d - EARTH_IN + 340)/340 ]
+    leave : ease_in[ (d - EARTH_OUT)/340 ]
+    return radians[ -180*(enter - leave) ]
+
+func lunar_bank [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.shortcuts ] return hopper_bank[ lane, d ]
+    return moon_roll[ d ]
+
+struct MoonFrame
+    centre : vec3f
+    ahead : vec3f
+    right : vec3f
+    up : vec3f
+
+func moon_frame [ lane: RaceLine, d: f32 ] -> MoonFrame
+    at : d - floor[ d/lane.metres ]*lane.metres
+    v : lane.direction[ at ]
+    roll : lunar_bank[ lane, at ]
+    c : cos[ roll ]
+    s : sin[ roll ]
+    h : 1/sqrt[ 1 + v.z*v.z ]
+    grade : v.z*h
+    f : MoonFrame []
+    f.centre = lane.point[ at ]
+    f.ahead = vec3f [ v.x*h, v.y*h, grade ]
+    f.right = vec3f [ v.y*c - v.x*s*grade,
+        0 - v.x*c - v.y*s*grade, s*h ]
+    f.up = vec3f [ 0 - v.y*s - v.x*c*grade,
+        v.x*s - v.y*c*grade, c*h ]
+    return f
+
+func moon_point [ f: MoonFrame, x: f32, z: f32 ] -> vec3f
+    p : f.centre
+    return vec3f [ p.x + f.right.x*x + f.up.x*z,
+        p.y + f.right.y*x + f.up.y*z,
+        p.z + f.right.z*x + f.up.z*z ]
+
+# Lift the local driving plane into the banked road.
+func moon_pose [ lane: RaceLine, d: f32 ] -> mat4f
+    f : moon_frame[ lane, d ]
+    p : f.centre
+    pose : mat4f.identity[].translate[ p ]
+    pose.m[ 0 ] = f.right.x
+    pose.m[ 1 ] = f.right.y
+    pose.m[ 2 ] = f.right.z
+    pose.m[ 4 ] = f.ahead.x
+    pose.m[ 5 ] = f.ahead.y
+    pose.m[ 6 ] = f.ahead.z
+    pose.m[ 8 ] = f.up.x
+    pose.m[ 9 ] = f.up.y
+    pose.m[ 10 ] = f.up.z
+    yaw : atan2[ f.ahead.x, f.ahead.y ]
+    pose = pose.rotate[ quatf [ vec4f [ 0, 0, 1, yaw ] ] ]
+    return pose.translate[ vec3f [ 0 - p.x, 0 - p.y, 0 ] ]
+
+func lunar_position [ lane: RaceLine, d: f32, p: vec3f ] -> vec3f
+    at : moon_pose[ lane, d ].mul_v4[ vec4f [ p.x, p.y, p.z, 1 ] ]
+    return vec3f [ at.x, at.y, at.z ]
+
+# The turn seen from the deck reverses when inverted.
+func moon_turn [ f: MoonFrame, v: vec3f ] -> f32
+    r : f.right
+    return v.x*r.x + v.y*r.y + v.z*r.z
+
+func moon_items [ lane: RaceLine ] -> vec TrackItem
+    return vec TrackItem [] [
+        mark[ lane, 730, 0, ARROWS ],
+        mark[ lane, 1460, -4.5, ARROWS ],
+        mark[ lane, 2240, 4.5, ARROWS ],
+        mark[ lane, 3160, 0, ARROWS ],
+        mark[ lane, 3920, -5, ARROWS ],
+        mark[ lane, 4620, 5, ARROWS ],
+        mark[ lane, 5310, -4, ARROWS ],
+        mark[ lane, 6010, 0, ARROWS ] ]
+
+# Positive bends put signs on the driver's right.
+func moon_bend [ lane: RaceLine, d: f32 ] -> f32
+    f : moon_frame[ lane, d ]
+    before : moon_frame[ lane, d - 10 ]
+    after : moon_frame[ lane, d + 10 ]
+    turn : moon_turn[ f, before.ahead ] - moon_turn[ f, after.ahead ]
+    if [ abs[ turn ] < 0.029 ] return 0
+    return (turn > 0) ? 1.0 : -1.0
+
+func moon_fence [ d: f32, side: f32, bend: f32 ] -> i32
+    outside : side*bend > 0
+    if [ d < 95 || d > 6780 ] return SILL
+    if [ d < 425 ]
+        if [ outside ] return CAVE_WALL
+        return (d < 305) ? RUNWAY : OPEN_RAIL
+    start : d - 0.5*BAY_Y
+    if [ (start >= CRATER_IN && start < CRATER_IN + 5*BAY_Y)
+        || (start >= EARTH_IN && start < EARTH_IN + 8*BAY_Y) ]
+        return NO_WALL
+    if [ d < 1255 || (d >= 5420 && d < 6560) ]
+        if [ outside ] return RIM_FIN
+        if [ d < 690 || (d >= 5420 && d < 5750) ]
+            return (side < 0) ? SCREEN : OPEN_RAIL
+        if [ d < 930 || (d >= 5750 && d < 6220) ]
+            return (side < 0) ? OPEN_RAIL : SILL
+        return (side < 0) ? SILL : SCREEN
+    if [ (d >= 2380 && d < 2610) || (d >= 3300 && d < 3510)
+        || (d >= 4400 && d < 4710) || (d >= 4940 && d < 5140)
+        || d >= 6610 ] return NO_WALL
+    section : i32 [ d/(8*BAY_Y) ]
+    if [ outside ]
+        if [ section % 3 == 1 ] return CAVE_WALL
+        return RIM_FIN
+    if [ side > 0 ] section += 2
+    kind : section % 7
+    if [ kind == 0 ] return SCREEN
+    if [ kind == 1 ] return OPEN_RAIL
+    if [ kind == 2 ] return SILL
+    if [ kind == 3 ] return RUNWAY
+    if [ kind == 4 ] return NO_WALL
+    if [ kind == 5 ] return RUMBLE
+    return OPEN_RAIL
+
+func moon_decking [ d: f32, side: f32, bend: f32 ] -> i32
+    section : i32 [ d/(7*BAY_Y) ]
+    if [ side*bend > 0 && (d < 425 || section % 2 == 1) ]
+        return TURN_DECK
+    if [ side > 0 ] section += 3
+    kind : section % 6
+    if [ kind == 0 ] return GRAPHITE
+    if [ kind == 1 ] return GRATING
+    if [ kind == 2 ] return LIGHT_TILE
+    if [ kind == 3 ] return SILVER_DECK
+    if [ kind == 4 ] return PAIR
+    return CAVE_DECK
+
+func moon_stage [ d: f32 ] -> string
+    if [ d < 425 ] return 'CRATER RIM'
+    if [ d < CRATER_IN ] return 'ROLLING LEFT'
+    if [ d < CRATER_OUT ] return 'INVERTED    /    1 OF 2'
+    if [ d < 1255 ] return 'ROLLING RIGHT'
+    if [ d < EARTH_IN - 340 ] return 'LUNAR HIGHLANDS'
+    if [ d < EARTH_IN ] return 'ROLLING RIGHT'
+    if [ d < EARTH_OUT ] return 'INVERTED    /    2 OF 2'
+    if [ d < EARTH_OUT + 340 ] return 'ROLLING LEFT'
+    return 'HOME STRAIGHT'
+
+expect func t_moon [] -> bool
+    lane : moon_lane[]
+    runs : i32 0
+    upside : false
+    gap : f32 0
+    previous : moon_frame[ lane, -1 ]
+    for [ d: f32 0, d < lane.metres, d += 1 ]
+        f : moon_frame[ lane, d ]
+        if [ !upside && f.up.z < 0 ] runs += 1
+        upside = f.up.z < 0
+        a : previous.up
+        b : f.up
+        dot : a.x*b.x + a.y*b.y + a.z*b.z
+        if [ dot < 0.999 ] return false
+        previous = f
+        p : f.centre
+        v : lane.floor_direction[ d ]
+        pose : moon_pose[ lane, d ]
+        for [ x: f32 ] in vec f32 [] [ -20, 20 ]
+            w : vec4f [ p.x + x*v.y, p.y - x*v.x, HOVER, 1 ]
+            car : pose.mul_v4[ w ]
+            q : moon_point[ f, x, HOVER ]
+            dx : car.x - q.x
+            dy : car.y - q.y
+            dz : car.z - q.z
+            gap = max[ gap, sqrt[ dx*dx + dy*dy + dz*dz ] ]
+    log 'Earthrise {lane.metres} m along track Y, {runs} inverted sections, largest pose error {gap} m'
+    return runs == 2 && !upside && gap < 0.002
+
+expect func t_moon_controls [] -> bool
+    game : europaplay [ road: Course [ moon: true ] ]
+    for [ d: f32 ] in vec f32 [] [ 550, 780, 1090, 5600, 5995, 6390 ]
+        for [ hand: i32 -1, hand <= 1, hand += 2 ]
+            game.reset_run[]
+            game.distance = d
+            game.speed = 50
+            game.place[]
+            game.started = true
+            game.turn_left = hand < 0
+            game.turn_right = hand > 0
+            game.jump[]
+            for [ i: i32 0, i < 360, i += 1 ]
+                if [ !game.airborne ] game.throttle = true
+                game.advance[ 1.0/120 ]
+                if [ abs[ game.offset ] >= RAIL_X ] return false
+                if [ game.shocks ] break
+            if [ game.shocks < 1 || game.shock_rail != hand ]
+                return false
+            if [ game.airborne ] return false
+    return true
+
+expect func t_moon_select [] -> bool
+    if [ !coil_track[] || getenv[ "EUROPA_CLASSIC" ] ] return true
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.racing = false
+    game.best = 82
+    game.select_world[ MOON ]
+    if [ !game.road.moon || game.best != 0 ] return false
+    game.best = 75
+    game.select_track[ 1 ]
+    if [ !game.road.hopper || game.best != 0 ] return false
+    game.best = 102
+    game.select_track[ 2 ]
+    if [ game.track_slot[] != 6 ] return false
+    game.select_world[ EUROPA ]
+    if [ game.best != 82 ] return false
+    game.select_world[ MOON ]
+    if [ !game.road.hopper || game.best != 102 ] return false
+    game.select_track[ 0 ]
+    if [ game.road.hopper || game.best != 75 ] return false
+    game.start_race[]
+    game.distance = EARTH_IN + 75
+    game.place[]
+    game.started = true
+    game.paused = true
+    game.road = null
+    game.courses = null
+    game.load_course[]
+    ok : game.paused && game.distance == EARTH_IN + 75
+    ok = ok && game.road.moon && game.best == 75
+    game.racing = false
+    game.select_world[ EUROPA ]
+    game.best = 0
+    game.moon_best = 0
+    game.hopper_best = 0
+    return ok && !game.paused && !game.road.moon
+
+expect func t_moon_surface [] -> bool
+    road : Course [ moon: true ]
+    grid : Glacier [ net: road.canyon, items: road.items ]
+    grid.surface[]
+    sections : road.items.count + 1
+    metal : grid.mounts
+    if [ count_ends[ metal, 34 ] != 2*sections ] return false
+    if [ abs[ metal.span[ 5, 6 ] - LENS_SPAN ] > 0.001 ] return false
+    if [ abs[ metal.span[ 1, 2 ] - CHANNEL_DEPTH ] > 0.001 ]
+        return false
+    spans : grid.parts.metal
+    data : spans.vertices
+    rows : vec i32 [ road.items.count ]
+    for [ i: i32 0, i < data.count, i += spans.stride ]
+        if [ data[ i+5 ] != 17 || data[ i+7 ] < 0 ] continue
+        id : i32 [ data[ i+7 ] ]
+        item : road.items[ id ]
+        x : data[ i+3 ]
+        if [ abs[ x ] == PLASMA_X ] continue
+        y : data[ i+4 ]
+        q : item.position[ x - item.x, y, 0 ]
+        p : spans.position[ i/spans.stride ]
+        if [ horizontal[ p, q ] > 0.001 || abs[ p.z - q.z ] > 0.001 ]
+            return false
+        if [ x == 0 ] rows[ id ] += 1
+    for [ count: i32 ] in rows
+        if [ count != 39 ] return false
+    field : grid.rails
+    cols : FIELD_STEPS + 1
+    count : field.vertices.count/field.stride
+    step : cols*FIELD_LAYERS
+    if [ !count || count % step != 0 ] return false
+    joins : 6*FIELD_STEPS*FIELD_LAYERS
+    if [ field.indices.count != (count/step - sections)*joins ]
+        return false
+    for [ i: i32 0, i < count, i += cols ]
+        width : field.span[ i, i + FIELD_STEPS ]
+        if [ abs[ width - 2*PLASMA_X ] > 0.002 ] return false
+    return true
+
+expect func t_moon_edges [] -> bool
+    road : Course [ moon: true ]
+    game : europaplay [ road: road ]
+    lane : road.track
+    count : i32 [ round[ lane.metres/BAY_Y ] ]
+    length : lane.metres/count
+    open : i32 0
+    walls : i32 0
+    for [ i: i32 0, i < count, i += 1 ]
+        d : length*(i + 0.5)
+        bend : turn_side[ lane, d ]
+        for [ hand: i32 -1, hand <= 1, hand += 2 ]
+            kind : fence[ road.canyon, lane, d, hand, bend ]
+            clear : kind == NO_WALL || kind == RUNWAY
+            if [ clear ] open += 1
+            el walls += 1
+            game.reset_run[]
+            game.distance = d
+            game.offset = hand*(RAIL_X - 1)
+            game.sideways = 12*hand
+            game.place[]
+            game.barrier[ road.tangent[ d ], game.offset ]
+            if [ game.touching == clear ] return false
+            if [ (game.shocks > 0) == clear ] return false
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        game.reset_run[]
+        game.distance = 4480
+        game.offset = hand*(RAIL_X - 2)
+        game.sideways = hand*18
+        game.speed = 70
+        game.place[]
+        game.started = true
+        game.spent = 7
+        game.laps = 1
+        struck : false
+        for [ i: i32 0, i < 840, i += 1 ]
+            game.advance[ 1.0/120 ]
+            if [ game.impact_s > 0 ] struck = true
+            if [ game.retry_s > 0 ] break
+        if [ !struck ] return false
+        if [ game.shocks || game.retry_s <= 0 || game.offset != 0
+            || game.spent != 7 || game.laps != 1 || game.airborne ]
+            return false
+    log 'Earthrise tested {walls} barriers and {open} open edges'
+    return open > 0 && walls > open
+
+expect func t_moon_arrows [] -> bool
+    road : Course [ moon: true ]
+    if [ road.items.count != 8 ] return false
+    game : europaplay [ road: road ]
+    slot : game.car_slot
+    hits : i32 0
+    for [ item: TrackItem ] in road.items
+        if [ item.kind != ARROWS ] return false
+        if [ abs[ item.x ] + PAD_HALF > PLASMA_X ] return false
+        for [ car: i32 0, car < CAR_COUNT, car += 1 ]
+            game.car_slot = car
+            for [ lap: i32 0, lap < RACE_LAPS, lap += 1 ]
+                game.reset_run[]
+                game.laps = lap
+                game.distance = item.y - PAD_RUN - 0.2
+                game.offset = item.x
+                game.speed = 78
+                game.place[]
+                game.started = true
+                game.advance[ 1.0/120 ]
+                if [ game.pad_time != PAD_DURATION || !game.spent ]
+                    return false
+                if [ game.arrow_pending != ARROWS ] return false
+                hits += 1
+                game.braking = true
+                game.advance[ 1.0/120 ]
+                if [ game.pad_time > 0 ] return false
+                game.braking = false
+                game.advance[ 1.0/120 ]
+                if [ game.pad_time > 0 ] return false
+    game.car_slot = slot
+    game.reset_run[]
+    log 'Earthrise checked {hits} pad crossings and braking'
+    return hits == 8*CAR_COUNT*RACE_LAPS
+
+func check_earthrise [ slot: i32 ] -> bool
+    road : Course [ moon: true ]
+    game : europaplay [ road: road ]
+    saved : game.car_slot
+    best : game.best
+    game.car_slot = slot
+    game.reset_run[]
+    lane : road.track
+    far : f32 0
+    over : f32 0
+    for [ i: i32 0, i < 120*130*RACE_LAPS, i += 1 ]
+        d : game.distance
+        if [ i % 8 == 0 ]
+            f : moon_frame[ lane, d ]
+            look : 5 + game.speed*0.39
+            q : lane.point[ d + look ]
+            p : moon_point[ f, game.offset, 0 ]
+            v : vec3f [ q.x - p.x, q.y - p.y, q.z - p.z ]
+            side : moon_turn[ f, v ]
+            yaw : atan2[ f.ahead.x, f.ahead.y ] + atan2[ side, look ]
+            delta : wrap_angle[ yaw - game.heading ]
+            delta -= game.yaw_rate*0.066
+            game.turn_left = delta < -0.016
+            game.turn_right = delta > 0.016
+            pace : test_pace[ road, d ]
+            game.throttle = game.speed < pace
+            game.braking = game.speed > pace + 2
+        game.advance[ 1.0/120 ]
+        far = max[ far, abs[ game.offset ] ]
+        if [ cos[ moon_roll[ d ] ] < 0 ] over += 1.0/120
+        if [ game.finished[] ] break
+    log 'Earthrise {car_name[ slot ]} elapsed {game.race_time} s, best lap {game.race_best} s, inverted {over} s, shocks {game.shocks}, maximum offset on track X {far} m'
+    ok : game.finished[] && !game.shocks && game.race_best > 0
+        && far < 7 && over > 6*RACE_LAPS
+    game.car_slot = saved
+    game.best = best
+    game.reset_run[]
+    return ok
+
+expect func t_earthrise_lap [] -> bool
+    for [ i: i32 0, i < CAR_COUNT, i += 1 ]
+        if [ !check_earthrise[ i ] ] return false
+    return true

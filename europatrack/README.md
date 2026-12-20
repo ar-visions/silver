@@ -1,13 +1,57 @@
 # Orion Europa
 
+## Update all nine tracks
+
+Save the guides and the section sheet. From the Silver root run
+
+```sh
+./europatrack/update-tracks
+```
+
+The command builds both Silver modules, exports the saved roads,
+generates the game scenery and checks every course. It keeps the
+Blender files, spreadsheet and cars untouched. It exits before
+building if EuropaPlay or the track generator is running.
+
+| Course | Source | Files written for the game |
+| --- | --- | --- |
+| Classic | Europa.blend and Sections.xlsx | road.glb and guide.bin |
+| Canyon | Canyon.blend | canyon.bin |
+| Coil | Coil.blend | coil.bin and Coil.rgnv |
+| Rift | Rift.ag and RiftView.ag | Rift.rgnv |
+| Breach | Breach.ag and RiftView.ag | Generated in game |
+| Caldera | Io.ag and IoView.ag | Caldera.rgnv |
+| Orbit | Orbit.ag and Jovian.ag | Generated in game |
+| Earthrise | Moon.ag and MoonView.ag | Generated in game |
+| Moon Hopper | Hopper.ag, MoonView.ag and Impact.ag | Generated in game |
+
+The Blender inputs live in `europatrack/outputs/europa`. The Silver
+course sources live in `europaplay`. The updater uses the same course
+builders as the game. It checks Breach, Orbit and both Moon courses
+in memory.
+
+The [visibility tool](pvs/README.md) uses NVIDIA EGL and OpenGL 4.5
+without opening a window. It bakes the three courses that use saved
+visibility, checks the camera views, then reloads each file and tests
+more views. If any check fails or an input changes during generation,
+the installed track files stay in place. Correct the error or finish
+saving, then run the same command again.
+
+The road and three guides go in `install/share/europa`. The three
+visibility files go in `europaplay/rgnv`. Run the full command after
+changing the scenery, route, camera sweep or triangle order.
+The usual launcher runs `./europatrack/update-tracks --guides`
+to refresh only missing or older Blender outputs. It skips the GPU bake.
+
 ## Choose a course
 
 Run `./europatrack/play` from the Silver project root. On the car
 screen, click **Jupiter** at the top right and press Enter to race
 on **Orbit**. Press C during a race to return to the car screen.
 
-M cycles through Europa, Io and Jupiter. On Europa, click **Coil**
-or **Rift**, press 1 or 2, or use Up and Down to switch tracks.
+M cycles through Europa, Io, Jupiter and the Moon.
+On Europa, click **Coil**,
+**Rift** or **Breach**, press 1, 2 or 3, or use Up and Down.
 Your paint stays selected. Each track keeps its own best lap
 during the session. Canyon and Classic start separately.
 
@@ -15,10 +59,52 @@ during the session. Canyon and Classic start separately.
 | --- | --- | --- |
 | Coil | `./europatrack/play`, then 1 | 6.81 km by cavern, 6.82 km by rim |
 | Rift | `./europatrack/play`, then 2 | 4.19 km |
+| Breach | `./europatrack/play`, then 3 | 10.59 km |
 | Caldera | `./europatrack/play`, then M | 8.45 km by lava tube |
 | Orbit | `./europatrack/play`, then M twice | 10.60 km |
+| Earthrise | `./europatrack/play`, then M three times and 1 | 6.87 km |
+| Moon Hopper | `./europatrack/play`, then M three times and 2 | 8.94 km |
 | Canyon | `EUROPA_CANYON=1 ./europatrack/play` | 2.56 km by cavern, 2.58 km by rim |
 | Classic | `EUROPA_CLASSIC=1 ./europatrack/play` | 768 m |
+
+Choose **Moon**, press **2** for **Moon Hopper** and press Enter.
+The sun breaks over a crescent Earth above the first straight.
+The road winds past 26 craters. Its six gaps measure 52, 58, 46,
+64, 48 and 52 m along track Y, in that order. Approach at speed.
+Press Space at the amber chevrons and aim between the blue posts.
+
+Two tight turns curl around parallel straights in the world XY
+plane. Follow the walls for the full lap. For the shortcuts, line
+up with the cyan chevrons at 3,016 and 6,797 m along track Y.
+Aim straight ahead at 320 km/h or faster and press Space when
+prompted. Each shortcut covers 160 m along world Y. Together
+they save about 1.43 km. The full route has eight speed pads.
+
+On both Moon courses the car explodes on contact with the ground
+below the road. After 1.28 seconds the car returns to the centre
+of the road. A missed jump puts you 104 m before takeoff along
+track Y. Your lap, elapsed time and used pads carry over.
+
+Choose **Moon**, press **1** for **Earthrise** and press Enter. Follow the
+white arrows on the walls around the crater beneath the oversized
+Earth. The first roll starts 425 m along track Y. The road stays
+upside down from 680 to 925 m and levels out by 1,255 m. The second
+roll starts at 5,430 m, stays inverted from 5,770 to 6,220 m and
+levels out by 6,560 m. These distances follow the guide in world XY.
+
+Four layers of transparent plasma span the middle 24 m across road X
+between two 9 m steel extensions. The starting grid and eight speed
+pads each interrupt the plasma for 19 m along track Y. Each of the
+nine plasma sections has recessed lights along both sides and six
+lights across each end. The plasma changes from jade to blue to coral
+over three laps. Steering, camera and jumps follow both rolls.
+
+Look for gold speed arrows at 730, 1,460, 2,240, 3,160, 3,920, 4,620,
+5,310 and 6,010 m along track Y. The first and last are upside down.
+The extensions alternate between seven steel finishes. Both edges
+are open in seven stretches, including one in each inversion. If you
+fall off, you return to the centre without losing your lap or getting
+another use of a speed pad.
 
 Orbit is a closed circuit about 400 km above Jupiter's clouds.
 Two 4.20 km straights meet at banked left turns. The starting
@@ -28,17 +114,17 @@ arrows. The first pad is 54 m along track Y from the line and
 either side of centre. The pattern mirrors on the way back.
 
 Each straight has 18 purple pads spaced 218 m along track Y.
-They double your speed. The first turn begins
-4,080 m along track Y from the start. Each turn has four yellow
-pads that add 50% to your speed. Both boosts last
-1.65 s. Braking ends the boost. Jumping over a pad or braking
-as you cross it leaves it unused.
+The first turn begins 4,080 m along track Y from the start.
+Each turn has four yellow pads. On Rosewing, yellow arrows add
+55% of your entry speed and purple arrows add 110%, up to the
+lap limits below. Both boosts last 1.65 s. Braking ends the boost.
+Jumping over a pad or braking as you cross it leaves it unused.
 
 Drive through 50 metal rings spaced 212 m along track Y.
 The first ring is blue, 53 m from the starting line. Neon
 strips inside the rim and on both faces alternate blue and
-yellow from ring to ring. At 684 km/h you pass a ring
-every 1.12 seconds.
+yellow from ring to ring. At 889.2 km/h you pass a ring
+every 0.86 seconds.
 
 The first time you select Jupiter, the graphics card draws eight
 360° cloud panoramas at 8,192 by 2,048 pixels each and keeps them
@@ -46,10 +132,10 @@ in memory. One view blends into the next every 4 seconds. The
 clouds cycle over 32 seconds as the horizon drifts. P pauses
 both the sky and the lights.
 
-On Coil, hold W from rest and stay in the middle. You cross
-two boost pads and reach the fork 632 m along track Y in about
-7.7 seconds. In the driving test the next 14 straights average
-about 3 seconds each. Braking, drifting and using a turbo
+On Coil, hold W from rest and stay in the middle. Rosewing crosses
+two boost pads and reaches the fork 632 m along track Y in about
+6.1 seconds. In the driving test the next 14 straights average
+about 2.35 seconds each. Braking, drifting and using a turbo
 change those times.
 
 Take either route to the ice arch. On Coil, head straight for
@@ -72,48 +158,68 @@ Glowing amber arrows on the outside of each bend show where to turn.
 
 Rift is generated in [Rift.ag](../europaplay/Rift.ag). Its terrain
 and underwater scene are in [RiftView.ag](../europaplay/RiftView.ag).
-The Blender export commands below apply to the other courses.
+The Blender track exports apply to Classic, Coil and Canyon.
 
-## Drive Rosewing, Vesper, Scarab or Hornet
+## Drive Rosewing, Redemptor, Scarab or Hornet
 
 The game opens with Rosewing selected. Press **V** to cycle through
-**Rosewing**, **Vesper**, **Scarab** and **Hornet**, or click a name
-at the top left. Scarab starts in green with yellow slats and an
-orange fin. Hornet starts in gold with navy stripes and four jets.
-Each remembers its own paint until you close the game.
-All four cars use glossy metallic paint. The lamps under Scarab's
-yellow ribs and behind Hornet's two rear grilles glow amber at
-idle and brighten with thrust. Boost turns the centres warm white.
-Vesper has a ruby light behind the slats between its engines.
-Hover over one of the seven cars or press Left and Right to
-preview the paint.
+**Rosewing**, **Redemptor**, **Scarab** and **Hornet**, or click a
+car at the bottom of the showroom. Redemptor starts in deep red
+with a full-width wing and two steerable round jets.
+Scarab starts in green with yellow slats and an orange fin.
+Hornet starts in gold with three round Scarab jets at 70% size.
+Each jet has 30 vanes and turns on its own pivot. The red tail
+lamp sits above the centre jet. All four cars use glossy metallic
+paint. Scarab's yellow ribs glow amber and brighten with thrust.
+Click one of the seven colours or press Left and Right to change
+the paint. The game saves the colour for each car separately.
 Drag across the large car to turn it around its vertical Z axis.
-Click a dock car or press Enter to start a time trial in that car.
-The large car, its reflection and all seven previews share one
-mesh. Starting a race keeps the paint and uses a lighter mesh.
+Click **Race** or press Enter to start a time trial in that car.
+Starting a race keeps the paint and uses a lighter mesh.
 Press C or Escape to return to the showroom.
+
+**Hyperdrive** is muted by default. Set `music_level` to 0.48
+for the previous mix. The track loops across laps.
+P pauses and resumes the music with the race. R restarts both.
+Finishing the race or returning to the showroom silences the music.
+The game's volume control adjusts the music and effects together.
 
 W applies thrust in the direction the car faces. When the car is
 moving, A and D or the left and right arrows turn it around world Z.
-At 0 km/h the heading stays fixed. On Scarab, the fin and divider
-turn on one front pivot. Both nozzles follow up to 9 degrees each
-way about the car's vertical Z axis. The plume starts in the throat
-of each jet, expands at the rim and trails with the airflow.
+On the Moon they turn it around the road's local Z axis.
+The heading stays fixed up to 0.5 km/h. Steering builds gradually
+to full strength at 20 km/h, both forward and in reverse. Braking
+through that range also slows a turn already in progress.
+On Rosewing, Scarab and Redemptor, the two nozzles turn together
+up to 9 degrees each way about their own vertical Z axes.
+Rosewing's rudder follows them while the side wings bank separately.
+Scarab's fin and divider turn on one front pivot.
+Redemptor's wing and rear fins stay fixed. The plume starts in the
+throat of each jet, expands at the rim and trails with the airflow.
 Release the steering key to keep that heading. The car can slide
 while its grip pulls it into the turn. S brakes and then backs up.
 
 On level ground the car accelerates to each lap's higher speed
 when you hold the throttle. Crossing the line keeps your current
-velocity. The table shows speeds in km/h.
+velocity. The table shows target speeds in km/h for Redemptor
+and Scarab. Their yellow arrows add 50% and purple
+arrows add 100% up to the limits shown.
 
 | Lap | Cruise | Turbo or drift limit | Yellow limit | Purple limit |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 281 | 342 | 513 | 684 |
-| 2 | 351 | 427.5 | 641.25 | 855 |
-| 3 | 422 | 513 | 769.5 | 1,026 |
+| 1 | 365.04 | 444.6 | 666.9 | 889.2 |
+| 2 | 456.3 | 555.75 | 833.625 | 1,111.5 |
+| 3 | 547.56 | 666.9 | 1,000.35 | 1,333.8 |
+
+Rosewing has the same cruise and turbo speeds. Its 10% larger
+arrow boost raises the lap 1 limits to 689.13 km/h on yellow
+and 933.66 km/h on purple. Hornet shares Redemptor's arrow limits.
+Its cruise and turbo limits are 15% higher than Redemptor's.
+Breach's launch ramp takes all four cars to about 200 m/s
+at the lip of the 508 m gap along track Y.
 
 Lap 2 adds 25% to lap 1 speed and lap 3 adds 50%. As your
-speed rises above 78 m/s, the steering rate about Z and
+speed rises above 101.4 m/s, the steering rate about Z and
 sideways grip increase by half the speed bonus. They top
 out at 12.5% extra on lap 2 and 25% extra on lap 3. Boosts
 can push your speed higher without adding more steering.
@@ -131,8 +237,10 @@ Canyon has plasma across the full width between the rails.
 
 To drift, let go of W or Up and steer into the turn. The car
 turns more sharply and grips harder across the whole road.
-At a forward speed of 14 m/s or more the steering rate rises
-by 55% and the sideways grip by 50%. Both ease in at low speed.
+At 14 m/s forward speed, all cars get 55% faster steering about
+world Z and 50% more sideways grip. Rosewing turns 15% faster
+than that shared lift-off rate and Scarab turns 20% faster.
+These effects ease in at lower speeds.
 
 Above 14 m/s, the DRIFT meter fills while the tail slides out.
 After 0.15 s of sliding you reach the white mark. Press W or Up
@@ -146,14 +254,15 @@ Braking or hitting a rail or rock cancels the bonus.
 
 Coil has gold arrows, red mines and two kinds of power-up.
 The first arrows are 26 m along track Y. Cross them forwards
-on the road to add 50% to your speed. The boost lasts
-1.65 s. Braking or jumping over the arrows leaves them unused.
+on the road for a 1.65 s yellow arrow boost. Braking or jumping
+over the arrows leaves them unused.
 
 At 60 m along track Y, take the cyan shield on the left or
 the green lightning bolt on the right. The shield blocks one
 mine automatically. The bolt stores a turbo. Hold W or Up
 and tap E while driving forwards on the ground for an extra
-18, 22.5 or 27 m/s on laps 1, 2 or 3. The boost lasts 1.7 s.
+23.4, 29.25 or 35.1 m/s on laps 1, 2 or 3, up to the turbo
+limit. The boost lasts 1.7 s.
 
 The first two mines sit 5 m off centre along track X, one on
 the left at 180 m along track Y and one on the right at 286 m.
@@ -197,7 +306,7 @@ on its strips and walls. Boost pads keep their own colours.
 The timer records a lap after you pass all three quarter marks
 in order and cross the line in the forward direction. Backing
 over the line and driving forward again keeps the clock running.
-On Coil, Rift, Caldera and Orbit the centre of the checkered
+On Coil, Rift, Caldera, Orbit and both Moon tracks the centre of the checkered
 stripe is 4.72 m ahead of the grid centre along track Y.
 
 After lap 3 the car holds at the finish. The display shows
@@ -207,7 +316,7 @@ high and orbit views. R starts a new race. C returns to
 selection. Your best lap on the course stays saved for the
 session.
 
-The plasma road banks into each turn by up to 24° about track Y.
+Coil and Canyon bank into each turn by up to 24° about track Y.
 The road takes its tilt and height from the bends ahead and
 behind along track Y. On the fork routes it smooths the tilt
 over 44 m in each direction. Height uses the same stretch on
@@ -221,7 +330,7 @@ beam face stays 1 m tall along the bank's Z axis.
 | Coil | 42 m | 17.08 m |
 | Canyon | 36 m | 14.64 m |
 
-Coil, Rift, Caldera and Orbit span 42 m across road X. The
+Coil, Rift, Caldera, Orbit and both Moon tracks span 42 m across road X. The
 plasma occupies the middle 24 m, with a 9 m metal shoulder on
 each side. Deck panels and rail sections run about 21 m along
 road Y. Their lengths vary to fit between junctions. The game
@@ -232,11 +341,15 @@ The road rises 5.33 m from the centre to each rail. The curve
 flattens where the two routes meet and gets shallower near
 the open ice for jumps.
 
-The silver inner channel stands 110 cm along road Z with an
-11 cm bevel across road X. The opening is 90.9 cm high along
-Z and reaches 29.1 cm into the deck along X. All four plasma
-layers meet the 81.6 cm lens on each side of the road. The
-light spreads from the lens onto the edge of the deck.
+Along road Z, the steel is 1.14 m deep at the outer rail and
+1.10 m deep around the plasma, including the ends of the boost
+pads. Moon Hopper's exposed crater ends extend 3.125 m down
+along world Z.
+The silver bevel spans 11 cm across road X. The opening is
+90.9 cm high along Z and reaches 29.1 cm into the deck along X.
+All four plasma layers meet the 81.6 cm lens on each side of
+the road. The light spreads from the lens onto the edge of
+the deck.
 
 As the car passes a gap in the strip, the light fades from
 nose to tail. The nearer side catches the stronger highlight.
@@ -302,9 +415,10 @@ touch either side of a beam. Clearing it avoids the shock.
 
 | Action | Keys |
 | --- | --- |
-| Switch between Rosewing, Vesper, Scarab and Hornet | V on the car screen |
-| Switch between Europa, Io and Jupiter | M on the car screen |
-| Choose Coil or Rift on Europa | 1 or 2, or Up and Down |
+| Cycle through the four cars | V on the car screen |
+| Switch between Europa, Io, Jupiter and the Moon | M on the car screen |
+| Choose Coil, Rift or Breach on Europa | 1, 2 or 3, or Up and Down |
+| Choose Earthrise or Moon Hopper on the Moon | 1 or 2, or Up and Down |
 | Change the camera during the race or at the finish | Q |
 | Choose a paint finish | A and D or Left and Right |
 | Take the selected car to the start | Enter |
@@ -319,8 +433,13 @@ touch either side of a beam. Clearing it avoids the shock.
 | Pause or resume | P |
 | Restart at the line | R |
 
-Gravity pulls the car down along world Z at 36 m/s². A normal
-jump adds 14 m/s upward relative to the road. On level ground
+Gravity normally pulls the car down along world Z at 36 m/s².
+Both Moon courses use 18 m/s² along the road's local Z axis, even
+when the car is upside down on Earthrise. A level Moon jump lasts
+1.55 seconds and rises 5.33 m above hover height along local Z.
+During the Breach launch it rises to 60.84 m/s² to keep the faster
+car on the same arc. A normal jump adds 14 m/s upward
+relative to the road. On level ground
 the car rises about 2.66 m above its usual 48 cm hover height
 along world Z. When your momentum would carry you across a rail,
 the jump adds 2.4 m/s more upward speed and extra lift in the trough.
@@ -447,8 +566,8 @@ Run `EUROPA_CLASSIC=1 ./europatrack/play` to drive the 768 m
 banked circuit. The launcher also tracks changes to its palette,
 spreadsheet and all four cars. It builds both Silver modules and
 exports the game files to `install/share/europa`. On all three
-axes X, Y and Z, Rosewing and Scarab race at 56% of the exported
-size, Vesper at 67.2% and Hornet at 64.4%.
+axes X, Y and Z, Redemptor races at 50.4% of the exported size,
+Rosewing and Scarab at 56%, and Hornet at 64.4%.
 
 The game export keeps all 24 layout rows and the 768 m centre
 line. It widens the road by 50% along local X and doubles the
@@ -517,26 +636,61 @@ join. Both stay 76 cm wide on X and 9 cm high on Z. The outer piece
 sits up to 2 mm lower on Z during the overlap. The panel between them
 is cut back along X, keeping the chevrons at their original size.
 
+## Export cars from Blender
+
+Save the working Blender files, then run this from `/src/silver`.
+
+```sh
+./europatrack/export-cars
+```
+
+| Car | Saved Blender file |
+| --- | --- |
+| Rosewing | `Rosewing/Rosewing-Swept.blend` |
+| Redemptor | `Red/Red.blend` |
+| Scarab | `Scarab/Scarab.blend` |
+| Hornet | `Hornet/Hornet-Aurea.blend` |
+
+Blender runs in the background. It evaluates each car's modifiers
+and writes a detailed showroom model, a lighter race model and a
+small model for the ice reflection. The command checks the batch
+before installing all 12 files in `install/share/europa`.
+It leaves the Blender files, tracks and
+running game alone. If you save a car during export, the command
+discards the batch. Run it again to pick up that save.
+
+`./europatrack/export-cars --changed` exports only cars with newer
+inputs or missing or empty outputs. The game launcher uses this
+mode automatically. Use the full command after restoring an older
+save with its original file date.
+
 ## Silver and the game
 
 Run `./europatrack/play --prepare` to build the game without opening it.
-After a change to `Rosewing/Rosewing.blend`, the launcher exports
-`rosewing-showroom.glb` at Blender's render subdivision levels.
-It then makes `rosewing.glb`, `rosewing-ice.glb` and
-`rosewing-normal.png` for racing. All four files go into
-`install/share/europa`. Road edits alone reuse them. The original
-Blender file stays intact.
+After a change to `Rosewing/Rosewing-Swept.blend` or
+`europatrack/rosewing.py`, the launcher exports three models to
+`install/share/europa`. The showroom uses Blender's render subdivision
+levels for `rosewing-showroom.glb` (2,289,936 triangles).
+`rosewing.glb` has 148,602 triangles and `rosewing-ice.glb` has 12,682.
+The racer keeps the separate panels, four blades per intake, glass,
+light strip and twin drives. Each part keeps its smooth surface
+normals as the exporter reduces its triangle count. The flight deck
+and seats behind the opaque glass stay in the Blender file.
+Road edits reuse all three models. The original
+`Rosewing/Rosewing.blend` stays intact.
 
-After a change to `Vesper/Vesper.blend` or `europatrack/vesper.py`,
-the launcher exports `vesper-showroom.glb`, `vesper.glb` and
-`vesper-ice.glb`. The exporter samples the subdivided panels at
-their control points. The window and slats stay together. The wing
-and light share the engine surround. The opaque light box stays
-in the engine bay when you lift the hatch. The shader draws the
-rings and vanes on the recessed jets. The cockpit, small fittings
-and tubes are omitted. The showroom uses 33,368 triangles. The
-racer uses 6,508 plus 1,404 for the ice reflection and 4 for
-screen effects.
+In Blender, select **Vertical stabilizer** and press **R**, then
+**Z** to steer the rudder and both nozzles up to 9° either way.
+Each nozzle turns on its own bearing. The spine, engine collars and
+outer housings stay fixed. The exporter centres all three moving
+parts for the showroom. During a race the exhaust follows the
+nozzles, and their reflections turn with them. The running light
+wraps around the nose and ends at the two horizontal wing roots.
+Before race scaling, the second set of UV coordinates stores the
+rudder pivot at local X 0 mm and Y −2,329 mm and the jet pivots at
+X ±698 mm and Y −2,676.8 mm. Each plume starts 393.2 mm behind
+its pivot along local Y. The horizontal wings and their fittings
+hinge independently at local Y −2,560 mm and Z 540 mm.
 
 After a change to `Scarab/Scarab.blend` or `europatrack/scarab.py`,
 the launcher exports `scarab-showroom.glb`, `scarab.glb` and
@@ -546,27 +700,38 @@ each engine and uses 129,614 triangles, plus 8,234 for the ice
 reflection and 4 for screen effects. The second set of UV coordinates
 stores the fin and jet pivots in metres along local X and Y.
 
-In Blender's Edit Mode, edit the Hornet body on the positive X
-side. Mirror runs before subdivision. The nose top, side pods,
-outer skirts and spoiler top share the Marigold metallic clear coat.
+Edit the mirrored panels in `Hornet/Hornet-Aurea.blend` on the
+positive side of Blender's X axis. Mirror runs before subdivision.
+Rotate the Steering control around Z to check the three jets on
+frame 5. Export starts them straight, even after a steering test.
 
-After a change to `Hornet/Hornet.blend` or `europatrack/hornet.py`,
-the launcher exports `hornet-showroom.glb` (2,468,480 triangles),
-`hornet.glb` (139,562) and `hornet-ice.glb` (12,792). Each pair of
-jets shares one oval opening. Their centres are 609.5 mm apart on
-local Z in the exported models. A change to the shared exporter
-`europatrack/subdivision.py` updates both Scarab and Hornet.
+After changes to that file, `europatrack/hornet.py` or the Scarab
+jet material mapping in `europatrack/scarab.py`, the launcher exports
+`hornet-showroom.glb` (2,009,248 triangles), `hornet.glb` (148,368)
+and `hornet-ice.glb` (12,752). The showroom retains the cockpit.
+The game shades the glass as opaque. Before race scaling, the jets
+pivot at X −1,292.5, 0 and 1,292.5 mm, Y −3,463.42 mm and Z 587.62 mm.
+Both the jets and their plumes turn up to 9 degrees around Z.
+A change to the shared exporter
+`europatrack/subdivision.py` updates all four cars.
 
-Rosewing and Vesper each use up to 8,000 triangles per race frame.
-This includes the car, its softer reflection in the ice and four
-triangles for the car image and jets. The showroom draws its seven
-previews separately and reuses each image while that preview is still.
+Edit Redemptor in `Red/Red.blend`. The exporter checks that file
+and `europatrack/redemptor.py`.
+It exports `redemptor-showroom.glb` (2,315,840 triangles),
+`redemptor.glb` (148,888) and `redemptor-ice.glb` (12,026).
+The four painted panels use two levels of subdivision for racing.
+The second set of UV coordinates stores one pivot per nozzle at
+local X ±1,651.2 mm and Y −3,060 mm before race scaling. Each
+plume follows its nozzle at Z 829.2 mm. The race mesh leaves
+clearance for the barrels at the ends of the upper middle fin.
+The exporter leaves the editable Blender cages and the cockpit
+behind the opaque glass in the source.
 
-For Rosewing the exporter samples the body and skips the interior
-behind the opaque canopy. It bakes the panel seams, fasteners and
-engine details into one 2048 by 2048 pixel map for all seven finishes.
-Red, green and blue store the surface direction along the car's local
-X, Y and Z axes. Alpha marks the paint, dark trim and lights.
+The exporter limits Rosewing, Hornet and Redemptor to 150,000 race
+triangles and 13,000 reflection triangles each. The showroom draws
+its four previews separately and reuses each image while that
+preview is still.
+
 The chase camera draws the car once in close-up. It averages the
 colour samples and keeps their centre depth so rails can hide the car.
 In the nose view, the visible part of the car fills a screen-sized

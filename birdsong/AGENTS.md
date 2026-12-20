@@ -1,3 +1,4 @@
+Never make or keep secret plans. Tell the user what you will do before acting. Save project memory only when the user explicitly asks.
 # Birdsong
 
 Birdsong records and identifies birds with Perch v2. Record

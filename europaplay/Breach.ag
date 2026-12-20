@@ -1,0 +1,474 @@
+extend europaplay
+
+BREACH_DEPTH : f32 [ 360 ]
+BREACH_GAP : f32 [ 508 ]
+BREACH_CLIMB : f32 [ 888 - BREACH_GAP*0.5 ]
+# Clear the ten metre tangent sample at the bend.
+BREACH_RUN_IN : f32 [ 12 ]
+BREACH_SLOPE : f32 [ 2.080625 ]
+# Keep the same arc over the 508 m gap at race speed.
+BREACH_GRAVITY : f32 [ GRAVITY*SPEED_SCALE*SPEED_SCALE ]
+BREACH_FLARE : f32 [ BREACH_SLOPE*BREACH_CLIMB/BREACH_DEPTH - 3 ]
+BREACH_TURN : f32 [ 126 ]
+BREACH_CAVE : f32 [ 475 ]
+
+# The two lips are at sea level. The gap has no floor.
+func breach_rise [ room: f32 ] -> f32
+    t : 1 - max[ 0.0, room ]/BREACH_CLIMB
+    return BREACH_DEPTH*(t*t*t*(1 + BREACH_FLARE*(t - 1)) - 1)
+
+func breach_grade [ cut: vec2f, d: f32 ] -> f32
+    room : max[ cut.x - d, d - cut.y ]
+    if [ room < 0 || room >= BREACH_CLIMB ] return 0
+    t : 1 - room/BREACH_CLIMB
+    slope : t*t*(3 + BREACH_FLARE*(4*t - 3))
+    hand : (d <= cut.x) ? 1.0 : -1.0
+    return hand*slope*BREACH_DEPTH/BREACH_CLIMB
+
+func breach_scale [ cut: vec2f, d: f32 ] -> f32
+    slope : breach_grade[ cut, d ]
+    return sqrt[ 1 + slope*slope ]
+
+# Extend the rim beyond the view from the top of the jump.
+func breach_glacier [ mesh: IceMesh ]
+    for [ i: i32 0, i <= 300, i += 1 ]
+        y : 6.0*(i - 150)
+        room : abs[ y ] - 0.5*BREACH_GAP
+        for [ j: i32 -108, j <= 108, j += 1 ]
+            x : 6.0*j
+            a : cos[ 0.011*y + 0.019*x + sin[ 0.035*x ] ]
+            b : sin[ 0.031*y - 0.016*x + 0.38*a ]
+            ridge : 1 - abs[ b + 0.33*sin[ 0.047*x + y*0.02 ] ]
+            hill : 55 + 41*a + 42*ridge + 14*rift_chip[ i, j ]
+            hill += 8*cos[ y*0.07 + x*0.124 ]
+            side : ease_in[ (abs[ x ] - 92)/76 ]
+            end : ease_in[ room/55 ]
+            foot : 44 - 121*ease_in[ (abs[ x ] - 34)/64 ]
+            z : between[ foot, hill, max[ side, end ] ]
+            col : j + 108
+            if [ abs[ x ] < 96 && room < 0 ] col = 0
+            if [ abs[ x - 6 ] < 96 && room < 6 && y > 0 ] col = 0
+            p : vec3f [ x, y, z ]
+            rift_vertex[ mesh, p, 36 + 0.018*x, y, i, col, 216 ]
+
+# The end tangents both point along world Y.
+func breach_bend [ leg: CanyonSpline, x: f32, y: f32 ]
+    p : leg.last
+    h : 0.38*(y - p.y)
+    leg.arc[ vec3f [ p.x, p.y + h, p.z ],
+        vec3f [ x, y - h, p.z ], vec3f [ x, y, p.z ] ]
+
+# Six quarter circles form each stacked bend.
+func spiral_node [ centre: vec3f, hand: f32, i: i32,
+    handle: f32 ] -> vec3f
+    t : i/6.0
+    x : cos[ 1.57079633*i ]
+    y : sin[ 1.57079633*i ]
+    arm : 0.55228475*handle
+    h : ease_in[ t ] + handle*t*(1 - t)/3
+    return vec3f [ centre.x + 168*(x - arm*y),
+        centre.y + hand*168*(y + arm*x),
+        centre.z - hand*BREACH_TURN*h ]
+
+func breach_spiral [ leg: CanyonSpline, hand: f32 ]
+    centre : leg.last
+    centre.x -= 168
+    for [ i: i32 0, i < 6, i += 1 ]
+        leg.arc[ spiral_node[ centre, hand, i, 1 ],
+            spiral_node[ centre, hand, i+1, -1 ],
+            spiral_node[ centre, hand, i+1, 0 ] ]
+
+func breach_lane [] -> RaceLine
+    leg : CanyonSpline []
+    leg.begin[ vec3f [ 0, -1488, 0 - BREACH_DEPTH ] ]
+    breach_bend[ leg, 96, -1188 ]
+    breach_bend[ leg, 0, -888 ]
+    lip : leg.metres + BREACH_CLIMB
+    cut : vec2f [ lip, lip + BREACH_GAP ]
+    breach_bend[ leg, 0, 888 ]
+    breach_bend[ leg, 96, 1188 ]
+    breach_bend[ leg, 0, 1488 ]
+    breach_spiral[ leg, 1 ]
+    breach_bend[ leg, -536, 1060 ]
+    breach_bend[ leg, -300, 664 ]
+    breach_bend[ leg, -450, 284 ]
+    breach_bend[ leg, 450, -476 ]
+    breach_bend[ leg, 300, -870 ]
+    breach_bend[ leg, 532, -1272 ]
+    breach_bend[ leg, 336, -1800 ]
+    breach_spiral[ leg, -1 ]
+    breach_bend[ leg, 0, -1488 ]
+    for [ i: i32 0, i < leg.points.count, i += 1 ]
+        d : 0.5*i
+        room : max[ cut.x - d, d - cut.y ]
+        if [ room >= BREACH_CLIMB ] continue
+        p : leg.points[ i ]
+        p.z = breach_rise[ room ]
+        leg.points[ i ] = p
+    lane : RaceLine [ coil: true, breach: true, metres: leg.metres,
+        legs: vec CanyonSpline [] [ leg ], hops: vec vec2f [] [ cut ] ]
+    lane.banks = bank_curve[ lane ]
+    return lane
+
+func breach_items [ lane: RaceLine ] -> vec TrackItem
+    cut : lane.hops[ 0 ]
+    items : vec TrackItem []
+    items += mark[ lane, 90, -4, SHIELD ]
+    items += mark[ lane, 290, 4, TURBO ]
+    items += mark[ lane, 540, -4, MINE ]
+    items += mark[ lane, cut.x - BREACH_CLIMB*0.5, 0, PURPLE_ARROWS ]
+    items += mark[ lane, cut.y + 460, -3, SHIELD ]
+    items += mark[ lane, 2480, 3, ARROWS ]
+    items += mark[ lane, 2620, 4, MINE ]
+    items += mark[ lane, 2900, -4, TURBO ]
+    items += mark[ lane, 3400, 3, ARROWS ]
+    items += mark[ lane, 3700, -4, SHIELD ]
+    items += mark[ lane, 3880, -3, ARROWS ]
+    items += mark[ lane, 4080, 4, MINE ]
+    items += mark[ lane, 4520, 0, ARROWS ]
+    items += mark[ lane, 4810, 4, TURBO ]
+    items += mark[ lane, 5160, -4, MINE ]
+    items += mark[ lane, 5400, 3, ARROWS ]
+    items += mark[ lane, 5700, 4, SHIELD ]
+    items += mark[ lane, 6100, 0, ARROWS ]
+    items += mark[ lane, 6330, 3, ARROWS ]
+    items += mark[ lane, 6540, -3, ARROWS ]
+    items += mark[ lane, 7040, 4, MINE ]
+    items += mark[ lane, 7480, -4, TURBO ]
+    items += mark[ lane, 7670, -3, ARROWS ]
+    items += mark[ lane, 8020, 4, SHIELD ]
+    items += mark[ lane, 8500, -3, ARROWS ]
+    items += mark[ lane, 8900, -4, MINE ]
+    items += mark[ lane, 9180, 3, ARROWS ]
+    items += mark[ lane, 9410, 4, TURBO ]
+    items += mark[ lane, 9880, 3, ARROWS ]
+    items += mark[ lane, 10320, -4, SHIELD ]
+    return items
+
+func breach_rim [ lane: RaceLine, mesh: IceMesh, d: f32, hand: f32 ]
+    p : lane.point[ d ]
+    p.z += lane.profile[ d ].y + field_pull[ lane, d ] + TUBE_Z
+    # Radial width and depth into the opening in metres.
+    rim : vec vec2f [] [ vec2f [ 0, 0 ], vec2f [ 0, 1.4 ],
+        vec2f [ 0.4, 2 ], vec2f [ 1.6, 2 ], vec2f [ 2, 1.6 ],
+        vec2f [ 5, 1.4 ], vec2f [ 5.6, 2.2 ], vec2f [ 7, 2.2 ],
+        vec2f [ 8, 1.2 ], vec2f [ 8, -1.2 ], vec2f [ 0, 0 ] ]
+    for [ row: i32 0, row < rim.count, row += 1 ]
+        edge : rim[ row ]
+        radius : TUBE_RADIUS + edge.x
+        tag : vec3f [ 24, hand, edge.y ]
+        for [ j: i32 0, j <= 160, j += 1 ]
+            angle : (j % 160)*6.28318531/160
+            q : vec3f [ p.x + radius*sin[ angle ], p.y + hand*edge.y,
+                p.z + radius*cos[ angle ] ]
+            k : mesh.ice[ q, j/5.0, edge.x, tag ]
+            if [ j && row ] mesh.quad[ k - 162, k - 161, k, k - 1 ]
+
+# The arrow tips leave the lower half of the tube open.
+func breach_gate [ lane: RaceLine, mesh: IceMesh ]
+    cut : lane.hops[ 0 ]
+    breach_rim[ lane, mesh, cut.x, 1 ]
+    breach_rim[ lane, mesh, cut.y, -1 ]
+    p : lane.point[ cut.x ]
+    profile : vec vec2f [] [ vec2f [ -1.36, 0.38 ],
+        vec2f [ -1.12, 0 ], vec2f [ 1.12, 0 ],
+        vec2f [ 1.36, 0.38 ], vec2f [ 1.36, 1.12 ],
+        vec2f [ -1.36, 1.12 ], vec2f [ -1.36, 0.38 ] ]
+    for [ row: i32 0, row < 3, row += 1 ]
+        for [ side: i32 -1, side <= 1, side += 2 ]
+            first : mesh.vertices.count/mesh.stride
+            for [ edge: vec2f ] in profile
+                for [ i: i32 0, i <= 1, i += 1 ]
+                    x : i*(22.0 - 0.43*row)
+                    z : 16.0 + row*4.4 - 0.405*x + edge.x
+                    q : vec3f [ p.x + side*x, p.y - 2 + edge.y,
+                        p.z + z ]
+                    tag : vec3f [ 23, row, edge.y ]
+                    k : mesh.ice[ q, x, edge.x, tag ]
+                    if [ i && k > first + 1 ]
+                        mesh.quad[ k - 3, k - 2, k, k - 1 ]
+            mesh.quad[ first+1, first+3, first+5, first+7 ]
+            mesh.quad[ first+1, first+7, first+9, first+11 ]
+
+expect func t_breach_shape [] -> bool
+    road : Course [ breach: true ]
+    cut : road.track.hops[ 0 ]
+    ocean : i32 0
+    error : f32 0
+    for [ d: f32 0, d < road.metres, d += 1 ]
+        p : road.point[ d ]
+        if [ p.z < -300 ] ocean += 1
+        at : road.project[ p.x, p.y, road.wrap[ d - 1 ] ]
+        gap : abs[ at.x - d ]
+        error = max[ error, min[ gap, road.metres - gap ] ]
+        if [ road.field[ d, 0 ] == (d > cut.x && d < cut.y) ]
+            return false
+    log 'Breach length {road.metres} m, ocean {ocean} m, launch and landing at track Y {cut.x} and {cut.y} m, largest Y error {error} m'
+    return error < 0.01 && ocean > 0.8*road.metres
+
+expect func t_breach_start [] -> bool
+    road : Course [ breach: true ]
+    worst : f32 0
+    for [ side: i32 -1, side <= 1, side += 1 ]
+        x : side*PLASMA_X
+        prev : road.rise[ road.metres - 8, x ]
+        step : f32 0
+        for [ d: f32 -7.75, d <= 8, d += 0.25 ]
+            z : road.rise[ road.wrap[ d ], x ]
+            step = max[ step, abs[ z - prev ] ]
+            prev = z
+        log 'Breach start at X {x} m, largest Z change {step} m per 0.25 m along track Y'
+        worst = max[ worst, step ]
+    return worst < 0.025
+
+expect func t_breach_pads [] -> bool
+    road : Course [ breach: true ]
+    lane : road.track
+    pads : i32 0
+    launches : i32 0
+    for [ item: TrackItem ] in road.items
+        if [ item.launcher[] ] launches += 1
+        if [ item.kind != ARROWS ] continue
+        if [ !gallery[ lane, item.y ] ] return false
+        pads += 1
+    log 'Breach has {pads} ocean speed pads and {launches} launch lane'
+    return pads == 12 && launches == 1
+
+expect func t_breach_signs [] -> bool
+    net : Canyon [ breach: true ]
+    lane : net.cave
+    kit : Barrier [ net: net ]
+    lip : lane.hops[ 0 ].x
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        kit.bays[ lane, 0, lip, hand, false ]
+        for [ d : lip - BREACH_CLIMB, d < lip, d += 1 ]
+            if [ decking[ net, lane, d, hand, 0 ] != SILVER_DECK ]
+                return false
+    left : kit.bulbs.left
+    right : kit.bulbs.right
+    if [ left.count != right.count ] return false
+    start : lane.point[ lip - BREACH_CLIMB ].y
+    pairs : i32 0
+    longest : f32 0
+    for [ i: i32 0, i < left.count, i += 1 ]
+        a : left[ i ]
+        b : right[ i ]
+        if [ a.y < start ] continue
+        if [ a.w >= 0 || a.w != b.w || abs[ a.y - b.y ] > 0.01 ]
+            return false
+        if [ pairs > 0 ]
+            prev : left[ i - 1 ]
+            y : a.y - prev.y
+            z : a.z - prev.z
+            longest = max[ longest, sqrt[ y*y + z*z ] ]
+            if [ i32[ prev.w - a.w ] % 5 != 1 ] return false
+        pairs += 1
+    log 'Breach exit has {pairs} pairs of arrow panels beside the aluminum strips, largest spacing on the slope {longest} m'
+    return pairs >= floor[ BREACH_CLIMB/BAY_Y ] && longest < 1.5*BAY_Y
+
+expect func t_breach_extensions [] -> bool
+    road : Course [ breach: true ]
+    game : europaplay [ road: road ]
+    start : road.track.hops[ 0 ].x - BREACH_CLIMB
+    dt : f32 [ 1.0/120 ]
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        game.reset_run[]
+        game.distance = start - 3
+        game.speed = 70*SPEED_SCALE
+        game.place[]
+        if [ game.arrow_rise[] <= 0 ] return false
+        game.offset = hand*16
+        game.place[]
+        if [ game.arrow_rise[] > 0 ] return false
+        game.distance = start + BREACH_RUN_IN
+        game.height_m = game.support[]
+        game.place[]
+        game.throttle = true
+        for [ i: i32 0, i < 120, i += 1 ]
+            game.advance[ dt ]
+            if [ game.super_lane[] || game.spent || game.pulse > 0
+                || game.arrow_pending || game.jet_boost[] > 0 ]
+                return false
+        log 'Breach extension at X {game.offset} m after 1 s at full throttle, speed {game.speed} m/s'
+        if [ game.speed > 80*SPEED_SCALE || game.pad_time > 0 ]
+            return false
+        game.offset = hand*(PLASMA_X - 0.1)
+        game.place[]
+        game.advance[ dt ]
+        if [ game.arrow_pending != PURPLE_ARROWS ] return false
+        game.vx = hand*10
+        for [ i: i32 0, i < 3, i += 1 ] game.advance[ dt ]
+        if [ abs[ game.offset ] <= PLASMA_X || game.super_lane[]
+            || game.jet_boost[] > 0 || game.boost > 0 || game.pulse > 0
+            || game.pad_time > 0 || game.arrow_pending ] return false
+        game.vx = 0 - hand*10
+        for [ i: i32 0, i < 3, i += 1 ] game.advance[ dt ]
+        if [ !game.super_lane[] || game.jet_boost[] != 1
+            || game.arrow_pending ] return false
+        game.offset = hand*16
+        game.place[]
+        game.turbo = true
+        game.use_turbo[]
+        game.advance[ dt ]
+        if [ game.turbo || game.boost <= 0 || game.pad_time > 0 ]
+            return false
+    return true
+
+expect func t_breach_jump [] -> bool
+    game : europaplay [ road: Course [ breach: true ] ]
+    slot : game.car_slot
+    normal : check_breach_jump[ game.road, ROSEWING ]
+    hornet : check_breach_jump[ game.road, HORNET ]
+    red : check_breach_jump[ game.road, REDEMPTOR ]
+    game.select_car[ slot ]
+    game.reset_run[]
+    return normal && hornet && red
+
+func check_breach_jump [ road: Course, slot: i32 ] -> bool
+    game : europaplay [ road: road ]
+    game.select_car[ slot ]
+    cut : road.track.hops[ 0 ]
+    dt : f32 [ 1.0/120 ]
+    fall : BREACH_GRAVITY*dt
+    for [ lap: i32 0, lap < RACE_LAPS, lap += 1 ]
+        for [ edge: i32 -1, edge <= 1, edge += 1 ]
+            game.reset_run[]
+            game.laps = lap
+            game.distance = cut.x - BREACH_CLIMB + BREACH_RUN_IN
+            side : edge*(PLASMA_X - 0.1)
+            game.offset = side
+            game.speed = 70*SPEED_SCALE*game.lap_scale[]
+            if [ game.car_scale[] > 1 ]
+                game.speed = game.cruise_limit[]
+            game.height_m = game.support[]
+            game.place[]
+            game.throttle = true
+            peak : f32 0
+            air : i32 0
+            lip : f32 0
+            angle : f32 0
+            gain : f32 100
+            for [ i: i32 0, i < 2400, i += 1 ]
+                flying : game.launched
+                z : game.climb
+                speed : game.speed
+                powered : game.super_lane[]
+                game.advance[ dt ]
+                if [ game.shocks > 0 || game.landed > 0 ] break
+                if [ !game.launched ]
+                    if [ powered ]
+                        gain = min[ gain, game.speed - speed ]
+                    continue
+                if [ !flying ]
+                    lip = game.speed
+                    angle = atan2[ game.climb, game.vy ]*57.29578
+                el [ abs[ z - game.climb - fall ] > 0.0001 ]
+                    return false
+                air += 1
+                peak = max[ peak, game.height_m ]
+            landing : game.distance - cut.y
+            log 'Breach lap {lap + 1}, {game.car_asset[]} at X {side} m, lip {lip} m/s at {angle} degrees, min gain {gain} m/s, air {air*dt} s, peak Z {peak} m, landing Y {landing} m, X {game.offset} m, shocks {game.shocks}'
+            if [ game.distance < cut.y || game.airborne ] return false
+            if [ game.signal_kind != PURPLE_ARROWS ] return false
+            if [ angle < 64 || angle > 65 || gain <= 0 ] return false
+            if [ lip < 199 || lip > 201 ] return false
+            if [ peak < 260 || peak > 270 || game.shocks ] return false
+            if [ abs[ game.offset - side ] > 0.1 ] return false
+            if [ game.landed <= 0 || game.landing_speed <= 0 ]
+                return false
+    return true
+
+expect func t_breach_momentum [] -> bool
+    road : Course [ breach: true ]
+    cut : road.track.hops[ 0 ]
+    game : europaplay [ road: road ]
+    game.reset_run[]
+    game.distance = cut.x - BREACH_CLIMB*0.5
+    game.speed = 47
+    game.place[]
+    game.use_items[ road.tangent[ game.distance ] ]
+    if [ game.arrow_pending != PURPLE_ARROWS ] return false
+    game.arrow_pending = 0
+    game.distance = cut.x + 2
+    game.place[]
+    game.started = true
+    game.airborne = true
+    game.launched = true
+    game.height_m = 10
+    game.climb = 56
+    game.vx = 4
+    game.vy = 47
+    game.heading = 0.23
+    for [ i: i32 0, i < 120, i += 1 ]
+        game.advance[ 1.0/120 ]
+    log 'Breach after one second at X {game.offset} m, Z {game.height_m} m, heading {game.heading} radians'
+    if [ abs[ game.offset - 4 ] > 0.01 || game.vy != 47
+        || abs[ game.height_m - 35.58 ] > 0.01
+        || abs[ game.heading - 0.23 ] > 0.001 ] return false
+    game.turn_left = true
+    for [ i: i32 0, i < 720, i += 1 ]
+        game.advance[ 1.0/120 ]
+        if [ game.retry_s > 0 ] break
+        if [ i == 90 && game.vx >= 3 ] return false
+    if [ game.shocks != 1 || game.launched || game.retry_s <= 0 ]
+        return false
+    game.turn_left = false
+    game.throttle = true
+    for [ i: i32 0, i < 2400, i += 1 ]
+        game.advance[ 1.0/120 ]
+        if [ game.shocks > 1 || game.landed > 0 ] break
+    log 'Breach retry at Y {game.distance} m, X {game.offset} m, {game.shocks} total impacts'
+    return game.landed > 0 && game.distance > cut.y
+        && abs[ game.offset ] < 0.1 && game.shocks == 1
+        && game.arrow_pending == PURPLE_ARROWS
+
+expect func t_breach_race [] -> bool
+    if [ !coil_track[] || getenv[ "EUROPA_CLASSIC" ] ] return true
+    game : europaplay [ road: Course [] ]
+    game.reset_run[]
+    game.best = 84
+    game.select_track[ 2 ]
+    if [ !game.road.breach || game.best ] return false
+    game.start_race[]
+    road : game.road
+    jumps : i32 0
+    landings : i32 0
+    air : i32 0
+    wet : i32 0
+    far : f32 0
+    steps : i32 0
+    while [ !game.finished[] && steps < 540*120 ]
+        d : game.distance
+        if [ steps % 8 == 0 ]
+            p : road.point[ d + 5 + game.speed*0.39 ]
+            yaw : atan2[ p.x - game.world_x, p.y - game.world_y ]
+            error : wrap_angle[ yaw - game.heading ]
+            error -= game.yaw_rate*0.066
+            game.turn_right = error > 0.016
+            game.turn_left = error < -0.016
+            pace : test_pace[ road, d ]*game.lap_scale[]
+            cut : road.track.hops[ 0 ]
+            if [ d > cut.x - BREACH_CLIMB - 8 && d < cut.y ]
+                pace = 160*SPEED_SCALE
+            game.braking = game.speed > pace + 2 && !game.airborne
+            game.throttle = game.airborne || game.speed < pace
+        flying : game.airborne
+        game.advance[ 1.0/120 ]
+        if [ game.airborne && !flying ] jumps += 1
+        if [ !game.airborne && flying ] landings += 1
+        if [ game.airborne ] air += 1
+        if [ game.height_m < -300 ] wet += 1
+        far = max[ far, abs[ game.offset ] ]
+        steps += 1
+    log 'Breach {game.laps} laps in {game.race_time} s, {wet/120.0} s in the ocean, {air/120.0} s in the air, {jumps} jumps, {landings} landings, farthest X {far} m, {game.shocks} impacts'
+    if [ !game.finished[] || game.shocks || jumps != RACE_LAPS
+        || jumps != landings || wet < steps*0.75 ] return false
+    record : game.best
+    game.reset_run[]
+    game.racing = false
+    game.select_track[ 0 ]
+    if [ game.best != 84 ] return false
+    game.select_track[ 2 ]
+    game.select_world[ IO ]
+    game.select_world[ EUROPA ]
+    return game.road.breach && game.best == record

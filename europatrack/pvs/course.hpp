@@ -61,24 +61,25 @@ template <typename T> struct List {
 };
 struct Line {
     Base base;
-    bool rift, coil, io, orbit;
+    bool rift, breach, coil, io, orbit;
     void *legs;
     float length, fork, join, lip, landing, bottom;
 };
 struct Canyon {
     Base base;
-    bool io, orbit;
+    bool io, breach, orbit;
     Line *rim, *cave;
     bool rift, coil;
 };
 struct Course {
     Base base;
-    bool io, orbit, rift, classic;
+    bool io, orbit, rift, breach, classic;
     Canyon *net;
     Line *line;
     float length;
     int sections, samples;
     void *guide, *joints, *ice, *items;
+    bool moon, hopper;
 };
 struct Mesh {
     Base base;
@@ -153,6 +154,7 @@ void Sight_init(Sight *);
 void Sight_group(Sight *, Mesh *, Q *);
 void Sight_along(Sight *, Mesh *);
 Mesh *rift_ice(Line *, Mesh *);
+Mesh *moon_terrain(Line *);
 Q rift_frame(float, float);
 void rift_fold(Mesh *);
 }
@@ -165,20 +167,30 @@ void checkLayout() {
     checkFields(silver_europaplay_Course_i, {{"io", offsetof(Course, io)},
                                              {"orbit", offsetof(Course, orbit)},
                                              {"rift", offsetof(Course, rift)},
+                                             {"breach", offsetof(Course, breach)},
+                                             {"classic", offsetof(Course, classic)},
                                              {"canyon", offsetof(Course, net)},
                                              {"track", offsetof(Course, line)},
                                              {"metres", offsetof(Course, length)},
+                                             {"sections", offsetof(Course, sections)},
+                                             {"samples", offsetof(Course, samples)},
                                              {"ice", offsetof(Course, ice)},
-                                             {"items", offsetof(Course, items)}});
-    checkFields(silver_europaplay_RaceLine_i, {{"metres", offsetof(Line, length)},
+                                             {"items", offsetof(Course, items)},
+                                             {"moon", offsetof(Course, moon)},
+                                             {"hopper", offsetof(Course, hopper)}});
+    checkFields(silver_europaplay_RaceLine_i, {{"breach", offsetof(Line, breach)},
+                                               {"metres", offsetof(Line, length)},
                                                {"fork", offsetof(Line, fork)},
                                                {"merge", offsetof(Line, join)}});
     checkFields(silver_europaplay_Canyon_i,
-                {{"rim", offsetof(Canyon, rim)}, {"cave", offsetof(Canyon, cave)}});
+                {{"breach", offsetof(Canyon, breach)},
+                 {"rim", offsetof(Canyon, rim)}, {"cave", offsetof(Canyon, cave)},
+                 {"coil", offsetof(Canyon, coil)}});
     checkFields(silver_europaplay_IceMesh_i, {{"vertices", offsetof(Mesh, vertex)},
                                               {"indices", offsetof(Mesh, index)},
                                               {"stride", offsetof(Mesh, stride)}});
     checkFields(silver_europaplay_Glacier_i, {{"net", offsetof(Glacier, net)},
+                                              {"rails", offsetof(Glacier, rails)},
                                               {"mounts", offsetof(Glacier, banks)},
                                               {"parts", offsetof(Glacier, kit)},
                                               {"items", offsetof(Glacier, items)}});
@@ -209,7 +221,7 @@ struct Object {
 struct Track {
     vector<Object> objects;
     Course *road;
-    bool mirror;
+    bool mirror = false;
     string name;
     void add(const char *label, Mesh *m, Q *grid, bool reflects) {
         if (!m || !m->index->n) return;
@@ -231,20 +243,43 @@ struct Track {
                m->vertex->n / m->stride, total / 3, s->tiles->n);
         objects.push_back({label, m, s, reflects});
     }
-    explicit Track(string which) : name(which) {
+    explicit Track(string which, bool geometry = false) : name(which) {
+        bool extra = which == "Classic" || which == "Canyon" ||
+                     which == "Breach" || which == "Earthrise" ||
+                     which == "Moon Hopper";
         if (which != "Coil" && which != "Caldera" && which != "Rift" &&
-            which != "Orbit")
-            throw runtime_error("Choose Coil, Rift, Caldera or Orbit");
+            which != "Orbit" && !(geometry && extra))
+            throw runtime_error(geometry
+                ? "Choose Classic, Canyon, Coil, Rift, Breach, Caldera, "
+                  "Orbit, Earthrise or Moon Hopper"
+                : "Choose Coil, Rift, Caldera or Orbit");
         auto t = Clock::now();
-        auto r = make<Course>(silver_europaplay_Course_i, {"io", "orbit", "rift"});
+        auto r = make<Course>(silver_europaplay_Course_i,
+                              {"io", "orbit", "rift", "breach", "classic",
+                               "moon", "hopper"});
         r->io = name == "Caldera";
         r->rift = name == "Rift";
         r->orbit = name == "Orbit";
+        r->breach = name == "Breach";
+        r->classic = name == "Classic";
+        r->hopper = name == "Moon Hopper";
+        r->moon = name == "Earthrise" || r->hopper;
         Course_init(r);
         Au_hold_members(r);
         road = r;
-        mirror = !r->rift && !r->orbit;
+        if (!isfinite(r->length) || r->length <= 0)
+            throw runtime_error(name + " has no valid lap length");
+        if (r->classic) {
+            if (r->sections <= 0 || r->samples != 128 * r->sections)
+                throw runtime_error("Invalid Classic guide");
+            printf("Classic length %.2f m, %d sections and %d samples\n",
+                   r->length, r->sections, r->samples);
+            return;
+        }
+        mirror = !r->rift && !r->orbit && !r->breach && !r->moon;
         auto net = r->net;
+        if (net->coil == (name == "Canyon"))
+            throw runtime_error("Wrong course selected for " + name);
         printf("%s length %.2f m, fork %.2f m, merge %.2f m, "
                "upper length %.2f m, upper merge %.2f m\n",
                which.c_str(), r->length, net->cave->fork, net->cave->join,
@@ -255,7 +290,15 @@ struct Track {
         Glacier_init(g);
         Au_hold_members(g);
         Glacier_surface(g);
-        if (mirror) {
+        if (r->moon) {
+            add(r->hopper ? "moon hopper" : "earthrise", g->banks, nullptr, false);
+            add("highlands", moon_terrain(r->line), nullptr, false);
+            add("plasma", g->rails, nullptr, false);
+            add("walls and pads", g->kit->metal, nullptr, false);
+            add("glass", g->kit->glass, nullptr, false);
+            if (objects.size() != 5)
+                throw runtime_error(name + " is missing a surface");
+        } else if (mirror) {
             auto m = make<Mesh>(silver_europaplay_IceMesh_i, {"stride"});
             m->stride = 8;
             IceMesh_init(m);
@@ -269,18 +312,22 @@ struct Track {
             r->ice = f->ice;
             add("cliffs", m, &f->grid, true);
             add("banks", g->banks, &f->grid, true);
-            add("frames", g->kit->metal, &f->grid, true);
+            if (g->kit) add("frames", g->kit->metal, &f->grid, true);
             add("floor", f->floor, &f->grid, false);
         } else {
-            if (r->rift) {
+            if (r->rift || r->breach) {
                 auto m = rift_ice(r->line, g->banks);
-                rift_fold(g->banks);
-                rift_fold(g->kit->metal);
-                add("rift", m, nullptr, false);
+                if (r->rift) {
+                    rift_fold(g->banks);
+                    rift_fold(g->kit->metal);
+                }
+                add(r->rift ? "rift" : "breach", m, nullptr, false);
             }
             add("banks", g->banks, nullptr, false);
             add("frames", g->kit->metal, nullptr, false);
         }
+        if (objects.empty() || !g->rails || !g->rails->index->n)
+            throw runtime_error("Missing scenery or rails for " + name);
         printf("Building existing scenery took %.2f ms\n", elapsed(t));
     }
 };

@@ -9,6 +9,8 @@ PURPLE_ARROWS : i32 [ 6 ]
 PURPLE_FACTOR : f32 [ 2.0 ]
 PAD_HALF : f32 [ 3.8 ]
 PAD_RUN : f32 [ 8.0 ]
+ITEM_HALF : f32 [ 2.65 ]
+ITEM_RUN : f32 [ 2.95 ]
 
 class TrackItem
     public kind : i32
@@ -19,8 +21,29 @@ class TrackItem
     func arrows [] -> bool
         return kind == ARROWS || kind == PURPLE_ARROWS
 
+    func launcher [] -> bool
+        return lane.breach && kind == PURPLE_ARROWS
+
+    func half_span [] -> f32
+        return (launcher[]) ? PLASMA_X : PAD_HALF
+
+    func half_run [] -> f32
+        return (launcher[]) ? BREACH_CLIMB*0.5 : PAD_RUN
+
+    # Signed distance to the nearest end of the pad.
+    func edge_gap [ along: f32 ] -> f32
+        return along - clamp[ along, 0 - half_run[], half_run[] ]
+
+    func arrow_gain [ along: f32 ] -> f32
+        if [ along >= 0 ] return 0
+        lead : 0.0 - along - pad_deck_run[]
+        if [ launcher[] ] lead = 0.0 - edge_gap[ along ]
+        return 1 - clamp[ lead/PLASMA_LEAD_M, 0, 1 ]
+
     func position [ side: f32, along: f32, up: f32 ] -> vec3f
         d : y + along
+        if [ lane.moon ]
+            return moon_point[ moon_frame[ lane, d ], x + side, up ]
         frame : lane.profile[ d ]
         p : lane.point[ d ]
         p.z = lane.floor_z[ d ] + frame.y
@@ -31,8 +54,21 @@ class TrackItem
         if [ lane.rift ] return rift_world[ pos ]
         return pos
 
+    func radius [] -> f32
+        return (kind == MINE) ? 1.30 : 1.75
+
+    # Local X is up, Y is forward and negative Z is right.
+    func mount [] -> mat4f
+        base : position[ 0, 0, 0 ]
+        right : position[ 0.25, 0, 0 ]
+        along : position[ 0, 0.25, 0 ]
+        up : vec3f [ along.x - base.x, along.y - base.y,
+            along.z - base.z ]
+        return mat4f.look_at[ base, right, up ].inverse[]
+
     func centre [] -> vec3f
-        return position[ 0, 0, (kind == MINE) ? 1.03 : 1.92 ]
+        p : mount[].mul_v4[ vec4f [ 0.445*radius[], 0, 0, 1 ] ]
+        return vec3f [ p.x, p.y, p.z ]
 
     func gap [ game: europaplay ] -> f32
         lane_now : game.road.track
@@ -43,24 +79,70 @@ class TrackItem
             el [ y > lane.fork ] return lane.metres
         return at - y
 
+    func reach_z [] -> f32
+        return (kind == MINE) ? 1.86 : 3.1
+
+    func warning [ game: europaplay, dy: f32, forward: f32 ] -> f32
+        if [ kind == TURBO && game.turbo ] return 0
+        if [ kind == SHIELD && game.shield ] return 0
+        if [ abs[ forward ] < 0.1 || dy*forward >= 0 ] return 0
+        time : max[ 0.0, abs[ dy ] - ITEM_RUN ]/abs[ forward ]
+        if [ time >= ARROW_LEAD ] return 0
+        side : game.offset + game.sideways*time
+        if [ abs[ side/cos[ road_bank[ lane, y ] ] - x ] > ITEM_HALF ]
+            return 0
+        if [ game.airborne ]
+            z : game.height_m - game.support[] + HOVER
+            z += (game.climb - game.grade - 0.5*GRAVITY*time)*time
+            if [ z >= reach_z[] ] return 0
+        return ease_in[ 1 - time/ARROW_LEAD ]
+
     func overlaps [ game: europaplay ] -> bool
         lane_now : game.road.track
         along : abs[ gap[ game ] ]
-        if [ along > PAD_RUN ] return false
+        if [ along > half_run[] ] return false
         if [ !game.road.field[ game.distance, game.offset ] ]
             return false
         angle : road_bank[ lane_now, game.distance ]
         side : abs[ game.offset/cos[ angle ] - x ]
         if [ arrows[] ]
-            return side <= PAD_HALF && !game.airborne
-        if [ side > 2.65 || along > 2.95 ] return false
+            return side <= half_span[] && !game.airborne
+        if [ side > ITEM_HALF || along > ITEM_RUN ] return false
         z : game.height_m - game.road.height[ game.distance,
             game.offset ]
-        if [ kind == MINE ] return z < 1.86
-        return z < 3.1
+        return z < reach_z[]
 
 func mark [ lane: RaceLine, y: f32, x: f32, kind: i32 ] -> TrackItem
     return TrackItem [ kind: kind, lane: lane, x: x, y: y ]
+
+expect func t_item_warning [] -> bool
+    game : europaplay [ road: Course [ breach: true ] ]
+    for [ i: i32 0, i < 3, i += 1 ]
+        item : game.road.items[ i ]
+        game.reset_run[]
+        game.distance = item.y - ITEM_RUN - 13
+        game.offset = item.x*cos[ road_bank[ item.lane, item.y ] ]
+        game.height_m = game.support[]
+        game.place[]
+        gap : item.gap[ game ]
+        if [ item.warning[ game, gap, 0 ] != 0 ] return false
+        if [ item.warning[ game, gap, -65 ] != 0 ] return false
+        if [ item.warning[ game, gap - 14, 65 ] != 0 ] return false
+        near : item.warning[ game, gap + 12, 65 ]
+        mid : item.warning[ game, gap, 65 ]
+        if [ mid < 0.45 || mid > 0.55 || near < 0.98 ] return false
+        game.sideways = 20
+        if [ item.warning[ game, gap, 65 ] != 0 ] return false
+        game.sideways = 0
+        game.airborne = true
+        game.height_m += 4
+        if [ item.warning[ game, gap, 65 ] != 0 ] return false
+        game.airborne = false
+        game.turbo = true
+        game.shield = true
+        lit : item.warning[ game, gap, 65 ] > 0
+        if [ lit != (item.kind == MINE) ] return false
+    return true
 
 func coil_items [ net: Canyon ] -> vec TrackItem
     items : vec TrackItem []

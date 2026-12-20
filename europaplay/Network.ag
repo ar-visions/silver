@@ -115,6 +115,7 @@ class CanyonSpline
 
 class RaceLine
     public rift : bool
+    public breach : bool
     public coil : bool
     public io : bool
     public orbit : bool
@@ -129,10 +130,16 @@ class RaceLine
     public banks : vec vec4f
     public divider : vec2f
     public hops : vec vec2f
+    public moon : bool
+    public shortcuts : vec vec2f
+    public elevations : vec f32
+
+    func ocean [] -> bool
+        return rift || breach
 
     # The next jump includes any gap under the car.
     func next_hop [ d: f32 ] -> vec2f
-        if [ hops && d < fork ]
+        if [ hops && (breach || moon || d < fork) ]
             for [ cut: vec2f ] in hops
                 if [ d < cut.y ] return cut
         return vec2f [ 0, 0 ]
@@ -143,7 +150,7 @@ class RaceLine
         return d > cut.x && d < cut.y
 
     func hop_level [ d: f32 ] -> f32
-        if [ !hops || d >= fork ] return 0
+        if [ !io || d >= fork ] return 0
         cut : next_hop[ d - 76 ]
         if [ cut.y == 0 ] return 0
         room : max[ cut.x - d, d - cut.y ]
@@ -178,7 +185,9 @@ class RaceLine
 
     # A cubic spline keeps the tilt and its rate smooth.
     func profile [ d: f32 ] -> vec4f
+        if [ moon ] return vec4f []
         s : (metres - d)/BANK_STEP
+        if [ breach ] s += 1
         i : i32 [ s ]
         if [ i < 1 || i + 2 >= banks.count ] return banks[ 0 ]
         t : s - i
@@ -204,13 +213,14 @@ class RaceLine
         return legs[ 0 ].first
 
     func floor_z [ d: f32 ] -> f32
+        if [ moon ] return 0
         if [ d >= lip && d < landing ] return bottom
         p : point[ d ]
         return p.z
 
     # Both paths share the return curve after the arch.
     func plain [ d: f32 ] -> f32
-        if [ rift || orbit ] return 0
+        if [ ocean[] || orbit || moon ] return 0
         left : (metres - d) / (metres - merge)
         enter : ease_in[ (0.74 - left) / 0.225 ]
         exit_m : ease_in[ (left - 0.025) / 0.225 ]
@@ -230,6 +240,7 @@ class RaceLine
 
     func floor_direction [ d: f32 ] -> vec3f
         v : direction[ d ]
+        if [ moon ] return vec3f [ v.x, v.y, 0 ]
         # Keep each cross section square through a bend.
         room : min[ abs[ d - fork ], abs[ d - merge ] ]
         room = min[ room, min[ d, metres - d ] ]
@@ -239,21 +250,32 @@ class RaceLine
         scale : 1.0 / horizontal[ start, end ]
         v.x = (end.x - start.x)*scale
         v.y = (end.y - start.y)*scale
+        if [ breach ]
+            cut : hops[ 0 ]
+            if [ max[ cut.x - d, d - cut.y ] <= BREACH_CLIMB ]
+                v.z = breach_grade[ cut, d ]
         if [ d >= lip && d < landing ] v.z = 0
         return v
 
 class Canyon
     public io : bool
+    public breach : bool
     public orbit : bool
     public rim : RaceLine
     public cave : RaceLine
     public rift : bool
     public coil : bool
+    public moon : bool
+    public hopper : bool
 
     func init []
-        if [ rift || orbit ]
+        if [ rift || breach || orbit || moon ]
             coil = true
-            cave = (orbit) ? orbit_lane[] : rift_lane[]
+            if [ breach ] cave = breach_lane[]
+            el [ orbit ] cave = orbit_lane[]
+            el [ hopper ] cave = hopper_lane[]
+            el [ moon ] cave = moon_lane[]
+            el cave = rift_lane[]
             rim = cave
             return
         coil = io || coil_track[]

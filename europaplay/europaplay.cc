@@ -108,13 +108,16 @@ struct Scene {
             total += packed.count(i);
         require(total > 0 && total <= 128 * 1024 * 1024 / sizeof(Word));
         seeds.reserve(total);
+        // Only ice can hide the scene behind Rift's glass.
+        const Word limit = name == "Rift" ? starts[1] : faces();
         for (Word i = 0; i < 64 * passes; ++i) {
-            slots.push_back({Word(seeds.size()), packed.count(i)});
+            Word start = seeds.size();
             auto data = packed.from(packed.offsets.at(i));
             packed.runs(data, [&](Word first, Word n) {
-                for (Word k = 0; k < n; ++k)
+                for (Word k = 0; k < n && first + k < limit; ++k)
                     seeds.push_back(first + k);
             });
+            slots.push_back({start, Word(seeds.size() - start)});
         }
         groups.reserve(maxGroups);
     }

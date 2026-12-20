@@ -45,9 +45,10 @@ def add(mesh, obj, data, scale, coats, pivot=(0, 0)):
     mesh.count += tris.size
 
 
-def simplified(objects):
+def simplified(objects, race_level=None):
     for obj in objects:
-        next(m for m in obj.modifiers if m.type == "SUBSURF").levels = 1
+        sub = next(m for m in obj.modifiers if m.type == "SUBSURF")
+        sub.levels = race_level(obj) if race_level else 1
     graph = bpy.context.evaluated_depsgraph_get()
     for obj in objects:
         data = bpy.data.meshes.new_from_object(obj.evaluated_get(graph))
@@ -61,7 +62,7 @@ def simplified(objects):
         yield obj, copy, reduce
 
 
-def export(factory, name, objects, append, fraction):
+def export(factory, name, objects, append, fraction, race_level=None):
     graph = bpy.context.evaluated_depsgraph_get()
     showroom = factory()
     for obj in objects:
@@ -69,7 +70,7 @@ def export(factory, name, objects, append, fraction):
     showroom.save(name + "-showroom")
     del showroom
 
-    parts = list(simplified(objects))
+    parts = list(simplified(objects, race_level))
     for ice in (False, True):
         mesh = factory()
         for obj, copy, reduce in parts:

@@ -1,0 +1,262 @@
+extend europaplay
+
+# The bypass chord points south between two level tangents.
+func hopper_loop [ path: CanyonSpline, reach: f32 ] -> vec2f
+    start : path.metres
+    p : path.last
+    x : p.x
+    y : p.y
+    z : p.z
+    r : (reach > 0) ? 40.0 : -40.0
+    h : r*0.552285
+    tip : x + reach
+    mid : x + (reach + r)/2
+    path.arc[ vec3f [ x, y - 22, z ], vec3f [ x + r - h, y - 40, z ],
+        vec3f [ x + r, y - 40, z ] ]
+    path.arc[ vec3f [ mid, y - 40, z ], vec3f [ mid, y - 40, z ],
+        vec3f [ tip, y - 40, z ] ]
+    path.arc[ vec3f [ tip + h, y - 40, z ],
+        vec3f [ tip + r, y - 58, z ], vec3f [ tip + r, y - 80, z ] ]
+    path.arc[ vec3f [ tip + r, y - 102, z ],
+        vec3f [ tip + h, y - 120, z ], vec3f [ tip, y - 120, z ] ]
+    path.arc[ vec3f [ mid, y - 120, z ], vec3f [ mid, y - 120, z ],
+        vec3f [ x + r, y - 120, z ] ]
+    path.arc[ vec3f [ x + r - h, y - 120, z ], vec3f [ x, y - 138, z ],
+        vec3f [ x, y - 160, z ] ]
+    return vec2f [ start, path.metres ]
+
+func hopper_lane [] -> RaceLine
+    path : CanyonSpline []
+    gaps : vec vec2f []
+    cuts : vec vec2f []
+    path.begin[ vec3f [ -1400, -1070, 34 ] ]
+    gaps += vec2f [ 315, 367 ]
+    path.arc[ vec3f [ -1400, -810, 34 ], vec3f [ -1400, -565, 34 ],
+        vec3f [ -1400, -320, 34 ] ]
+    path.arc[ vec3f [ -1400, -206, 34 ], vec3f [ -1320, -203, 61 ],
+        vec3f [ -1320, -65, 61 ] ]
+    path.arc[ vec3f [ -1320, 40, 61 ], vec3f [ -1350, 52, 46 ],
+        vec3f [ -1350, 145, 46 ] ]
+    gaps += vec2f [ path.metres + 138, path.metres + 196 ]
+    path.arc[ vec3f [ -1350, 265, 46 ], vec3f [ -1350, 400, 46 ],
+        vec3f [ -1350, 525, 46 ] ]
+    path.arc[ vec3f [ -1350, 670, 46 ], vec3f [ -1233, 787, 75 ],
+        vec3f [ -1088, 787, 75 ] ]
+    path.arc[ vec3f [ -943, 787, 75 ], vec3f [ -826, 670, 29 ],
+        vec3f [ -826, 525, 29 ] ]
+    path.arc[ vec3f [ -826, 387, 29 ], vec3f [ -552, 484, 29 ],
+        vec3f [ -552, 346, 29 ] ]
+    path.arc[ vec3f [ -552, 276, 29 ], vec3f [ -552, 201, 29 ],
+        vec3f [ -552, 131, 29 ] ]
+    cuts += hopper_loop[ path, 332 ]
+    path.arc[ vec3f [ -552, -76, 29 ], vec3f [ -552, -124, 29 ],
+        vec3f [ -552, -171, 29 ] ]
+    path.arc[ vec3f [ -552, -243, 29 ], vec3f [ -610, -301, 49 ],
+        vec3f [ -682, -301, 49 ] ]
+    gaps += vec2f [ path.metres + 135, path.metres + 181 ]
+    path.arc[ vec3f [ -812, -301, 49 ], vec3f [ -950, -301, 49 ],
+        vec3f [ -1080, -301, 49 ] ]
+    path.arc[ vec3f [ -1135, -301, 49 ], vec3f [ -1180, -346, 36 ],
+        vec3f [ -1180, -401, 23 ] ]
+    path.arc[ vec3f [ -1180, -456, 10 ], vec3f [ -1135, -501, 10 ],
+        vec3f [ -1080, -501, 10 ] ]
+    gaps += vec2f [ path.metres + 330, path.metres + 394 ]
+    path.arc[ vec3f [ -800, -501, 10 ], vec3f [ -506, -501, 10 ],
+        vec3f [ -226, -501, 10 ] ]
+    path.arc[ vec3f [ -171, -501, 10 ], vec3f [ -126, -546, 22 ],
+        vec3f [ -126, -601, 34 ] ]
+    path.arc[ vec3f [ -126, -656, 46 ], vec3f [ -171, -701, 46 ],
+        vec3f [ -226, -701, 46 ] ]
+    gaps += vec2f [ path.metres + 124, path.metres + 172 ]
+    path.arc[ vec3f [ -350, -701, 46 ], vec3f [ -475, -701, 46 ],
+        vec3f [ -600, -701, 46 ] ]
+    path.arc[ vec3f [ -651, -701, 46 ], vec3f [ -692, -742, 46 ],
+        vec3f [ -692, -793, 46 ] ]
+    path.arc[ vec3f [ -692, -860, 46 ], vec3f [ -692, -926, 46 ],
+        vec3f [ -692, -993, 46 ] ]
+    cuts += hopper_loop[ path, -370 ]
+    path.arc[ vec3f [ -692, -1200, 46 ], vec3f [ -692, -1250, 46 ],
+        vec3f [ -692, -1300, 46 ] ]
+    path.arc[ vec3f [ -692, -1394, 46 ], vec3f [ -768, -1470, 22 ],
+        vec3f [ -862, -1470, 22 ] ]
+    gaps += vec2f [ path.metres + 114, path.metres + 166 ]
+    path.arc[ vec3f [ -950, -1470, 22 ], vec3f [ -1042, -1470, 22 ],
+        vec3f [ -1130, -1470, 22 ] ]
+    path.arc[ vec3f [ -1279, -1470, 22 ], vec3f [ -1400, -1349, 34 ],
+        vec3f [ -1400, -1200, 34 ] ]
+    path.arc[ vec3f [ -1400, -1157, 34 ], vec3f [ -1400, -1113, 34 ],
+        path.first ]
+    return RaceLine [ coil: true, moon: true, metres: path.metres,
+        legs: vec CanyonSpline [] [ path ], hops: gaps,
+        shortcuts: cuts ]
+
+func hopper_bank [ lane: RaceLine, d: f32 ] -> f32
+    for [ cut: vec2f ] in lane.shortcuts
+        if [ d > cut.x - 64 && d < cut.y + 64 ] return 0
+    before : lane.direction[ d - 48 ]
+    after : lane.direction[ d + 48 ]
+    turn : before.x*after.y - before.y*after.x
+    return 0.58*turn
+
+func hopper_fence [ lane: RaceLine, d: f32, side: f32, bend: f32 ]
+    -> i32
+    hand : f32 1
+    for [ cut: vec2f ] in lane.shortcuts
+        if [ hand == side && (abs[ d - cut.x ] < 84
+            || abs[ d - cut.y ] < 84) ] return NO_WALL
+        hand = 0 - hand
+    if [ side*bend > 0 ] return CAVE_WALL
+    for [ gap: vec2f ] in lane.hops
+        if [ d > gap.x - 84 && d < gap.y + 84 ] return SILL
+    if [ d < 100 || d >= lane.metres - 50 ] return SILL
+    bay : i32 [ d/(6*BAY_Y) ]
+    if [ side > 0 ] bay += 3
+    kind : bay % 7
+    if [ kind == 0 ] return SCREEN
+    if [ kind == 1 ] return RUNWAY
+    if [ kind == 2 ] return RUMBLE
+    if [ kind == 3 ] return NO_WALL
+    if [ kind == 4 ] return SILL
+    return OPEN_RAIL
+
+func hopper_items [ lane: RaceLine ] -> vec TrackItem
+    cuts : lane.shortcuts
+    gaps : lane.hops
+    return vec TrackItem [] [
+        mark[ lane, 88, 0, ARROWS ],
+        mark[ lane, gaps[ 1 ].y + 128, -5, ARROWS ],
+        mark[ lane, cuts[ 0 ].x - 135, 0, ARROWS ],
+        mark[ lane, cuts[ 0 ].x + 110, -4, ARROWS ],
+        mark[ lane, gaps[ 3 ].x - 240, 0, ARROWS ],
+        mark[ lane, gaps[ 3 ].y + 125, 5, ARROWS ],
+        mark[ lane, cuts[ 1 ].x - 124, 0, ARROWS ],
+        mark[ lane, cuts[ 1 ].x + 124, 4, ARROWS ] ]
+
+func hopper_stage [ lane: RaceLine, d: f32 ] -> string
+    cuts : lane.shortcuts
+    if [ lane.gap_at[ d ] ] return 'OVER THE CRATER'
+    if [ d < lane.hops[ 1 ].y ] return 'RIM STRAIGHT'
+    if [ d < cuts[ 0 ].x ] return 'NORTH BOWL'
+    if [ d < cuts[ 0 ].y ] return 'EAST CURL'
+    if [ d < lane.hops[ 3 ].x ] return 'WEST TURN'
+    if [ d < lane.hops[ 4 ].y ] return 'EAST TURN'
+    if [ d < cuts[ 1 ].x ] return 'SOUTH RIDGE'
+    if [ d < cuts[ 1 ].y ] return 'WEST CURL'
+    return 'HOME TURN'
+
+expect func t_hopper [] -> bool
+    road : Course [ hopper: true ]
+    lane : road.track
+    if [ !road.moon || road.items.count != 8 ] return false
+    if [ lane.hops.count != 6 || lane.shortcuts.count != 2 ]
+        return false
+    for [ d: f32 0, d < lane.metres, d += 2 ]
+        if [ moon_frame[ lane, d ].up.z < 0.8 ] return false
+    for [ turn: vec2f ] in lane.shortcuts
+        a : lane.point[ turn.x ]
+        b : lane.point[ turn.y ]
+        if [ turn.y - turn.x < 800 || abs[ a.z - b.z ] > 0.01 ]
+            return false
+        if [ abs[ horizontal[ a, b ] - 160 ] > 0.01 ] return false
+    for [ gap: vec2f ] in lane.hops
+        d : (gap.x + gap.y)/2
+        p : road.point[ d ]
+        if [ p.z - lunar_floor[ lane, p.x, p.y ] < 24 ] return false
+        for [ x: f32 -15, x <= 15, x += 3 ]
+            if [ road.field[ d, x ] || !road.field[ gap.x, x ]
+                || !road.field[ gap.y, x ] ] return false
+    return true
+
+expect func t_hopper_jumps [] -> bool
+    game : europaplay [ road: Course [ hopper: true ] ]
+    lane : game.road.track
+    lands : i32 0
+    for [ pass: i32 0, pass < 2, pass += 1 ]
+        jumps : (pass) ? lane.shortcuts : lane.hops
+        for [ gap: vec2f ] in jumps
+            game.reset_run[]
+            game.distance = gap.x - ((pass) ? 3 : 26)
+            game.speed = (pass) ? 101 : 80
+            game.place[]
+            game.started = true
+            game.jump[]
+            top : f32 0
+            ticks : i32 0
+            while [ ticks < 240 && game.airborne ]
+                game.advance[ 1.0/120 ]
+                top = max[ top, game.height_m - HOVER ]
+                ticks += 1
+            if [ ticks != 186 || abs[ top - 5.328 ] > 0.01 ]
+                return false
+            if [ game.impact_pending || game.fall_s > 0
+                || game.retry_s > 0 || game.shocks ] return false
+            edge : (pass) ? gap.y - 32 : gap.y
+            if [ game.distance < edge ] return false
+            lands += 1
+    game.reset_run[]
+    log 'Moon Hopper landed {lands} jumps at 120 Hz'
+    return lands == 8
+
+expect func t_hopper_aim [] -> bool
+    game : europaplay [ road: Course [ hopper: true ] ]
+    for [ turn: vec2f ] in game.road.track.shortcuts
+        for [ hand: i32 -1, hand <= 1, hand += 2 ]
+            game.reset_run[]
+            game.distance = turn.x - 3
+            game.offset = hand*9
+            game.speed = 88
+            game.place[]
+            game.heading += hand*0.24
+            game.vx = game.speed*sin[ game.heading ]
+            game.vy = game.speed*cos[ game.heading ]
+            game.started = true
+            game.jump[]
+            for [ i: i32 0, i < 200, i += 1 ]
+                x : game.world_x
+                y : game.world_y
+                game.advance[ 1.0/120 ]
+                dx : game.world_x - x
+                dy : game.world_y - y
+                if [ dx*dx + dy*dy > 1 ] return false
+                if [ game.fall_s > 0 || !game.airborne ] break
+    game.reset_run[]
+    return true
+
+expect func t_lunar_impact [] -> bool
+    game : europaplay [ road: Course [ hopper: true ] ]
+    jet : JetAudio [ mixer: AudioMixer [] ]
+    lane : game.road.track
+    hits : i32 0
+    for [ pass: i32 0, pass < 2, pass += 1 ]
+        jumps : (pass) ? lane.shortcuts : lane.hops
+        for [ gap: vec2f ] in jumps
+            for [ short: i32 0, short < 2, short += 1 ]
+                game.reset_run[]
+                game.speed = (short) ? 24 : 101
+                game.distance = gap.x - 1
+                game.place[]
+                game.started = true
+                game.spent = 7
+                game.laps = 1
+                if [ short ] game.jump[]
+                struck : false
+                for [ i: i32 0, i < 720, i += 1 ]
+                    game.advance[ 1.0/120 ]
+                    if [ game.impact_pending ]
+                        if [ struck || game.impact_s <= 0 ] return false
+                        p : game.fall_point
+                        z : lunar_floor[ lane, p.x, p.y ]
+                        if [ abs[ p.z - z ] > 0.001 ] return false
+                        jet.update[ game, 1.0/120 ]
+                        if [ game.impact_pending ] return false
+                        struck = true
+                        hits += 1
+                    if [ game.retry_s > 0 ] break
+                if [ !struck || game.airborne || game.laps != 1
+                    || game.spent != 7 || game.impact_s != 0
+                    || game.retry_s <= 0 ] return false
+                if [ abs[ game.distance - gap.x + 104 ] > 0.01 ]
+                    return false
+    game.reset_run[]
+    log 'Moon Hopper checked {hits} ground impacts and returns'
+    return hits == 16

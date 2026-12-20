@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if (( $# > 1 )) || [[ $# == 1 && $1 != --changed ]]; then
+    printf 'Usage: %s [--changed]\n' "$0" >&2
+    exit 2
+fi
+
+exec blender -b -q --factory-startup --disable-autoexec \
+    --python-exit-code 1 -P europatrack/export_play.py \
+    -- install/share/europa --cars "$@"
