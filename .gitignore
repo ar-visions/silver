@@ -91,9 +91,14 @@ config.sub
 ltmain.sh
 install-sh
 
-# planet maps: downloaded, never committed
+# Downloaded planet maps
 scenes/textures/
-earth/textures/
+earth/textures/*
+# EuropaPlay links to these four source maps.
+!earth/textures/earth-color-8192x4096.png
+!earth/textures/earth-cloud-8192x4096.png
+!earth/textures/earth-lights-8192x4096.png
+!earth/textures/moon-rock-normal.png
 saturn/textures/
 europa/textures/
 mars/textures/
