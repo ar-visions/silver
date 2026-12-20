@@ -1,0 +1,16 @@
+#version 450
+layout(local_size_x=16,local_size_y=16) in;
+layout(push_constant) uniform Camera {
+    layout(offset=80) ivec2 size;
+} cam;
+layout(std430,binding=2) buffer Mask { uint seen[]; };
+layout(binding=11) uniform usampler2D frame;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p,cam.size))) return;
+    uint id = texelFetch(frame,p,0).x;
+    if (id==0) return;
+    uint i = id-1;
+    atomicOr(seen[i/32],1u<<(i%32));
+}

@@ -1,0 +1,36 @@
+#version 450
+layout(local_size_x=16,local_size_y=16) in;
+layout(push_constant) uniform Camera {
+    layout(offset=80) ivec2 size;
+} cam;
+layout(binding=4) uniform sampler2D depth;
+layout(std430,binding=9) readonly buffer Seed { uint seed[]; };
+layout(std430,binding=10) buffer Counts {
+    uint pixels, lost, errors, wrong;
+};
+layout(binding=11) uniform usampler2D frame;
+layout(binding=12) uniform usampler2D original;
+layout(binding=13) uniform sampler2D before;
+shared uint covered, miss;
+
+void main() {
+    if (gl_LocalInvocationIndex==0) { covered=0; miss=0; }
+    barrier();
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (all(lessThan(p,cam.size))) {
+        uint id = texelFetch(original,p,0).x;
+        if (id!=0) {
+            uint f = id-1;
+            atomicAdd(covered,1);
+            if ((seed[f/32] & (1u<<(f%32)))==0) atomicAdd(miss,1);
+        }
+        if (texelFetch(frame,p,0).x!=id) atomicAdd(errors,1);
+        if (texelFetch(depth,p,0).x!=texelFetch(before,p,0).x)
+            atomicAdd(wrong,1);
+    }
+    barrier();
+    if (gl_LocalInvocationIndex==0) {
+        if (covered>0) atomicAdd(pixels,covered);
+        if (miss>0) atomicAdd(lost,miss);
+    }
+}

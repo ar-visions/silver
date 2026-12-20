@@ -41,9 +41,14 @@ def inputs(guides):
     if not guides:
         files.extend(game.glob("*.ag"))
         files.extend(game.glob("*.cc"))
-        files.append(build / "libsilver-europaplay.so")
+        ext = "dylib" if sys.platform == "darwin" else "so"
+        files.extend(build / f"libsilver-{name}.{ext}"
+                     for name in ("europaplay", "trinity"))
         files.extend(p for p in pvs.iterdir()
-                     if p.suffix in (".c", ".cpp", ".hpp", ".sh"))
+                     if p.suffix in (".c", ".cpp", ".hpp", ".sh", ".py",
+                                     ".vert", ".frag", ".comp"))
+        files.extend(game / "rgnv" / name for name in
+                     ("reduce.comp", "test.comp", "scan.comp"))
     return {p: p.stat().st_mtime_ns for p in files}
 
 

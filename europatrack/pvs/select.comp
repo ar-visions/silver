@@ -1,0 +1,38 @@
+#version 450
+layout(local_size_x=128) in;
+layout(push_constant) uniform Camera {
+    layout(offset=88) uint groups;
+    uint first;
+} cam;
+layout(std430,binding=2) readonly buffer Visible { uint seen[]; };
+layout(std430,binding=3) readonly buffer Batches { uvec2 batch[]; };
+layout(std430,binding=6) writeonly buffer Masks { uint masks[]; };
+layout(std430,binding=7) writeonly buffer Counts { uint counts[]; };
+layout(std430,binding=9) readonly buffer Seed { uint seed[]; };
+
+uint bits(uint i) {
+    return cam.first==0 ? seed[i] : seen[i];
+}
+
+void main() {
+    uint group = gl_GlobalInvocationID.x;
+    if (group>=cam.groups) return;
+    uvec2 span = batch[group];
+    uint shift = span.x%32;
+    uint n = 0;
+    // A tile can start in the middle of a mask word.
+    for (uint j=0; j<8; ++j) {
+        uint word = 0;
+        if (j*32<span.y) {
+            uint left = span.y-j*32;
+            uint at = span.x/32+j;
+            word = bits(at)>>shift;
+            if (shift!=0 && left+shift>32)
+                word |= bits(at+1)<<(32-shift);
+            if (left<32) word &= (1u<<left)-1;
+        }
+        n += bitCount(word);
+        masks[group*8+j] = word;
+    }
+    counts[group] = n;
+}

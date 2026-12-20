@@ -78,7 +78,6 @@ int main(int argc, char **argv) try {
         throw runtime_error("Expected check or reload");
     init(argc, argv);
     Track track(argv[1]);
-    Screen screen;
     auto begin = Clock::now();
     Scene scene(track);
     Format fmt(scene, track, w, steps, lanes);

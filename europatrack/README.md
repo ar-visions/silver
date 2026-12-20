@@ -30,8 +30,9 @@ course sources live in `europaplay`. The updater uses the same course
 builders as the game. It checks Breach, Orbit and both Moon courses
 in memory.
 
-The [visibility tool](pvs/README.md) uses NVIDIA EGL and OpenGL 4.5
-without opening a window. It bakes the three courses that use saved
+The [visibility tool](pvs/README.md) runs on a hardware GPU using
+Vulkan 1.2 or newer. On macOS it uses Silver's MoltenVK installation.
+It opens no window. It bakes the three courses that use saved
 visibility, checks the camera views, then reloads each file and tests
 more views. If any check fails or an input changes during generation,
 the installed track files stay in place. Correct the error or finish

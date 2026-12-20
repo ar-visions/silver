@@ -1,0 +1,24 @@
+#version 450
+layout(local_size_x=256) in;
+layout(std430,binding=3) readonly buffer Batches { uvec2 batch[]; };
+layout(std430,binding=6) readonly buffer Masks { uint masks[]; };
+layout(std430,binding=7) readonly buffer Counts { uint offsets[]; };
+layout(std430,binding=8) writeonly buffer Output { uint indices[]; };
+shared uint sizes[8];
+
+void main() {
+    uint lane = gl_LocalInvocationIndex, group = gl_WorkGroupID.x;
+    if (lane<8) sizes[lane] = bitCount(masks[group*8+lane]);
+    barrier();
+    uint word = lane/32;
+    uint mask = masks[group*8+word], bit = 1u<<(lane%32);
+    if ((mask&bit)==0) return;
+    uint at = offsets[group]+bitCount(mask&(bit-1));
+    for (uint i=0; i<word; ++i) at += sizes[i];
+    uint corner = (batch[group].x+lane)*3;
+    // The game's scan writes four draw commands first.
+    uint dst = 20+3*at;
+    indices[dst] = corner;
+    indices[dst+1] = corner+1;
+    indices[dst+2] = corner+2;
+}

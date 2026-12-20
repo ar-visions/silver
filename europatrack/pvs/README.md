@@ -11,19 +11,28 @@ separate main and reflected views. Rift has one view.
 
 EuropaPlay loads the three files under `europaplay/rgnv` on Coil,
 Caldera and Rift. Earthrise, Moon Hopper, Orbit, Breach, Classic
-and Canyon have no RGNV files. The OpenGL tool builds the data.
-The game uses Vulkan and does not need OpenGL to read it.
+and Canyon have no RGNV files. Both the generator and game use Vulkan.
+
+The generator needs a discrete or integrated GPU with Vulkan 1.2,
+graphics and compute on the same queue, and 256 threads per group.
+It prints the selected GPU and exits if no suitable hardware is found.
+On macOS it looks for Silver's MoltenVK driver under
+`install/etc/vulkan/icd.d` unless you already selected a Vulkan driver.
+The command is the same on Linux and macOS.
 
 ## Check one course separately
 
-Use a working directory outside the source tree. The script writes
-`visibility` and `europa-native.o` there. Set `SILVER_ROOT` if the
-checkout is elsewhere. It links the existing Linux EuropaPlay and Au
-libraries. It needs clang, g++ with C++20, zlib, Zstandard, OpenGL 4.5
-and NVIDIA EGL. It opens no window.
+Build EuropaPlay first. From the Silver root, use the build directory
+for `visibility`, `visibility-shaders.hpp` and `europa-native.o`.
+The script uses Python 3, Trinity's shader compiler, a C compiler
+and a C++20 compiler. It links EuropaPlay, Trinity, Au, the Vulkan
+loader, zlib and Zstandard. It opens no window.
 
 ```sh
-sh /src/silver/europatrack/pvs/build-visibility.sh
+export SILVER_ROOT="$PWD"
+mkdir -p install/build/europa-tracks
+cd install/build/europa-tracks
+sh "$SILVER_ROOT/europatrack/pvs/build-visibility.sh"
 ./visibility --geometry Breach
 ./visibility --geometry Earthrise
 ./visibility --geometry "Moon Hopper"
@@ -110,7 +119,8 @@ shortest final draw it renders these candidates to an ID image, keeps
 only the triangles that won pixels, then redraws them. Each of those
 triangles owns at least one pixel of the reference image.
 
-The two GPU times are alternative totals. The first ends when the
+When GPU timestamps are available, the tool reports two elapsed times.
+The first ends when the
 depth-checked indices are ready. The second includes the ID image and
 the final compaction. Both exclude the CPU work, buffer uploads,
 reference draw, final shading and validation. They measure the cost of
