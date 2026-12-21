@@ -12,12 +12,13 @@ import facebook:zstd/v1.5.7 <zstd.h>
     -DZSTD_BUILD_PROGRAMS=OFF
     -DZSTD_BUILD_TESTS=OFF
     -DZSTD_BUILD_STATIC=OFF
-    -lzstd
+    -lzstd -lz
 import <stdio.h>
 import <stdlib.h>
 import <string.h>
 import <math.h>
 import <vulkan/vulkan.h>
+    -lvulkan
 import Course
 import Network
 import Rails
@@ -632,8 +633,23 @@ element europaplay : trinity
         airborne = false
         place[]
 
+    func hit_surface [ dt: f32 ]
+        end_slide[]
+        touching = false
+        airborne = true
+        contact = 0
+        pulse = 0
+        thrust = 0
+        speed = 0
+        sideways = 0
+        vx = 0
+        vy = 0
+        climb = 0
+        fall_point = vec3f [ world_x, world_y, height_m ]
+        impact_s = dt
+        lava_pending = road.io
+
     func missed [ cut: vec2f, dt: f32 ]
-        above : lava_s == 0 || height_m > LAVA_Z
         if [ lava_s == 0 ]
             end_slide[]
             airborne = true
@@ -643,11 +659,6 @@ element europaplay : trinity
             climb = min[ climb, 0.0 ]
             speed = clamp[ speed, 16.0, 73.0 ]
         lava_s += dt
-        if [ lava_s >= 1.05 ]
-            distance = cut.x - 86
-            lava_s = 0
-            recover_lane[]
-            return
         thrust *= 1 - 9*dt
         speed *= 1 - 5*dt
         distance = min[ distance + speed*dt, cut.y - 2 ]
@@ -658,8 +669,8 @@ element europaplay : trinity
         vx = axis.x*speed
         vy = axis.y*speed
         climb -= GRAVITY*dt
-        height_m = max[ -1.8, height_m + climb*dt ]
-        if [ above && height_m <= LAVA_Z ] lava_pending = true
+        height_m = max[ LAVA_Z, height_m + climb*dt ]
+        if [ height_m <= LAVA_Z ] hit_surface[ dt ]
         pitch = max[ -0.51, pitch - dt ]
 
     func jump []
@@ -1520,6 +1531,14 @@ element europaplay : trinity
         retry_s = max[ 0.0, retry_s - dt ]
         if [ fall_s > 0 ]
             fall_step[ dt ]
+            return
+        if [ impact_s > 0 ]
+            impact_s += dt
+            if [ impact_s < 1.0 ] return
+            impact_s = 0
+            distance = road.track.next_hop[ distance ].x - 86
+            lava_s = 0
+            recover_lane[]
             return
         if [ lava_s > 0 ]
             missed[ road.track.next_hop[ distance ], dt ]

@@ -115,7 +115,7 @@ typedef struct _collective_abi {
     struct _Au_t*   last_type;
 } collective_abi;
 
-//typedef struct _micro micro;
+#pragma pack(push, 8)
 
 typedef struct _micro_ {
     struct _Au**    origin;
@@ -123,25 +123,33 @@ typedef struct _micro_ {
     i32             alloc;
 } micro_;
 
+static inline i32 micro_count(const micro_* m) {
+    return __atomic_load_n(&m->count, __ATOMIC_ACQUIRE);
+}
+
+static inline struct _Au** micro_data(const micro_* m) {
+    return __atomic_load_n(&m->origin, __ATOMIC_ACQUIRE);
+}
+
 static inline struct _Au* micro_push(micro_* m, struct _Au* value) {
-    if (m->count == m->alloc) {
-        // readers race scans: publish fresh block, leak old
+    i32 count = micro_count(m);
+    struct _Au** data = micro_data(m);
+    if (count == m->alloc) {
+        // Readers can still be scanning the old block.
         i32 alloc = m->alloc ? m->alloc * 2 : 8;
         struct _Au** next = (struct _Au**)malloc(alloc * sizeof(struct _Au*));
-        if (m->count)
-            memcpy(next, m->origin, m->count * sizeof(struct _Au*));
-        __asm__ __volatile__("" ::: "memory");
-        m->origin = next;
-        m->alloc  = alloc;
+        if (count) memcpy(next, data, count * sizeof(*next));
+        data = next;
+        __atomic_store_n(&m->origin, data, __ATOMIC_RELEASE);
+        m->alloc = alloc;
     }
-    m->origin[m->count] = value;
-    __asm__ __volatile__("" ::: "memory");
-    m->count++;
+    data[count] = value;
+    __atomic_store_n(&m->count, count + 1, __ATOMIC_RELEASE);
     return value;
 }
 
 static inline struct _Au* micro_get(micro_* m, i32 index) {
-    return (index >= 0 && index < m->count) ? m->origin[index] : 0;
+    return index >= 0 && index < micro_count(m) ? micro_data(m)[index] : 0;
 }
 
 static inline void micro_clear(micro_* m) {
@@ -150,6 +158,8 @@ static inline void micro_clear(micro_* m) {
     m->count  = 0;
     m->alloc  = 0;
 }
+
+#pragma pack(pop)
 
 typedef struct _Au_t *Au_t;
 

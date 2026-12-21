@@ -123,7 +123,7 @@ struct Verify {
         constexpr size_t stride = sizeof(vk::DrawIndexedIndirectCommand);
         cmd.drawIndexedIndirect(output.handle, 0, 1, stride);
         cmd.drawIndexedIndirect(output.handle, stride, 1, stride);
-        cmd.endRenderPass();
+        gpu.finish();
     }
 
     void correct() {

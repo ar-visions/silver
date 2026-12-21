@@ -15,7 +15,8 @@ def executable():
     if requested:
         sys.exit(f"Cannot run BLENDER={requested}")
     if sys.platform == "darwin":
-        folders = (Path("/Applications"), Path.home() / "Applications")
+        local = Path(__file__).resolve().parents[1] / "install/blender"
+        folders = (local, Path("/Applications"), Path.home() / "Applications")
         for pattern in ("Blender.app", "Blender*.app"):
             for folder in folders:
                 for app in sorted(folder.glob(pattern), reverse=True):

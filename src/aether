@@ -43,8 +43,8 @@ AU_EXPORT etype rlookup(aether a, string name);
 #define etypeid(ID) u(etype, typeid(ID))
 
 #define members(MDL, VAR) \
-    for (int __i = 0; __i < (MDL)->members.count; __i++) \
-        for (Au_t VAR = (Au_t)(MDL)->members.origin[__i]; VAR; VAR = NULL)
+    for (int __i = 0; __i < micro_count(&(MDL)->members); __i++) \
+        for (Au_t VAR = (Au_t)micro_data(&(MDL)->members)[__i]; VAR; VAR = NULL)
 
 #define arg_list(MDL, VAR) \
     for (int __i = 0; __i < (MDL)->args.count; __i++) \

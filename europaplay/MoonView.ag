@@ -292,7 +292,7 @@ func lunar_floor [ lane: RaceLine, x: f32, y: f32 ] -> f32
     if [ a > b ] return h + z[ k + 1 ]*(a - b)
     return h + z[ k + MOON_W ]*(b - a)
 
-LunarLight MoonRock
+ImpactLight MoonRock
     mutable hopper : f32
     attrib relief : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.normal, count:1, format:typeid[ rgba8 ] ]

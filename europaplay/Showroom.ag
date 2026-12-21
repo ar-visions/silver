@@ -47,7 +47,7 @@ func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
     if [ slot == 5 ] return vec4f [ 0.036, 0.3, 1.0, studio ]
     if [ body.asset == 'scarab' ]
         return vec4f [ 0.014, 0.72, 0.092, studio ]
-    return vec4f [ 0.02, 0.91, 0.72, studio ]
+    return vec4f [ 0.012, 0.55, 0.435, studio ]
 
 func dock_slot [ wide: f32, high: f32, x: f32, y: f32,
     chosen: i32 ] -> i32

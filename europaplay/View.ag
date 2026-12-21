@@ -749,8 +749,8 @@ element RaceView
         meshes.push[ Model [ vk: cv.vk, w: w, s: light,
             cull_none: true, blend: add,
             samplers: map Au[string] [ 'color': wake.color ] ] ]
-        if [ road.moon ]
-            blast : LunarBlast [ vk: cv.vk, name: 'lunar-blast',
+        if [ road.moon || road.io ]
+            blast : ImpactBurst [ vk: cv.vk, name: 'impact',
                 transparent: true ]
             lights.push[ blast ]
             meshes.push[ Model [ vk: cv.vk, w: w, s: blast,
@@ -1151,18 +1151,20 @@ element RaceView
             view = view.mul[ pose.inverse[] ]
             observer = pose.mul_v4[ observer ]
         site : game.fall_point
-        if [ game.fall_s > 0 ]
+        if [ game.fall_s > 0 || (road.io && game.impact_s > 0) ]
             body.m[ 12 ] = site.x
             body.m[ 13 ] = site.y
             body.m[ 14 ] = site.z
             t : game.impact_s
             pull : ease_in[ game.fall_s/0.64 ]
+            if [ road.io ] pull = ease_in[ t/0.32 ]
             reach : 10 + 4*ease_in[ t/0.65 ]
             kick : 0.44*exp[ -6*t ]*sin[ t*87 ]
             cam : vec3f [ site.x - axis.x*reach + kick,
                 site.y - axis.y*reach, site.z + reach*1.28 + kick ]
-            floor_m : lunar_floor[ road.track, cam.x, cam.y ]
-            cam.z = max[ cam.z, floor_m + 3.5 ]
+            if [ road.moon ]
+                floor_m : lunar_floor[ road.track, cam.x, cam.y ]
+                cam.z = max[ cam.z, floor_m + 3.5 ]
             start : vec3f [ observer.x, observer.y, observer.z ]
             eye = blend_point[ start, cam, pull ]
             target : vec3f [ site.x, site.y, site.z + 1.6 + 2*t ]
@@ -1189,8 +1191,11 @@ element RaceView
             lit.jet_yaw = nozzle
             lit.jet_count = vehicle.jet_count[]
             if [ game.impact_s > 0 ] lit.jet_count = 0
-            if [ lit inherits LunarLight ]
-                light : cast LunarLight [ lit ]
+            if [ lit inherits IoHops ]
+                hops : cast IoHops [ lit ]
+                hops.impact_s = game.impact_s
+            if [ lit inherits ImpactLight ]
+                light : cast ImpactLight [ lit ]
                 light.impact = vec4f [ site.x, site.y, site.z,
                     game.impact_s ]
             lit.time = game.time_s

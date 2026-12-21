@@ -1173,11 +1173,11 @@ AU_EXPORT Au_t find_member(Au_t mdl, symbol f, int member_type, u64 traits, bool
         }
         // a map as long as the members array missed nothing
         bool indexed = f && fhash && mdl->member_map &&
-            ((store)mdl->member_map)->count == (sz)mdl->members.count;
+            ((store)mdl->member_map)->count == (sz)micro_count(&mdl->members);
         if (!indexed) {
             // map miss is not proof of absence: always fall back to scan
-            for (int i = 0; i < mdl->members.count; i++) {
-                Au_t au = (Au_t)mdl->members.origin[i];
+            for (int i = 0; i < micro_count(&mdl->members); i++) {
+                Au_t au = (Au_t)micro_data(&mdl->members)[i];
                 if (!au || au_is_expanding(au)) continue;
                 if (!member_type || au->member_type == member_type) {
                     if (!traits || (au->traits & traits) == traits) {
@@ -1257,7 +1257,7 @@ AU_EXPORT Au_t lexical_traits(array lex, symbol f, u64 traits, int member_type) 
                 // a miss means "not indexed", not "not present" — members
                 // added outside def_member never reach the map
                 // a map as long as the members array missed nothing
-                if (it || s->count == (sz)au->members.count) {
+                if (it || s->count == (sz)micro_count(&au->members)) {
                     cand    = it;
                     use_map = true;
                 }
@@ -1275,9 +1275,8 @@ AU_EXPORT Au_t lexical_traits(array lex, symbol f, u64 traits, int member_type) 
                     m_rest = __atomic_load_n(&mit->next, __ATOMIC_ACQUIRE);
                     mit    = m_rest;
                 } else {
-                    if (ii >= au->members.count) break;
-                    m = (Au_t)au->members.origin[ii++];
-                    // a worker grew the list and has not filled this slot yet
+                    if (ii >= micro_count(&au->members)) break;
+                    m = (Au_t)micro_data(&au->members)[ii++];
                     if (!m) continue;
                 }
                 if (au->is_struct || au->is_class) {
@@ -2382,8 +2381,8 @@ AU_EXPORT none collective_init(collective a) {
 ffi_method_t* method_with_address(handle address, Au_t rtype, micro* atypes, Au_t method_owner);
 
 #define members(MDL, VAR) \
-    for (int __i = 0; __i < (MDL)->members.count; __i++) \
-        for (Au_t VAR = (Au_t)(MDL)->members.origin[__i]; VAR; VAR = NULL)
+    for (int __i = 0; __i < micro_count(&(MDL)->members); __i++) \
+        for (Au_t VAR = (Au_t)micro_data(&(MDL)->members)[__i]; VAR; VAR = NULL)
 
 AU_EXPORT none push_type(Au_t type, Au_t to_mod) {
     // ensure ident_hash is set for all types (static types from declare_class etc.)

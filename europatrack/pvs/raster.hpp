@@ -184,7 +184,12 @@ struct Renderer {
         push();
         start(dst);
         for (auto [first, n] : runs.spans) cmd.draw(n * 3, 1, first * 3, 0);
+        finish();
+    }
+
+    void finish() {
         cmd.endRenderPass();
+        barrier();
     }
 
     void barrier() {

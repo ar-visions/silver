@@ -11,12 +11,12 @@ func blast_mesh [] -> GltfModel
             cloud.vertex[ seed, 1, 1 ]
             cloud.vertex[ seed, -1, 1 ]
             cloud.quad[ k, k+1, k+2, k+3 ]
-    return cloud.model[ 'lunar-blast' ]
+    return cloud.model[ 'impact' ]
 
-RaceLight LunarLight
+RaceLight ImpactLight
     mutable impact : vec4f
 
-LunarLight LunarBlast
+ImpactLight ImpactBurst
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
     attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
@@ -56,8 +56,38 @@ LunarLight LunarBlast
                 fade*=1.-smoothstep(.18,.35+f*.84,t);
             }
         }
+        bool lava=ubo.strike.z==.5;
+        float gravity=18.;
+        if (lava) {
+            gravity=36.;
+            fade*=1.-smoothstep(.65,.98,t);
+            if (k==0.) {
+                vel*=vec3(.37,.37,.66);
+                gravity=6.;
+                size*=.65;
+            } else if (k==1.) {
+                vel.xy*=.72;
+                size*=.68;
+            } else if (k==2.) {
+                size*=.74;
+                fade*=exp(-4.*t);
+            } else if (k==3.) {
+                vel=vec3(dir*(4.+8.*f),6.+14.*r);
+                size=.055+.19*g;
+            } else {
+                // Drops in a stream share one direction.
+                float jet=floor(a_pos.y/32.);
+                float angle=jet*2.39996+.11*(g-.5);
+                float rise=fract(jet*.618034+.17);
+                vec2 outflow=vec2(cos(angle),sin(angle));
+                vel=vec3(outflow*(5.+6.*g),10.+11.*rise);
+                vel*=.44+.63*f;
+                size=.035+.09*r*r;
+            }
+        }
         vec3 p=ubo.impact.xyz+vel*t;
-        p.z+=.64-9.*t*t;
+        p.z+=.64-.5*gravity*t*t;
+        if (lava && k>2.) fade*=smoothstep(0.,.42,p.z-ubo.impact.z);
         vec4 eye=ubo.view*vec4(p,1.);
         vec2 unit=vec2(1.,0.);
         vec2 span=vec2(size);
@@ -66,7 +96,7 @@ LunarLight LunarBlast
             unit=vec2(cos(spin),sin(spin));
             span.y*=.24+.56*abs(cos(1.71*spin));
         } else if (k==4.) {
-            vel.z-=18.*t;
+            vel.z-=gravity*t;
             vec2 v=(ubo.view*vec4(vel,0.)).xy;
             unit=normalize(v+vec2(.001));
             span.x+=length(v)*min(.034,t)*(.45+g);
@@ -83,13 +113,24 @@ LunarLight LunarBlast
         float d=length(uv);
         if (d>1. || part.z<=0.) discard;
         float alpha=part.z;
+        bool lava=ubo.strike.z==.5;
         vec3 c;
         if (k<1.5) {
             vec2 p=uv*2.84+r*126.+vec2(.3,2.2)*t;
             float v=.52*noise(p)+.32*noise(p*2.4)+.16*noise(p*6.);
             float w=1.-smoothstep(.26,1.,d+.77*(v-.5));
             alpha*=w;
-            if (k<.5) {
+            if (lava) {
+                float heat=clamp(.42*w+v+.29-1.37*t,0.,1.);
+                if (k<.5) {
+                    alpha*=.24;
+                    c=mix(vec3(.078,.024,.018),vec3(.55,.14,.02),v);
+                    c+=vec3(1.5,.31,.02)*exp(-5.*t);
+                } else {
+                    c=mix(vec3(.33,.018,.003),vec3(2.4,.31,.01),heat);
+                    c+=vec3(1.3,1.1,.23)*smoothstep(.54,1.,heat);
+                }
+            } else if (k<.5) {
                 alpha*=.43;
                 c=vec3(.27,.30,.39)*(.56+v);
                 c+=vec3(1.,.43,.11)*exp(-3.6*t);
@@ -102,7 +143,12 @@ LunarLight LunarBlast
         } else if (k<2.5) {
             float spike=exp(-52.*abs(uv.y)-1.7*d);
             alpha*=exp(-4.*d)+spike;
-            c=vec3(3.1,5.2,8.);
+            c=lava ? vec3(6.,2.6,.44) : vec3(3.1,5.2,8.);
+        } else if (lava) {
+            float heat=clamp(1.14+.35*r-.51*d-.77*t,0.,1.);
+            c=mix(vec3(.35,.015,.004),vec3(3.,.36,.01),heat);
+            c+=vec3(1.9,1.26,.29)*smoothstep(.48,.99,heat);
+            alpha*=1.-smoothstep(.58,1.,d);
         } else if (k<3.5) {
             if (uv.y<uv.x*.7-.58) discard;
             c=mix(vec3(.045,.058,.085),vec3(.49,.63,.87),r);

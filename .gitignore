@@ -20,6 +20,7 @@ devices.agi
 .chatgpt
 .claude
 .gemini
+*.rgnv
 uface.*
 hyperspace2/share/textures
 hyperspace2/models

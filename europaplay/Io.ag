@@ -542,6 +542,12 @@ expect func t_io_lava [] -> bool
                 for [ step: i32 0, step < 330, step += 1 ]
                     game.advance[ 1.0/120 ]
                     sunk : game.lava_s > 0 && game.height_m <= LAVA_Z
+                    if [ (game.impact_s > 0) != sunk ] return false
+                    if [ sunk ]
+                        p : game.fall_point
+                        if [ p.x != game.world_x || p.y != game.world_y
+                            || p.z != LAVA_Z || game.speed != 0 ]
+                            return false
                     if [ game.lava_pending != (sunk && !hit) ]
                         return false
                     if [ game.lava_pending ]

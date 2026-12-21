@@ -1318,13 +1318,15 @@ static pid_t rebuild_spawn(const char* name, int clean) {
     // handed to the app, so a trailing --build would launch instead of compile
     // SILVER_DEBUG would stop the build's export run for good
     snprintf(cmd, sizeof(cmd),
-        "set \"SILVER_DEBUG=\" && cd /d \"%s\" && \"%s\\install\\build\\silver.exe\" --build%s%s%s%s %s",
+        "set \"SILVER_DEBUG=\" && set \"SILVER_EXPECT=\" && "
+        "cd /d \"%s\" && \"%s\\install\\build\\silver.exe\" --build%s%s%s%s %s",
         root, root, clean ? " --clean" : "", dbgb, covb, verb, what);
 #else
     // silver's flags before the module: after it they are the app's,
     // and silver would launch it with them instead of building
     snprintf(cmd, sizeof(cmd),
-        "unset SILVER_DEBUG; cd \"" SILVER_ROOT "\" && \"" SILVER_ROOT "/install/bin/silver\" --build%s%s%s%s %s",
+        "unset SILVER_DEBUG SILVER_EXPECT; "
+        "cd \"" SILVER_ROOT "\" && \"" SILVER_ROOT "/install/bin/silver\" --build%s%s%s%s %s",
         clean ? " --clean" : "", dbgb, covb, verb, what);
 #endif
     // send the compile output to the app's OWN log so orbiter's console (which tails

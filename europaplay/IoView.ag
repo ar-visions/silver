@@ -507,6 +507,8 @@ Fittings IoPlume
     }
 
 Fittings IoHops
+    mutable impact_s : f32
+
     func fragment [] -> GLSL none {
         float t=ubo.time;
         float mask=0.;
@@ -524,11 +526,11 @@ Fittings IoHops
             vec3 coal=vec3(.24,.018,.009)*(.38+.68*ash);
             c=mix(coal,vec3(1.47,.117,.004),fire);
             c+=vec3(1.37,.83,.086)*pow(fire,3.)*(.48+.67*ash);
-            vec3 car=ubo.model[3].xyz;
-            float r=distance(car.xy,p);
-            float hit=1.-smoothstep(.5,1.86,car.z);
-            float wave=exp(-abs(r+car.z*3.-1.8)*2.4);
-            c+=hit*vec3(3.3,1.76,.39)*(wave+exp(-.23*r*r));
+            float age=ubo.impact_s;
+            float r=distance(ubo.model[3].xy,p);
+            float hit=age>0. ? 1.-smoothstep(.32,.98,age) : 0.;
+            float wave=exp(-abs(r-1.-age*14.+.42*curl)*2.4);
+            c+=hit*vec3(3.3,1.76,.39)*(wave+exp(-.23*r*r-4.*age));
             float shore=smoothstep(0.,3.,part.z-abs(uv.x));
             c=mix(crust(p)*.79,c,shore);
             mask=shore*min(.92,.59*fire+hit*wave);

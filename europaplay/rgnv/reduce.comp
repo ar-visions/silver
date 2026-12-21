@@ -19,8 +19,11 @@ void main() {
     ivec2 blocks = (cam.size+3)/4;
     if (any(greaterThanEqual(p,blocks))) return;
     ivec2 q = p*4+1;
+    // One empty pixel keeps the whole block open.
     float a = max(farthest(q),farthest(q+ivec2(2,0)));
     float b = max(farthest(q+ivec2(0,2)),farthest(q+2));
-    // One empty pixel keeps the whole block open.
-    depth[p.y*blocks.x+p.x] = cam.lens.w/(max(a,b)+cam.lens.z);
+    // Allow four depth steps for projection and interpolation.
+    uint bits = floatBitsToUint(max(a,b));
+    float z = min(1.,uintBitsToFloat(bits+4u));
+    depth[p.y*blocks.x+p.x] = cam.lens.w/(z+cam.lens.z);
 }
