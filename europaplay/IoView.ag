@@ -271,6 +271,7 @@ IceLight IoGround
     }
 
 func canyon_sky [ w: Window, road: Course ] -> RaceLight
+    if [ road.mars ] return MarsSky [ vk: w.vk, name: 'mars-sky' ]
     if [ road.moon ]
         return EarthSky [ vk: w.vk, name: 'earth-sky',
             crescent: (road.hopper) ? 1 : 0 ]
@@ -529,8 +530,12 @@ Fittings IoHops
             float age=ubo.impact_s;
             float r=distance(ubo.model[3].xy,p);
             float hit=age>0. ? 1.-smoothstep(.32,.98,age) : 0.;
-            float wave=exp(-abs(r-1.-age*14.+.42*curl)*2.4);
-            c+=hit*vec3(3.3,1.76,.39)*(wave+exp(-.23*r*r-4.*age));
+            float front=r-1.4-age*16.+.58*curl;
+            float wave=exp(-abs(front)*2.65);
+            float trough=1.-smoothstep(-1.2,.12,front);
+            float cool=hit*smoothstep(.02,.18,age)*trough;
+            c*=1.-cool*vec3(.69,.92,.97);
+            c+=hit*vec3(2.4,.94,.19)*(wave+exp(-.23*r*r-7.*age));
             float shore=smoothstep(0.,3.,part.z-abs(uv.x));
             c=mix(crust(p)*.79,c,shore);
             mask=shore*min(.92,.59*fire+hit*wave);
@@ -539,9 +544,9 @@ Fittings IoHops
                 : vec3(.021,.73,1.);
             float x=abs(uv.x);
             float y=uv.y;
-            bool moon=ubo.strike.z==1.25;
+            bool tiled=ubo.strike.z!=.5;
             float bay=3.5*x/ubo.sizes.y;
-            float cell=abs(fract(moon ? bay+.5 : x*.5)-.5);
+            float cell=abs(fract(tiled ? bay+.5 : x*.5)-.5);
             float edge=1.-smoothstep(.46,.499,cell);
             float pulse=.79+.21*sin(t*7.+part.z*1.62);
             float lit=0.;
@@ -550,17 +555,17 @@ Fittings IoHops
                 c*=.46+edge*.41;
                 c+=vec3(.22,.25,.31)*exp(-42.*abs(y-.41));
                 c+=vec3(.59,.058,.007)*exp(-pos.z*1.36);
-                float row=y*(moon ? 1.6 : 4.);
+                float row=y*(tiled ? 1.6 : 4.);
                 float vent=abs(fract(row)-.5);
                 float slat=step(vent,.1);
-                if (moon) {
+                if (tiled) {
                     float aa=clamp(.5*fwidth(row),.01,.4);
                     slat=1.-smoothstep(.1-aa,.1+aa,vent);
                 }
                 lit=edge*(1.-smoothstep(.084,.13,abs(y-.21)));
                 lit+=.31*step(.64,y)*step(cell,.39)*slat;
             } else if (part.x<2.5) {
-                float stripe=moon ? 2.*bay : x*.73;
+                float stripe=tiled ? 2.*bay : x*.73;
                 c+=lamp*.77*step(.5,fract(stripe+y*.43));
                 lit=1.-smoothstep(.21,.31,y);
             } else if (part.x<3.5) {
@@ -569,6 +574,10 @@ Fittings IoHops
                 lit=smoothstep(.24,.31,fract(h*1.08));
                 lit*=smoothstep(.09,.31,y)*step(y,4.76);
                 lit+=step(4.92,y);
+            } else if (part.x>4.5) {
+                c=mix(vec3(.075,.055,.057),vec3(.78,.61,.45),
+                    part.z)*(.59+.41*y);
+                lit=step(5.5,part.x)*(.66+.34*y);
             } else {
                 lit=smoothstep(0.,.16,min(y,1.-y));
                 lit*=1.-.94*step(5.46,x)*step(x,5.73);
@@ -576,5 +585,5 @@ Fittings IoHops
             c+=lamp*lit*(1.12+1.15*pulse);
             mask=lit*.88;
         }
-        fragColor=vec4(c+.46*paper(),1.-mask);
+        fragColor=track_finish(c+.46*paper(),pos,mask,0.);
     }

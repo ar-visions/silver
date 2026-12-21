@@ -53,14 +53,18 @@ RaceLight PlasmaWake
         return (.5*vnoise(p)+.25*vnoise(p*2.01))/.75;
     }
 
+    func jet_spread [ radius: f32, run: f32, exitJet: f32 ]
+        -> FragGLSL float {
+        return radius*(.82+.44*exitJet)+.134*run;
+    }
+
     # Distances start inside the nozzle, in local metres.
     func plume [ pt: vec2f, run: f32, h: f32, side: f32,
-        unit: f32, power: f32 ] -> FragGLSL vec4f {
+        unit: f32, power: f32, radius: f32 ] -> FragGLSL vec4f {
         float boost=ubo.drift.y;
         float skid=abs(ubo.drift.x);
-        float radius=.154+.045*power+.038*boost;
         float exitJet=smoothstep(.02,.42,run);
-        float spread=radius*(.82+.44*exitJet)+.134*run;
+        float spread=jet_spread(radius,run,exitJet);
         float radial=length(pt);
         if (radial>spread*1.86) return vec4(0.);
 
@@ -223,9 +227,15 @@ RaceLight PlasmaWake
         float lengthen = 1.+.8*max(0.,speed-1.);
         float span = .79+power*3.36*lengthen+ubo.drift.y*2.68;
         vec3 d = normalize(ray);
-        float width=2.32+abs(ubo.jet_yaw.x)*1.08;
-        vec3 lo = unit*vec3(-width,ubo.exhaust.y-span,-.64);
-        vec3 hi = unit*vec3(width,ubo.exhaust.y+.17,1.95);
+        float radius=.154+.045*power+.038*ubo.drift.y;
+        float reach=1.86*jet_spread(radius*ubo.exhaust.w,span+.17,1.);
+        float turn=abs(ubo.jet_yaw.x)*(.46+ubo.jet_yaw.y);
+        float wind=min(abs(ubo.flow.x),.18)*span;
+        float width=ubo.exhaust.x+reach+turn+wind;
+        vec3 lo=unit*vec3(-width,ubo.exhaust.y-span,
+                          ubo.exhaust.z-reach);
+        vec3 hi=unit*vec3(width,ubo.exhaust.y+.17,
+                          ubo.exhaust.z+reach);
         bool wet = ubo.band.z>0.;
         if (wet) {
             vec2 tail = -dir*(.45+4.6*speed);
@@ -266,10 +276,11 @@ RaceLight PlasmaWake
                 vec2 left=(pt.xz+hub)/ubo.exhaust.w;
                 vec2 right=(pt.xz-hub)/ubo.exhaust.w;
                 float run=travel/ubo.exhaust.w;
-                gas+=plume(left,run,h,-1.,unit,power);
-                gas+=plume(right,run,h,1.,unit,power);
+                gas+=plume(left,run,h,-1.,unit,power,radius);
+                gas+=plume(right,run,h,1.,unit,power,radius);
                 if (ubo.jet_count>2.) {
-                    gas+=plume(pt.xz/ubo.exhaust.w,run,h,0.,unit,power);
+                    vec2 mid=pt.xz/ubo.exhaust.w;
+                    gas+=plume(mid,run,h,0.,unit,power,radius);
                 }
             }
             float opacity = 1.-exp(-gas.a*dt);

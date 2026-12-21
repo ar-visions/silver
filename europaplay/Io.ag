@@ -432,20 +432,23 @@ func hop_point [ lane: RaceLine, d: f32, x: f32, z: f32 ] -> vec3f
 func hop_lip [ mesh: IceMesh, lane: RaceLine, d: f32, side: f32 ]
     face : vec3f [ 1, side, 0 ]
     band : vec3f [ 2, side, 0 ]
+    width : (lane.mars) ? RAIL_X+2.9 : RAIL_X
+    rim : (lane.mars) ? 0.235 : 0.13
+    depth : (lane.mars) ? 2.1 : 0.96
     for [ i: i32 0, i <= 56, i += 1 ]
-        x : RAIL_X*(i/28.0 - 1)
-        top : hop_point[ lane, d, x, 0.13 ]
-        back : hop_point[ lane, d - side*0.96, x, 0.13 ]
+        x : width*(i/28.0 - 1)
+        top : hop_point[ lane, d, x, rim ]
+        back : hop_point[ lane, d - side*depth, x, rim ]
         k : mesh.ice[ top, x, 0, band ]
         mesh.ice[ back, x, 1, band ]
         mesh.ice[ top, x, 0, face ]
-        base : (lane.moon) ? top.z - 3.125 : -0.4
+        base : (lane.moon || lane.mars) ? top.z - 3.125 : -0.4
         mesh.ice[ vec3f [ top.x, top.y, base ], x, top.z - base, face ]
         if [ i ]
             mesh.quad[ k - 4, k, k+1, k - 3 ]
             mesh.quad[ k - 2, k+2, k+3, k - 1 ]
     for [ hand: i32 -1, hand <= 1, hand += 2 ]
-        foot : hand*(RAIL_X + 0.46)
+        foot : hand*(width + 0.46)
         p : hop_point[ lane, d - side*0.68, foot, 0 ]
         axis : lane.floor_direction[ d ]
         for [ end: i32 0, end <= 1, end += 1 ]
@@ -464,13 +467,14 @@ func hop_lip [ mesh: IceMesh, lane: RaceLine, d: f32, side: f32 ]
                     mesh.quad[ k - j, k - 2, k - 1, k ]
 
 func hop_marks [ mesh: IceMesh, lane: RaceLine, lip: f32, side: f32 ]
+    z : (lane.mars) ? 0.183 : 0.12
     for [ row: i32 0, row < 4, row += 1 ]
         for [ i: i32 -20, i <= 20, i += 1 ]
             x : i*0.32
             d : lip - 3.4 - row*6 - abs[ x ]*0.53
             tag : vec3f [ 4, side, row ]
-            k : mesh.ice[ hop_point[ lane, d, x, 0.12 ], x, 0, tag ]
-            q : hop_point[ lane, d - 0.94, x, 0.12 ]
+            k : mesh.ice[ hop_point[ lane, d, x, z ], x, 0, tag ]
+            q : hop_point[ lane, d - 0.94, x, z ]
             mesh.ice[ q, x, 1, tag ]
             if [ i > -20 ] mesh.quad[ k - 2, k, k+1, k - 1 ]
 
@@ -480,6 +484,10 @@ func hop_mesh [ lane: RaceLine ] -> GltfModel
         hop_lip[ mesh, lane, cut.x, 1 ]
         hop_lip[ mesh, lane, cut.y, -1 ]
         hop_marks[ mesh, lane, cut.x, 1 ]
+        if [ lane.mars ]
+            mars_terminal[ mesh, lane, cut.x, 1 ]
+            mars_terminal[ mesh, lane, cut.y, -1 ]
+            continue
         if [ lane.moon ] continue
         for [ i: i32 0, i <= 16, i += 1 ]
             d : between[ cut.x, cut.y, i/16.0 ]
@@ -517,6 +525,7 @@ expect func t_io_lava [] -> bool
                 game.distance = cut.x - game.speed*0.20
                 game.height_m = game.support[]
                 game.started = true
+                game.health = 65
                 game.spent = 7
                 game.laps = 1
                 game.gate = floor[ 4*game.lap_fraction[] ]
@@ -541,6 +550,7 @@ expect func t_io_lava [] -> bool
                 crossed : false
                 for [ step: i32 0, step < 330, step += 1 ]
                     game.advance[ 1.0/120 ]
+                    if [ game.health != 65 ] return false
                     sunk : game.lava_s > 0 && game.height_m <= LAVA_Z
                     if [ (game.impact_s > 0) != sunk ] return false
                     if [ sunk ]

@@ -70,6 +70,7 @@ class Course
     public items : vec TrackItem
     public moon : bool
     public hopper : bool
+    public mars : bool
     mutable common : i32
 
     func ocean [] -> bool
@@ -84,13 +85,15 @@ class Course
         if [ !classic ]
             if [ hopper ] moon = true
             canyon = Canyon [ rift: rift, breach: breach,
-                io: io, orbit: orbit, moon: moon, hopper: hopper ]
+                io: io, orbit: orbit, moon: moon, hopper: hopper,
+                mars: mars ]
             if [ rift ] items = rift_items[ canyon.cave ]
             el [ breach ] items = breach_items[ canyon.cave ]
             el [ io ] items = io_items[ canyon ]
             el [ orbit ] items = orbit_items[ canyon.cave ]
             el [ hopper ] items = hopper_items[ canyon.cave ]
             el [ moon ] items = moon_items[ canyon.cave ]
+            el [ mars ] items = mars_items[ canyon.cave ]
             el [ canyon.coil ] items = coil_items[ canyon ]
             choose[ true ]
             guide = vec vec3f []
@@ -268,7 +271,8 @@ class Course
 
     func field [ d: f32, offset: f32 ] -> bool
         if [ !track || track.gap_at[ d ] ] return false
-        return abs[ offset ] <= RAIL_X*cos[ road_bank[ track, d ] ]
+        edge : (track.mars) ? MARS_EDGE : RAIL_X
+        return abs[ offset ] <= edge*cos[ road_bank[ track, d ] ]
 
     func height [ d: f32, offset: f32 ] -> f32
         if [ track ]

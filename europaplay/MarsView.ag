@@ -1,0 +1,787 @@
+extend europaplay
+
+func mars_map [ name: string ] -> Image
+    leaf : 'textures/mariner-{name}.png'
+    file : path [ leaf ]
+    if [ !file.exists[] ]
+        root : path.path_install[]
+        file = path [ '{root}/share/silver-europaplay/{leaf}' ]
+    field : Image [ uri: file, linear: true ]
+    size : (name == 'talus') ? 1024 : 2048
+    basin : name == 'basin'
+    height : (basin) ? 2048 : 1024
+    format : (basin) ? Pixel.f32 : Pixel.rgba8
+    expect field.width == size && field.height == height
+        && field.format == format, 'Invalid Mars relief in {file}'
+    return field
+
+# The blue channel spans 40 m out from the rock.
+func mars_flute [ data: @u8, along: f32, z: f32 ] -> f32
+    x : i32 [ floor[ along*4 ] ]
+    y : i32 [ floor[ 0 - z*4 ] ]
+    i : (y & 1023)*2048 + (x & 2047)
+    return (data[ 4*i+2 ] - 127.5)*(40.0/255)
+
+# Round the profile before attaching arches and lights.
+func mars_round [ rock: IceMesh, base: i32, rows: i32, width: i32 ]
+    data : rock.vertices
+    step : rock.stride
+    row : width*step
+    for [ pass: i32 0, pass < 2, pass += 1 ]
+        for [ y: i32 0, y < rows, y += 1 ]
+            left : base*step + y*row
+            for [ j: i32 0, j < 3, j += 1 ]
+                i : left + j
+                last : data[ i ]
+                for [ x: i32 1, x < width - 1, x += 1 ]
+                    i += step
+                    here : data[ i ]
+                    data[ i ] = 0.25*(last + 2*here + data[ i+step ])
+                    last = here
+        for [ x: i32 0, x < width, x += 1 ]
+            for [ j: i32 0, j < 3, j += 1 ]
+                i : (base + x)*step + j
+                last : data[ i ]
+                for [ y: i32 1, y < rows - 1, y += 1 ]
+                    i += row
+                    here : data[ i ]
+                    data[ i ] = 0.25*(last + 2*here + data[ i+row ])
+                    last = here
+
+# Cliff profiles use local X across the road and Z up.
+func mars_cliffs [ rock: IceMesh, lane: RaceLine,
+    start: f32, end: f32, lamps: vec vec3f, relief: @u8 ]
+    face : vec vec2f [] [
+        vec2f [ 136, -690 ], vec2f [ 99, -340 ],
+        vec2f [ 84, -286 ], vec2f [ 71, -162 ],
+        vec2f [ 59, -143 ], vec2f [ 45, -126 ],
+        vec2f [ 43, -85 ], vec2f [ 39, -81 ],
+        vec2f [ 38, -33 ], vec2f [ 34, -25 ],
+        vec2f [ 32, -8 ], vec2f [ 28, -6 ],
+        vec2f [ 14, -5 ], vec2f [ -4, -6 ],
+        vec2f [ -22, -7 ], vec2f [ -31, -4 ],
+        vec2f [ -33, 1 ], vec2f [ -34, 5 ],
+        vec2f [ -36, 12 ], vec2f [ -37, 16 ],
+        vec2f [ -39, 20 ], vec2f [ -41, 22 ],
+        vec2f [ -42, 25 ], vec2f [ -43, 27 ],
+        vec2f [ -44, 27 ], vec2f [ -44, 28 ],
+        vec2f [ -45, 27 ], vec2f [ -45, 25 ],
+        vec2f [ -46, 23 ], vec2f [ -46, 31 ],
+        vec2f [ -48, 38 ], vec2f [ -54, 47 ],
+        vec2f [ -59, 52 ], vec2f [ -60, 60 ],
+        vec2f [ -64, 83 ], vec2f [ -70, 88 ],
+        vec2f [ -81, 94 ], vec2f [ -84, 111 ],
+        vec2f [ -91, 153 ], vec2f [ -99, 157 ],
+        vec2f [ -114, 159 ], vec2f [ -157, 151 ],
+        vec2f [ -178, 84 ], vec2f [ -196, -580 ] ]
+    over : vec f32 [] [ 0, 6, 15, 24, 35, 44, 55, 67, 77, 89,
+        99, 98, 89, 64, 33, 0 ]
+    # Sample the broad landing faces across track X too.
+    profile : vec vec3f []
+    index : vec i32 [ face.count ]
+    for [ j: i32 0, j < face.count, j += 1 ]
+        index[ j ] = profile.count
+        first : face[ j ]
+        last : face[ min[ j + 1, face.count - 1 ] ]
+        count : i32 1
+        if [ j < 10 ] count = 3
+        if [ j >= 11 && j < 16 ] count = 10
+        for [ i: i32 0, i < count, i += 1 ]
+            t : i*1.0/count
+            profile += vec3f [ between[ first.x, last.x, t ],
+                between[ first.y, last.y, t ], j + t ]
+    width : profile.count
+    rows : i32 [ ceil[ (end - start)/2.7 ] ]
+    base : rock.vertices.count/rock.stride
+    posts : vec i32 [ rows+2 ]
+    for [ i: i32 0, i <= rows, i += 1 ]
+        d : start + (end - start)*i/rows
+        at : (d < 0) ? lane.metres + d : d
+        p : lane.point[ at ]
+        v : lane.floor_direction[ at ]
+        recess : mars_roof[ lane, at ]
+        roof : ease_in[ (recess + MARS_PORTAL)/62 ]
+        cover : mars_cover[ lane, at ]
+        window : ease_in[ (recess - 14)/21 ]
+        phase : d*0.072 + 0.96*sin[ d*0.027 ] + 0.51*sin[ d*0.043 ]
+        aperture : 0.58 + cos[ phase ] + 0.23*sin[ d*0.118 ]
+        flare : window*ease_in[ (1.09 - aperture)/1.44 ]
+        if [ window > 0.94 && aperture < -0.04 ] posts[ i ] = 1
+        rim : min[ d - start, end - d ]
+        land : ease_in[ (rim - 78)/221 ]
+        wave : moon_noise[ d/62, 0 ]
+        split : moon_noise[ d/17, 20 ] - 0.5
+        crown : 0.56 + 0.91*moon_noise[ d/246, 8 ]
+        wall : 14 + 47*wave + 49*moon_noise[ d/140, 4 ]
+        wall *= 1 - roof
+        flat : moon_noise[ d/164, 33 ]
+        crest : 118 + 53*flat + 23*wave + 3*split
+        valley : moon_noise[ d/102, 7 ]
+        bank : 0.5 - moon_noise[ d/185, 53 ]
+        ledge : moon_noise[ d/125, 38 ]
+        terrace : moon_noise[ d/45, 59 ]
+        gap : lane.next_hop[ at - 84 ]
+        step : mars_step[ gap ]
+        room : max[ gap.x - at, at - gap.y ]
+        edge : 34 + 52*ledge + 26*terrace + 11*split
+        toe : 39 + 36*valley + 23*flat
+        dust : 18 + 47*moon_noise[ d/134, 29 ]
+        sand : 21 + 44*moon_noise[ d/86, 47 ]
+        for [ col: i32 0, col < width, col += 1 ]
+            f : profile[ col ]
+            j : f.z
+            detail : chip[ i*1031 + col*139 ] - 0.5
+            ridge : moon_noise[ d/20, f.y/26 ] - 0.5
+            scale : 1 + 2*ease_in[ (abs[ f.y ] - 27)/81 ]
+            x : f.x + scale*(6*ridge + 4*split + 3*detail)
+            z : f.y + (2.5*detail + 5*ridge + 2*split)*scale
+            dark : f32 0
+            cap : f32 1
+            strength : f32 0
+            if [ j <= 11 ]
+                t : clamp[ (11 - j)/10, 0.0, 1.0 ]
+                fan : t*t
+                run : d + 98*bank*t
+                basin : moon_noise[ run/87, 2*t ]
+                spur : abs[ moon_noise[ run/44, t*1.5 ] - 0.5 ]
+                flank : edge + 28*t + 187*fan + 68*basin*t
+                rib : moon_noise[ run/22, 3*t + 17 ] - 0.5
+                flank -= (152*spur + 39*ridge + 37*rib)*t*(2 - t)
+                flank += 55*t*moon_noise[ run/123, 3*t ]
+                x = between[ flank, x + 11*wave, roof ]
+                drop : 410*t*ease_in[ t*6 ] + 44*terrace*t
+                if [ j < 1 ] drop += 245*(1 - j)
+                z = between[ -9 - drop, z, roof ]
+                cap = 1 - ease_in[ t*1.55 ]
+                strength = ease_in[ t*6 ]*(1 - 0.68*fan)
+                if [ j == 11 ] dark = cover*0.54
+            el [ j < 16 ]
+                t : (j - 11)/5
+                x = between[ between[ edge, 0 - toe, t ], x, roof ]
+                z = between[ -9 + 2*ridge + 1.2*split, z, roof ]
+                cap = 1 - ease_in[ (t - 0.38)/0.62 ]
+                dark = cover
+            el
+                x -= wall
+                if [ j >= 18 && j < 18 + over.count ]
+                    x += roof*over[ i32[ j ] - 18 ]
+                if [ j <= 29 ]
+                    dark = cover*(1 - ease_in[ (x - 5)/52 ]*0.66)
+                z += max[ f.y - 50, 0.0 ]*(crown - 1)
+                t : clamp[ (j - 16)/24, 0.0, 1.0 ]
+                run : d + 104*bank*t
+                spur : abs[ moon_noise[ run/64, t*1.5 ] - 0.5 ]
+                cleft : abs[ moon_noise[ run/21, 9 + t ] - 0.5 ]
+                apron : t*(1 - t)
+                reach : toe + 179*t - 64*t*t
+                reach += 77*(0.72 - valley)*t
+                reach -= apron*(283*spur + 79*cleft)
+                reach += (11*split + 16*ridge)*t
+                high : crest*(0.36*t + 0.64*t*t) - 9
+                high += apron*(49*spur + 11*ridge)
+                if [ j > 40 ]
+                    reach += (j - 40)*29
+                    high += 1.4*ridge - (j - 40)*(j - 40)*2
+                x = between[ 0 - reach, x, roof ]
+                high += sand*(1 - t)*0.37
+                z = between[ high, z, roof ]
+                cap = between[ t, z/160, roof ]
+                z = between[ -9 - 53*t*t, z, land ]
+                strength = 0 - land*ease_in[ t*3.3 ]
+                strength *= ease_in[ (1 - t)*7 ]
+                if [ j == 43 ] z = -690
+            if [ j < 16 && roof < 1 ]
+                out : ease_in[ (x - 16)/77 ]
+                banked : ease_in[ (-28 - x)/max[ toe - 28, 18.0 ] ]
+                rim_z : (sand*0.37 + 9*ridge)*banked*land
+                rim_z *= ease_in[ (-28 - x)/23 ]
+                rim_z -= (dust + 19*ridge + 9*split)*out
+                rim_z += 5*moon_noise[ x/22, d/39 ] - 2.5
+                z += rim_z*(1 - roof)*ease_in[ (j - 4)/6 ]
+                cap -= out*0.38
+            notch : 23 + 0.32*abs[ x ]
+            notch += 18*moon_noise[ x/39, start/40 ]
+            notch += 11*moon_noise[ x/16, end/33 ]
+            fall : ease_in[ (notch - rim)/notch ]
+            z = between[ z, -690, fall ]
+            if [ j < 16 && x > -31 ] z = min[ z, -5.8 ]
+            if [ window > 0 ]
+                if [ j == 10 || j == 11 ]
+                    rim_x : (j == 10) ? 51.0 : 28.5
+                    x = between[ x, rim_x + 6*ridge + 4*detail,
+                        window ]
+                    z += 6.5*flare + 1.7*detail
+                    dark = cover*((j == 10) ? 0.35 : 0.82)
+                if [ j >= 25 && j <= 28 ]
+                    arch : (j == 28) ? 52.0 : 31 + (j - 27)*10
+                    x = between[ x, arch + 4*ridge + 5*detail,
+                        window ]
+                    z -= flare*((j >= 27) ? 8.3 : 3.1)
+                    z += window*detail*2
+            # The gully turns across the jump.
+            front : f32 0
+            if [ step && room < 84 ]
+                shore : moon_noise[ x/41, gap.x/335 ] - 0.5
+                ribs : moon_noise[ x/14, gap.y/241 ] - 0.5
+                side : ease_in[ (x - 12)/78 ]
+                offset : 42*shore + 17*ribs + 38*side
+                cut : ease_in[ (15 - room + offset)/98 ]
+                cut = between[ cut, 1.0, ease_in[ (0 - room)/91 ] ]
+                width_x : ease_in[ (j - 5)/6 ]*ease_in[ (23 - j)/7 ]
+                z -= width_x*cut*(114 + 36*ledge + 14*ridge)
+                cap *= 1 - cut*width_x
+                dir : (at - gap.x < gap.y - at) ? 1.0 : -1.0
+                front = dir*width_x*4*cut*(1 - cut)
+                front *= ease_in[ (0 - z - 8)/17 ]
+            if [ j >= 9 && j < 16 ]
+                z -= 24*roof*ease_in[ (j - 9)/2.0 ]
+            q : across[ p, v, x, z ]
+            if [ fall > 0 ]
+                turn : (d - start < end - d) ? -1.0 : 1.0
+                wave_x : moon_noise[ x/52, start/13 ]
+                spread : turn*fall*(79 + 67*wave_x)
+                q.x += v.x*spread
+                q.y += v.y*spread
+                front += turn*ease_in[ fall*9 ]
+            strength *= (1 - roof)*(1 - fall)
+            if [ strength != 0 || front != 0 ]
+                dx : strength*v.y + front*v.x
+                dy : front*v.y - strength*v.x
+                weight : dx*dx/(dx*dx + dy*dy)
+                left : mars_flute[ relief, q.x, q.z ]
+                right : mars_flute[ relief, q.y, q.z ]
+                depth : 1.79*between[ left, right, weight ]
+                q.x += depth*dx
+                q.y += depth*dy
+            k : rock.mapped[ q, dark, detail, vec2f [ 0, cap ] ]
+            if [ i && col ]
+                if [ posts[ i ] && (j == 11 || j == 28) ] continue
+                prev : k - width
+                rock.quad[ prev - 1, k - 1, k, prev ]
+    mars_round[ rock, base, rows+1, width ]
+    mars_arch[ rock, base, width, posts, index ]
+    for [ i: i32 0, i <= rows, i += 11 ]
+        d : start + (end - start)*i/rows
+        if [ mars_roof[ lane, d ] < 30 ] continue
+        pin : base + i*width + index[ 19 ]
+        center : rock.position[ pin ]
+        lamps += center
+        lamps += lane.floor_direction[ d ]
+        # Carry the blue light up the rock onto the ceiling.
+        for [ y: i32 -10, y <= 10, y += 1 ]
+            for [ j: i32 -2, j <= 9, j += 1 ]
+                k : pin + y*width + j
+                span : rock.span[ k, pin + 3 ]
+                t : span/11
+                fade : ease_in[ (34 - span)/15 ]
+                fade *= ease_in[ (j + 2)/4 ]
+                light : 2.7*fade/(1+t*t)
+                if [ light > 0 ]
+                    at : k*rock.stride + 4
+                    rock.vertices[ at ] = max[ rock.vertices[ at ],
+                        0.5 + light ]
+
+# Join the exact open edges of the roof and ledge.
+func mars_arch [ rock: IceMesh, base: i32, width: i32,
+    posts: vec i32, index: vec i32 ]
+    high : vec i32 [ 18 ]
+    for [ i: i32 0, i+1 < posts.count, i += 1 ]
+        front : posts[ i ]
+        back : posts[ i+1 ]
+        if [ !front && !back ] continue
+        row : base + i*width
+        strip : vec i32 [ 18 ]
+        strip[ 0 ] = row + index[ 10 ]
+        strip[ 1 ] = row + index[ 11 ]
+        strip[ 16 ] = row + index[ 28 ]
+        strip[ 17 ] = row + index[ 27 ]
+        for [ j: i32 0, j <= 1, j += 1 ]
+            a : rock.position[ strip[ j ] ]
+            b : rock.position[ strip[ 16+j ] ]
+            for [ y: i32 1, y < 8, y += 1 ]
+                t : y/8.0
+                chip_x : chip[ row + j*19 + y*61 ] - 0.5
+                chip_y : chip[ row + j*59 + y*17 ] - 0.5
+                q : vec3f [ between[ a.x, b.x, t ] + 3.2*chip_x,
+                    between[ a.y, b.y, t ] + 2.7*chip_y,
+                    between[ a.z, b.z, t ] + chip_y ]
+                shade : 0.38 + j*0.51
+                strip[ 2*y+j ] = rock.mapped[ q, shade, chip_x,
+                    vec2f [ 0, 0 ] ]
+        for [ y: i32 0, y < 16, y += 2 ]
+            a : strip[ y ]
+            b : strip[ y+1 ]
+            c : strip[ y+2 ]
+            e : strip[ y+3 ]
+            if [ front ]
+                rock.quad[ high[ y ], a, c, high[ y+2 ] ]
+                rock.quad[ b, high[ y+1 ], high[ y+3 ], e ]
+            if [ !front ] rock.quad[ b, a, c, e ]
+            if [ !back ] rock.quad[ a, b, e, c ]
+        high = strip
+
+# Terraces along the outer canyon continue past both jumps.
+func mars_spur [ rock: IceMesh, root: vec3f, hand: f32, relief: @u8 ]
+    base : rock.vertices.count/rock.stride
+    layers : vec vec2f [] [
+        vec2f [ -239, -604 ], vec2f [ -155, -322 ],
+        vec2f [ -91, -243 ], vec2f [ -72, -168 ],
+        vec2f [ -36, -124 ], vec2f [ -15, -98 ],
+        vec2f [ -9, -48 ], vec2f [ -1, -32 ],
+        vec2f [ 12, -25 ], vec2f [ 14, -4 ], vec2f [ 19, 7 ],
+        vec2f [ 35, 22 ], vec2f [ 44, 75 ], vec2f [ 49, 84 ],
+        vec2f [ 75, 93 ], vec2f [ 81, 99 ], vec2f [ 87, 123 ],
+        vec2f [ 96, 129 ], vec2f [ 174, 129 ], vec2f [ 289, 93 ],
+        vec2f [ 305, -392 ] ]
+    cuts : i32 4
+    width : (layers.count - 1)*cuts + 1
+    rows : i32 525
+    for [ i: i32 0, i < rows, i += 1 ]
+        d : i*2.1 + 0.011*i*i
+        along : d + root.y*4 + root.x
+        far : ease_in[ d/1450 ]
+        over : ease_in[ d/192 ]
+        wave : moon_noise[ along/196, 3 ]
+        spire : moon_noise[ along/42, 4 ]
+        side : 460*far + 154*wave + 38*spire
+        side += 180*sin[ d*0.005 ]*ease_in[ d/540 ]
+        summit : 95*moon_noise[ along/310, 0 ] - 44 + 19*spire
+        for [ j: i32 0, j < width, j += 1 ]
+            band : min[ j/cuts, layers.count - 2 ]
+            t : (j - band*cuts)/4.0
+            a : layers[ band ]
+            b : layers[ band+1 ]
+            run : between[ a.x, b.x, t ]
+            h : between[ a.y, b.y, t ]
+            grit : chip[ i + j*173 ] - 0.5
+            toe : ease_in[ (140 - h)/315 ]
+            drift : 65*toe*(wave - 0.5)
+            fold : along + drift
+            crag : moon_noise[ fold/16, h/38 ] - 0.5
+            gully : abs[ 2*moon_noise[ fold/42, h/152 ] - 1 ]
+            ribs : moon_noise[ fold/7, h/39 ] - 0.5
+            cut : (18 + 43*toe)*(gully - 0.38)
+            cut += 15*crag + 6*ribs + 1.7*grit
+            x : run + side - 70 + cut
+            x -= 156*toe*ease_in[ (444 - d)/265 ]
+            face : moon_noise[ run/31, d/49 ] - 0.5
+            y : d + 53 + 1.9*grit
+            y += (1 - over)*(abs[ 0.49*run ] + 32*face)
+            z : h + 11*crag + 2*grit + summit
+            z = between[ -690, z, over ]
+            q : vec3f [ root.x + hand*x, root.y + hand*y,
+                root.z + z ]
+            crown : ease_in[ (129 - h)/34 ]
+            depth : mars_flute[ relief, q.y, q.z ]
+            q.x -= hand*crown*over*depth*1.45
+            k : rock.mapped[ q, 0, grit,
+                vec2f [ 0, (z + 176)/298 ] ]
+            if [ i && j ]
+                prev : k - width
+                rock.quad[ prev - 1, prev, k, k - 1 ]
+    mars_round[ rock, base, rows, width ]
+
+# Each lamp fits into a vertex on the inside rock face.
+func mars_lamps [ mesh: IceMesh, lamps: vec vec3f ]
+    case : vec vec3f [] [
+        vec3f [ -1.2, 0.84, 0.39 ], vec3f [ 0.81, 1.07, 0.49 ],
+        vec3f [ 0.87, 2.54, 0.58 ], vec3f [ 1.18, 2.38, 0.48 ],
+        vec3f [ 1.23, 2.28, 0.38 ], vec3f [ 1.15, 2.22, 0.34 ],
+        vec3f [ 1.26, 2.21, 0.29 ] ]
+    for [ i: i32 0, i < lamps.count, i += 2 ]
+        p : lamps[ i ]
+        v : lamps[ i+1 ]
+        for [ j: i32 0, j < case.count, j += 1 ]
+            profile : case[ j ]
+            head : mesh.vertices.count/mesh.stride
+            for [ y: i32 0, y < 8, y += 1 ]
+                t : (y+0.5)*0.78539816
+                u : profile.y*clamp[ 1.16*cos[ t ], -1, 1 ]
+                w : profile.z*clamp[ 1.7*sin[ t ], -1, 1 ]
+                h : 0.8*profile.x + 0.6*w
+                along : 0.8*w - 0.6*profile.x
+                x : 0.65*u + 0.76*h
+                q : across[ p, v, x, 0.76*u - 0.65*h ]
+                q.x += v.x*along
+                q.y += v.y*along
+                value : (j == 6) ? 1.0 : 0.0
+                mesh.mapped[ q, -1, value, vec2f [] ]
+            if [ j ]
+                for [ y: i32 0, y < 8, y += 1 ]
+                    a : head+y
+                    b : head+(y+1) % 8
+                    mesh.ice_quad[ a - 8, b - 8, b, a ]
+            if [ !j || j == 6 ]
+                for [ y: i32 1, y < 7, y += 2 ]
+                    if [ j ]
+                        mesh.ice_quad[ head, head+y, head+y+1,
+                            head+y+2 ]
+                    el
+                        mesh.ice_quad[ head, head+y+2, head+y+1,
+                            head+y ]
+
+# The dense grid follows the 2 m samples under the race.
+MARS_CELLS : i32 [ 252 ]
+
+func mars_grid [ i: i32 ] -> f32
+    far : max[ 0, abs[ i ] - 188 ]
+    return i*(8 + 0.0031*far*far)
+
+func mars_land [ lane: RaceLine, lamps: vec vec3f, walls: Image ]
+    -> IceMesh
+    rock : IceMesh [ stride: SMOOTH_STRIDE ]
+    relief : @u8 [ walls.vdata[] ]
+    north : lane.hops[ 0 ]
+    south : lane.hops[ lane.hops.count - 1 ]
+    headland : lane.legs[ 0 ].metres - 480
+    mars_cliffs[ rock, lane, south.y - lane.metres, headland,
+        lamps, relief ]
+    mars_cliffs[ rock, lane, north.y, south.x, lamps, relief ]
+    mars_spur[ rock, lane.point[ north.y ], 1, relief ]
+    mars_spur[ rock, lane.point[ south.y ], -1, relief ]
+    basin : mars_map[ 'basin' ]
+    levels : @f32 [ basin.vdata[] ]
+    width : 2*MARS_CELLS + 1
+    base : rock.vertices.count/rock.stride
+    for [ i: i32 -MARS_CELLS, i <= MARS_CELLS, i += 1 ]
+        y : mars_grid[ i ]
+        row : i32 [ clamp[ 1024 + y/2, 0, 2047 ] ]
+        for [ j: i32 -MARS_CELLS, j <= MARS_CELLS, j += 1 ]
+            x : mars_grid[ j ]
+            col : i32 [ clamp[ 1024 + x/2, 0, 2047 ] ]
+            bed : levels[ row*2048 + col ]
+            z : 425*bed - 550
+            block : moon_noise[ x/159, y/185 ]
+            crag : moon_noise[ x/71, y/81 ] - 0.5
+            side : abs[ x ] - 1280 + 355*(block - 0.5)
+            rise : ease_in[ side/498 ]
+            crown : 213 + 88*moon_noise[ x/803, y/753 ]
+            basin_y : moon_noise[ x/381, y/576 ]
+            split : ease_in[ (basin_y + 0.24*block - 0.37)/0.22 ]
+            ridge : 44*crag + 15*block - 91*(1 - split)
+            far : ease_in[ (abs[ y ] - 1740)/304 ]
+            z = between[ z, -465 + 93*block + 54*crag, far ]
+            z = between[ z, crown + ridge, rise ]
+            k : rock.mapped[ vec3f [ x, y, z ], 0, crag,
+                vec2f [ 0, (z + 132)/274 ] ]
+            if [ i > -MARS_CELLS && j > -MARS_CELLS ]
+                rock.quad[ k - width - 1, k - width, k, k - 1 ]
+    mars_round[ rock, base, width, width ]
+    moon_normals[ rock ]
+    return rock
+
+# A 6 m grid follows the sun from the north-west.
+func mars_sun [ rock: IceMesh ]
+    data : rock.vertices
+    width : i32 768
+    rows : i32 1280
+    top : new f32 [ width*rows ]
+    for [ i: i32 0, i < width*rows, i += 1 ]
+        top[ i ] = -700
+    for [ i: i32 0, i < data.count, i += rock.stride ]
+        x : i32 [ data[ i ]/6 + width/2 ]
+        y : i32 [ (data[ i+1 ] + 0.5*data[ i ])/6 + rows/2 ]
+        data[ i+8 ] = -1
+        if [ x < 1 || x >= width || y < 1 || y >= rows - 1 ]
+            continue
+        k : y*width + x
+        data[ i+8 ] = k
+        top[ k ] = max[ top[ k ], data[ i+2 ] ]
+    for [ y: i32 0, y < rows, y += 1 ]
+        for [ x: i32 1, x < width, x += 1 ]
+            k : y*width + x
+            top[ k ] = max[ top[ k ], top[ k - 1 ] - 3.84 ]
+    for [ i: i32 0, i < data.count, i += rock.stride ]
+        k : i32 [ data[ i+8 ] ]
+        data[ i+8 ] = 1
+        if [ k < 0 ] continue
+        z : data[ i+2 ]
+        shade : 2*ease_in[ (top[ k - 1 ] - z - 3)/18 ]
+        shade += ease_in[ (top[ k - width - 1 ] - z - 7)/26 ]
+        shade += ease_in[ (top[ k+width - 1 ] - z - 7)/26 ]
+        data[ i+8 ] = 1 - 0.25*shade
+
+RaceLight MarsSky
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        vec4 v=inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray=transpose(mat3(ubo.view))*v.xyz;
+        gl_Position=vec4(a_pos.xy,.999999,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=normalize(ray);
+        float r=sunward(v);
+        vec2 q=v.xy/max(.04,v.z+.15);
+        float cloud=clouds(q*vec2(1.45,4.3)+.001*ubo.time);
+        float h=smoothstep(.01,.51,v.z+.047*cloud);
+        vec3 c=mix(dust_air(v),vec3(.153,.144,.238),h);
+        c+=vec3(.23,.115,.081)*cloud*smoothstep(.0,.25,v.z);
+        for(int i=0;i<3;i++) {
+            vec2 t=v.xy*(11.+float(i)*4.)+float(i)*11.;
+            float top=.047-.035*float(i)+.072*noise(t);
+            top+=.018*noise(t*5.)+.006*noise(t*13.);
+            float ridge=smoothstep(-.005,.005,top-v.z);
+            c=mix(c,vec3(.514,.259,.183),.10*ridge);
+        }
+        c+=vec3(1.,.71,.39)*exp(-r*14.);
+        c+=vec3(3.4,2.8,1.7)*exp(-r*65.);
+        c+=vec3(8.,7.,6.)*(1.-smoothstep(.016,.018,r));
+        fragColor=vec4(c+.34*paper(),1.);
+    }
+
+RaceLight MarsRock
+    attrib strata : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib debris : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.height, count:1, format:typeid[ rgba8 ] ]
+    attrib relief : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib a_pad : VertexInput [ type:typeid[ vec2f ] ]
+    attrib cliff : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        normal=normalize(a_normal+vec3(0,0,.00001));
+        uv=a_uv;
+        cliff=a_pad;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=normalize(ubo.eye.xyz-pos);
+        vec3 n=normalize(normal);
+        if(uv.x!=0. && dot(n,v)<0.) n=-n;
+        vec3 sun=normalize(vec3(-1.,.5,.64));
+        if (uv.x<0.) {
+            vec3 metal=vec3(.112,.083,.172)*(.7+.45*n.z);
+            vec3 lens=vec3(.095,2.915,7.785);
+            vec3 c=mix(metal,lens,smoothstep(.6,1.,uv.y));
+            fragColor=vec4(dust(c,pos,1.),1.);
+            return;
+        }
+        vec3 lit=vec3(0.);
+        if(uv.x<1.) {
+            vec2 st=pos.xy+vec2(.34,-.59)*pos.z;
+            float drift=clouds(st*.0042);
+            float dusting=clouds(st*.024);
+            float grit=filtered_noise(st*1.81);
+            vec3 uvw=pos/vec3(512.,512.,-256.);
+            float driftZ=clouds(pos.xy*.0058+7.3)-.5;
+            vec2 slide=vec2(driftZ,drift-.5);
+            uvw.xy+=.009*slide+.0014*(dusting-.5);
+            vec4 east=texture(strata,uvw.yz);
+            vec4 north=texture(strata,uvw.xz);
+            float w=n.x*n.x/max(.00001,dot(n.xy,n.xy));
+            vec4 wall=mix(north,east,w);
+            vec3 bend=uvw*3.76+vec3(.57,.21,.33);
+            bend.xy+=.041*vec2(north.b,east.b)+.023*drift;
+            vec4 ribs=texture(strata,bend.yz);
+            vec4 folds=texture(strata,bend.xz);
+            vec4 trim=mix(folds,ribs,w);
+            vec3 fine=uvw*12.9+vec3(.17,.71,.54);
+            fine.xy+=vec2(folds.b,ribs.b)*.047;
+            vec4 flake=texture(strata,fine.yz);
+            vec4 shale=texture(strata,fine.xz);
+            vec4 grain=mix(shale,flake,w);
+            vec3 face=vec3(north.r,east.r,wall.g)-.5;
+            face+=.63*(vec3(folds.r,ribs.r,trim.g)-.5);
+            face+=.42*(vec3(shale.r,flake.r,grain.g)-.5);
+            face*=vec3(1.-w,w,-1.);
+            vec4 sand=texture(debris,pos.xy/160.+.19*drift);
+            vec4 chips=texture(debris,st*.049+.09*sand.b);
+            float deep=smoothstep(127.,333.,-pos.z);
+            float levelness=smoothstep(.46,.95,n.z+.19*deep);
+            vec4 blocks=texture(debris,pos.xy/436.+.031*dusting);
+            float scree=smoothstep(.19,.82,drift+.29*(dusting-.5));
+            vec3 floorBump=vec3(sand.rg-.5,0.)*(.32+.72*scree);
+            floorBump.xy+=deep*(blocks.rg-.5)*(.42+.65*scree);
+            vec3 bump=mix(face,floorBump,levelness);
+            bump+=vec3(chips.rg-.5,0.)*(.21+.33*levelness);
+            bump*=2.73;
+            vec3 rock=normalize(n+bump-n*dot(n,bump));
+            float ridge=mix(wall.a,sand.a,levelness)-.65;
+            float pores=mix(trim.a,chips.a,levelness)-.65;
+            float height=mix(wall.b,sand.b,levelness)-.5;
+            float chipsAO=mix(grain.a,blocks.a,levelness)-.65;
+            float exposed=clamp(cliff.y,0.,1.)+.76*(drift-.5);
+            exposed+=.53*height+.38*(dusting-.5)+.5*driftZ;
+            float bed=pos.z+.09*pos.x-.16*pos.y;
+            bed+=32.*drift+9.*dusting+4.*height;
+            float ochre=filtered_noise(vec2(bed*.113,st.y*.016));
+            exposed+=.29*(ochre-.5)+.38*ridge;
+            float bleached=smoothstep(.29,1.17,exposed);
+            float soil=.57*scree+.21*dusting+.22*drift;
+            vec3 silt=mix(vec3(.395,.176,.126),vec3(.77,.5,.32),soil);
+            vec3 chalk=mix(vec3(.68,.378,.238),vec3(.96,.821,.622),
+                .34+.66*scree);
+            vec3 stone=mix(silt,chalk,bleached*(1.-.47*levelness));
+            vec3 wash=mix(vec3(.424,.191,.163),vec3(.758,.467,.3),soil);
+            stone=mix(stone,wash,deep);
+            float cavity=1.+.72*ridge+.41*pores+.52*height;
+            cavity+=chipsAO*(.32+.41*deep);
+            cavity+=.15*(grit-.5)+.44*(dusting-.5);
+            cavity+=.16*(ochre-.5)*(1.-deep);
+            float shadow=smoothstep(-.55,.06,ridge+.56*pores);
+            float direct=max(0.,dot(rock,sun))*cliff.x;
+            direct*=.49+.53*shadow;
+            float sky=clamp(.54+.46*rock.z,0.,1.);
+            vec3 indirect=vec3(.191,.145,.179)+vec3(.24,.3,.369)*sky;
+            indirect+=vec3(.12,.064,.031)*max(0.,.59*rock.y+rock.x);
+            vec3 light=indirect+vec3(.721,.681,.59)*direct;
+            light+=deep*vec3(.125,.131,.107);
+            lit=stone*light*clamp(cavity,.33,1.35);
+            lit-=.53*max(lit-.68,vec3(0.));
+        }
+        if(uv.x<=0.) {
+            fragColor=vec4(dust(lit,pos,0.)+.29*paper(),1.);
+            return;
+        }
+        vec3 w=n*n;
+        w*=w;
+        w/=dot(w,vec3(1.));
+        vec2 st=pos.xy+pos.z*vec2(.57,-.74);
+        float fault=noise(st*.028)+.31*noise(st*.183);
+        vec3 q=pos*vec3(.028,.028,.046)+fault*.083;
+        vec3 grain=texture(relief,q.yz).rgb*w.x;
+        grain+=texture(relief,q.xz).rgb*w.y;
+        grain+=texture(relief,q.xy).rgb*w.z;
+        vec3 chip=texture(relief,st*.165).rgb;
+        vec2 m=grain.xy-.5+.43*(chip.xy-.5);
+        vec3 bump=vec3(m,dot(vec2(-.87,.63),m));
+        vec3 rough=normalize(n+1.48*bump);
+        float bed=pos.z+.038*pos.y+.021*pos.x+fault*3.;
+        float fleck=min(.5,uv.y);
+        bed+=grain.z*1.74+fleck;
+        float layer=noise(vec2(bed*.15,.003*st.x));
+        float level=clamp(.12+.65*layer+.23*grain.z,0.,1.);
+        vec3 clay=mix(vec3(.175,.038,.042),vec3(.94,.259,.074),
+            level);
+        clay+=vec3(.26,.11,.052)*smoothstep(.4,.88,n.z);
+        float light=max(0.,dot(sun,rough));
+        float edge=pow(1.-max(0.,dot(n,v)),3.);
+        float bounce=max(0.,dot(rough,vec3(-.74,.5,.41)));
+        vec3 cave=vec3(.014,.011,.039)+clay*vec3(.095,.085,.25);
+        cave+=vec3(.34,.078,.024)*max(0.,rough.x)*light;
+        cave+=vec3(.055,.081,.16)*pow(layer,3.)*bounce;
+        cave+=vec3(.072,.016,.092)*max(0.,-rough.z)*layer;
+        float shaft=pow(max(0.,dot(-v,sun)),14.);
+        cave+=vec3(.95,.218,.031)*shaft*(edge+.29);
+        if(uv.x>.0) {
+            vec2 cut=vec2(dot(pos.xy,vec2(.24,.29))+.06*pos.z,
+                bed*.41+.053*pos.x+grain.z);
+            float split=fracture(cut+.27*chip.xy+.16*m);
+            float fade=1.-smoothstep(81.,264.,length(pos-ubo.eye.xyz));
+            float crack=exp(-21.*split)*fade;
+            float facet=smoothstep(.01,.13,split);
+            float edgeLight=pow(max(0.,dot(rough,sun)),4.);
+            cave*=.63+.52*facet+.66*abs(m.y);
+            cave+=vec3(.45,.075,.028)*edgeLight;
+            cave+=vec3(.14,.067,.194)*pow(abs(rough.y),6.);
+            cave*=1.-.52*crack;
+            cave+=vec3(.88,.225,.063)*edge*edgeLight*fade;
+            vec3 glow=2.*vec3(.021,.212,.58)*max(0.,uv.y-.5);
+            cave+=glow/(1.+1.34*glow);
+        }
+        float hue=.45+.46*grain.b+.21*chip.z+.29*fault;
+        hue*=.9+.33*fleck+.11*(1.-abs(layer-.5));
+        vec3 c=mix(lit,cave*hue,uv.x);
+        fragColor=vec4(dust(c,pos,uv.x)+.29*paper(),1.);
+    }
+
+func mars_mesh [ lane: RaceLine, walls: Image ] -> IceMesh
+    lamps : vec vec3f []
+    rock : mars_land[ lane, lamps, walls ]
+    mars_sun[ rock ]
+    mars_lamps[ rock, lamps ]
+    return rock
+
+func mars_scenery [ lane: RaceLine ] -> IceMesh
+    return mars_mesh[ lane, mars_map[ 'walls' ] ]
+
+expect func t_mars_relief [] -> bool
+    walls : mars_map[ 'walls' ]
+    data : @u8 [ walls.vdata[] ]
+    cross : f32 0
+    down : f32 0
+    low : f32 0
+    high : f32 0
+    for [ y: i32 0, y < 256, y += 1 ]
+        z : 0 - y
+        for [ x: i32 0, x < 512, x += 1 ]
+            h : mars_flute[ data, x, z ]
+            low = min[ low, h ]
+            high = max[ high, h ]
+            cross += abs[ mars_flute[ data, x+1, z ] - h ]
+            down += abs[ mars_flute[ data, x, z - 1 ] - h ]
+            if [ !x && h != mars_flute[ data, 512, z ] ]
+                return false
+            if [ !y && h != mars_flute[ data, x, -256 ] ]
+                return false
+    cross /= 512*256
+    down /= 512*256
+    log 'Mars cliff depth spans {low} to {high} m normal to the face'
+    log 'Mean depth change per metre is {cross} m across the face and {down} m down Z'
+    return low < -6 && high > 6 && down > 0.08 && cross > 2*down
+
+expect func t_mars_clearance [] -> bool
+    road : Course [ mars: true ]
+    rock : mars_scenery[ road.track ]
+    gap : f32 1000
+    ceiling : f32 1000
+    stack : road.track.legs[ 1 ]
+    basin : f32 1000
+    for [ i: i32 0, i < rock.vertices.count/rock.stride, i += 1 ]
+        q : rock.position[ i ]
+        dx : q.x - stack.last.x
+        dy : q.y - stack.first.y
+        if [ abs[ sqrt[ dx*dx + dy*dy ] - 200 ] < 30 ]
+            basin = min[ basin, stack.first.z - q.z ]
+        if [ q.z < -50 || q.z > 184 || abs[ q.x ] > 1150
+            || abs[ q.y ] > 1470 ] continue
+        at : road.locate[ q.x, q.y ]
+        if [ abs[ at.y ] > 40 ] continue
+        z : q.z - road.height[ at.x, at.y ]
+        if [ z < -0.5 ] continue
+        if [ z < HIGH_LIFT + 2 ] gap = min[ gap, abs[ at.y ] ]
+        if [ abs[ at.y ] < 22 ] ceiling = min[ ceiling, z ]
+    log 'Mars nearest rock to track centre {gap} m on X, lowest ceiling above road {ceiling} m on Z'
+    log 'Lowest spiral centre is {basin} m above the highest rock underneath on Z'
+    return gap > RAIL_X + 1 && ceiling > HIGH_LIFT + 2 && basin > 150
+
+# Two rims, two spurs and one valley floor.
+expect func t_mars_joins [] -> bool
+    lamps : vec vec3f []
+    rock : mars_land[ mars_lane[], lamps, mars_map[ 'walls' ] ]
+    bulbs : lamps.count/2
+    log 'Mounted {bulbs} lights in the cave walls'
+    if [ bulbs < 30 ] return false
+    ids : rock.indices
+    count : rock.vertices.count/rock.stride
+    groups : vec i32 [ count ]
+    for [ i: i32 0, i < count, i += 1 ]
+        groups[ i ] = i
+    pieces : count
+    for [ i: i32 0, i < ids.count, i += 3 ]
+        for [ j: i32 1, j < 3, j += 1 ]
+            a : ids[ i ]
+            b : ids[ i+j ]
+            if [ a == b || a >= count || b >= count ] return false
+            while [ groups[ a ] != a ] a = groups[ a ]
+            while [ groups[ b ] != b ] b = groups[ b ]
+            if [ a != b ]
+                if [ a < b ] groups[ b ] = a
+                el groups[ a ] = b
+                pieces -= 1
+    log 'Mars terrain has {pieces} connected surfaces'
+    return pieces == 5

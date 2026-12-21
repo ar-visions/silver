@@ -48,16 +48,22 @@ import Moon
 import Hopper
 import Impact
 import MoonView
+import Mars
+import MarsView
+import Mariner
 import View
 
 EUROPA : i32 [ 0 ]
 IO : i32 [ 1 ]
 JUPITER : i32 [ 2 ]
 MOON : i32 [ 3 ]
-WORLDS : i32 [ 4 ]
-COURSES : i32 [ 7 ]
+MARS : i32 [ 4 ]
+WORLDS : i32 [ 5 ]
+COURSES : i32 [ 8 ]
 RACE_LAPS : i32 [ 3 ]
 LAP_GAIN : f32 [ 0.25 ]
+FULL_HEALTH : f32 [ 100.0 ]
+SURFACE_DAMAGE : f32 [ 30.0 ]
 
 ROSEWING : i32 [ 0 ]
 REDEMPTOR : i32 [ 1 ]
@@ -85,6 +91,9 @@ FULL_STEER_KMH : f32 [ 20.0 ]
 func steering_rate [ speed: f32 ] -> f32
     return 2.42/(1 + min[ 60.0, speed ]*0.027)
 
+func steering_scale [ kmh: f32 ] -> f32
+    return ease_in[ (kmh - 0.5)/(FULL_STEER_KMH - 0.5) ]
+
 element europaplay : trinity
     width : i32 [ 1280 ]
     height : i32 [ 720 ]
@@ -107,6 +116,8 @@ element europaplay : trinity
     persist orbit_best : f64
     persist moon : bool
     persist moon_best : f64
+    persist mars : bool
+    persist mars_best : f64
     persist hopper : bool
     persist hopper_best : f64
     persist crater_retry : f32
@@ -116,7 +127,7 @@ element europaplay : trinity
     persist impact_pending : bool
     persist other_best : f64
     persist racing : bool
-    persist choice : i32 [ 3 ]
+    persist choice : i32 [ ROSE_TEAL ]
     persist car_slot : i32
     # Keep the unused second digit in older paint files.
     persist vesper_paint : i32 [ 2 ]
@@ -154,6 +165,7 @@ element europaplay : trinity
     persist paused : bool
     persist airborne : bool
     persist lava_s : f32
+    persist health : f32 [ FULL_HEALTH ]
     persist free_drive : bool
     persist world_x : f32
     persist world_y : f32
@@ -161,6 +173,7 @@ element europaplay : trinity
     persist vy : f32
     persist heading : f32
     persist yaw_rate : f32
+    persist steer_input : f32
     persist camera : f32
     persist camera_rate : f32
     persist view_pitch : f32
@@ -196,6 +209,8 @@ element europaplay : trinity
     persist lava_pending : bool
     persist wall_ready : f32
     persist landing_speed : f32
+    persist plasma_landing : bool
+    persist alternate_plasma : bool
     persist contact : f32
     persist lower : bool [ true ]
     persist shock_side : f32
@@ -256,6 +271,7 @@ element europaplay : trinity
         impact_pending = false
         retry_s = 0
         lava_s = 0
+        health = FULL_HEALTH
         gate = 0
         place[]
         landed = 0
@@ -269,6 +285,8 @@ element europaplay : trinity
         music_frame = 0
         if [ engine ] engine.reset_cues[]
         landing_speed = 0
+        plasma_landing = false
+        alternate_plasma = false
         contact = 0
         shock_side = 0
         shock_rail = 0
@@ -288,11 +306,13 @@ element europaplay : trinity
         return ready && road && !racing && !road.classic && coil_track[]
 
     func world [] -> i32
+        if [ mars ] return MARS
         if [ moon ] return MOON
         if [ orbit ] return JUPITER
         return (io) ? IO : EUROPA
 
     func track_slot [] -> i32
+        if [ mars ] return 7
         if [ moon ] return (hopper) ? 6 : 5
         if [ orbit ] return 4
         if [ io ] return 3
@@ -320,6 +340,9 @@ element europaplay : trinity
         el [ slot == 6 ]
             best = hopper_best
             hopper_best = last
+        el [ slot == 7 ]
+            best = mars_best
+            mars_best = last
 
     func select_world [ place_id: i32 ]
         if [ !can_choose[] || place_id == world[] ] return
@@ -327,6 +350,7 @@ element europaplay : trinity
         io = place_id == IO
         orbit = place_id == JUPITER
         moon = place_id == MOON
+        mars = place_id == MARS
         change_course[]
 
     func select_track [ slot: i32 ]
@@ -379,7 +403,8 @@ element europaplay : trinity
         swap_paint[ car_slot ]
 
     func choose_paint [ slot: i32 ]
-        if [ slot < 0 || slot >= FINISHES || racing ] return
+        if [ slot < 0 || slot >= finish_count[ car_slot ] || racing ]
+            return
         if [ choice == slot ] return
         choice = slot
         file : paint_file[]
@@ -429,7 +454,7 @@ element europaplay : trinity
         race_pressed = race_hit[ screen_size, ev.mouse.pos ]
         if [ race_pressed ] return
         y : ev.mouse.pos.y/u
-        paint : paint_slot[ ev.mouse.pos.x/u, y ]
+        paint : paint_slot[ ev.mouse.pos.x/u, y, car_slot ]
         if [ paint >= 0 ]
             choose_paint[ paint ]
             return
@@ -508,10 +533,11 @@ element europaplay : trinity
             el [ k == 265 ] select_track[ (track_slot[] + 2) % 3 ]
             el [ k == 264 ] select_track[ (track_slot[] + 1) % 3 ]
             if [ k >= 49 && k <= 51 ] select_track[ k - 49 ]
+            count : finish_count[ car_slot ]
             if [ k == 65 || k == 263 ]
-                choose_paint[ (choice + FINISHES - 1) % FINISHES ]
+                choose_paint[ (choice + count - 1) % count ]
             if [ k == 68 || k == 262 ]
-                choose_paint[ (choice + 1) % FINISHES ]
+                choose_paint[ (choice + 1) % count ]
             if [ k == 257 || k == 335 ] start_race[]
             return
         if [ ev.key.state == 1 && ready ]
@@ -547,7 +573,9 @@ element europaplay : trinity
     func arrow_power [] -> f32
         factor : (signal_kind == PURPLE_ARROWS) ? PURPLE_FACTOR
             : PAD_FACTOR
-        if [ car_slot == ROSEWING ] return 1 + 1.10*(factor - 1)
+        if [ car_slot == ROSEWING ] factor = 1 + 1.10*(factor - 1)
+        if [ signal_kind == RED_ARROWS ]
+            return between[ car_scale[]/arrow_scale[], factor, 0.75 ]
         return factor
 
     func arrow_scale [] -> f32
@@ -615,6 +643,7 @@ element europaplay : trinity
         lean_rate = 0
         pitch_rate = 0
         yaw_rate = 0
+        steer_input = 0
         grade = speed*axis.z
         free_drive = true
 
@@ -622,10 +651,14 @@ element europaplay : trinity
         if [ turn_left == turn_right ] return 0
         return (turn_left) ? -1.0 : 1.0
 
+    # Only the jets and fins turn at rest.
+    func idle_turn [] -> f32
+        return steer_input*(1 - steering_scale[ speed*3.6 ])
+
     func recover_lane []
         offset = 0
         height_m = support[]
-        speed = 32
+        speed = (road.mars) ? CRUISE_SPEED : 32
         sideways = 0
         climb = 0
         pitch = 0
@@ -674,10 +707,19 @@ element europaplay : trinity
         pitch = max[ -0.51, pitch - dt ]
 
     func jump []
+        if [ road.mars ]
+            # A hop can enter a cave before it touches down.
+            ahead : road.tangent[ distance ]
+            along : vx*ahead.x + vy*ahead.y
+            run : along*2*JUMP_SPEED/MOON_GRAVITY
+            end : road.wrap[ distance + run ]
+            if [ mars_roof[ road.track, distance ] + MARS_PORTAL >= 0
+                || mars_roof[ road.track, end ] + MARS_PORTAL >= 0 ]
+                return
         hop_pending = true
         climb = grade + JUMP_SPEED
         airborne = true
-        if [ road.moon ]
+        if [ road.moon || road.mars ]
             # Match the half step at 120 Hz for twice the rise.
             climb -= MOON_GRAVITY/(2*120)
             return
@@ -827,7 +869,10 @@ element europaplay : trinity
             forward : vx*sin[ heading ] + vy*cos[ heading ]
             lift = ease_in[ forward/DRIFT_SPEED ]
         lap : lap_scale[]
-        extra : clamp[ speed/CRUISE_SPEED - 1, 0.0, lap - 1 ]
+        turn_cap : lap
+        if [ signal_kind == RED_ARROWS && pad_time > 0 ]
+            turn_cap *= arrow_factor[]
+        extra : clamp[ speed/CRUISE_SPEED - 1, 0.0, turn_cap - 1 ]
         turn_scale : 1.0 + 0.5*extra
         bonus : (turn == 0) ? 1.0 : 1 + 0.10*shoulder[]
         if [ car_slot == ROSEWING ] bonus *= 1 + 0.15*lift
@@ -835,13 +880,15 @@ element europaplay : trinity
         rate : steering_rate[ speed ]*(1 + 0.55*lift)*turn_scale
         rate *= bonus
         if [ airborne ] rate *= 0.50
+        if [ road.mars && launched ] rate *= 0.16
         kmh : speed*3.6
         if [ kmh < FULL_STEER_KMH ]
-            rate *= ease_in[ (kmh - 0.5)/(FULL_STEER_KMH - 0.5) ]
+            rate *= steering_scale[ kmh ]
             # Braking also limits rotation already in progress.
             yaw_rate = clamp[ yaw_rate, 0.0 - rate, rate ]
         demand : turn*rate
-        response : (demand == 0) ? 15.0 : 9.0
+        response : (turn == 0) ? 15.0 : 9.0
+        steer_input += (turn - steer_input)*response*dt
         if [ rate > 0 ]
             yaw_rate += (demand - yaw_rate)*response*dt
             heading = wrap_angle[ heading + yaw_rate*dt ]
@@ -853,6 +900,13 @@ element europaplay : trinity
         power : (throttle && !braking) ? 1.0 : 0.0
         if [ contact > 0 ] power *= 0.18
         thrust += (power - thrust)*dt*8
+        if [ launched && road.mars ]
+            force : (braking) ? -32.0 : 60*power
+            drag : 0.00335*speed
+            side : 11*steer_input
+            vx += (x*force + y*side - drag*vx)*dt
+            vy += (y*force - x*side - drag*vy)*dt
+            return force
         if [ launched ]
             # Lateral jets respond only to the player's input.
             vx += 3.8*turn*dt
@@ -1020,7 +1074,7 @@ element europaplay : trinity
             hit = hit_beam[ abs[ offset ], z, yaw, tilt*side,
                 bank*side ]
             # A low hull can hit the rail backing.
-            if [ road.ocean[] || road.orbit || road.moon
+            if [ road.ocean[] || road.orbit || road.moon || road.mars
                 || z < offset*tan[ bank ] ]
                 hit = true
             if [ hit ]
@@ -1070,7 +1124,7 @@ element europaplay : trinity
 
     func ground [] -> f32
         base : road.track.floor_z[ distance ]
-        if [ road.moon ] return base
+        if [ road.moon || road.mars ] return base
         if [ road.ocean[] ]
             if [ road.breach ] base = min[ base, 0.0 ]
             return base + rift_shelf[ road.track, distance, offset ]
@@ -1118,6 +1172,8 @@ element europaplay : trinity
 
     func view_goal [ slope: vec2f, yaw: f32 ] -> f32
         grade : slope.x*sin[ yaw ] + slope.y*cos[ yaw ]
+        if [ road.mars && launched ]
+            return clamp[ climb/max[ 12, speed ] - 0.16, -0.36, 0.06 ]
         if [ road.breach ]
             cut : road.track.hops[ 0 ]
             span : max[ cut.x - distance, distance - cut.y ]
@@ -1174,27 +1230,57 @@ element europaplay : trinity
     func mine_hop [] -> bool
         return signal_kind == MINE && pulse > 0
 
+    func plasma_below [] -> bool
+        lane : road.track
+        if [ !lane ] return false
+        if [ !lane.coil ] return true
+        bank : road_bank[ lane, distance ]
+        if [ abs[ offset ] >= PLASMA_X*cos[ bank ] ] return false
+        if [ abs[ grid_gap[ lane, distance ] ] <= pad_deck_run[] ]
+            return false
+        for [ item: TrackItem ] in road.items
+            if [ !item.arrows[] ] continue
+            run : (item.launcher[]) ? item.half_run[] : pad_deck_run[]
+            if [ abs[ item.gap[ a ] ] <= run ] return false
+        return true
+
+    func touch_down [ closing: f32 ]
+        airborne = false
+        landed = 0.28
+        if [ on_deck[] && !mine_hop[] ]
+            landing_speed = closing
+            plasma_landing = plasma_below[]
+
     func suspension [ dt: f32, before: f32, slope: vec2f, drive: f32,
         lateral: f32 ]
         target : support[]
         field : road.field[ distance, offset ]
-        if [ road.moon && !field ]
+        if [ (road.moon || road.mars) && !field ]
             airborne = true
             climb -= MOON_GRAVITY*dt
             height_m += climb*dt
+            if [ road.mars ]
+                cut : road.track.next_hop[ distance ]
+                if [ mars_step[ cut ] && distance > cut.x ]
+                    landing : road.height[ cut.y, offset ] + HOVER
+                    if [ climb <= 0 && height_m < landing ]
+                        fall_from[ cut.x - MARS_RUN_IN,
+                            cut.y - distance ]
+                el fall_from[ distance, 32 ]
+                return
             if [ road.hopper ]
                 cut : road.track.next_hop[ distance ]
                 if [ cut.y > 0 && distance > cut.x ]
                     if [ height_m <= HOVER ]
-                        fall_moon[ cut.x - 104, cut.y - distance ]
+                        fall_from[ cut.x - 104, cut.y - distance ]
                     return
                 for [ turn: vec2f ] in road.track.shortcuts
                     if [ distance >= turn.x && distance < turn.x + 70 ]
                         if [ height_m <= HOVER ]
-                            fall_moon[ turn.x - 104, 64 ]
+                            fall_from[ turn.x - 104, 64 ]
                         return
             if [ height_m < -1.52 || abs[ offset ] > RAIL_X + 12 ]
-                fall_moon[ distance, 28 ]
+                fall_from[ distance, 28 ]
             return
         reach : BEAM_Z + BEAM_HALF_Z - HOVER
         release : (field) ? reach : 0.18
@@ -1205,18 +1291,15 @@ element europaplay : trinity
         if [ airborne ]
             grade = vx*slope.x + vy*slope.y
             rate = climb - grade
-            if [ gap <= 0 && rate <= 0 ]
-                airborne = false
-                landed = 0.28
-                if [ on_deck[] && shoulder[] < 0.5 && !mine_hop[] ]
-                    landing_speed = 0.0 - rate
+            if [ !road.mars && gap <= 0 && rate <= 0 ]
+                touch_down[ 0 - rate ]
         el
             grade = (target - before)/dt
             if [ !field ] grade = clamp[ grade, -18, 18 ]
             climb = rate + grade
             gap = height_m - before
         force : 0.0 - GRAVITY
-        if [ road.moon ] force = 0.0 - MOON_GRAVITY
+        if [ road.moon || road.mars ] force = 0.0 - MOON_GRAVITY
         if [ field ]
             if [ !airborne ] force = -110.0*gap - 6.3*rate
             fast : max[ 0.0, -4.0 - rate ]
@@ -1226,6 +1309,13 @@ element europaplay : trinity
         el [ !airborne ] force = -225.0*gap - 21.0*rate
         climb += force*dt
         height_m += climb*dt
+        # Catch the hull before the spring dips below the deck.
+        if [ road.mars && airborne && field && height_m <= target
+            && climb <= grade ]
+            touch_down[ grade - climb ]
+            height_m = target
+            climb = grade
+            rate = 0
         if [ !field && height_m < target - 0.29 ]
             height_m = target - 0.29
             climb = max[ climb, grade ]
@@ -1248,6 +1338,20 @@ element europaplay : trinity
             safe : clamp[ pitch, level - limit, level + limit ]
             if [ safe != pitch ] pitch_rate = 0
             pitch = safe
+        el [ road.track && !airborne ]
+            health -= SURFACE_DAMAGE*dt
+            if [ health <= 0 ]
+                end_slide[]
+                touching = false
+                contact = 0
+                landed = 0
+                pulse = 0
+                if [ road.track.gap_at[ distance ] ]
+                    cut : road.track.next_hop[ distance ]
+                    distance = cut.x - 86
+                recover_lane[]
+                health = FULL_HEALTH
+                retry_s = 1.6
 
     func detonate [ item: TrackItem, axis: vec3f ]
         end_slide[]
@@ -1283,9 +1387,11 @@ element europaplay : trinity
                 signal_kind = hit
                 arrow_pending = hit
                 if [ !item.launcher[] ]
-                    pad_time = PAD_DURATION
+                    # Spiral bursts expire before takeoff.
+                    span : (hit == RED_ARROWS) ? 0.65 : PAD_DURATION
                     extra : arrow_factor[]/car_scale[] - 1
-                    kick[ vx*extra, vy*extra, PAD_DURATION ]
+                    pad_time = span
+                    kick[ vx*extra, vy*extra, span ]
             el [ hit == MINE ]
                 if [ shield ]
                     shield = false
@@ -1346,14 +1452,17 @@ element europaplay : trinity
         retry_s = 1.6
         flag : i64 1
         for [ i: i32 0, i < road.items.count, i += 1 ]
-            if [ road.items[ i ].launcher[] ]
+            item : road.items[ i ]
+            pad : road.mars && abs[ item.y - (cut.x - MARS_LEAD) ] < 1
+            if [ pad || item.launcher[] ]
                 spent = spent & (~(flag << i))
                 break
         distance = cut.x - BREACH_CLIMB + BREACH_RUN_IN
+        if [ road.mars ] distance = cut.x - MARS_LEAD - 50
         offset = 0
         height_m = support[]
         sideways = 0
-        speed = 0
+        speed = (road.mars) ? CRUISE_SPEED : 0.0
         climb = 0
         pitch = 0
         lean = 0
@@ -1409,11 +1518,48 @@ element europaplay : trinity
         speed = sqrt[ vx*vx + vy*vy + climb*climb ]
         height_m = support[]
         launched = false
-        airborne = false
-        landed = 0.28
-        landing_speed = impact/sqrt[ 1 + slope*slope ]
+        touch_down[ impact/sqrt[ 1 + slope*slope ] ]
 
-    func fall_moon [ retry: f32, room: f32 ]
+    func mars_flight [ axis: vec3f, before: f32, dt: f32 ]
+        speed = sqrt[ vx*vx + vy*vy ]
+        if [ !launched ]
+            if [ !airborne ]
+                forward : vx*axis.x + vy*axis.y
+                lift : clamp[ forward*0.22, 0, 28 ]
+                climb += lift + 64*ease_in[ pad_time/2 ]
+            launched = true
+            airborne = true
+            touching = false
+            hop_pending = true
+            end_slide[]
+        z : height_m
+        height_m += (climb - 0.5*GRAVITY*dt)*dt
+        climb -= GRAVITY*dt
+        pitch += (atan2[ climb, max[ speed, 12 ] ] - pitch)*dt*8
+        lean += (-0.18*steer_input - lean)*dt*7
+        if [ climb > 0 ] return
+        lane : road.track
+        yaw : heading - atan2[ axis.x, axis.y ]
+        reach : hull_reach[ yaw, HULL_X ]
+        deck : road.field[ distance, abs[ offset ] + reach ]
+        if [ deck ]
+            target : road.height[ distance, offset ] + HOVER
+            if [ height_m > target ] return
+            if [ z >= before ]
+                touch_down[ 0 - climb ]
+                height_m = target
+                grade = 0
+                climb = 0
+                launched = false
+                return
+        el [ height_m > lane.floor_z[ distance ] - 9 ] return
+        nearest : lane.hops[ 0 ]
+        for [ gap: vec2f ] in lane.hops
+            if [ abs[ gap.y - distance ] < abs[ nearest.y - distance ] ]
+                nearest = gap
+        retry_launch[ nearest ]
+
+    func fall_from [ retry: f32, room: f32 ]
         end_slide[]
         touching = false
         contact = 0
@@ -1422,7 +1568,9 @@ element europaplay : trinity
         fall_s = 1.0/120
         crater_retry = retry
         p : vec3f [ world_x, world_y, height_m ]
-        fall_point = lunar_position[ road.track, distance, p ]
+        fall_point = p
+        if [ road.moon ]
+            fall_point = lunar_position[ road.track, distance, p ]
         climb = min[ 0.0, climb ]
         # Stop short of the landing deck as thrust cuts out.
         scale : min[ 1.0, max[ 0.0, room - 6 ]*1.6/max[ 1.0, speed ] ]
@@ -1441,6 +1589,10 @@ element europaplay : trinity
             p.x += vx*dt
             p.y += vy*dt
             p.z += climb*dt
+            if [ road.mars ]
+                fall_point = p
+                if [ fall_s > 1.24 ] finish_fall[]
+                return
             ground_z : lunar_floor[ road.track, p.x, p.y ]
             if [ p.z <= ground_z + HOVER ]
                 p.z = ground_z
@@ -1454,6 +1606,9 @@ element europaplay : trinity
             return
         impact_s += dt
         if [ impact_s < 1.28 ] return
+        finish_fall[]
+
+    func finish_fall []
         fall_s = 0
         impact_s = 0
         distance = crater_retry
@@ -1517,8 +1672,8 @@ element europaplay : trinity
         flow : clamp[ speed/CRUISE_SPEED, 1, 1.75 ]
         jet_phase += dt*3*(3.3 + 3.2*jet_power[])*flow
         if [ road.ocean[] ] swim_s += dt
-        el [ !road.io && !road.orbit && !road.moon && road.track
-            && road.track.coil ]
+        el [ !road.io && !road.orbit && !road.moon
+            && !road.mars && road.track && road.track.coil ]
             along : distance - road.track.merge
             if [ along > GALLERY_IN - 88 && along < GALLERY_OUT + 88 ]
                 swim_s += dt
@@ -1572,8 +1727,9 @@ element europaplay : trinity
             world_x += vx*travel
             world_y += vy*travel
             # The spiral decks share XY at different depths.
-            location : (road.breach) ? road.project[ world_x,
-                world_y, distance ] : road.locate[ world_x, world_y ]
+            stack : road.breach || road.mars
+            location : (stack) ? road.project[ world_x, world_y,
+                distance ] : road.locate[ world_x, world_y ]
             distance = location.x
             offset = location.y
         if [ road.track ] lower = road.track == road.canyon.cave
@@ -1588,6 +1744,13 @@ element europaplay : trinity
                 return
         flying : launched || (road.breach
             && road.track.gap_at[ distance ])
+        if [ road.mars && !launched ]
+            cut : road.track.next_hop[ from ]
+            if [ mars_step[ cut ] ]
+                if [ distance >= cut.y && height_m < support[] ]
+                    fall_from[ cut.x - MARS_RUN_IN, 0 ]
+                    return
+            el flying = road.track.gap_at[ distance ]
         if [ !flying ]
             if [ road.breach && !airborne ]
                 next : breach_scale[ road.track.hops[ 0 ], distance ]
@@ -1597,6 +1760,7 @@ element europaplay : trinity
             obstacles[ axis ]
             use_items[ axis ]
             speed = sqrt[ vx*vx + vy*vy*metric*metric ]
+        el [ road.mars ] mars_flight[ axis, before, dt ]
         el breach_flight[ from, dt ]
         # The wake travels four metres per 25 metres driven.
         wake_m += speed*dt/6.25
@@ -1616,7 +1780,7 @@ element europaplay : trinity
         if [ !road ]
             road = Course [ classic: old != null, rift: slot == 1,
                 io: io, orbit: orbit, moon: moon, breach: slot == 2,
-                hopper: slot == 6 ]
+                hopper: slot == 6, mars: mars ]
             courses[ slot ] = road
         road.choose[ lower ]
         # A longer straight can move the starting grid.
@@ -1695,6 +1859,7 @@ element europaplay : trinity
             Finished {finished[]}, total {race_time} s
             Best lap this race {race_best} s
             Airborne {airborne}, thrust {thrust}, contact {contact} s
+            Health {health} of {FULL_HEALTH}
             Lower route {lower}, shocks {shocks}, side X {shock_side}
             World X {p.x} m, Y {p.y} m, Z {p.z} m
             Velocity X {vx} m/s, Y {vy} m/s
@@ -1847,6 +2012,26 @@ expect func t_slow_turn [] -> bool
             if [ abs[ angle ] > radians[ 0.5 ] ] return false
         el [ angle < radians[ 5 ] || angle > radians[ 15 ] ]
             return false
+    return true
+
+expect func t_idle_turn [] -> bool
+    game : europaplay [ road: Course [] ]
+    for [ side: i32 -1, side <= 1, side += 2 ]
+        game.reset_run[]
+        game.turn_left = side < 0
+        game.turn_right = side > 0
+        start : game.heading
+        for [ i: i32 0, i < 60, i += 1 ]
+            game.advance[ 1.0/120 ]
+        if [ game.heading != start || game.speed || game.yaw_rate
+            || game.idle_turn[]*side < 0.99 ] return false
+        game.speed = FULL_STEER_KMH/3.6
+        if [ game.idle_turn[] != 0 ] return false
+        game.speed = 0
+        game.release_keys[]
+        for [ i: i32 0, i < 36, i += 1 ]
+            game.advance[ 1.0/120 ]
+        if [ abs[ game.idle_turn[] ] > 0.01 ] return false
     return true
 
 expect func t_turnaround [] -> bool
@@ -2294,13 +2479,13 @@ expect func t_select_car [] -> bool
         && game.car_asset[] == 'hornet'
     game.choice = 4
     game.on_key[ ev ]
-    pink : game.car_slot == ROSEWING && game.choice == 3
+    teal : game.car_slot == ROSEWING && game.choice == ROSE_TEAL
     game.screen_size = vec2f [ 960, 540 ]
     ev.mouse.pos = vec2f [ 480 + 0.75*dock_x[ SCARAB ], 474 ]
     game.on_press[ ev ]
     game.on_release[ ev ]
     yellow : game.car_slot == SCARAB && game.choice == 1
-        && game.paint_for[ ROSEWING ] == 3 && !game.racing
+        && game.paint_for[ ROSEWING ] == ROSE_TEAL && !game.racing
     ev.mouse.pos = vec2f [ 480 + 0.75*dock_x[ HORNET ], 474 ]
     game.on_press[ ev ]
     violet : game.car_slot == HORNET && game.choice == 4
@@ -2321,7 +2506,7 @@ expect func t_select_car [] -> bool
     game.select_car[ SCARAB ]
     game.choice = 6
     game.select_car[ ROSEWING ]
-    return red && green && gold && pink && yellow && violet
+    return red && green && gold && teal && yellow && violet
         && kept && restored
 
 expect func t_camera_cycle [] -> bool
@@ -2883,6 +3068,36 @@ expect func t_jump_momentum [] -> bool
     game.racing = racing
     return ok
 
+expect func t_surface_health [] -> bool
+    game : europaplay [ road: Course [ io: true ] ]
+    for [ side: i32 -1, side <= 1, side += 2 ]
+        game.reset_run[]
+        game.distance = 50
+        game.offset = side*(RAIL_X + 10)
+        game.speed = 6
+        game.place[]
+        game.height_m = game.support[]
+        game.started = true
+        game.laps = 1
+        game.shield = true
+        game.turbo = true
+        for [ i: i32 1, i <= 400, i += 1 ]
+            game.advance[ 1.0/120 ]
+            if [ i < 400 && game.health != 100 - i*0.25 ]
+                log 'Health {game.health} after {i} steps at 120 Hz'
+                return false
+        if [ game.health != FULL_HEALTH || !game.on_deck[]
+            || game.offset || game.laps != 1 || game.elapsed < 3.33
+            || !game.turbo || !game.shield ] return false
+    game.health = 45
+    game.offset = PLASMA_X + 1
+    game.place[]
+    game.height_m = game.support[]
+    game.advance[ 1.0/120 ]
+    if [ game.health != 45 ] return false
+    game.reset_run[]
+    return game.health == FULL_HEALTH
+
 expect func t_surface_jump [] -> bool
     game : europaplay [ road: Course [] ]
     field : IceField [ net: game.road.canyon,
@@ -2915,6 +3130,7 @@ expect func t_surface_jump [] -> bool
             game.started = true
             game.jump[]
             while [ game.airborne && game.elapsed < 2 ]
+                if [ game.health != FULL_HEALTH ] return false
                 game.advance[ 1.0/120 ]
             z : game.height_m - lane.floor_z[ game.distance ]
             ok : game.offset*sign > SHELF_X && z > 1.6
@@ -2938,6 +3154,7 @@ expect func t_surface_jump [] -> bool
     log 'Free drive on ice at track X {game.offset} m, world Z {game.height_m} m'
     return game.offset < -60 && game.shocks == 0
         && game.height_m > 8 && !game.airborne
+        && game.health < FULL_HEALTH
 
 expect func t_field_landing [] -> bool
     game : europaplay [ road: Course [] ]
@@ -3440,7 +3657,8 @@ expect func t_select_track [] -> bool
     game.select_track[ 0 ]
     if [ game.best != 92 || game.road.rift ] return false
     game.select_track[ 1 ]
-    kept : game.best == 70 && game.choice == 3 && game.distance == 0
+    kept : game.best == 70 && game.choice == ROSE_TEAL
+        && game.distance == 0
     game.distance = 680
     game.place[]
     game.started = true

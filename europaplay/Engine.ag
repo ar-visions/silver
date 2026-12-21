@@ -10,6 +10,8 @@ class JetAudio
     intern plasma : AudioClip
     intern metal_strip : AudioClip
     intern landing : AudioClip
+    intern cushion : AudioClip
+    intern cushion_alt : AudioClip
     intern hop : AudioClip
     intern coil : AudioClip
     intern burst : AudioClip
@@ -48,6 +50,8 @@ class JetAudio
         plasma = wav_load[ path 'sounds/Europa-Plasma.wav' ]
         metal_strip = wav_load[ path 'sounds/Europa-Metal.wav' ]
         landing = wav_load[ path 'sounds/Europa-Landing.wav' ]
+        cushion = wav_load[ path 'sounds/Europa-Plasma-Landing.wav' ]
+        cushion_alt = wav_load[ path 'sounds/Europa-Plasma-Alt.wav' ]
         hop = wav_load[ path 'sounds/Europa-Hop.wav' ]
         coil = wav_load[ path 'sounds/Europa-Charge.wav' ]
         burst = wav_load[ path 'sounds/Europa-Arrow.wav' ]
@@ -84,6 +88,8 @@ class JetAudio
         mixer.stop_clip[ mine ]
         mixer.stop_clip[ lava ]
         mixer.stop_clip[ landing ]
+        mixer.stop_clip[ cushion ]
+        mixer.stop_clip[ cushion_alt ]
         mixer.stop_clip[ hop ]
 
     func close []
@@ -125,6 +131,12 @@ class JetAudio
         turn_voice[ rail, 0.59 + 0.51*v + 0.07*turn,
             0.14*motion*turn*sqrt[ metal ], hand ]
 
+    func landing_sound [ game: europaplay ] -> AudioClip
+        if [ !game.plasma_landing ] return landing
+        sound : (game.alternate_plasma) ? cushion_alt : cushion
+        game.alternate_plasma = !game.alternate_plasma
+        return sound
+
     func cues [ game: europaplay, live: bool ]
         if [ game.wall_pending ]
             game.wall_pending = false
@@ -145,11 +157,14 @@ class JetAudio
             weight : min[ game.landing_speed/JUMP_SPEED, 1.32 ]
             game.landing_speed = 0
             impact = 0.46*weight
+            if [ game.plasma_landing ] impact *= 0.8
             if [ live ]
-                mixer.play_p[ landing, false, impact*level,
-                    1.15 - 0.18*weight ]
+                mixer.play_p[ landing_sound[ game ], false,
+                    impact*level, 1.15 - 0.18*weight ]
         mixer.set_gain[ hop, 0.38*level ]
         mixer.set_gain[ landing, impact*level ]
+        mixer.set_gain[ cushion, impact*level ]
+        mixer.set_gain[ cushion_alt, impact*level ]
 
     func arrows [ game: europaplay, live: bool, dt: f32 ]
         hit : 0.40*level
@@ -357,6 +372,20 @@ expect func t_wall_audio [] -> bool
     game.reset_run[]
     return !game.wall_pending
 
+expect func t_landing_sounds [] -> bool
+    game : europaplay [ road: Course [ orbit: true ] ]
+    jet : JetAudio [ landing: AudioClip [], cushion: AudioClip [],
+        cushion_alt: AudioClip [] ]
+    game.reset_run[]
+    game.distance = 122
+    for [ sound: AudioClip ] in vec AudioClip [] [ jet.cushion,
+        jet.landing, jet.cushion_alt, jet.cushion ]
+        game.offset = (sound == jet.landing) ? 15.0 : 0.0
+        game.touch_down[ JUMP_SPEED ]
+        if [ jet.landing_sound[ game ] != sound ] return false
+    game.reset_run[]
+    return !game.alternate_plasma
+
 expect func t_flight_audio [] -> bool
     game : europaplay [ road: Course [ orbit: true ] ]
     racing : game.racing
@@ -379,7 +408,13 @@ expect func t_flight_audio [] -> bool
         for [ i: i32 0, i < 120, i += 1 ]
             game.advance[ 1.0/120 ]
         ok = ok && !game.airborne && game.on_deck[]
-        ok = ok && (game.landing_speed > 0) == (x == 0)
+        ok = ok && game.landing_speed > 0
+        ok = ok && game.plasma_landing == (x == 0)
+    game.offset = 0
+    for [ d: f32 ] in vec f32 [] [ 0, game.road.items[ 0 ].y ]
+        game.distance = d
+        game.touch_down[ JUMP_SPEED ]
+        ok = ok && !game.plasma_landing
     game.reset_run[]
     game.racing = racing
     return ok && !game.hop_pending && game.landing_speed == 0

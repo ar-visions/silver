@@ -227,7 +227,7 @@ expect func t_rear_lift [] -> bool
     return true
 
 func high_eye [ lane: RaceLine, d: f32, eye: vec3f ] -> vec3f
-    if [ lane.moon ] return eye
+    if [ lane.moon || lane.mars ] return eye
     p : lane.point[ d ]
     axis : lane.floor_direction[ d ]
     x : (eye.x - p.x)*axis.y - (eye.y - p.y)*axis.x
@@ -298,6 +298,7 @@ element RaceView
     }
     mutable built : Course
     mutable lamps : TrackLamps
+    mutable mariner : MarinerKit
     mutable scene : Render
     mutable landscape : vec Model
     mutable vistas : vec RaceVista [ COURSES ]
@@ -353,6 +354,7 @@ element RaceView
         glacier.surface[]
         kit : glacier.parts
         lamps = kit.bulbs
+        if [ road.mars ] build_mars[ w, road.track, meshes ]
         if [ road.ocean[] ]
             terrain : rift_ice[ road.track, glacier.mounts ]
             if [ road.rift ]
@@ -383,8 +385,10 @@ element RaceView
             bank = MoonRoad [ vk: cv.vk, name: 'lunar-road' ]
         el bank = RailMount [ vk: cv.vk, name: 'europa-bank' ]
         trim = Roadside [ vk: cv.vk, name: 'europa-trim' ]
+        mode : (road.moon) ? 2 : 1
+        if [ road.mars ] mode = 3
         plasma = Plasma [ vk: cv.vk, name: 'europa-beams',
-            track: vec2f [ (road.moon) ? 2 : 1, 0 ], transparent: true ]
+            track: vec2f [ mode, 0 ], transparent: true ]
         lights.push[ bank ]
         lights.push[ trim ]
         lights.push[ plasma ]
@@ -394,7 +398,7 @@ element RaceView
         frames : Model [ vk: cv.vk, w: w, s: trim,
             id: kit.metal.model[ 'frames' ], cull_none: true,
             blend: BlendState [] ]
-        if [ road.moon ]
+        if [ road.moon || road.mars ]
             landscape.push[ mounts ]
             landscape.push[ frames ]
         el
@@ -464,6 +468,28 @@ element RaceView
                 id: frame, cull_none: true, blend: BlendState [] ]
             meshes.push[ rails.normal ]
             images.push[ rails.mirror ]
+        if [ field.vault ]
+            end : COIL_SPAN/(RIFT_EXIT - RIFT_MOUTH)
+            cave : RiftIce [ vk: cv.vk, name: 'rift-ice',
+                cave_end: end ]
+            bounce : RiftIce [ vk: cv.vk, name: 'rift-ice',
+                cave_end: end ]
+            lights.push[ cave ]
+            reflected.push[ bounce ]
+            shell : Sight []
+            shell.group[ field.vault, field.grid ]
+            tunnel : field.vault.model[ 'coil-cave' ]
+            stone_map : map Au[string] [ 'normal': rock ]
+            shell.normal = Model [ vk: cv.vk, w: w, s: cave,
+                id: tunnel, cull_none: true, samplers: stone_map,
+                blend: BlendState [] ]
+            shell.mirror = Model [ vk: cv.vk, w: w, s: bounce,
+                id: tunnel, cull_none: true, samplers: stone_map,
+                blend: BlendState [] ]
+            sections.push[ shell ]
+            images.push[ shell.mirror ]
+            meshes.push[ shell.normal ]
+            landscape.push[ shell.normal ]
         images.push[ cliffs.mirror ]
         images.push[ Model [ vk: cv.vk, w: w, s: sky,
             samplers: landscape[ 0 ].samplers, cull_none: true ] ]
@@ -548,6 +574,50 @@ element RaceView
         meshes.push[ terrain ]
         landscape.push[ terrain ]
 
+    func build_mars [ w: Window, lane: RaceLine, meshes: vec Model ]
+        rock : MarsRock [ vk: w.vk, name: 'mars-rock' ]
+        lights += rock
+        walls : mars_map[ 'walls' ]
+        strata : Texture [ w: w, vk: w.vk, sampler: walls,
+            mip_levels: 12, anisotropy: 2, linear: true,
+            wrap_u: true, wrap_v: true ]
+        debris : Texture [ w: w, vk: w.vk, sampler: mars_map[ 'talus' ],
+            mip_levels: 11, anisotropy: 2, linear: true,
+            wrap_u: true, wrap_v: true ]
+        terrain : Model [ vk: w.vk, w: w, s: rock, cull_none: true,
+            id: mars_mesh[ lane, walls ].model[ 'chasma' ],
+            blend: BlendState [], samplers: map Au[string] [
+                'color': strata, 'height': debris,
+                'normal': rock_map[ w, true ] ] ]
+        meshes += terrain
+        landscape += terrain
+        mariner = MarinerKit [ lane: lane, lamps: lamps ]
+        mariner.build[]
+        for [ i: i32 0, i < mariner.parts.count, i += 1 ]
+            part : mariner.parts[ i ]
+            if [ !part.stations.count ] continue
+            data : part.frames
+            mounts : Buffer [ vk: w.vk, size: data.count*16,
+                u_storage: true, m_host_visible: true,
+                m_host_coherent: true ]
+            memcpy[ mounts.data, data.origin, mounts.size ]
+            glass : i == DUST_GLASS
+            finish : MarinerPaint [ vk: w.vk, name: 'mariner',
+                transparent: glass ]
+            lights += finish
+            part.paint = finish
+            blend : BlendState []
+            if [ glass ]
+                blend = BlendState [ src: VK_BLEND_FACTOR_ONE,
+                    dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                    src_a: VK_BLEND_FACTOR_ZERO,
+                    dst_a: VK_BLEND_FACTOR_ONE ]
+            part.model = Model [ vk: w.vk, w: w, s: finish,
+                id: part.mesh.model[ 'mariner-{i}' ], cull_none: true,
+                blend: blend, samplers: map Au[string] [
+                    'mounts': mounts ] ]
+            if [ !glass ] meshes += part.model
+
     func build [ cv: Canvas, w: Window, road: Course ]
         net : road.canyon
         built = road
@@ -558,13 +628,14 @@ element RaceView
         signs = null
         domes = null
         plasma = null
+        mariner = null
         trim = null
         sections = vec Sight []
         game : cast europaplay [ w.app_object ]
         if [ game.visibility ] game.visibility.close[]
         visibility = null
         if [ net && net.coil && !road.orbit && !road.breach
-            && !road.moon ]
+            && !road.moon && !road.mars ]
             visibility = Rgnv []
             visibility.open[ cv.vk, road ]
         game.visibility = visibility
@@ -592,7 +663,7 @@ element RaceView
             backdrop.samplers[ 'color' ] = earth
             backdrop.samplers[ 'normal' ] = weather
             backdrop.samplers[ 'height' ] = cities
-        el
+        el [ !road.mars ]
             if [ !belts ]
                 file : path 'textures/jupiter.png'
                 expect file.exists[], 'Run silver --export scenes for Jupiter'
@@ -609,7 +680,7 @@ element RaceView
         beams : IceMesh null
         window : Sight null
         if [ road.ocean[] ] window = Sight []
-        if [ road.ocean[] || road.orbit || road.moon ]
+        if [ road.ocean[] || road.orbit || road.moon || road.mars ]
             beams = build_open[ cv, w, road, meshes, window ]
         el [ net ] beams = build_ice[ cv, w, road, meshes ]
         el
@@ -646,7 +717,7 @@ element RaceView
             dst_a: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             constant: vec4f [ 0, 0, 0, 0.88 ] ]
         arches : vec Model []
-        if [ road.io || road.hopper ]
+        if [ road.io || road.hopper || road.mars ]
             hops : IoHops [ vk: cv.vk, name: 'io-hops' ]
             lights.push[ hops ]
             meshes.push[ Model [ vk: cv.vk, w: w, s: hops,
@@ -712,10 +783,11 @@ element RaceView
                 id: beams.model[ 'plasma' ], cull_none: true,
                 blend: field,
                 samplers: map Au[string] [ 'color': hull.color ] ]
-            if [ !road.moon ] watch[ beams, sheet, false ]
+            if [ !road.moon && !road.mars ]
+                watch[ beams, sheet, false ]
             meshes.push[ sheet ]
             if [ road.items ]
-                if [ !road.orbit && !road.moon ]
+                if [ !road.orbit && !road.moon && !road.mars ]
                     domes = PickupLight [ vk: cv.vk,
                         name: 'europa-pickups' ]
                     lights.push[ domes ]
@@ -728,12 +800,14 @@ element RaceView
                 meshes.push[ Model [ vk: cv.vk, w: w, s: signs,
                     id: item_mesh[ road.items ], cull_none: true,
                     blend: lit ] ]
-        if [ beams && !road.ocean[] && !road.orbit && !road.moon ]
+        if [ beams && !road.ocean[] && !road.orbit
+            && !road.moon && !road.mars ]
             spray = IceSpray [ vk: cv.vk, name: 'europa-spray',
                 transparent: true ]
             lights.push[ spray ]
             meshes.push[ Model [ vk: cv.vk, w: w, s: spray,
                 id: crystals[], cull_none: true, blend: add ] ]
+        if [ road.mars ] meshes += mariner.parts[ DUST_GLASS ].model
         vapour : Model [ vk: cv.vk, w: w, s: jets,
             cull_none: true, blend: BlendState [],
             samplers: map Au[string] [ 'color': hull.color,
@@ -754,7 +828,8 @@ element RaceView
                 transparent: true ]
             lights.push[ blast ]
             meshes.push[ Model [ vk: cv.vk, w: w, s: blast,
-                id: blast_mesh[], cull_none: true, blend: field ] ]
+                id: blast_mesh[ road.io ], cull_none: true,
+                blend: field ] ]
         scale : scene_scale[ pixels, road.classic ]
         scene = Render [ vk: cv.vk, w: w, wscale: scale,
             use_depth: true, tag: 'europa', models: meshes ]
@@ -871,7 +946,8 @@ element RaceView
             for [ item: TrackItem ] in game.road.items
                 if [ !item.arrows[] ] continue
                 gap : item.gap[ game ]
-                gain = max[ gain, item.arrow_gain[ gap ] ]
+                ramp : item.arrow_gain[ gap ]
+                if [ abs[ ramp ] > abs[ gain ] ] gain = ramp
                 if [ item.launcher[] ] gap = item.edge_gap[ gap ]
                 if [ abs[ gap ] < abs[ ahead.w ] ] ahead.w = gap
         jets.along = ahead
@@ -882,15 +958,19 @@ element RaceView
 
     func follow [ game: europaplay ]
         ship.finish = finish_for[ vehicle, game.choice, 0.0 ]
-        ship.steering = jet_turn[ game.yaw_rate, game.speed ]
+        ship.sheen = sheen_for[ vehicle, game.choice ]
+        idle : game.idle_turn[]
+        jet_rate : game.yaw_rate + idle*steering_rate[ game.speed ]
+        ship.steering = jet_turn[ jet_rate, game.speed ]
         nozzle : vec2f [ ship.steering.y/ship.steering.x,
             vehicle.jet_arm[] ]
         if [ game.car_slot == ROSEWING ]
-            ship.hinge = fin_turn[ game.lean, game.pitch ]
+            ship.hinge = fin_turn[ game.lean - 0.25*idle, game.pitch ]
         road : game.road
         d : game.distance
         p : road.point[ d ]
         nose : road.direction[ d, game.offset ]
+        if [ road.mars ] mariner.show[ d ]
         if [ road.orbit ]
             start : floor[ d/RING_GAP ] + ORBIT_RINGS - RING_REACH
             for [ band: OrbitRings ] in rings
@@ -926,9 +1006,16 @@ element RaceView
         if [ road.moon ]
             back -= 1.76
             lift -= 0.26
-        if [ road.hopper ]
+        if [ road.mars ]
+            back -= 1.42 + 0.68*game.zoom
+            lift += 0.36
+            stack : mars_stack[ road.track, d ]
+            back += 3.4*stack
+            lift += 3.1*stack
+            if [ game.launched ] lift += 0.91*ease_in[ rise/20 ]
+        if [ road.hopper || road.mars ]
             cut : road.track.next_hop[ d - 72 ]
-            if [ cut.y > 0 ]
+            if [ cut.y > 0 && (road.hopper || mars_step[ cut ]) ]
                 span : ease_in[ (d - cut.x + 142)/105 ]
                 span *= ease_in[ (cut.y + 72 - d)/72 ]
                 lift += 4.8*span
@@ -980,7 +1067,8 @@ element RaceView
             follow_z = between[ follow_z, game.height_m, circle ]
             axis.z *= 1 - circle
         # Pull in before a cliff can hide the car.
-        if [ road.ice || road.ocean[] || road.orbit || road.moon ]
+        if [ road.ice || road.ocean[] || road.orbit || road.moon
+            || road.mars ]
             car : vec3f [ x, y, follow_z ]
             cross : axis.x*nose.y - axis.y*nose.x
             back = game.rail_view[ cross, back ]
@@ -1074,14 +1162,18 @@ element RaceView
                 shade = ease_in[ (d - RIFT_MOUTH + 16)/48 ]
                 shade *= ease_in[ (RIFT_EXIT + 16 - d)/64 ]
             el [ lane.breach ] shade = ease_in[ (0 - p.z + 9)/71 ]
+            el [ lane.mars ] shade = mars_cover[ lane, d ]
             el [ lane.coil && !lane.orbit && !lane.moon ]
                 along_m : d - lane.merge
                 dark : ease_in[ (along_m - GALLERY_IN + 42)/83 ]
                 dark *= ease_in[ (GALLERY_OUT + 42 - along_m)/83 ]
                 shade = max[ shade, dark ]
+                inset : coil_inset[ lane, d ]
+                shade = max[ shade, ease_in[ (inset + 16)/64 ] ]
             effect = vec4f [ game.shock_side, shade, 1.0, rush ]
             if [ road.io ] effect.z = 0.5
             if [ road.moon ] effect.z = 1.25
+            if [ road.mars ] effect.z = 1.5
             if [ road.ocean[] ] effect.z = 2
             if [ road.orbit ] effect.z = 3
             near : 1.0 - ease_in[ (rise - 0.12)/1.85 ]
@@ -1175,6 +1267,7 @@ element RaceView
         aspect : bounds.w / bounds.h
         angle : (road.track) ? 1.02 : 0.92
         far : (road.moon) ? MOON_FAR : FAR_M
+        if [ road.mars ] far = MARS_FAR
         lens : mat4f.perspective[ angle + game.zoom * 0.135, aspect,
             0.08, far ]
         lens.m[ 5 ] = 0.0 - lens.m[ 5 ]
@@ -1237,6 +1330,7 @@ element RaceView
         below : view
         if [ mirror ]
             reflection.finish = ship.finish
+            reflection.sheen = ship.sheen
             reflection.hinge = ship.hinge
             reflection.steering = ship.steering
             reflection.drift = ship.drift
@@ -1343,7 +1437,8 @@ element RaceView
         shine.add_stop[ 0.3, 0x15ffffff ]
         shine.add_stop[ 0.6, 0x00100202 ]
         shine.add_stop[ 1.0, 0x68100202 ]
-        for [ i: i32 0, i < FINISHES, i += 1 ]
+        count : finish_count[ game.car_slot ]
+        for [ i: i32 0, i < count, i += 1 ]
             x : (PAINT_LEFT + (i+0.5)*PAINT_STEP)*u
             chosen : game.choice == i
             if [ chosen ]
@@ -1352,8 +1447,17 @@ element RaceView
             cv.fill_color[ '#07111e' ]
             tile[ cv, x, y, 23*u, 19*u ]
             coat : finish_for[ vehicle, i, 1 ]
-            cv.fill_color[ rgba [ r: coat.x, g: coat.y, b: coat.z,
-                a: 1.0 ] ]
+            sheen : sheen_for[ vehicle, i ]
+            if [ sheen.w > 0 ]
+                pair : linear_gradient[ x - 10*u, y, x + 17*u, y ]
+                pair.add_stop[ 0, swatch_ink[ coat ] ]
+                if [ i == IRIDESCENT ]
+                    pair.add_stop[ 0.52, 0xffa51c56 ]
+                pair.add_stop[ 1, swatch_ink[ sheen ] ]
+                cv.set_fill_gradient[ pair ]
+            el
+                cv.fill_color[ rgba [ r: coat.x, g: coat.y,
+                    b: coat.z, a: 1.0 ] ]
             tile[ cv, x, y, 21*u, 17*u ]
             cv.set_fill_gradient[ shine ]
             tile[ cv, x, y, 21*u, 17*u ]
@@ -1388,6 +1492,7 @@ element RaceView
         width : TRACK_WIDTH*u
         accent : rgba [ '#70e9ff' ]
         if [ game.io ] accent = rgba [ '#ffb144' ]
+        if [ game.mars ] accent = rgba [ '#ff925c' ]
         if [ game.orbit ] accent = rgba [ '#66bcff' ]
         cv.save[]
         palette[ cv, game, u, accent ]
@@ -1403,8 +1508,12 @@ element RaceView
         option[ cv, 'JUPITER', x + 2*tab, 42*u, tab, game.orbit,
             accent ]
         option[ cv, 'MOON', x + 3*tab, 42*u, tab, game.moon, accent ]
+        option[ cv, 'MARS', x + 4*tab, 42*u, tab, game.mars, accent ]
         words[ cv, 'TRACK', x - 22*u, 106*u, 19*u, 1, accent ]
-        if [ game.moon ]
+        if [ game.mars ]
+            option[ cv, 'VALLES MARINERIS', x, 104*u, 3*width, true,
+                accent ]
+        el [ game.moon ]
             half : 1.5*width
             option[ cv, '1  EARTHRISE', x, 104*u, half, !game.hopper,
                 accent ]
@@ -1427,6 +1536,7 @@ element RaceView
         if [ game.orbit ] note = '400 KM ABOVE THE CLOUDS'
         if [ game.moon ] note = 'CRATER RIM   /   TWO INVERSIONS'
         if [ game.road.hopper ] note = '6 CRATER JUMPS  /  2 SHORTCUTS'
+        if [ game.mars ] note = 'SPIRAL   /   2 LEAPS   /   4 DROPS'
         length : i32 [ game.road.metres + 0.5 ]
         words[ cv, '{length} M     {note}', x + 3*width, 155*u,
             18*u, 1, '#e3f3ff' ]
@@ -1444,6 +1554,8 @@ element RaceView
         cv.save[]
         title : 'ORION    /    EUROPA'
         if [ game.road.io ] title = 'ORION    /    IO    /    CALDERA'
+        el [ game.road.mars ]
+            title = 'ORION    /    MARS    /    VALLES MARINERIS'
         el [ game.road.hopper ]
             title = 'ORION    /    MOON    /    MOON HOPPER'
         el [ game.road.moon ]
@@ -1456,6 +1568,7 @@ element RaceView
             title = '{title}    /    COIL'
         shade : f32 0
         if [ game.finished[] ] shade = 1
+        el [ game.road.mars ] shade = 0.48
         el [ game.road.breach ]
             shade = ease_in[ (game.height_m + 180)/95 ]
         if [ shade > 0 ]
@@ -1502,6 +1615,10 @@ element RaceView
             d : game.distance
             route : 'RETURN'
             if [ lane.orbit ] route = orbit_stage[ d ]
+            el [ lane.mars ]
+                route = mars_stage[ lane, d ]
+                if [ game.retry_s > 0 ] route = 'MISSED    /    RETRY'
+                if [ game.fall_s > 0 ] route = 'OFF TRACK'
             el [ lane.moon ]
                 route = (lane.shortcuts) ? hopper_stage[ lane, d ]
                     : moon_stage[ d ]
@@ -1539,6 +1656,8 @@ element RaceView
                     if [ d >= lane.landing ] route = 'ICE CAVERN'
             el [ gallery[ lane, d ] ]
                 route = 'GLASS TUNNEL'
+            el [ coil_inset[ lane, d ] >= 0 ]
+                route = 'ICE CAVE'
             el [ abs[ game.offset ] > RAIL_X ]
                 route = 'OPEN ICE    SPACE TO JUMP'
             el [ lane.plain[ d ] == 1 && !game.airborne ]
@@ -1551,6 +1670,9 @@ element RaceView
                     route = (game.lower) ? 'LAVA TUBE' : 'CALDERA RIM'
                 el [ gallery[ lane, d ] ] route = 'STAR VAULT'
                 el route = 'SULPHUR PLAIN'
+            if [ game.retry_s > 0 && !lane.moon && !lane.breach
+                && !lane.mars ]
+                route = 'BACK ON TRACK    /    HEALTH RESTORED'
             if [ game.contact > 0 ] route = 'PLASMA SHOCK'
             words[ cv, route, x, 93*u, 19*u, 0, '#aff4ff' ]
         cue_y : (game.pulse > 0) ? 164*u : 128*u
@@ -1564,13 +1686,15 @@ element RaceView
                     hint = 'STRAIGHT ACROSS    /    SPACE NOW'
                     if [ game.speed < 88 ] hint = 'FOLLOW THE BEND'
                 words[ cv, hint, x, cue_y, 23*u, 0, '#70e9ff' ]
-        if [ game.road.io || game.road.hopper ]
-            cut : game.road.track.next_hop[ game.distance ]
+        if [ game.road.io || game.road.hopper || game.road.mars ]
+            lane : game.road.track
+            cut : lane.next_hop[ game.distance ]
+            key_hop : !lane.mars || mars_step[ cut ]
             room : cut.x - game.distance
             if [ game.lava_s > 0 ]
                 words[ cv, 'LAVA    /    RETRYING JUMP', mid, 86*u,
                     32*u, 0.5, '#ff9253' ]
-            el [ cut.y > 0 && room < 135 && !game.airborne ]
+            el [ key_hop && cut.y > 0 && room < 135 && !game.airborne ]
                 metres : i32 [ ceil[ room ] ]
                 hint : 'LAVA GAP    {metres} m    /    SPACE TO JUMP'
                 size : 23.0
@@ -1580,16 +1704,23 @@ element RaceView
                     hint = 'CRATER    {metres} m    /    SPACE TO JUMP'
                     lead = 0.48
                     range *= 1.44
+                if [ lane.mars ]
+                    hint = 'SPACE TO JUMP'
+                    rise : lane.floor_z[ cut.y ] - lane.floor_z[ cut.x ]
+                    v : JUMP_SPEED - MOON_GRAVITY/120
+                    end : sqrt[ v*v - 2*MOON_GRAVITY*rise ]
+                    range *= (v + end)/MOON_GRAVITY
                 if [ room < game.speed*lead ]
                     hint = 'SPACE    /    JUMP NOW'
                     size = 34
                 if [ room < 40 && cut.y - game.distance > range ]
                     hint = 'GAIN SPEED    /    SPACE TO JUMP'
-                if [ game.road.hopper ]
+                if [ game.road.hopper || lane.mars ]
                     words[ cv, hint, x, cue_y, size*u, 0, '#ffda62' ]
                 el words[ cv, hint, mid, 86*u, size*u, 0.5, '#ffda62' ]
         purple : game.signal_kind == PURPLE_ARROWS
         violet : rgba [ '#d79aff' ]
+        scarlet : rgba [ '#ff4146' ]
         if [ game.pulse > 0 ]
             hit : game.signal_kind
             note : 'SPEED BOOST'
@@ -1598,6 +1729,7 @@ element RaceView
                 note = 'PURPLE BOOST'
                 if [ game.road.breach ] note = 'SUPER BOOST'
                 hue = violet
+            el [ hit == RED_ARROWS ] hue = scarlet
             el [ hit == MINE ]
                 note = 'MINE    -40% SPEED'
                 hue = rgba [ '#ff785e' ]
@@ -1608,6 +1740,20 @@ element RaceView
                 note = (hit == SHIELD) ? 'SHIELD READY' : 'MINE BLOCKED'
                 hue = rgba [ '#82f7ff' ]
             words[ cv, note, x, 128*u, 24*u, 0, hue ]
+        if [ game.health < FULL_HEALTH ]
+            level : game.health/FULL_HEALTH
+            left : i32 [ ceil[ game.health ] ]
+            hue : rgba [ '#7eedff' ]
+            if [ !game.airborne && !game.on_deck[] ]
+                hue = rgba [ '#ffb34d' ]
+            if [ level <= 0.3 ] hue = rgba [ '#ff5064' ]
+            top : y - 101*u
+            if [ game.shield || game.turbo ] top -= 39*u
+            bar[ cv, x, top - 15*u, 175*u, 37*u, '#080b20cc' ]
+            words[ cv, 'HEALTH', x + 8*u, top, 19*u, 0, hue ]
+            words[ cv, '{left}%', x + 167*u, top, 19*u, 1, hue ]
+            bar[ cv, x, top + 17*u, 175*u, 5*u, '#565c77' ]
+            bar[ cv, x, top + 17*u, 175*u*level, 5*u, hue ]
         if [ game.shield ]
             words[ cv, 'SHIELD', x, y - 98*u, 21*u, 0, '#82f7ff' ]
         if [ game.turbo ]
@@ -1635,6 +1781,8 @@ element RaceView
             tint : rgba [ '#ffbc59' ]
             if [ lane_power || (purple && game.pad_time > 0) ]
                 tint = violet
+            if [ game.signal_kind == RED_ARROWS && game.pad_time > 0 ]
+                tint = scarlet
             if [ charging ] tint = rgba [ '#59faff' ]
             amount : (lane_power) ? 1.0 : game.boost/game.boost_span
             if [ charging ] amount = game.charge/FULL_SLIDE
@@ -1682,10 +1830,14 @@ element RaceView
         if [ road.hopper ]
             eye = vec3f [ -1416, -1106, 46 ]
             at = vec3f [ -1395, -800, 40 ]
+        if [ road.mars ]
+            eye = vec3f [ -654, -652, 91 ]
+            at = vec3f [ -394, -315, 111 ]
         if [ road.breach ] at.z = eye.z + 16
         up : vec3f [ 0, 0, 1 ]
         view : mat4f.look_at[ eye, at, up ]
         far : (road.moon) ? MOON_FAR : FAR_M
+        if [ road.mars ] far = MARS_FAR
         lens : mat4f.perspective[ 1.06, bounds.w/bounds.h, 0.08, far ]
         lens.m[ 5 ] = 0.0 - lens.m[ 5 ]
         if [ vista.cliffs ] vista.cliffs.aim[ view, view, lens ]
@@ -1706,6 +1858,7 @@ element RaceView
             if [ road.classic ] lit.strike.z = 0
             if [ road.io ] lit.strike.z = 0.5
             if [ road.moon ] lit.strike.z = 1.25
+            if [ road.mars ] lit.strike.z = 1.5
             if [ road.ocean[] ] lit.strike.z = 2
             if [ road.breach ] lit.strike.y = 1
             if [ road.breach && lit inherits RiftIce ]
@@ -1741,7 +1894,8 @@ element RaceView
             vista = RaceVista [ target: scene, models: landscape ]
             if [ game.road.breach ] vista.shoal = cast RiftSea [ water ]
             if [ game.road.track && game.road.track.coil
-                && !game.road.orbit && !game.road.moon ]
+                && !game.road.orbit && !game.road.moon
+                && !game.road.mars ]
                 vista.cliffs = sections[ 0 ]
             vistas[ slot ] = vista
         pixels : screen_pixels[ w ]

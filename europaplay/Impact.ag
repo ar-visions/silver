@@ -1,9 +1,21 @@
 extend europaplay
 
-func blast_mesh [] -> GltfModel
+func lava_crown [ mesh: IceMesh ]
+    slices : i32 240
+    rows : i32 9
+    for [ i: i32 0, i <= slices, i += 1 ]
+        angle : (i % slices)*6.283185/slices
+        seed : vec3f [ 5, cos[ angle ], sin[ angle ] ]
+        for [ y: i32 0, y < rows, y += 1 ]
+            k : mesh.vertex[ seed, angle, y*1.0/(rows - 1) ]
+            if [ i && y ]
+                mesh.quad[ k - rows - 1, k - 1, k, k - rows ]
+
+func blast_mesh [ lava: bool ] -> GltfModel
     cloud : IceMesh []
     counts : vec i32 [] [ 112, 44, 1, 94, 640 ]
     for [ layer: i32 0, layer < counts.count, layer += 1 ]
+        if [ lava && layer == 3 ] lava_crown[ cloud ]
         for [ i: i32 0, i < counts[ layer ], i += 1 ]
             seed : vec3f [ layer, i, chip[ i + layer*53 ] ]
             k : cloud.vertex[ seed, -1, -1 ]
@@ -31,6 +43,24 @@ ImpactLight ImpactBurst
         }
         uv=a_uv;
         float k=a_pos.x;
+        if (k==5.) {
+            float a=uv.x, h=uv.y;
+            vec2 dir=a_pos.yz;
+            float swell=sin(7.*a+.6)+.55*sin(11.*a);
+            float tip=.5+.5*sin(15.*a+.96*swell);
+            float speed=13.+3.3*swell+8.4*tip*tip;
+            float crest=max(0.,t*(speed-30.*t));
+            float lip=h*(.45+.55*h);
+            float reach=t*(5.3+.94*swell+5.7*lip);
+            float radius=1.16+reach+.26*sin(29.*a-5.*h)*h;
+            radius+=.38*sin(4.*h+3.*a)*lip;
+            vec3 p=ubo.impact.xyz+vec3(dir*radius,h*crest-.04);
+            gl_Position=ubo.proj*ubo.view*vec4(p,1.);
+            float fade=smoothstep(0.,1.12,crest);
+            part=vec3(k,h,fade*(1.-smoothstep(.46,.71,t)));
+            uv=dir;
+            return;
+        }
         float r=a_pos.z;
         float f=fract(a_pos.y*.618034+17.71*r);
         float g=fract(r*137.57);
@@ -69,20 +99,22 @@ ImpactLight ImpactBurst
                 vel.xy*=.72;
                 size*=.68;
             } else if (k==2.) {
-                size*=.74;
-                fade*=exp(-4.*t);
+                size*=.59;
+                fade*=exp(-8.*t);
             } else if (k==3.) {
-                vel=vec3(dir*(4.+8.*f),6.+14.*r);
-                size=.055+.19*g;
+                vel=vec3(dir*(7.+12.*f),9.+16.*r);
+                gravity=52.;
+                size=.076+.24*g;
             } else {
                 // Drops in a stream share one direction.
                 float jet=floor(a_pos.y/32.);
-                float angle=jet*2.39996+.11*(g-.5);
+                float angle=jet*2.39996+.19*(g-.5);
                 float rise=fract(jet*.618034+.17);
                 vec2 outflow=vec2(cos(angle),sin(angle));
-                vel=vec3(outflow*(5.+6.*g),10.+11.*rise);
-                vel*=.44+.63*f;
-                size=.035+.09*r*r;
+                vel=vec3(outflow*(11.+6.*g),14.+13.*rise);
+                vel*=.51+.54*f;
+                gravity=54.;
+                size=.028+.088*r*r;
             }
         }
         vec3 p=ubo.impact.xyz+vel*t;
@@ -99,7 +131,8 @@ ImpactLight ImpactBurst
             vel.z-=gravity*t;
             vec2 v=(ubo.view*vec4(vel,0.)).xy;
             unit=normalize(v+vec2(.001));
-            span.x+=length(v)*min(.034,t)*(.45+g);
+            float shutter=lava ? .014 : .034;
+            span.x+=length(v)*min(shutter,t)*(.45+g);
         }
         eye.xy+=mat2(unit,vec2(-unit.y,unit.x))*(uv*span);
         gl_Position=ubo.proj*eye;
@@ -110,6 +143,20 @@ ImpactLight ImpactBurst
         float t=ubo.impact.w;
         float k=part.x;
         float r=part.y;
+        if (k>4.5) {
+            float v=noise(uv*9.+r*2.1-t*3.);
+            float seam=noise(uv*26.-r*3.8+t+v);
+            float lip=r+.16*(seam-.5);
+            float edge=smoothstep(.88,.99,lip);
+            float heat=clamp(.67*v+.53*seam+.31-.89*t,0.,1.);
+            vec3 c=mix(vec3(.082,.004,.003),vec3(1.84,.14,.002),
+                smoothstep(.31,.86,heat));
+            c+=vec3(1.8,.84,.09)*(edge+pow(heat,7.));
+            float alpha=part.z*smoothstep(0.,.14,r);
+            alpha*=1.-smoothstep(.98,1.04,lip);
+            fragColor=vec4(c*alpha,alpha);
+            return;
+        }
         float d=length(uv);
         if (d>1. || part.z<=0.) discard;
         float alpha=part.z;
@@ -145,10 +192,10 @@ ImpactLight ImpactBurst
             alpha*=exp(-4.*d)+spike;
             c=lava ? vec3(6.,2.6,.44) : vec3(3.1,5.2,8.);
         } else if (lava) {
-            float heat=clamp(1.14+.35*r-.51*d-.77*t,0.,1.);
-            c=mix(vec3(.35,.015,.004),vec3(3.,.36,.01),heat);
-            c+=vec3(1.9,1.26,.29)*smoothstep(.48,.99,heat);
-            alpha*=1.-smoothstep(.58,1.,d);
+            float heat=clamp(1.+.45*r-.75*d-.82*t,0.,1.);
+            c=mix(vec3(.12,.005,.002),vec3(2.2,.18,.004),heat);
+            c+=vec3(1.9,1.4,.22)*smoothstep(.55,.99,heat);
+            alpha*=1.-smoothstep(.76,1.,d);
         } else if (k<3.5) {
             if (uv.y<uv.x*.7-.58) discard;
             c=mix(vec3(.045,.058,.085),vec3(.49,.63,.87),r);

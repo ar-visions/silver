@@ -52,9 +52,29 @@ left flora's old code in place, and it printed garbage still).
 
 ---
 
-## Rule #1b — NEVER perform git operations
+## Rule #1b — NEVER perform any Git operation
 
-DO NOT run `git checkout`, `git reset`, `git restore`, `git clean`, or any other git command that modifies or discards file contents. These operations destroy work irreversibly. The only git commands permitted are read-only: `git status`, `git diff`, `git log`, `git blame`. If asked to "revert" something, edit the file directly — never use git to do it.
+Never run Git, even to read information. This includes `git status`,
+`git diff`, `git log` and `git blame`. Only the user operates Git.
+Never perform Git operations through scripts, tools or background
+tasks. Never change `.git` directly. Never create or enable automatic
+checkpoints, snapshots or captures in Git, including anything under
+`refs/codex/`.
+
+Compare file contents directly to show edits. Undo edits directly in
+the affected files. If you discover an automatic Git write, tell the
+user immediately. Never claim it is disabled without verification.
+
+### Incident — December 20, 2026
+
+A checkpoint under `refs/codex/turn-diffs/checkpoints/` contained
+41 zero bytes. Git reported a bad object and blocked the user's
+pull. The local commit `a1bf0bf6` was intact. The same history check
+passed when that one checkpoint was excluded. The cause of the zero
+bytes was never established.
+
+I missed the automatic checkpoint writes and promised more than I
+could verify. I am responsible for respecting this rule.
 
 ---
 

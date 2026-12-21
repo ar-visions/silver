@@ -301,5 +301,6 @@ RaceLight ItemLight
         else discard;
         if (info.y>.5 && info.y<2.5)
             c*=1.-smoothstep(.85,1.,length(uv));
+        if (info.y<1.5 || info.y>2.5) c=dust_layer(c,world);
         fragColor=c*info.w;
     }

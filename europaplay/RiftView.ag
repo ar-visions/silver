@@ -240,12 +240,20 @@ func rift_scallop [ phase: f32, t: f32 ] -> f32
     cusp : sqrt[ 0.014 + fold*fold ]
     return 2.05 + 0.92*sin[ a ] + 0.58*cos[ b ] + 1.34*cusp
 
+# The flared ends meet the glacier inside each mouth.
+COIL_LIP : f32 [ 18 ]
+COIL_SPAN : f32 [ COIL_MOUTH - COIL_EXIT - 2*COIL_LIP ]
+
 func rift_cave [ mesh: IceMesh, lane: RaceLine ]
     span : RIFT_EXIT - RIFT_MOUTH
     start : RIFT_MOUTH
+    coil : coil_cave[ lane ]
     if [ lane.breach ]
         start = lane.hops[ 0 ].y
         span = lane.metres - BREACH_GAP
+    el [ coil ]
+        start = lane.metres - COIL_MOUTH + COIL_LIP
+        span = COIL_SPAN
     rows : i32 [ ceil[ span/VAULT_PITCH ] ]
     steps : VAULT_STEPS
     columns : steps + 1
@@ -260,9 +268,14 @@ func rift_cave [ mesh: IceMesh, lane: RaceLine ]
         v : lane.floor_direction[ d ]
         bank : lane.profile[ d ]
         portal : 1 - ease_in[ inset/29 ]
-        into : ocean_inset[ lane, d ]
-        tube : ease_in[ (into + 64)/55 ]
-        gap : ice_opening[ lane, d ]
+        into : f32 0
+        tube : f32 0
+        gap : vec2f []
+        if [ !coil ]
+            into = ocean_inset[ lane, d ]
+            tube = ease_in[ (into + 64)/55 ]
+            gap = ice_opening[ lane, d ]
+        spread : (coil) ? 0.24 : 0.62
         open : f32 0
         if [ lane.breach ]
             depth : 0 - p.z - BREACH_DEPTH
@@ -296,8 +309,10 @@ func rift_cave [ mesh: IceMesh, lane: RaceLine ]
             r += rough*(grit - 0.5)*(0.37 + 0.39*(1 - tube))
             depth : ease_in[ (reach - 45)/15.0 ]*trench
             r += depth*depth*(13 + 4*swell + 1.5*grit)
-            r += portal*(45 + 4*grit + 6*sin[ 5*t ] + 5*cos[ 9*t ])
-            across_x : x + r*sin[ t - angle ]*(1 + portal*0.62)
+            flare : 45 + 4*grit + 6*sin[ 5*t ] + 5*cos[ 9*t ]
+            if [ coil ] flare = 21 + 2*grit + sin[ 5*t ]
+            r += portal*flare
+            across_x : x + r*sin[ t - angle ]*(1 + portal*spread)
             h : z + r*cos[ t - angle ]
             q : across[ p, v, across_x, h ]
             if [ lane.rift ] q = rift_world[ q ]
@@ -337,9 +352,8 @@ func rift_deck [ lane: RaceLine, mesh: IceMesh, start: f32,
                 mesh.quad[ k - 36, k - 34, k, k - 2 ]
                 mesh.quad[ k - 35, k - 1, k+1, k - 33 ]
     cuts : road_section[]
-    deck_end[ mesh, lane, start, 1, cuts, mesh, first, 16, false ]
-    deck_end[ mesh, lane, end, -1, cuts, mesh, first + 34*rows, 16,
-        false ]
+    deck_end[ mesh, lane, start, 1, cuts, mesh, first, 16, 0 ]
+    deck_end[ mesh, lane, end, -1, cuts, mesh, first + 34*rows, 16, 0 ]
 
 expect func t_rift_deck [] -> bool
     net : Canyon [ rift: true ]

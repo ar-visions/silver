@@ -34,6 +34,7 @@ func ocean_inset [ lane: RaceLine, d: f32 ] -> f32
     return min[ d - tube_start[], RIFT_BACK - d ]
 
 func gallery [ lane: RaceLine, d: f32 ] -> bool
+    if [ lane.mars ] return mars_cover[ lane, d ] > 0.5
     if [ lane.orbit || lane.moon ] return false
     if [ lane.breach ] return ocean_inset[ lane, d ] >= 0
     if [ lane.rift ] return d >= tube_start[] && d < RIFT_BACK
@@ -103,7 +104,9 @@ func bay_span [ net: Canyon, lane: RaceLine, from: f32, to: f32,
 
 func low_curb [ net: Canyon, route: RaceLine, at: f32,
     hand: f32 ] -> bool
-    if [ !route.coil || route.orbit || route.breach ] return false
+    if [ route.mars ] return mars_open[ route, at, hand ]
+    if [ !route.coil || route.orbit || route.breach ]
+        return false
     lane : route
     d : at
     start : f32 0
@@ -148,6 +151,7 @@ func low_curb [ net: Canyon, route: RaceLine, at: f32,
 
 func decking [ net: Canyon, lane: RaceLine, d: f32,
     side: f32, bend: f32 ] -> i32
+    if [ lane.mars ] return TAPER
     if [ lane.moon ] return moon_decking[ d, side, bend ]
     if [ lane.orbit ]
         return (side*bend > 0) ? TURN_DECK : LIGHT_TILE

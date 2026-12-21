@@ -215,8 +215,8 @@ func road_section [] -> vec vec2f
 
 # Sweep the same steel and lens across an exposed end.
 func deck_end [ metal: IceMesh, lane: RaceLine, d: f32, way: f32,
-    cuts: vec vec2f, slab: IceMesh, first: i32, cols: i32, lit: bool ]
-    cue : vec2f [ 0, (lit) ? 1.0 : 0.0 ]
+    cuts: vec vec2f, slab: IceMesh, first: i32, cols: i32, gain: f32 ]
+    cue : vec2f [ 0, gain ]
     p : lane.point[ d ]
     p.z = lane.floor_z[ d ]
     v : lane.floor_direction[ d ]
@@ -531,7 +531,7 @@ class Glacier
             if [ row.pad == -1 && abs[ gap ] <= limit - PAD_RUN ]
                 row.pad = i
             gain : item.arrow_gain[ d - item.y ]
-            if [ gain <= row.approach ] continue
+            if [ abs[ gain ] <= abs[ row.approach ] ] continue
             row.centre = item.x
             row.scale = (item.launcher[]) ? 0.0 : 1.0/item.half_span[]
             row.approach = gain
@@ -557,6 +557,7 @@ class Glacier
         face : i32 17
         if [ id >= 0 && items[ id ].kind == PURPLE_ARROWS ] face = 19
         if [ id >= 0 && items[ id ].launcher[] ] face = 21
+        if [ id >= 0 && items[ id ].kind == RED_ARROWS ] face = 25
         top : vec3f [ face, side, id ]
         base : vec3f [ face + 1, side, id ]
         y : deck_gap[ lane, d, id ]
@@ -587,8 +588,11 @@ class Glacier
                 mesh.quad[ j - 2, j, k, k - 2 ]
                 mesh.quad[ j - 1, k - 1, k+1, j+1 ]
         if [ way != 0 ]
+            glow : f32 0
+            if [ id >= 0 && way > 0 ]
+                glow = items[ id ].arrow_gain[ -1 ]
             deck_end[ mounts, lane, at, way, cuts, mesh, first, 34,
-                id >= 0 && way > 0 ]
+                glow ]
         return first
 
     func sheet [ lane: RaceLine, start: f32, end: f32,
@@ -604,11 +608,12 @@ class Glacier
         slab : i32 -1
         half : (end - start)/(2*count)
         cuts : road_section[]
+        if [ lane.mars ] cuts = mars_section[ cuts ]
         panel_l : i32 -1
         panel_r : i32 -1
         prev_l : i32 0
         prev_r : i32 0
-        if [ lane.coil ]
+        if [ lane.coil && !lane.mars ]
             parts.bays[ lane, start, end, -1, split ]
             parts.bays[ lane, start, end, 1, split ]
         for [ i: i32 0, i <= count, i += 1 ]
@@ -689,6 +694,7 @@ class Glacier
             if [ lane.moon ]
                 moon_fold[ mounts, lane, d, first ]
                 continue
+            if [ lane.mars ] continue
             support : !lane.orbit && d >= station && i < count
             if [ support ] station += spacing
             if [ support && outside ]
@@ -1082,7 +1088,7 @@ expect func t_arrow_light [] -> bool
     for [ route: i32 0, route < COURSES, route += 1 ]
         road : Course [ rift: route == 1, breach: route == 2,
             io: route == 3, orbit: route == 4, moon: route == 5,
-            hopper: route == 6 ]
+            hopper: route == 6, mars: route == 7 ]
         if [ !road.items ] continue
         ice : Glacier [ net: road.canyon, items: road.items ]
         for [ item: TrackItem ] in road.items
@@ -1093,18 +1099,28 @@ expect func t_arrow_light [] -> bool
             peak : ice.nearby_deck[ lane, edge ]
             if [ peak.pad < 0 || road.items[ peak.pad ] != item ]
                 return false
-            if [ peak.centre != item.x || peak.approach != 1 ]
+            sign : (item.kind == RED_ARROWS) ? -1.0 : 1.0
+            if [ peak.centre != item.x || peak.approach != sign ]
                 return false
             if [ (peak.scale == 0) != item.launcher[] ] return false
-            if [ edge > PLASMA_LEAD_M ]
-                start : ice.nearby_deck[ lane, edge - PLASMA_LEAD_M ]
-                mid : ice.nearby_deck[ lane, edge - PLASMA_LEAD_M/2 ]
-                if [ start.approach > 0.001
-                    || abs[ mid.approach - 0.5 ] > 0.001 ] return false
+            span : PLASMA_LEAD_M
+            for [ prev: TrackItem ] in road.items
+                if [ prev.lane != lane || !prev.arrows[] ] continue
+                if [ prev.y >= item.y ] continue
+                tail : (prev.launcher[]) ? prev.half_run[]
+                    : pad_deck_run[]
+                span = min[ span, edge - prev.y - tail ]
+            if [ span <= 0 ] return false
+            if [ edge > span ]
+                start : ice.nearby_deck[ lane, edge - span ]
+                mid : ice.nearby_deck[ lane, edge - span/2 ]
+                if [ abs[ start.approach ] > 0.001 ] return false
+                if [ abs[ mid.approach - sign*0.5 ] > 0.001 ]
+                    return false
             exit_row : ice.nearby_deck[ lane, item.y + run ]
             if [ exit_row.approach != 0 ] return false
             total += 1
-    log 'Plasma checked at {total} speed arrows over {PLASMA_LEAD_M} m along track Y'
+    log 'Plasma checked at {total} speed arrows over up to {PLASMA_LEAD_M} m along track Y'
     return total > 0
 
 expect func t_boost_decks [] -> bool

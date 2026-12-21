@@ -6,6 +6,7 @@ SHIELD : i32 [ 3 ]
 TURBO : i32 [ 4 ]
 BLOCKED : i32 [ 5 ]
 PURPLE_ARROWS : i32 [ 6 ]
+RED_ARROWS : i32 [ 7 ]
 PURPLE_FACTOR : f32 [ 2.0 ]
 PAD_HALF : f32 [ 3.8 ]
 PAD_RUN : f32 [ 8.0 ]
@@ -20,6 +21,7 @@ class TrackItem
 
     func arrows [] -> bool
         return kind == ARROWS || kind == PURPLE_ARROWS
+            || kind == RED_ARROWS
 
     func launcher [] -> bool
         return lane.breach && kind == PURPLE_ARROWS
@@ -34,11 +36,15 @@ class TrackItem
     func edge_gap [ along: f32 ] -> f32
         return along - clamp[ along, 0 - half_run[], half_run[] ]
 
+    # Negative gain carries red through the plasma mesh.
     func arrow_gain [ along: f32 ] -> f32
         if [ along >= 0 ] return 0
         lead : 0.0 - along - pad_deck_run[]
         if [ launcher[] ] lead = 0.0 - edge_gap[ along ]
-        return 1 - clamp[ lead/PLASMA_LEAD_M, 0, 1 ]
+        if [ lead >= PLASMA_LEAD_M ] return 0
+        run : (lane.mars) ? mars_light_run[ lane, y ] : PLASMA_LEAD_M
+        gain : 1 - clamp[ lead/run, 0, 1 ]
+        return (kind == RED_ARROWS) ? 0 - gain : gain
 
     func position [ side: f32, along: f32, up: f32 ] -> vec3f
         d : y + along

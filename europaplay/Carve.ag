@@ -2,6 +2,19 @@ extend europaplay
 
 CELL : f32 [ 2.0 ]
 
+# Metres back from the lap line on both Coil routes.
+COIL_MOUTH : f32 [ 1060 ]
+COIL_EXIT : f32 [ 4 ]
+
+func coil_cave [ lane: RaceLine ] -> bool
+    return lane.coil && !lane.io && !lane.ocean[]
+        && !lane.orbit && !lane.moon && !lane.mars
+
+func coil_inset [ lane: RaceLine, d: f32 ] -> f32
+    if [ !coil_cave[ lane ] ] return -1000
+    left : lane.metres - d
+    return min[ COIL_MOUTH - left, left - COIL_EXIT ]
+
 func canyon_width [ p: vec3f ] -> f32
     w : 42.0 + 4.5*sin[ p.y*0.042 + p.x*0.021 ]
     return w + 1.8*sin[ p.x*0.11 - p.y*0.094 ]
@@ -29,6 +42,8 @@ func opening [ lane: RaceLine, d: f32 ] -> f32
         end : min[ along - GALLERY_IN, GALLERY_OUT - along ]
         flare : max[ 0.0, 22 - end ]
         roof = lane.floor_z[ d ] + 30.0 + 0.12*flare*flare
+    if [ coil_inset[ lane, d ] >= 0 ]
+        roof = lane.floor_z[ d ] + lane.profile[ d ].y + 49
     return roof
 
 # Breaks are fixed in the ice as the camera moves.
@@ -44,12 +59,19 @@ class IceMap
     public height : i32
     public levels : vec f32
 
-    func sample [ mesh: IceMesh, cap: @f32 ]
+    func init []
         levels = vec f32 [ width*height ]
         for [ i: i32 0, i < levels.count, i += 1 ]
             levels[ i ] = -100
+
+    func sample [ mesh: IceMesh, cap: @f32, vault: bool ]
         v : mesh.vertices
         for [ i: i32 0, i < mesh.indices.count, i += 3 ]
+            if [ vault ]
+                # Only the lower half can support a car.
+                slot : mesh.indices[ i ] % (VAULT_STEPS + 2)
+                side : VAULT_STEPS/4
+                if [ slot < side || slot > 3*side ] continue
             a : mesh.indices[ i ]*mesh.stride
             b : mesh.indices[ i+1 ]*mesh.stride
             c : mesh.indices[ i+2 ]*mesh.stride
@@ -135,6 +157,7 @@ class IceField
     public mesh : IceMesh
     public sun : Image
     public grid : vec4f
+    public vault : IceMesh
     mutable nearest : vec f32
     mutable plain : vec f32
     mutable station : vec f32
@@ -287,6 +310,22 @@ class IceField
                     rise : dist + rough*max[ dist - 70*70, 0.0 ]
                     z : level + rise*0.0026
                     crest[ i ] = min[ crest[ i ], z ]
+
+    func glacier [ bed: @f32, crest: @f32, radius: @f32, rib: @f32 ]
+        lane : net.cave
+        for [ i: i32 0, i < nx*ny, i += 1 ]
+            d : station[ i ]
+            if [ d < lane.metres - COIL_MOUTH ] continue
+            inset : coil_inset[ lane, d ]
+            if [ inset < 0 ] continue
+            x : nearest[ i ]
+            radius[ i ] = max[ radius[ i ], 49 - x ]
+            plain[ i ] = 1
+            edge : max[ 0.0, x - 36 ]
+            crown : 70 + 0.76*rib[ i ] + 0.12*crest[ i ]
+            lip : max[ 0.0, 16 - inset + 0.37*rib[ i ] ]
+            top : bed[ i ] + crown - 0.95*edge - 0.11*lip*lip
+            crest[ i ] = max[ crest[ i ], top ]
 
     # Positive values are air. The zero surface is ice.
     func layer [ out: @f32, z: f32, radius: @f32, cap: @f32,
@@ -483,6 +522,8 @@ class IceField
                 low : plain[ i ] + plain[ j ]
                 low = (low + plain[ k ] + plain[ m ])/4
                 h : relief[ p, dist, low ]
+                if [ vault && coil_inset[ net.cave, station[ i ] ] >= 0 ]
+                    h *= ease_in[ (dist - RAIL_X - 3)/1.5 ]
                 if [ net.io && cap[ i ] > 100 ]
                     h *= 0.67*(1 - io_plain[ p.x, p.y ])
                 p.z += h - 0.32*(1 - ease_in[ h/0.5 ])
@@ -581,6 +622,10 @@ class IceField
         cut[ net.rim, net.rim.fork, net.rim.merge, radius, cap, bed ]
         mass[ crest, seam, rib ]
         basin[ crest, seam, rib ]
+        if [ coil_cave[ net.cave ] ]
+            glacier[ bed, crest, radius, rib ]
+            vault = IceMesh [ stride: 8 ]
+            rift_cave[ vault, net.cave ]
         if [ net.io ] flats[ bed, cap, crest ]
         lake[ bed ]
         apron[ bed, cap ]
@@ -601,7 +646,8 @@ class IceField
         sunlight[ bed, radius, cap ]
         ice = IceMap [ west: west, south: south, width: nx*2,
             height: ny*2 ]
-        ice.sample[ mesh, cap ]
+        ice.sample[ mesh, cap, false ]
+        if [ vault ] ice.sample[ vault, cap, true ]
 
 expect func t_summits [] -> bool
     field : IceField [ net: Canyon [] ]

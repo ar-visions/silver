@@ -131,6 +131,7 @@ class RaceLine
     public divider : vec2f
     public hops : vec vec2f
     public moon : bool
+    public mars : bool
     public shortcuts : vec vec2f
     public elevations : vec f32
 
@@ -139,7 +140,7 @@ class RaceLine
 
     # The next jump includes any gap under the car.
     func next_hop [ d: f32 ] -> vec2f
-        if [ hops && (breach || moon || d < fork) ]
+        if [ hops && (breach || moon || mars || d < fork) ]
             for [ cut: vec2f ] in hops
                 if [ d < cut.y ] return cut
         return vec2f [ 0, 0 ]
@@ -220,7 +221,7 @@ class RaceLine
 
     # Both paths share the return curve after the arch.
     func plain [ d: f32 ] -> f32
-        if [ ocean[] || orbit || moon ] return 0
+        if [ ocean[] || orbit || moon || mars ] return 0
         left : (metres - d) / (metres - merge)
         enter : ease_in[ (0.74 - left) / 0.225 ]
         exit_m : ease_in[ (left - 0.025) / 0.225 ]
@@ -267,14 +268,16 @@ class Canyon
     public coil : bool
     public moon : bool
     public hopper : bool
+    public mars : bool
 
     func init []
-        if [ rift || breach || orbit || moon ]
+        if [ rift || breach || orbit || moon || mars ]
             coil = true
             if [ breach ] cave = breach_lane[]
             el [ orbit ] cave = orbit_lane[]
             el [ hopper ] cave = hopper_lane[]
             el [ moon ] cave = moon_lane[]
+            el [ mars ] cave = mars_lane[]
             el cave = rift_lane[]
             rim = cave
             return

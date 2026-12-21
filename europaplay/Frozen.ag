@@ -376,6 +376,12 @@ RaceLight RailFinish
             path+=clamp((x-.75)*.86,0.,.41);
         float local=mod(path,7.)-3.5;
         float seam=3.5-abs(local);
+        // Differentiate before the branch at the lip.
+        vec3 relative=pos-ubo.eye.xyz;
+        vec3 ray=relative*gl_FragCoord.w;
+        vec3 dx=dFdx(ray)-relative*dFdx(gl_FragCoord.w);
+        vec3 dy=dFdy(ray)-relative*dFdy(gl_FragCoord.w);
+        vec3 faceNormal=cross(dx,dy);
         if (deck>.5 && x<4.5) {
             float dist=length(ubo.eye.xyz-pos);
             float a=clamp(.49*fwidth(x),.004,.12);
@@ -383,7 +389,7 @@ RaceLight RailFinish
             float fine=1.-smoothstep(.09,.41,b);
             vec2 width=fwidth(uv);
             bool moon=ubo.strike.z==1.25;
-            vec3 n=cross(dFdx(pos),dFdy(pos));
+            vec3 n=faceNormal;
             if (moon && x>.25 && x<4. && dot(normal,normal)>1.e-8)
                 n=normal;
             vec3 eye=normalize(ubo.eye.xyz-pos);
@@ -562,9 +568,7 @@ RaceLight RailFinish
             }
             if (x>=0.) c=car_light(pos,c);
             float fog=moon ? 0. : smoothstep(85.,370.,dist);
-            vec3 haze=mix(vec3(.29,.35,.36),vec3(.035,.12,.15),
-                ubo.strike.y);
-            fragColor=vec4(mix(c,haze,fog),1.-mask*(1.-fog));
+            fragColor=track_finish(c,pos,mask,fog);
             return;
         }
         vec2 grainUV=uv*vec2(178.,1.5);
@@ -575,12 +579,13 @@ RaceLight RailFinish
             float face=smoothstep(5.,5.27,x);
             float rim=exp(-45.*abs(x-5.22));
             float plate=face*smoothstep(.012,.028+.49*fwidth(y),seam);
-            fragColor=vec4(slate*.74+metal*(.23*plate+.42*rim),1.);
+            vec3 c=slate*.74+metal*(.23*plate+.42*rim);
+            fragColor=track_finish(c,pos,0.,0.);
             return;
         }
         if (x<0.) {
             float t=-x-1.;
-            vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+            vec3 n=normalize(faceNormal);
             if (dot(n,ubo.eye.xyz-pos)<0.) n=-n;
             float light=.72+max(0.,dot(n,vec3(.39,-.51,.76)));
             float face=abs(fract(uv.y*.5+.5)-.5)*2.;
@@ -706,7 +711,7 @@ RaceLight Plasma
     }
 
     func volume [ dist: f32, drift: f32,
-        wisp: f32, hue: vec3f, gold: vec3f ] -> FragGLSL vec4f {
+        wisp: f32, hue: vec3f, tint: vec3f ] -> FragGLSL vec4f {
         float edge=max(0.,ubo.wake.x-abs(uv.x));
         float h=uv.y+ubo.wake.x-drift;
         float arch=edge-.82*(1.-4.*h*h);
@@ -735,8 +740,8 @@ RaceLight Plasma
         vec3 band=hue*(.74+.18*hue);
         vec3 ink=mix(core,band,min(1.,curve*1.7));
         ink=mix(ink,outer,max(0.,(curve-.59)/.41));
-        float approach=alpha*smoothstep(0.,1.,pad.y);
-        if (ubo.track.x>1.5) approach*=.35;
+        float approach=alpha*smoothstep(0.,1.,abs(pad.y));
+        if (ubo.track.x==2.) approach*=.35;
         if (ubo.strike.z>1.5) {
             ink*=1.31-.22*ubo.strike.y;
             alpha*=.66-.18*ubo.strike.y;
@@ -754,7 +759,7 @@ RaceLight Plasma
         }
         c=ink*alpha+light*(ubo.track.x>.5 ? .21 : 1.);
         float focus=1.-smoothstep(.55,1.85,abs(pad.x));
-        c+=approach*(.16+.84*focus)*textureGain*(.10+1.66*gold);
+        c+=approach*(.16+.84*focus)*textureGain*(.10+1.66*tint);
         c=mix(c,vec3(.18,1.2,2.),hit);
         if (ubo.track.x>.5) {
             float rim=smoothstep(.66,1.,u);
@@ -783,12 +788,15 @@ RaceLight Plasma
         float t=ubo.time;
         float dist=length(ubo.eye.xyz-pos);
         float reach=1.-smoothstep(84.,280.,dist);
-        if (ubo.track.x>1.5) reach=1.;
+        if (ubo.track.x==2.) reach=1.;
+        if (ubo.track.x>2.5) reach=1.-smoothstep(940.,1140.,dist);
         float drift=.02*swell;
         if (d<0.) {
             float wisp=plasma_wisp(pos.xy);
             vec3 hue=approach_hue(ubo.plasma_rgb,pad.y);
-            fragColor=volume(dist,drift,wisp,hue,arrow_gold())*reach;
+            vec3 tint=arrow_hue(pad.y);
+            vec4 sheet=volume(dist,drift,wisp,hue,tint);
+            fragColor=dust_layer(sheet,pos)*reach;
             vec3 q=pos-ubo.model[3].xyz;
             if (ubo.motion.z>=1.08 || dot(q,q)>81.) return;
             vec2 st=.5+(gl_FragCoord.xy-ubo.car_uv.xy)*ubo.car_uv.zw;
@@ -806,7 +814,7 @@ RaceLight Plasma
         float aa=max(.016,fwidth(h)*.64);
         if (ubo.track.x>.5) {
             vec3 flash=vec3(.14,.87,1.)*surge*exp(-7.*z);
-            fragColor=vec4(flash*reach,0.);
+            fragColor=dust_layer(vec4(flash*reach,0.),pos);
             return;
         }
         vec3 hue=ubo.plasma_rgb;

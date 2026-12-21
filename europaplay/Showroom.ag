@@ -1,6 +1,8 @@
 extend europaplay
 
 FINISHES : i32 [ 7 ]
+IRIDESCENT : i32 [ FINISHES ]
+ROSE_TEAL : i32 [ 6 ]
 DOCK_PITCH : f32 [ 212.0 ]
 DOCK_FIRST : f32 [ -410.0 ]
 PAINT_LEFT : f32 [ 140.0 ]
@@ -12,16 +14,21 @@ LIFT_SECONDS : f32 [ 0.23 ]
 func paint_file [] -> path
     return path '{path.path_storage[ "europaplay" ]}/colors.txt'
 
+func finish_count [ car: i32 ] -> i32
+    return (car == REDEMPTOR) ? FINISHES + 1 : FINISHES
+
 func valid_paints [ data: string ] -> bool
     if [ data.count != 4 && data.count != 5 ] return false
     for [ i: i32 0, i < data.count, i += 1 ]
+        if [ i == SAVED_REDEMPTOR && data[i] == '0' + IRIDESCENT ]
+            continue
         if [ data[i] < '0' || data[i] >= '0' + FINISHES ] return false
     return true
 
-func paint_slot [ x: f32, y: f32 ] -> i32
+func paint_slot [ x: f32, y: f32, car: i32 ] -> i32
     if [ y < 20 || y >= 66 ] return -1
     t : (x + (y - 43)*0.25 - PAINT_LEFT)/PAINT_STEP
-    if [ t < 0 || t >= FINISHES ] return -1
+    if [ t < 0 || t >= finish_count[ car ] ] return -1
     return i32[ t ]
 
 func race_hit [ size: vec2f, p: vec2f ] -> bool
@@ -35,6 +42,8 @@ func dock_x [ slot: i32 ] -> f32
     return DOCK_FIRST + slot*DOCK_PITCH
 
 func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
+    if [ slot == IRIDESCENT ]
+        return vec4f [ 0.082, 0.153, 0.735, studio ]
     if [ slot == 0 ] return vec4f [ 0.9, 0.94, 1.0, studio ]
     if [ slot == 1 && body.asset == 'hornet' ]
         return vec4f [ 1.0, 0.465, 0.012, studio ]
@@ -48,6 +57,28 @@ func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
     if [ body.asset == 'scarab' ]
         return vec4f [ 0.014, 0.72, 0.092, studio ]
     return vec4f [ 0.012, 0.55, 0.435, studio ]
+
+# One saved swatch selects both face and grazing colours.
+func sheen_for [ body: RaceCar, slot: i32 ] -> vec4f
+    if [ slot == IRIDESCENT ]
+        return vec4f [ 0.816, 0.086, 0.516, 2 ]
+    if [ slot == 0 ] return vec4f [ 0.18, 0.53, 1.0, 1 ]
+    if [ slot == 1 && body.asset == 'hornet' ]
+        return vec4f [ 0.65, 0.028, 0.009, 1 ]
+    if [ slot == 1 ] return vec4f [ 0.97, 0.09, 0.018, 1 ]
+    if [ slot == 2 && body.asset == 'redemptor' ]
+        return vec4f [ 0.72, 0.006, 0.68, 1 ]
+    if [ slot == 2 ] return vec4f [ 1.0, 0.012, 0.33, 1 ]
+    if [ slot == 3 ] return vec4f [ 0.45, 0.022, 0.96, 1 ]
+    if [ slot == 4 ] return vec4f [ 0.038, 0.32, 1.0, 1 ]
+    if [ slot == 5 ] return vec4f [ 0.012, 0.87, 0.64, 1 ]
+    if [ body.asset == 'scarab' ]
+        return vec4f [ 0.005, 0.79, 0.72, 1 ]
+    return vec4f [ 0.45, 0.036, 0.98, 1 ]
+
+func swatch_ink [ c: vec4f ] -> u32
+    return color_pack[ u8[ c.x*255 ], u8[ c.y*255 ], u8[ c.z*255 ],
+        255 ]
 
 func dock_slot [ wide: f32, high: f32, x: f32, y: f32,
     chosen: i32 ] -> i32
@@ -85,6 +116,7 @@ class DockCar
         if [ preview.skip ] return
         painted = color
         coat.finish = finish_for[ body, color, 1.0 ]
+        coat.sheen = sheen_for[ body, color ]
         if [ phase < 0.0 ]
             phase = goal
         el [ chosen ]
@@ -239,11 +271,13 @@ class Showroom
         hero.proj = lens
         hero.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
         hero.finish = finish_for[ active, game.choice, 1.0 ]
+        hero.sheen = sheen_for[ active, game.choice ]
         reflected.view = view.scale[ vec3f [ 1.0, 1.0, -1.0 ] ]
         reflected.eye = vec4f [ eye.x, eye.y, 0.0 - eye.z, 1.0 ]
         reflected.model = pose
         reflected.proj = lens
         reflected.finish = hero.finish
+        reflected.sheen = hero.sheen
         ice.view = view
         ice.proj = lens
         ice.eye = hero.eye
@@ -252,6 +286,7 @@ class Showroom
         ice.time = clock
         terrain : (game.io) ? 1.0 : 0.0
         if [ game.moon ] terrain = 2
+        if [ game.mars ] terrain = 3
         ice.strike = vec4f [ terrain,
             (game.orbit) ? 1.0 : 0.0, DOCK_FIRST, CAR_COUNT ]
 
@@ -288,6 +323,24 @@ expect func t_showroom_mesh [] -> bool
         if [ !check_showroom[ car_name[ i ] ] ] return false
     return true
 
+expect func t_chameleon_paint [] -> bool
+    for [ i: i32 0, i < CAR_COUNT, i += 1 ]
+        car : RaceCar [ asset: car_name[ i ] ]
+        for [ slot: i32 0, slot < finish_count[ i ], slot += 1 ]
+            face : finish_for[ car, slot, 0 ]
+            edge : sheen_for[ car, slot ]
+            if [ edge.w != ((slot == IRIDESCENT) ? 2 : 1)
+                || swatch_ink[ face ] == swatch_ink[ edge ] ]
+                return false
+    return true
+
+expect func t_rose_paint [] -> bool
+    car : RaceCar []
+    teal : finish_for[ car, ROSE_TEAL, 1 ]
+    violet : sheen_for[ car, ROSE_TEAL ]
+    return teal.x < 0.02 && teal.y > teal.z && teal.z > 0.4
+        && violet.z > violet.x && violet.x > violet.y
+
 expect func t_red_paint [] -> bool
     car : RaceCar [ asset: car_name[ REDEMPTOR ] ]
     red : finish_for[ car, 2, 1 ]
@@ -306,12 +359,17 @@ func check_showroom [ asset: string ] -> bool
     return count >= 2000000*3
 
 expect func t_dock [] -> bool
-    for [ i: i32 0, i < FINISHES, i += 1 ]
-        x : PAINT_LEFT + (i+0.5)*PAINT_STEP
-        if [ paint_slot[ x, 43 ] != i ] return false
-    if [ paint_slot[ 165, 100 ] >= 0 ] return false
+    for [ car: i32 0, car < CAR_COUNT, car += 1 ]
+        count : finish_count[ car ]
+        for [ i: i32 0, i < count, i += 1 ]
+            x : PAINT_LEFT + (i+0.5)*PAINT_STEP
+            if [ paint_slot[ x, 43, car ] != i ] return false
+        if [ paint_slot[ PAINT_LEFT + count*PAINT_STEP, 43, car ]
+            >= 0 ] return false
+    if [ paint_slot[ 165, 100, REDEMPTOR ] >= 0 ] return false
     if [ !valid_paints[ '3261' ] || valid_paints[ '3207' ]
-        || !valid_paints[ '32612' ] || valid_paints[ '32617' ]
+        || !valid_paints[ '32612' ] || !valid_paints[ '32617' ]
+        || valid_paints[ '32618' ] || valid_paints[ '72617' ]
         || valid_paints[ '321' ] || valid_paints[ 'blue' ] ]
         return false
     screen : vec2f [ 1280, 720 ]

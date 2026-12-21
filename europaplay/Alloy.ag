@@ -190,7 +190,7 @@ Fittings Roadside
     }
 
     # The film returns light toward the car.
-    func chevron [ casing: vec3f, prism: float, view: vec3f,
+    func chevron [ casing: vec3f, film: vec2f, view: vec3f,
         n: vec3f, pitch: float, d: float, ink: float, pulse: float ]
         -> FragGLSL vec3f {
         vec2 slope=vec2(dFdx(d),dFdy(d));
@@ -201,9 +201,7 @@ Fittings Roadside
         float seal=1.-smoothstep(.027-aa,.052+aa,d);
         vec3 c=casing*(1.-.84*seal*detail);
         c+=vec3(.75,.68,.52)*rim*(.45+.52*side)*detail;
-        vec3 lamp=normalize(ubo.model[3].xyz-pos);
-        float back=pow(clamp(dot(view,lamp),0.,1.),9.);
-        float flash=back*smoothstep(.04,.85,abs(dot(n,lamp)));
+        float flash=film.x;
         vec3 ray=reflect(-view,n);
         float sheen=exp(-11.*abs(ray.z+.24*ray.y-.12));
         vec3 foil=vec3(.43,.15,.01)+vec3(.36,.32,.15)*flash;
@@ -211,7 +209,7 @@ Fittings Roadside
         foil+=vec3(.75,.75,.18)*pulse;
         if (ubo.strike.z==1.25)
             foil=vec3(1.26,1.09,.84)*(.8+.36*flash+.39*pulse);
-        foil*=1.+prism*(1.+1.6*flash);
+        foil*=film.y;
         float edge=1.-smoothstep(-aa-.008,aa+.008,d-.006);
         return mix(c,foil,mix(ink,edge,detail));
     }
@@ -263,14 +261,14 @@ Fittings Roadside
             fragColor=vec4(c,1.-.56*pulse*beam*(1.-fog));
             return;
         }
-        if (kind>=17 && kind<=22) {
-            bool purple=kind>=19;
-            bool launch=kind>=21;
-            float depth=part.x-(launch ? 21. : purple ? 19. : 17.);
+        bool red=kind==25 || kind==26;
+        if ((kind>=17 && kind<=22) || red) {
+            bool purple=kind>=19 && !red;
+            bool launch=kind==21 || kind==22;
+            float top=red ? 25. : launch ? 21. : purple ? 19. : 17.;
+            float depth=part.x-top;
             float dist=length(ubo.eye.xyz-pos);
             float fog=smoothstep(85.,370.,dist);
-            vec3 haze=mix(vec3(.29,.35,.36),vec3(.035,.12,.15),
-                ubo.strike.y);
             float x=abs(uv.x), y=abs(uv.y);
             vec2 p=vec2(uv.x-part.y,uv.y);
             if (launch) {
@@ -303,7 +301,8 @@ Fittings Roadside
             vec3 steel=metal.rgb;
             vec3 dark=vec3(.026,.038,.064)+.19*steel;
             vec3 cyan=vec3(.018,.72,1.);
-            vec3 tint=purple ? item_hue(6.) : arrow_gold();
+            vec3 tint=purple ? item_hue(6.)
+                : arrow_hue(red ? -1. : 1.);
             float rim=abs(x-ubo.sizes.x+.44);
             float bar=abs(y-8.88);
             vec3 c=steel*(.81+.12*mod(plate.x+plate.y,2.));
@@ -332,7 +331,7 @@ Fittings Roadside
                 c=dark*(.88-.58*depth);
                 float line=abs(depth-.37);
                 c+=cyan*.66*exp(-26.*line)*step(9.,y);
-                fragColor=vec4(mix(c,haze,fog),1.);
+                fragColor=track_finish(c,pos,0.,fog);
                 return;
             }
             if (start) {
@@ -368,7 +367,7 @@ Fittings Roadside
                 c+=beacon(cyan,trim,aa.y)*.84;
                 c=car_light(pos,c);
                 float glow=.19*exp(-24.*max(0.,min(trim,pip)));
-                fragColor=vec4(mix(c,haze,fog),1.-glow*(1.-fog));
+                fragColor=track_finish(c,pos,glow,fog);
                 return;
             }
             int id=int(part.z+.5);
@@ -401,6 +400,10 @@ Fittings Roadside
                 : vec3(.31,.24,.08);
             vec3 shine=purple ? vec3(.23,.18,.61)
                 : vec3(.56,.38,.17);
+            if (red) {
+                rimLight=vec3(.45,.062,.044);
+                shine=vec3(.72,.038,.026);
+            }
             vec3 light=tint*(.76+.47*wave)+rimLight*led;
             light+=shine*wave*wave;
             light*=1.+dots*.36*(cell-.25);
@@ -408,7 +411,7 @@ Fittings Roadside
             pad+=tint*power*(.96*strip+.86*exp(-13.*abs(d+.07)));
             c=car_light(pos,mix(c,pad,glass));
             float glow=power*glass*max(core*.18,strip*.21);
-            fragColor=vec4(mix(c,haze,fog),1.-glow*(1.-fog));
+            fragColor=track_finish(c,pos,glow,fog);
             return;
         }
         if (kind==16) {
@@ -590,12 +593,11 @@ Fittings Roadside
                 float slant=length(vec2(1./stepY,.6/stepZ));
                 float d=max((arm-.17)/slant,(abs(z)-.88)*stepZ);
                 float glow=sign_glow(round(part.y));
-                float prism=prism_grain(.4*panel,.4*fwidth(panel),
-                    reflect(-view,n));
+                vec2 film=arrow_film(panel,pos,view,n);
                 float arrow=max(arm-.17,abs(z)-.88);
                 float blur=.034+aa*group/wide;
                 float ink=1.-smoothstep(-.04,blur,arrow);
-                c=chevron(c,prism,view,n,pitch,d,ink,glow);
+                c=chevron(c,film,view,n,pitch,d,ink,glow);
                 mask=max(mask,.36*ink*glow);
                 float aura=.32*exp(-4.*max(0.,arrow));
                 c+=amber*glow*(aura+.12*exp(-2.1*abs(z)));

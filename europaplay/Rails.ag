@@ -39,7 +39,7 @@ func field_open [ lane: RaceLine, d: f32 ] -> f32
     return ease_in[ span/112 ]
 
 func field_pull [ lane: RaceLine, d: f32 ] -> f32
-    if [ lane.moon ] return 0
+    if [ lane.moon || lane.mars ] return 0
     if [ lane.ocean[] || lane.orbit ] return 0.38
     if [ !lane.coil ] return 0
     open : field_open[ lane, d ]
@@ -90,6 +90,8 @@ RETURN_RADIUS : i32 [ 38 ]
 
 # Leave room to level out at the fork, arch and drop.
 func bank_goal [ lane: RaceLine, d: f32, turn: f32 ] -> vec2f
+    if [ lane.mars ]
+        return vec2f [ clamp[ turn*1.34, -0.245, 0.245 ], 0 ]
     if [ lane.orbit ]
         return vec2f [ clamp[ turn*3.5, -MAX_BANK, MAX_BANK ], 0.95 ]
     if [ lane.breach ]
@@ -168,6 +170,9 @@ func bank_curve [ lane: RaceLine ] -> vec vec4f
             bend += w*goal.z
             weight += w
         d : lane.metres - i*BANK_STEP
+        if [ lane.mars ]
+            curve += vec4f [ angle/angular, 0, bend/weight, 0 ]
+            continue
         depth : PLASMA_DIP
         extra : PLASMA_LIFT
         bend /= weight

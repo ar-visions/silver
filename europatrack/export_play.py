@@ -21,7 +21,7 @@ destination = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 step_count = 128
 cars = {
     "rosewing": "Rosewing/Rosewing-Swept.blend",
-    "redemptor": "Red/Red.blend",
+    "redemptor": "Red/Redemptor.blend",
     "scarab": "Scarab/Scarab.blend",
     "hornet": "Hornet/Hornet-Aurea.blend",
 }

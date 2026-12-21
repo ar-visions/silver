@@ -79,7 +79,7 @@ struct Course {
     float length;
     int sections, samples;
     void *guide, *joints, *ice, *items;
-    bool moon, hopper;
+    bool moon, hopper, mars;
 };
 struct Mesh {
     Base base;
@@ -155,6 +155,8 @@ void Sight_group(Sight *, Mesh *, Q *);
 void Sight_along(Sight *, Mesh *);
 Mesh *rift_ice(Line *, Mesh *);
 Mesh *moon_terrain(Line *);
+Mesh *mars_scenery(Line *);
+bool check_mariner(Line *);
 Q rift_frame(float, float);
 void rift_fold(Mesh *);
 }
@@ -177,7 +179,8 @@ void checkLayout() {
                                              {"ice", offsetof(Course, ice)},
                                              {"items", offsetof(Course, items)},
                                              {"moon", offsetof(Course, moon)},
-                                             {"hopper", offsetof(Course, hopper)}});
+                                             {"hopper", offsetof(Course, hopper)},
+                                             {"mars", offsetof(Course, mars)}});
     checkFields(silver_europaplay_RaceLine_i, {{"breach", offsetof(Line, breach)},
                                                {"metres", offsetof(Line, length)},
                                                {"fork", offsetof(Line, fork)},
@@ -246,23 +249,24 @@ struct Track {
     explicit Track(string which, bool geometry = false) : name(which) {
         bool extra = which == "Classic" || which == "Canyon" ||
                      which == "Breach" || which == "Earthrise" ||
-                     which == "Moon Hopper";
+                     which == "Moon Hopper" || which == "Mars";
         if (which != "Coil" && which != "Caldera" && which != "Rift" &&
             which != "Orbit" && !(geometry && extra))
             throw runtime_error(geometry
                 ? "Choose Classic, Canyon, Coil, Rift, Breach, Caldera, "
-                  "Orbit, Earthrise or Moon Hopper"
+                  "Orbit, Earthrise, Moon Hopper or Mars"
                 : "Choose Coil, Rift, Caldera or Orbit");
         auto t = Clock::now();
         auto r = make<Course>(silver_europaplay_Course_i,
                               {"io", "orbit", "rift", "breach", "classic",
-                               "moon", "hopper"});
+                               "moon", "hopper", "mars"});
         r->io = name == "Caldera";
         r->rift = name == "Rift";
         r->orbit = name == "Orbit";
         r->breach = name == "Breach";
         r->classic = name == "Classic";
         r->hopper = name == "Moon Hopper";
+        r->mars = name == "Mars";
         r->moon = name == "Earthrise" || r->hopper;
         Course_init(r);
         Au_hold_members(r);
@@ -276,7 +280,7 @@ struct Track {
                    r->length, r->sections, r->samples);
             return;
         }
-        mirror = !r->rift && !r->orbit && !r->breach && !r->moon;
+        mirror = !r->rift && !r->orbit && !r->breach && !r->moon && !r->mars;
         auto net = r->net;
         if (net->coil == (name == "Canyon"))
             throw runtime_error("Wrong course selected for " + name);
@@ -290,7 +294,13 @@ struct Track {
         Glacier_init(g);
         Au_hold_members(g);
         Glacier_surface(g);
-        if (r->moon) {
+        if (r->mars) {
+            add("canyon", mars_scenery(r->line), nullptr, false);
+            add("plasma", g->rails, nullptr, false);
+            add("banks", g->banks, nullptr, false);
+            if (objects.size() != 3 || !check_mariner(r->line))
+                throw runtime_error("Missing Mars geometry");
+        } else if (r->moon) {
             add(r->hopper ? "moon hopper" : "earthrise", g->banks, nullptr, false);
             add("highlands", moon_terrain(r->line), nullptr, false);
             add("plasma", g->rails, nullptr, false);

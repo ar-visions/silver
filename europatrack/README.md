@@ -1,6 +1,6 @@
 # Orion Europa
 
-## Update all nine tracks
+## Update all ten tracks
 
 Save the guides and the section sheet. From the Silver root run
 
@@ -24,11 +24,12 @@ building if EuropaPlay or the track generator is running.
 | Orbit | Orbit.ag and Jovian.ag | Generated in game |
 | Earthrise | Moon.ag and MoonView.ag | Generated in game |
 | Moon Hopper | Hopper.ag, MoonView.ag and Impact.ag | Generated in game |
+| Mars | Mars-parts.blend, Mars.ag, Mariner.ag and MarsView.ag | mars.bin |
 
 The Blender inputs live in `europatrack/outputs/europa`. The Silver
 course sources live in `europaplay`. The updater uses the same course
-builders as the game. It checks Breach, Orbit and both Moon courses
-in memory.
+builders as the game. It checks Breach, Orbit, both Moon courses
+and Mars in memory.
 
 The [visibility tool](pvs/README.md) runs on a hardware GPU using
 Vulkan 1.2 or newer. On macOS it uses Silver's MoltenVK installation.
@@ -38,11 +39,77 @@ more views. If any check fails or an input changes during generation,
 the installed track files stay in place. Correct the error or finish
 saving, then run the same command again.
 
-The road and three guides go in `install/share/europa`. The three
+The road, guides and Mars parts go in `install/share/europa`. The three
 visibility files go in `europaplay/rgnv`. Run the full command after
 changing the scenery, route, camera sweep or triangle order.
 The usual launcher runs `./europatrack/update-tracks --guides`
 to refresh only missing or older Blender outputs. It skips the GPU bake.
+
+## Rebuild the Mars relief
+
+[MarsView.ag](../europaplay/MarsView.ag) builds the cliffs and
+valley floor around the course. The landforms are synthetic.
+The perspective views of Valles Marineris guided the shapes and
+colours. They do not supply surveyed heights.
+
+To regenerate the three maps in `europaplay/textures`, run
+[mars_relief.py](mars_relief.py) with Python 3, NumPy and Pillow.
+
+```sh
+python3 europatrack/mars_relief.py
+silver --no-tag --build europaplay
+```
+
+| Map | Metres per pixel | Surface |
+| --- | --- | --- |
+| mariner-walls.png | 0.25 | 512 m across the cliff on world X or Y and 256 m down Z |
+| mariner-talus.png | 0.15625 | 160 m on world X and 160 m on world Y |
+| mariner-basin.png | 2 | 4,096 m on world X and 4,096 m on world Y, centred at the origin |
+
+On the two repeating maps, red and green store the negative
+slopes along image X and Y. Subtract 0.5 from each normalised
+channel and divide by 0.28 to get metres per metre. Blue stores
+the height above the local surface. Subtract 0.5 and multiply
+by 40 m for walls or 10 m for talus. Alpha records exposure to
+light between neighbouring ridges.
+
+The basin uses 16-bit greyscale. Multiply the normalised value
+by 425 m and subtract 550 m to recover world Z. The game samples
+the inner basin every 8 m on world X and Y and rounds the mesh
+before calculating its lighting.
+
+## Edit the Mars sides
+
+Open [Mars-parts.blend](outputs/europa/Mars-parts.blend). The scene
+**01 Barriers** contains A through I. **02 Shoulders** contains J
+through R. Select a collection's parent to move the assembly on its
+sheet. Select a mesh inside to change the part on the track.
+
+Each section runs from 0 to 12 metres along local Y. Local X runs
+across the track and Z points up. Keep the parent, material slots
+and sector names intact. The exporter reads mesh children relative
+to the parent and evaluates their bevels. Keep the paint, glass,
+fasteners and lenses separate. The game places the 07 once on the
+left on the first approach. The fork divider stays in the library
+because the route has no split.
+
+The game fits complete walls to each stretch of road, aiming for
+103.5 metres along track Y per wall and 92 metres per shoulder.
+Each grooved curb assembly spans half a shoulder. Keep the grooves
+parallel on the Blender sheet. The game reverses the left assembly
+along track Y so both sides slope the same way. The exporter cuts
+the meshes every 0.25 metres on local Y to follow the bends.
+
+Save the Blender file. To export only the Mars sides, run
+
+```sh
+./europatrack/update-tracks --mars
+```
+
+This checks the solids, measures occlusion and installs
+`install/share/europa/mars.bin`. The usual launcher picks up newer
+Blender saves automatically. The game loads the parts when it
+builds the Mars scene. The plasma surface comes from the game.
 
 ## Choose a course
 
@@ -50,7 +117,7 @@ Run `./europatrack/play` from the Silver project root. On the car
 screen, click **Jupiter** at the top right and press Enter to race
 on **Orbit**. Press C during a race to return to the car screen.
 
-M cycles through Europa, Io, Jupiter and the Moon.
+M cycles through Europa, Io, Jupiter, the Moon and Mars.
 On Europa, click **Coil**,
 **Rift** or **Breach**, press 1, 2 or 3, or use Up and Down.
 Your paint stays selected. Each track keeps its own best lap
@@ -65,8 +132,32 @@ during the session. Canyon and Classic start separately.
 | Orbit | `./europatrack/play`, then M twice | 10.60 km |
 | Earthrise | `./europatrack/play`, then M three times and 1 | 6.87 km |
 | Moon Hopper | `./europatrack/play`, then M three times and 2 | 8.94 km |
+| Valles Marineris | `./europatrack/play`, then click Mars | 11.21 km |
 | Canyon | `EUROPA_CANYON=1 ./europatrack/play` | 2.56 km by cavern, 2.58 km by rim |
 | Classic | `EUROPA_CLASSIC=1 ./europatrack/play` | 768 m |
+
+On Mars, the suspended spiral starts 1,996 metres along track Y.
+Each full turn climbs 64 metres on world Z. The 45 red arrows sit
+about 63 metres apart along track Y. Each gives 75% of the usual
+speed increase and renews the boost for 0.65 seconds. About half
+the inside of the turns has no wall. The striped curbs continue
+across these stretches. Driving off the edge costs time.
+
+For either valley crossing, drive over the launch arrow 114 metres
+before the lip and keep the throttle open. Steering and braking
+still work in the air. If you miss, the car returns 50 metres
+before that arrow.
+
+The first drop starts 380 metres along track Y after the north
+landing edge. Press **Space** at the amber arrows and aim for the
+blue lights. The four gaps span 149, 168, 183 and 196 metres along
+track Y. Their landing decks sit 14, 18, 22 and 26 metres lower
+on world Z, respectively. The hops use the Moon's gravity of
+18 m/s². A miss puts you 110 metres back on the approach.
+All four drops are in open air. After the fourth landing, the road
+climbs over two hills to the south launch. The eastern cave covers
+760 metres along track Y on those hills. Space is inactive under
+either roof and on approaches where a hop would enter a cave.
 
 Choose **Moon**, press **2** for **Moon Hopper** and press Enter.
 The sun breaks over a crescent Earth above the first straight.
@@ -165,15 +256,17 @@ The Blender track exports apply to Classic, Coil and Canyon.
 
 The game opens with Rosewing selected. Press **V** to cycle through
 **Rosewing**, **Redemptor**, **Scarab** and **Hornet**, or click a
-car at the bottom of the showroom. Redemptor starts in deep red
-with a full-width wing and two steerable round jets.
+car at the bottom of the showroom. Redemptor starts in deep red.
+Its wing bridges two low pods with steerable round jets.
 Scarab starts in green with yellow slats and an orange fin.
 Hornet starts in gold with three round Scarab jets at 70% size.
 Each jet has 30 vanes and turns on its own pivot. The red tail
 lamp sits above the centre jet. All four cars use glossy metallic
 paint. Scarab's yellow ribs glow amber and brighten with thrust.
-Click one of the seven colours or press Left and Right to change
-the paint. The game saves the colour for each car separately.
+Click a colour or press Left and Right to change the paint.
+Redemptor adds an eighth choice to the seven shared colours.
+It shifts from blue to violet to pink as you turn the car.
+The game saves the colour for each car separately.
 Drag across the large car to turn it around its vertical Z axis.
 Click **Race** or press Enter to start a time trial in that car.
 Starting a race keeps the paint and uses a lighter mesh.
@@ -195,7 +288,7 @@ On Rosewing, Scarab and Redemptor, the two nozzles turn together
 up to 9 degrees each way about their own vertical Z axes.
 Rosewing's rudder follows them while the side wings bank separately.
 Scarab's fin and divider turn on one front pivot.
-Redemptor's wing and rear fins stay fixed. The plume starts in the
+Redemptor's wing and gold housings stay fixed. The plume starts in the
 throat of each jet, expands at the rim and trails with the airflow.
 Release the steering key to keep that heading. The car can slide
 while its grip pulls it into the turn. S brakes and then backs up.
@@ -417,7 +510,7 @@ touch either side of a beam. Clearing it avoids the shock.
 | Action | Keys |
 | --- | --- |
 | Cycle through the four cars | V on the car screen |
-| Switch between Europa, Io, Jupiter and the Moon | M on the car screen |
+| Switch between Europa, Io, Jupiter, the Moon and Mars | M on the car screen |
 | Choose Coil, Rift or Breach on Europa | 1, 2 or 3, or Up and Down |
 | Choose Earthrise or Moon Hopper on the Moon | 1 or 2, or Up and Down |
 | Change the camera during the race or at the finish | Q |
@@ -648,7 +741,7 @@ Save the working Blender files, then run this from `/src/silver`.
 | Car | Saved Blender file |
 | --- | --- |
 | Rosewing | `Rosewing/Rosewing-Swept.blend` |
-| Redemptor | `Red/Red.blend` |
+| Redemptor | `Red/Redemptor.blend` |
 | Scarab | `Scarab/Scarab.blend` |
 | Hornet | `Hornet/Hornet-Aurea.blend` |
 
@@ -716,15 +809,18 @@ Both the jets and their plumes turn up to 9 degrees around Z.
 A change to the shared exporter
 `europatrack/subdivision.py` updates all four cars.
 
-Edit Redemptor in `Red/Red.blend`. The exporter checks that file
+Edit Redemptor in `Red/Redemptor.blend`. The exporter checks that file
 and `europatrack/redemptor.py`.
-It exports `redemptor-showroom.glb` (2,315,840 triangles),
-`redemptor.glb` (148,888) and `redemptor-ice.glb` (12,026).
-The four painted panels use two levels of subdivision for racing.
+It exports `redemptor-showroom.glb` (3,361,856 triangles),
+`redemptor.glb` (141,762) and `redemptor-ice.glb` (12,758).
+The seven body panels, wing and canopy glass use two levels of
+subdivision for racing. To clear the fixed gold housings, the
+exporter reduces the moving nozzles by 9% on X and Z.
 The second set of UV coordinates stores one pivot per nozzle at
-local X ±1,651.2 mm and Y −3,060 mm before race scaling. Each
-plume follows its nozzle at Z 829.2 mm. The race mesh leaves
-clearance for the barrels at the ends of the upper middle fin.
+local X ±1,903.4 mm and Y −3,074 mm before race scaling. Each
+plume starts at the same local X as its nozzle, Y −3,177.397 mm
+and Z 1,709.166 mm. The rim lies 170 mm farther along negative Y.
+Both jets and plumes turn up to 9 degrees around Z.
 The exporter leaves the editable Blender cages and the cockpit
 behind the opaque glass in the source.
 

@@ -1925,13 +1925,17 @@ static path git_project_of(path module_dir) {
     return (dir && len(dir) > 1) ? dir : null;
 }
 
-static path is_git_project(silver a) {
-    return git_project_of(a->module_path);
+static path local_project(path dir) {
+    if (starts_with((string)dir, SILVER "/") &&
+        !starts_with((string)dir, SILVER "/checkout/"))
+        return path(SILVER);
+    return parent_dir(dir);
 }
 
 // a module's project: its repository, else the folder its own sits in
-static path project_of(path module_file) {
+static path project_of(silver a, path module_file) {
     path md = parent_dir(module_file);
+    if (a->no_tag && md) return local_project(md);
     path gp = md ? git_project_of(md) : null;
     return gp ? gp : (md ? parent_dir(md) : null);
 }
@@ -1980,6 +1984,7 @@ static void exporter(silver a) {
     }
 
     // Tag exports after registries are installed.
+    if (a->no_tag) return;
     pairs(a->exports, i) {
         exports exp         = (exports)i->value;
 
@@ -3398,8 +3403,10 @@ static void silver_package(silver a) {
     silver_icon_set(a, icons);
     silver_desktop_entry(a, apps, f(path, "/usr/bin/%o", name));
 
-    string who_n = trim(command_run((command)string("git config user.name"),  false));
-    string who_e = trim(command_run((command)string("git config user.email"), false));
+    string who_n = a->no_tag ? string("") :
+        trim(command_run((command)string("git config user.name"), false));
+    string who_e = a->no_tag ? string("") :
+        trim(command_run((command)string("git config user.email"), false));
     string who   = f(string, "%o <%o>", len(who_n) ? who_n : string("silver"),
                                         len(who_e) ? who_e : string("silver@localhost"));
 
@@ -3699,6 +3706,9 @@ static void abi_write(path install, path product) {
 }
 
 AU_EXPORT void silver_init(silver a) {
+    // Imports and live rebuilds inherit the launch option.
+    if (a->no_tag) setenv("SILVER_NO_TAG", "1", 1);
+    else a->no_tag = getenv("SILVER_NO_TAG") != NULL;
     au_print_prelude     = progress_clear_line;
     au_print_after       = progress_render;
     aether_error_prelude = progress_clear_line;   // an error never prints on the tail of the progress line
@@ -4096,10 +4106,19 @@ AU_EXPORT void silver_init(silver a) {
         }
     }
 
-    a->project_path = is_git_project(a);
-    path af = a->module ? directory(a->module) : path_cwd();
-    // no repository: the folder holding the module's own
-    if (a->project_path) {
+    if (a->no_tag) {
+        a->project_path = local_project(a->module_path);
+        if (eq(a->project_path, SILVER)) {
+            a->git_owner = hold(string("ar-visions"));
+            a->git_project = hold(string("silver"));
+        } else if (starts_with((string)a->project_path, SILVER "/checkout/")) {
+            path owner = parent_dir(a->project_path);
+            a->git_owner = hold(path_filename(owner));
+            a->git_project = hold(path_filename(a->project_path));
+        }
+        if (!a->git_service) a->git_service = hold(string("github.com"));
+    } else if ((a->project_path = git_project_of(a->module_path))) {
+        path af = a->module ? directory(a->module) : path_cwd();
         git_remote_info(af, &a->git_service, &a->git_owner,
             &a->git_project);
         // a repository git refuses (another user's files, as root
@@ -7193,8 +7212,9 @@ enode silver_read_enode(silver a, etype mdl_expect, bool from_ref, bool load) { 
                     Au_t  elem = (mdl_c ? mdl_c : mdl)->autype;
                     efunc f_cv = (efunc)u(efunc, find_member(typeid(vector),
                         "vector_convert", AU_MEMBER_FUNC, 0, false));
+                    etype target = etype_prep((aether)a, elem);
                     enode r = e_fn_call(a, f_cv,
-                        a(esize, e_typeid(a, etype_prep(a, elem))), false, false);
+                        a(esize, e_typeid(a, target)), false, false);
                     r = e_create(a, vector_etype(a, elem), (Au)r, false);
                     r->meta_a = (Au)elem;
                     return r;
@@ -10484,7 +10504,8 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
                      winc, a->install, winc, cenv);
 #endif
 
-    validate(command_exists("git"), "git required for import feature");
+    if (!a->no_tag)
+        validate(command_exists("git"), "git required for import feature");
 
     // serialize this dependency across concurrent silver builds. two processes both
     // entering checkout() for the same dep race on remove_dir(build_f)+cmake — one
@@ -10531,6 +10552,9 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
                 f(command, "ln -s %o %o", src_path, project_f));
             project_f = src_path;
         } else {
+            path diff_f = f(path, "%o/%o.diff", a->module_path, name);
+            validate(!a->no_tag || (is_archive && !file_exists("%o", diff_f)),
+                "--no-tag requires the prepared dependency at %o", project_f);
             if (is_archive) {
                 cstr   sl   = strrchr(us, '/');
                 path   idir = f(path, "%o/imports", install);
@@ -10587,15 +10611,14 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
 
             // submodules before the diff and overlay: an overlay file
             // inside one (tls's tf-psa-crypto) blocks its clone
-            if (dir_exists("%o/.git", project_f))
+            if (!a->no_tag && dir_exists("%o/.git", project_f))
                 checkout_verify(a, label, "submodule", "submodule",
                     f(command,
                       "git -C %o submodule update --init --recursive --depth 1 --progress",
                       project_f));
 
             // apply module-path diff if one exists (e.g. vulkan/MoltenVK.diff)
-            path diff_f = f(path, "%o/%o.diff", a->module_path, name);
-            if (file_exists("%o", diff_f))
+            if (!a->no_tag && file_exists("%o", diff_f))
                 checkout_verify(a, label, "patch", "patch",
                     f(command, "git -C %o apply %o", project_f, diff_f));
         }
@@ -10764,7 +10787,8 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
     // a clone stops at the top repo, so a dep that builds from its submodules
     // (mbedtls -> framework) configures against empty dirs. done here, not at
     // clone, so a checkout left incomplete by an earlier run repairs itself
-    if (dir_exists("%o/.git", project_f) || file_exists("%o/.git", project_f))
+    if (!a->no_tag && (dir_exists("%o/.git", project_f) ||
+                       file_exists("%o/.git", project_f)))
         checkout_verify(a, label, "submodule", "submodule",
             f(command,
               "git -C %o submodule update --init --recursive --depth 1 --progress",
@@ -13148,7 +13172,7 @@ enode parse_import(silver a) {
         }
         pop_tokens(a, false);
     }
-    if (b && b->count) b = (tokens)import_ifdef(a, (array)b);
+    if (b && b->count) b = import_ifdef(a, b);
     array all_config = (is_fields || (!b || !b->count)) ? array() : compact_tokens(b);
 
     map props = map();
@@ -13619,7 +13643,7 @@ enode parse_import(silver a) {
     if (!is_codegen && (import_Au || mod || lib_path)) {
         // its tests run as it loads: from its own project's folder
         path   own = (module_source && eq(ext(module_source), "ag")) ?
-            project_of(absolute(module_source)) : null;
+            project_of(a, absolute(module_source)) : null;
         string was = getenv("SILVER_STARTUP") ?
             string(getenv("SILVER_STARTUP")) : null;
         if (own) setenv("SILVER_STARTUP", own->chars, 1);
@@ -16581,7 +16605,13 @@ int main(int argc, cstrs argv) {
 #endif
     // silver [flags] module [app-args]: the app's flags are its own
     au_argv_launcher(true);
-    silver a = silver(argv);
+    // Keep the app's arguments in their original spelling.
+    au_main_args(argc, argv);
+    cstrs flags = calloc(argc + 1, sizeof(*flags));
+    for (int i = 0; i < argc; i++)
+        flags[i] = !strcmp(argv[i], "--no-tag") ? "--no_tag" : argv[i];
+    silver a = silver(flags);
+    free(flags);
     if (a && !a->error) silver_trust_mark(a);
     silver_build_end((a && a->error) ? 1 : 0);
     // a successful live build execvp's the host and never returns here; if we DID

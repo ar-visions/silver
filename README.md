@@ -114,6 +114,12 @@ silver --release myapp    # test, then package (.deb, .rpm, .app, ...)
 silver's own flags go before the module name. Everything after the
 module name is passed to the program.
 
+Use `silver --no-tag --build myapp` to build without Git. Silver
+keeps local product names and writes export registries. It skips
+remote lookups, version tags and submodule updates. Dependencies
+that require Git must already be available locally. Imports and
+live rebuilds inherit the option through `SILVER_NO_TAG=1`.
+
 ## in this repository
 
 The folders at the top level are silver modules. Among them:

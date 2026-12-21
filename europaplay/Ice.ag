@@ -71,6 +71,7 @@ RaceLight IceShelf
         vec3 blue=vec3(.22,.54,.91);
         float light=exp(-3.*abs(sky.x-.51));
         float evening=exp(-4.*abs(sky.x+.52));
+        bool mars=ubo.strike.x>2.5;
         bool lunar=ubo.strike.x>1.5;
         bool volcanic=ubo.strike.x>.5 && !lunar;
         if (y<0. && ubo.strike.y<.5) {
@@ -95,7 +96,13 @@ RaceLight IceShelf
             vec2 shore=vec2(uv.x,.83-uv.y)+.017*ripple;
             vec3 peaks=texture(landscape,max(vec2(0.),shore)).rgb;
             peaks*=1.-smoothstep(.65,.83,uv.y);
-            if (lunar) {
+            if (mars) {
+                vec2 tile=abs(fract(q*.5+.5)-.5);
+                float seam=exp(-119.*(.5-max(tile.x,tile.y)));
+                ice=vec3(.123,.09,.103)*sheen*(1.-.63*seam);
+                ice+=vec3(.77,.269,.085)*haze*(light+.52*snow);
+                ice+=vec3(.11,.06,.15)*evening*rough;
+            } else if (lunar) {
                 float dust=.25+.33*snow+.25*rough+.18*grain;
                 ice=vec3(.32,.31,.35)*dust;
                 ice+=vec3(.26,.28,.34)*haze*dust;
