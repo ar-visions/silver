@@ -1,0 +1,34 @@
+extend europaplay
+
+func circuit_lane [ road: Course ] -> RaceLine
+    return RaceLine [ metres: road.metres, slots: road.sections,
+        joints: road.joints ]
+
+func joint_value [ joints: vec f32, k: i32, t: f32 ] -> f32
+    return between[ joints[ k ], joints[ k + 5 ], t ]
+
+func circuit_side [ lane: RaceLine, d: f32, right: bool ] -> vec4f
+    s : d*lane.slots/lane.metres
+    i : i32 [ s ]
+    phase : (s - i)*2
+    k : (i % lane.slots)*30
+    if [ right ] k += 15
+    if [ phase >= 1 ]
+        phase -= 1
+        k += 5
+    joints : lane.joints
+    t : ease_in[ phase ]
+    pivot : joint_value[ joints, k+1, t ]
+    angle : radians[ joint_value[ joints, k+2, t ] ]
+    angle *= ease_in[ joint_value[ joints, k+3, t ] ]
+    if [ right ] angle = 0 - angle
+    wall : joint_value[ joints, k, t ]
+    width : pivot + (wall - pivot)*cos[ angle ]
+    lip : joint_value[ joints, k+4, t ]
+    return vec4f [ width, pivot, angle, lip ]
+
+func circuit_rise [ lane: RaceLine, d: f32, x: f32 ] -> f32
+    edge : circuit_side[ lane, d, x > 0 ]
+    reach : abs[ x ]
+    if [ reach > edge.w && reach < edge.y ] return 0.09
+    return max[ 0, reach - edge.y ]*tan[ edge.z ]

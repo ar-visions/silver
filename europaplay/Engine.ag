@@ -1,12 +1,15 @@
 extend europaplay
 
 ARROW_LEAD : f32 [ 0.40 ]
+THROTTLE_IDLE : f32 [ 0.3 ]
+SPOOL_IDLE : f32 [ 0.72 ]
 
 class JetAudio
     intern mixer : AudioMixer
     intern body : AudioClip
     intern rotor : AudioClip
     intern burn : AudioClip
+    intern tunnel : AudioClip
     intern plasma : AudioClip
     intern metal_strip : AudioClip
     intern landing : AudioClip
@@ -16,6 +19,7 @@ class JetAudio
     intern coil : AudioClip
     intern burst : AudioClip
     intern purple : AudioClip
+    intern launch : AudioClip
     intern lap : AudioClip
     intern wall : AudioClip
     intern mine : AudioClip
@@ -26,6 +30,7 @@ class JetAudio
     intern core : i32
     intern turbine : i32
     intern exhaust : i32
+    intern drive : i32
     intern glide : i32
     intern rail : i32
     intern winding : bool
@@ -34,20 +39,32 @@ class JetAudio
     intern skid : f32
     intern impact : f32
     intern level : f32
-    intern spool : f32 [ 0.72 ]
+    intern spool : f32 [ SPOOL_IDLE ]
     intern spin : f32
     intern load : f32
     intern pressure : f32
+
+    func core_pitch [] -> f32
+        return 0.86 + 0.265*spin + 0.15*load + 0.10*pressure
 
     func plasma_pitch [] -> f32
         rate : between[ 1.2, 1.4, min[ turn, 1.0 ] ]
         return rate*pow[ 2.0, 0.5*skid ]
 
+    func throttle_pitch [ game: europaplay ] -> f32
+        fraction : clamp[ game.speed/game.speed_limit[], 0, 1 ]
+        return between[ THROTTLE_IDLE, 0.6, fraction ]
+
     func start []
         body = wav_load[ path 'sounds/Europa-Core.wav' ]
         rotor = wav_load[ path 'sounds/Europa-Spool.wav' ]
         burn = wav_load[ path 'sounds/Europa-Exhaust.wav' ]
-        plasma = wav_load[ path 'sounds/Europa-Plasma.wav' ]
+        if [ getenv[ "EUROPA_ORIGINAL_AUDIO" ] ]
+            plasma = wav_load[ path 'sounds/Europa-Plasma.wav' ]
+        el
+            plasma = wav_load[ path 'sounds/Europa-Hover.wav' ]
+            tunnel = wav_load[ path 'sounds/Europa-Throttle.wav' ]
+            launch = wav_load[ path 'sounds/Europa-Launch.wav' ]
         metal_strip = wav_load[ path 'sounds/Europa-Metal.wav' ]
         landing = wav_load[ path 'sounds/Europa-Landing.wav' ]
         cushion = wav_load[ path 'sounds/Europa-Plasma-Landing.wav' ]
@@ -66,9 +83,11 @@ class JetAudio
             song = null
             return
         if [ song ] song.name = 'Hyperdrive'
-        core = mixer.play_voice[ body, true, 0, 0.86 ]
+        core = mixer.play_voice[ body, true, 0, core_pitch[] ]
         turbine = mixer.play_voice[ rotor, true, 0, spool ]
         exhaust = mixer.play_voice[ burn, true, 0, 0.84 ]
+        if [ tunnel ]
+            drive = mixer.play_voice[ tunnel, true, 0, THROTTLE_IDLE ]
         glide = mixer.play_voice[ plasma, true, 0, plasma_pitch[] ]
         rail = mixer.play_voice[ metal_strip, true, 0, 0.59 ]
 
@@ -79,10 +98,15 @@ class JetAudio
             rewind_at = epoch_micros[] + 43000
         turn = 0
         skid = 0
+        spool = SPOOL_IDLE
+        spin = 0
+        load = 0
+        pressure = 0
         winding = false
         mixer.set_gain[ coil, 0 ]
         mixer.stop_clip[ burst ]
         mixer.stop_clip[ purple ]
+        mixer.stop_clip[ launch ]
         mixer.stop_clip[ lap ]
         mixer.stop_clip[ wall ]
         mixer.stop_clip[ mine ]
@@ -96,6 +120,7 @@ class JetAudio
         mixer.voice_stop[ core ]
         mixer.voice_stop[ turbine ]
         mixer.voice_stop[ exhaust ]
+        if [ drive ] mixer.voice_stop[ drive ]
         mixer.voice_stop[ glide ]
         mixer.voice_stop[ rail ]
         reset_cues[]
@@ -125,7 +150,8 @@ class JetAudio
         metal : f32 0
         if [ rolling && turn > 0.001 ] metal = game.shoulder[]
         motion : (rolling) ? v : 0.0
-        arc : 0.0875*motion*pow[ turn, 0.86 ]
+        gain : (tunnel) ? 0.165 : 0.13125
+        arc : gain*motion*pow[ turn, 0.86 ]
         turn_voice[ glide, plasma_pitch[],
             arc*sqrt[ 1.0 - metal ], hand ]
         turn_voice[ rail, 0.59 + 0.51*v + 0.07*turn,
@@ -166,15 +192,20 @@ class JetAudio
         mixer.set_gain[ cushion, impact*level ]
         mixer.set_gain[ cushion_alt, impact*level ]
 
+    func arrow_sound [ road: Course, kind: i32 ] -> AudioClip
+        if [ kind != PURPLE_ARROWS ] return burst
+        if [ launch && (road.mariner[] || road.breach) ] return launch
+        return purple
+
     func arrows [ game: europaplay, live: bool, dt: f32 ]
-        hit : 0.40*level
+        hit : 0.50*level
         if [ game.arrow_pending ]
-            kind : game.arrow_pending
+            sound : arrow_sound[ game.road, game.arrow_pending ]
             game.arrow_pending = 0
-            sound : (kind == PURPLE_ARROWS) ? purple : burst
             if [ live ] mixer.play[ sound, false, hit ]
         mixer.set_gain[ burst, hit ]
         mixer.set_gain[ purple, hit ]
+        mixer.set_gain[ launch, hit ]
         rise : (live) ? game.arrow_rise[] : 0.0
         if [ rise <= 0 ]
             if [ winding ] mixer.set_gain[ coil, 0 ]
@@ -214,7 +245,6 @@ class JetAudio
         playing : game.racing && !game.paused && !game.finished[]
         volume : (playing) ? 0.85*clamp[ game.volume, 0, 1 ] : 0.0
         soundtrack[ game, playing, volume ]
-        # The engine fades before the ship reaches the lava.
         if [ game.lava_pending ]
             game.lava_pending = false
             if [ playing ] mixer.play[ lava, false, 0.36*volume ]
@@ -224,7 +254,7 @@ class JetAudio
             if [ playing ]
                 mixer.play_p[ mine, false, 0.67*volume, 0.74 ]
         if [ game.impact_s > 0 ] mixer.set_gain[ mine, 0.67*volume ]
-        live : playing && game.lava_s <= 0 && game.fall_s <= 0
+        live : playing && game.impact_s <= 0
         if [ !live && level == 0 ] return false
         target : (live) ? volume : 0.0
         level += (target - level)*(1.0 - exp[ -38*dt ])
@@ -233,7 +263,7 @@ class JetAudio
         power : game.thrust
         boost : game.jet_boost[]
         slip : abs[ game.slide ]
-        rate : 0.72 + 0.47*v + 0.32*power + 0.31*boost - 0.08*slip
+        rate : SPOOL_IDLE + 0.47*v + 0.32*power + 0.31*boost - 0.08*slip
         coast : (rate < spool) ? 0.73 : 0.38
         spin += (v - spin)*(1.0 - exp[ -dt/0.33 ])
         spool += (rate - spool)*(1.0 - exp[ -dt/coast ])
@@ -243,20 +273,67 @@ class JetAudio
         push : max[ 0.0, power - load ]
         lift : max[ 0.0, load - power ]
         kick : max[ 0.0, boost - pressure ]
-        hum : 0.86 + 0.265*spin + 0.15*load + 0.10*pressure
-        tune[ core, hum,
+        tune[ core, core_pitch[],
             0.15 + 0.026*spin + 0.038*load + 0.023*pressure ]
         tone : 0.015 + 0.018*spin + 0.016*load + 0.022*pressure
         tune[ turbine, spool,
             tone + 0.075*push + 0.044*kick + 0.054*lift ]
         jet : 0.84 + 0.18*spin + 0.28*load + 0.22*pressure
-        swell : 0.245*push + 0.26*kick + 0.024*slip
+        swell : 0.245*push + 0.325*kick + 0.024*slip
         tune[ exhaust, jet - 0.22*push - 0.16*kick,
-            0.018*load + 0.096*pressure + swell ]
+            0.018*load + 0.12*pressure + swell ]
+        if [ drive ]
+            open : live && game.throttle && !game.braking
+            tune[ drive, throttle_pitch[ game ], (open) ? 0.12 : 0.0 ]
         surfaces[ game, v, dt ]
         cues[ game, live ]
         arrows[ game, live, dt ]
         return !live && level > 0
+
+expect func t_engine_pitch [] -> bool
+    jet : JetAudio [ mixer: AudioMixer [] ]
+    game : europaplay [ road: Course [ orbit: true ], engine: jet ]
+    racing : game.racing
+    game.reset_run[]
+    game.racing = true
+    idle : jet.core_pitch[]
+    game.thrust = 1
+    game.speed = CRUISE_SPEED*0.5
+    for [ i: i32 0, i < 20, i += 1 ] jet.update[ game, 0.1 ]
+    mid : jet.core_pitch[]
+    game.speed = CRUISE_SPEED
+    for [ i: i32 0, i < 20, i += 1 ] jet.update[ game, 0.1 ]
+    cruise : jet.core_pitch[]
+    game.speed = BOOST_SPEED
+    game.surge = 1
+    for [ i: i32 0, i < 20, i += 1 ] jet.update[ game, 0.1 ]
+    peak : jet.core_pitch[]
+    game.thrust = 0
+    game.surge = 0
+    jet.update[ game, 0.1 ]
+    coast : jet.core_pitch[]
+    game.reset_run[]
+    game.racing = racing
+    return abs[ idle - 0.86 ] < 0.001 && idle < mid && mid < cruise
+        && abs[ cruise - 1.275 ] < 0.005 && abs[ peak - 1.415 ] < 0.005
+        && cruise < coast && coast < peak
+        && jet.core_pitch[] == idle && jet.spool == SPOOL_IDLE
+
+expect func t_throttle_pitch [] -> bool
+    game : europaplay [ road: Course [ orbit: true ] ]
+    jet : JetAudio []
+    for [ lap: i32 0, lap < RACE_LAPS, lap += 1 ]
+        game.laps = lap
+        for [ pad: i32 0, pad < 2, pad += 1 ]
+            game.pad_time = pad
+            game.speed = 0
+            limit : game.speed_limit[]
+            for [ i: i32 0, i <= 4, i += 1 ]
+                game.speed = limit*i/4
+                rate : jet.throttle_pitch[ game ]
+                if [ abs[ rate - (0.3 + 0.075*i) ] > 0.0001 ]
+                    return false
+    return true
 
 expect func t_plasma_pitch [] -> bool
     game : europaplay [ road: Course [ orbit: true ] ]
@@ -295,6 +372,28 @@ expect func t_plasma_pitch [] -> bool
     jet.surfaces[ game, 0, 1 ]
     game.reset_run[]
     return jet.turn < 0.001
+
+expect func t_launcher_audio [] -> bool
+    jet : JetAudio [ burst: AudioClip [], purple: AudioClip [],
+        launch: AudioClip [] ]
+    orbit : Course [ orbit: true ]
+    mars : Course [ mars: true ]
+    breach : Course [ breach: true ]
+    jumps : i32 0
+    for [ road: Course ] in vec Course [] [ orbit, mars, breach ]
+        for [ pad: TrackItem ] in road.items
+            if [ !pad.arrows[] ] continue
+            sound : jet.arrow_sound[ road, pad.kind ]
+            if [ pad.launcher[] ]
+                if [ sound != jet.launch ] return false
+                jumps += 1
+            el [ pad.kind == PURPLE_ARROWS ]
+                if [ sound != jet.purple ] return false
+            el [ sound != jet.burst ] return false
+    jet.launch = null
+    if [ jet.arrow_sound[ mars, PURPLE_ARROWS ] != jet.purple ]
+        return false
+    return jumps > 0
 
 expect func t_arrow_charge [] -> bool
     road : Course [ orbit: true ]

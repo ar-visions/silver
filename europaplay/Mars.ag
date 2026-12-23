@@ -3,129 +3,24 @@ extend europaplay
 MARS_LEAD : f32 [ 114 ]
 MARS_PADS : i32 [ 45 ]
 MARS_FAR : f32 [ 5800 ]
-MARS_RUN_IN : f32 [ 110 ]
 MARS_PORTAL : f32 [ 38 ]
 
-# Nine quarter turns rise 16 m each above the basin.
-func mars_spiral [ start: vec3f ] -> CanyonSpline
-    spiral : CanyonSpline []
-    spiral.begin[ start ]
-    radius : f32 200
-    handle : radius*0.55228475
-    x : f32 -1
-    y : f32 0
-    for [ i: i32 0, i < 9, i += 1 ]
-        p : spiral.last
-        q : vec3f [ start.x + radius*(1+y), start.y - radius*x,
-            start.z + 16*(i+1) ]
-        high : (i == 8) ? q.z : q.z - 16.0/3
-        spiral.arc[ vec3f [ p.x+handle*y, p.y - handle*x, p.z+16.0/3 ],
-            vec3f [ q.x+handle*x, q.y+handle*y, high ], q ]
-        next : 0 - x
-        x = y
-        y = next
-    return spiral
-
 func mars_stack [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.legs.count < 2 ] return 0
     start : lane.legs[ 0 ].metres
     end : start + lane.legs[ 1 ].metres
     return ease_in[ min[ d - start + 170, end + 35 - d ]/160 ]
 
-# Leave the whole preceding arrow deck out of the glow.
-func mars_light_run [ lane: RaceLine, d: f32 ] -> f32
-    first : lane.legs[ 0 ].metres
-    length : lane.legs[ 1 ].metres
-    step : length/MARS_PADS
-    if [ d <= first + step ] return PLASMA_LEAD_M
-    count : min[ MARS_PADS, floor[ (d - first)/step ] ]
-    prev : f32 [ first + (count - 0.5)*step ]
-    return min[ d - prev - 2*pad_deck_run[], PLASMA_LEAD_M ]
+func spiral_pads [ lane: RaceLine ] -> i32
+    return (lane.pluto) ? (MARS_PADS + 1)/2 : MARS_PADS
 
 func mars_step [ cut: vec2f ] -> bool
     return cut.y > cut.x && cut.y - cut.x < 200
 
 # The guide is level at both edges of a drop.
-func mars_gap [ path: CanyonSpline, gaps: vec vec2f, lead: f32,
-    x: f32, y: f32, z: f32 ]
-    a : path.last
-    start : lead + path.metres
-    path.arc[ vec3f [ a.x+x/3, a.y+y/3, a.z ],
-        vec3f [ a.x+2*x/3, a.y+2*y/3, a.z+z ],
-        vec3f [ a.x+x, a.y+y, a.z+z ] ]
-    gaps += vec2f [ start, lead + path.metres ]
-
-# Leave a straight run to touch down and line up again.
-func mars_deck [ path: CanyonSpline, shift: f32, length: f32,
-    fall: f32 ]
-    a : path.last
-    x : a.x + shift
-    y : a.y - length
-    z : a.z + fall
-    enter : a.y - 120
-    exit_y : y + MARS_RUN_IN
-    path.arc[ vec3f [ a.x, a.y - 40, a.z ],
-        vec3f [ a.x, a.y - 80, a.z ], vec3f [ a.x, enter, a.z ] ]
-    bend : (enter - exit_y)/3
-    path.arc[ vec3f [ a.x, enter - bend, a.z ],
-        vec3f [ x, exit_y+bend, z ], vec3f [ x, exit_y, z ] ]
-    path.arc[ vec3f [ x, exit_y - MARS_RUN_IN/3, z ],
-        vec3f [ x, y+MARS_RUN_IN/3, z ], vec3f [ x, y, z ] ]
-
-# The two launch decks run parallel to world X.
 func mars_lane [] -> RaceLine
-    coast : CanyonSpline []
-    gaps : vec vec2f []
-    coast.begin[ vec3f [ -700, -780, 34 ] ]
-    coast.arc[ vec3f [ -700, -740, 34 ], vec3f [ -700, -700, 34 ],
-        vec3f [ -700, -660, 34 ] ]
-    coast.arc[ vec3f [ -700, -480, 34 ], vec3f [ -935, -457, 56 ],
-        vec3f [ -935, -245, 56 ] ]
-    coast.arc[ vec3f [ -935, 33, 56 ], vec3f [ -602, 20, 5 ],
-        vec3f [ -602, 252, 5 ] ]
-    coast.arc[ vec3f [ -602, 512, 5 ], vec3f [ -700, 780, -63.2 ],
-        vec3f [ -700, 1000, -52 ] ]
-    spiral : mars_spiral[ coast.last ]
-    lead : coast.metres + spiral.metres
-    path : CanyonSpline []
-    path.begin[ spiral.last ]
-    gaps += vec2f [ lead + 180, lead + 820 ]
-    path.arc[ vec3f [ -100, 1200, 92 ], vec3f [ 300, 1200, 92 ],
-        vec3f [ 700, 1200, 92 ] ]
-    mars_gap[ path, gaps, lead, 149, 0, -14 ]
-    path.arc[ vec3f [ 887, 1200, 78 ], vec3f [ 925, 1200, 78 ],
-        vec3f [ 963, 1200, 78 ] ]
-    path.arc[ vec3f [ 1062, 1200, 78 ], vec3f [ 1143, 1119, 65 ],
-        vec3f [ 1143, 1020, 65 ] ]
-    path.arc[ vec3f [ 1143, 958, 65 ], vec3f [ 1143, 895, 65 ],
-        vec3f [ 1143, 833, 65 ] ]
-    mars_gap[ path, gaps, lead, 0, -168, -18 ]
-    mars_deck[ path, -40, 381, -7 ]
-    mars_gap[ path, gaps, lead, 0, -183, -22 ]
-    mars_deck[ path, 21, 382, -10 ]
-    mars_gap[ path, gaps, lead, 0, -196, -26 ]
-    path.arc[ vec3f [ 1124, -528, -18 ], vec3f [ 1124, -579, -18 ],
-        vec3f [ 1124, -630, -18 ] ]
-    path.arc[ vec3f [ 1124, -754, -18 ], vec3f [ 998, -792, 34 ],
-        vec3f [ 998, -904, 34 ] ]
-    path.arc[ vec3f [ 998, -999, 34 ], vec3f [ 1028, -1076, 0 ],
-        vec3f [ 1028, -1170, 0 ] ]
-    path.arc[ vec3f [ 1028, -1315, 0 ], vec3f [ 905, -1430, 28 ],
-        vec3f [ 760, -1430, 28 ] ]
-    path.arc[ vec3f [ 650, -1430, 28 ], vec3f [ 540, -1430, 8 ],
-        vec3f [ 430, -1430, 8 ] ]
-    south : lead + path.metres
-    gaps += vec2f [ south + 170, south + 690 ]
-    path.arc[ vec3f [ 145, -1430, 8 ], vec3f [ -145, -1430, 8 ],
-        vec3f [ -430, -1430, 8 ] ]
-    path.arc[ vec3f [ -608, -1430, 8 ], vec3f [ -700, -1294, 34 ],
-        vec3f [ -700, -1110, 34 ] ]
-    path.arc[ vec3f [ -700, -1000, 34 ], vec3f [ -700, -890, 34 ],
-        coast.first ]
-    lane : RaceLine [ coil: true, mars: true, hops: gaps,
-        metres: lead + path.metres,
-        legs: vec CanyonSpline [] [ coast, spiral, path ] ]
-    lane.banks = bank_curve[ lane ]
-    return lane
+    lane : RaceLine [ coil: true, mars: true ]
+    return stored_lane[ lane, 'Mars', MARS_EDGE ]
 
 func mars_items [ lane: RaceLine ] -> vec TrackItem
     items : vec TrackItem []
@@ -138,13 +33,18 @@ func mars_items [ lane: RaceLine ] -> vec TrackItem
     items += mark[ lane, hills + 166, 2, ARROWS ]
     for [ gap: vec2f ] in lane.hops
         if [ mars_step[ gap ] ] continue
-        items += mark[ lane, gap.x - MARS_LEAD, 0, ARROWS ]
+        centre : gap.x - MARS_LEAD*0.5
+        items += mark[ lane, centre, 0, PURPLE_ARROWS ]
+    spiral_arrows[ lane, items ]
+    return items
+
+func spiral_arrows [ lane: RaceLine, items: vec TrackItem ]
     first : lane.legs[ 0 ].metres
-    step : lane.legs[ 1 ].metres/MARS_PADS
-    for [ i: i32 0, i < MARS_PADS, i += 1 ]
+    pads : spiral_pads[ lane ]
+    step : lane.legs[ 1 ].metres/pads
+    for [ i: i32 0, i < pads, i += 1 ]
         d : first + (i+0.5)*step
         items += mark[ lane, d, 0, RED_ARROWS ]
-    return items
 
 # Cross section Y and Z in metres from the gap.
 func mars_bar [ mesh: IceMesh, lane: RaceLine, rim: f32,
@@ -153,21 +53,25 @@ func mars_bar [ mesh: IceMesh, lane: RaceLine, rim: f32,
     tall : profile.w/2
     r : min[ 0.12, 0.45*min[ deep, tall ] ]
     metal : vec3f [ (finish < 0) ? 6 : 5, side, max[ 0, finish ] ]
-    for [ j: i32 -1, j <= 1, j += 2 ]
+    steps : i32 [ ceil[ width ] ]
+    first : mesh.vertices.count/mesh.stride
+    for [ j: i32 0, j <= steps, j += 1 ]
+        at : x + width*j/steps - width/2
         for [ i: i32 0, i < 8, i += 1 ]
             dx : (i < 4) ? 1.0 : -1.0
             dz : (i < 2 || i >= 6) ? -1.0 : 1.0
             bevel : (i % 4 == 0 || i % 4 == 3) ? r : 0.0
             d : rim + side*(profile.x+dx*(deep - bevel))
             z : profile.y + dz*(tall - r + bevel)
-            p : hop_point[ lane, d, x+j*width/2, z ]
+            p : hop_point[ lane, d, at, z ]
             mesh.ice[ p, 0, 0.62+0.38*dz, metal ]
-    k : i32 [ mesh.vertices.count/mesh.stride - 16 ]
-    for [ i: i32 0, i < 8, i += 1 ]
-        a : k+i
-        b : k+(i+1)%8
-        mesh.quad[ a, b, b+8, a+8 ]
-    for [ j: i32 k, j <= k+8, j += 8 ]
+        if [ !j ] continue
+        k : first + (j - 1)*8
+        for [ i: i32 0, i < 8, i += 1 ]
+            a : k+i
+            b : k+(i+1)%8
+            mesh.quad[ a, b, b+8, a+8 ]
+    for [ j: first, j <= first + steps*8, j += steps*8 ]
         mesh.quad[ j, j+1, j+2, j+3 ]
         mesh.quad[ j, j+3, j+4, j+7 ]
         mesh.quad[ j+4, j+5, j+6, j+7 ]
@@ -206,14 +110,21 @@ func mars_east_cave [ lane: RaceLine ] -> vec2f
 
 # Positive distances are inside the rock galleries.
 func mars_roof [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.tharsis ]
+        if [ lane.rock_cover[ d ] > 0 ] return 1
+        return 0 - MARS_PORTAL - 1
     first : min[ d - 45, 574 - d ]
     east : mars_east_cave[ lane ]
     return max[ first, min[ d - east.x, east.y - d ] ]
 
 func mars_cover [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.tharsis ] return lane.rock_cover[ d ]
     return ease_in[ 0.5 + mars_roof[ lane, d ]/54 ]
 
 func mars_stage [ lane: RaceLine, d: f32 ] -> string
+    if [ lane.tharsis ]
+        if [ lane.rock_cover[ d ] > 0 ] return 'LAVA TUBE'
+        return 'VOLCANIC PLAINS'
     cut : lane.next_hop[ d ]
     if [ mars_step[ cut ] ]
         if [ d < cut.x && d >= cut.x - 224 ]
@@ -303,21 +214,22 @@ expect func t_mars_steps [] -> bool
             elapsed : game.time_s
             if [ mode > 0 ] game.jump[]
             peak : f32 0
-            for [ j: i32 0, j < 600, j += 1 ]
+            for [ j: i32 0, j < 1440, j += 1 ]
                 game.advance[ 1.0/120 ]
                 if [ game.launched ] return false
                 peak = max[ peak, game.height_m - z - HOVER ]
-                if [ game.retry_s > 0 || game.landed > 0 ] break
+                if [ game.impact_s > 0 || game.landed > 0 ] break
             if [ mode < 2 ]
-                if [ game.retry_s <= 0 || game.distance >= cut.x
-                    || game.airborne || game.landed > 0 ] return false
+                if [ !check_mars_crash[ game ] ] return false
+                if [ game.distance != cut.x - JUMP_RUN_IN
+                    || game.landed > 0 ] return false
                 game.throttle = true
                 for [ j: i32 0, j < 640, j += 1 ]
                     left : cut.x - game.distance
                     if [ left > 0 && left < game.speed*0.38
                         && !game.airborne ] game.jump[]
                     game.advance[ 1.0/120 ]
-                    if [ game.landed > 0 || game.fall_s > 0 ] break
+                    if [ game.landed > 0 || game.impact_s > 0 ] break
                 if [ game.landed <= 0 ]
                     log 'Retry failed on hop {i}, mode {mode} at track Y {game.distance} m, X {game.offset} m, world Z {game.height_m} m, speed {game.speed} m/s'
                     return false
@@ -373,21 +285,40 @@ expect func t_mars_edges [] -> bool
             log 'Wall contact mismatch at track Y {d} m on side {side}'
             return false
         if [ !open ] continue
-        if [ !mars_open[ lane, d + 28, side ] ] continue
+        if [ !open_side[ lane, d + 28, side ] ] continue
         game.started = true
         game.spent = 7
         game.laps = 1
-        for [ tick: i32 0, tick < 480, tick += 1 ]
+        left : false
+        retry : d
+        for [ tick: i32 0, tick < 1440, tick += 1 ]
+            if [ game.on_deck[] ] retry = game.distance
             game.advance[ 1.0/120 ]
-            if [ game.fall_s > 0 && game.fall_s <= 1.0/120 + 0.001 ]
+            if [ game.impact_s > 0 ]
+                p : game.impact_point
+                z : road.terrain_z[ game.distance, p.x, p.y ]
+                if [ !left || abs[ p.z - z - HULL_Z ] > 0.001
+                    || game.retry_at != retry ]
+                    log 'Mars from track Y {d} m, left {left}, impact on world Z {p.z} m, ground {z} m, retry track Y {game.retry_at} m, last road {retry} m'
+                    return false
+                if [ !check_mars_crash[ game ] ]
+                    log 'Mars failed to recover from track Y {d} m at Y {game.distance} m after {game.shocks} wall hits'
+                    return false
                 falls += 1
-            if [ game.retry_s > 0 ] break
+                break
+            if [ game.airborne ] left = true
+            el [ left ] break
+        if [ left && game.on_deck[] && !game.retry_s ]
+            if [ game.landed <= 0 || game.shocks ]
+                log 'Mars from track Y {d} m, landing at Y {game.distance} m after {game.shocks} wall hits'
+                return false
+            continue
         if [ game.shocks || game.retry_s <= 0 || game.airborne
             || game.spent != 7 || game.laps != 1 || game.offset != 0 ]
             log 'At track Y {d} m hit {game.shocks}, retry {game.retry_s} s, track X {game.offset} m, now Y {game.distance} m'
             return false
     log 'Mars open inside {clear} of {inside} m along track Y, open outside {outside} m'
-    log 'Spiral openings cover {spiral_open} of {spiral} m on track Y. Tested {falls} falls on the lap'
+    log 'Spiral openings cover {spiral_open} of {spiral} m on track Y. Tested {falls} explosions and returns'
     return clear > inside*0.45 && clear < inside*0.55
         && spiral_open > spiral*0.44 && spiral_open < spiral*0.56
         && !outside && falls > 0
@@ -416,7 +347,12 @@ expect func t_mars_spiral [] -> bool
     return clearance >= 63 && clearance <= 65
 
 expect func t_mars_flatout [] -> bool
-    road : Course [ mars: true ]
+    return spiral_drive[ Course [ mars: true ], 'Mars' ]
+
+expect func t_pluto_flatout [] -> bool
+    return spiral_drive[ Course [ pluto: true ], 'Pluto' ]
+
+func spiral_drive [ road: Course, title: string ] -> bool
     game : europaplay [ road: road ]
     lane : road.track
     first : lane.legs[ 0 ].metres
@@ -449,14 +385,15 @@ expect func t_mars_flatout [] -> bool
                     game.turn_left = error < -0.016
                     game.turn_right = error > 0.016
                 seconds += 1.0/120
-                before : game.spent
+                before : game.item_id
                 game.advance[ 1.0/120 ]
-                if [ before != game.spent ] count += 1
+                if [ before != game.item_id ] count += 1
                 high = max[ high, game.speed ]
                 far = max[ far, abs[ game.offset ] ]
                 if [ game.distance >= end ] break
-            log 'Full throttle {car_name[ slot ]} lap {lap+1} took {seconds} s, peak {high} m/s, track X {far} m, arrows {count}, shocks {game.shocks}'
-            if [ game.distance < end || game.shocks || count < 40
+            log '{title} full throttle {car_name[ slot ]} lap {lap+1} took {seconds} s, peak {high} m/s, track X {far} m, arrows {count}, shocks {game.shocks}'
+            if [ game.distance < end || game.shocks
+                || count*9 < 8*spiral_pads[ lane ]
                 || high <= game.cruise_limit[] ] passed = false
     game.car_slot = saved
     game.reset_run[]
@@ -495,11 +432,22 @@ expect func t_mars_chain [] -> bool
     end : first + lane.legs[ 1 ].metres
     ice : Glacier [ net: road.canyon, items: road.items ]
     count : i32 0
+    launches : i32 0
     last : first
     game.reset_run[]
     for [ item: TrackItem ] in road.items
         if [ item.y < first || item.y > end ]
-            if [ item.kind != ARROWS ] return false
+            cut : lane.next_hop[ item.y ]
+            if [ item.launcher[] ]
+                if [ mars_step[ cut ] ] return false
+                end_y : item.y + item.half_run[]
+                if [ abs[ end_y - cut.x ] > 0.01 ] return false
+                if [ item.half_span[] != PLASMA_X ] return false
+                launches += 1
+            el
+                if [ item.kind != ARROWS ] return false
+                if [ cut.y > 0 && !mars_step[ cut ]
+                    && cut.x - item.y < 180 ] return false
             continue
         if [ !item.arrows[] || item.kind != RED_ARROWS ] return false
         if [ item.y - last > 64 || item.y - last < 30 ] return false
@@ -520,7 +468,7 @@ expect func t_mars_chain [] -> bool
         last = item.y
         count += 1
     log 'Mars spiral collected {count} speed arrows, last at track Y {last} m'
-    if [ count != 45 || end - last > 33 ] return false
+    if [ launches != 2 || count != 45 || end - last > 33 ] return false
     lip : lane.hops[ 0 ].x
     top : BOOST_SPEED*(1 + LAP_GAIN*(RACE_LAPS - 1))*1.55
     return game.pad_time*top < lip - last - PAD_RUN
@@ -533,35 +481,53 @@ expect func t_mars_terminals [] -> bool
             mesh : IceMesh [ stride: 8 ]
             mars_terminal[ mesh, lane, lip, side ]
             lights : i32 0
+            lit : false
             width : f32 0
             base : lane.point[ lip ]
             axis : lane.floor_direction[ lip ]
             for [ i: i32 0, i < mesh.vertices.count, i += 8 ]
-                if [ mesh.vertices[ i+5 ] == 6 ] lights += 1
+                glow : mesh.vertices[ i+5 ] == 6
+                if [ glow && !lit ] lights += 1
+                lit = glow
                 x : mesh.vertices[ i ] - base.x
                 y : mesh.vertices[ i+1 ] - base.y
                 width = max[ width, abs[ x*axis.y - y*axis.x ] ]
                 if [ abs[ x*axis.x + y*axis.y ] > 34 ] return false
             if [ abs[ width - RAIL_X - 2.9 ] > 0.01 ] return false
             bars : (side > 0) ? 9 : 19
-            if [ lights != bars*16 ] return false
+            if [ lights != bars ] return false
+            first : mesh.position[ 0 ]
+            steps : i32 [ ceil[ 2*(RAIL_X + 2.9) ] ]
+            mid : mesh.position[ 8*(steps/2) ]
+            last : mesh.position[ 8*steps ]
+            if [ (first.z + last.z)/2 - mid.z < 5 ] return false
     return true
 
 expect func t_mars_crossings [] -> bool
-    game : europaplay [ road: Course [ mars: true ] ]
+    return check_crossings[ Course [ mars: true ], 'Mars', GRAVITY ]
+
+expect func t_pluto_crossings [] -> bool
+    return check_crossings[ Course [ pluto: true ], 'Pluto',
+        MOON_GRAVITY ]
+
+func check_crossings [ road: Course, title: string, gravity: f32 ]
+    -> bool
+    game : europaplay [ road: road ]
     lane : game.road.track
     dt : f32 [ 1.0/120 ]
-    log 'Mars lap length {lane.metres} m along track Y'
+    log '{title} lap length {lane.metres} m along track Y'
     for [ cut: vec2f ] in lane.hops
         if [ mars_step[ cut ] ] continue
         span : cut.y - cut.x
         if [ !lane.gap_at[ cut.x + 1 ] || span < 500 ] return false
         if [ lane.gap_at[ cut.y + 1 ] ] return false
-        for [ hand: i32 -1, hand <= 1, hand += 1 ]
+        for [ hand: i32 -2, hand <= 2, hand += 1 ]
             game.reset_run[]
-            game.distance = cut.x - 162
-            game.speed = CRUISE_SPEED
-            game.offset = hand*(PAD_HALF + 2)
+            game.distance = cut.x - ((hand) ? 162 : 91)
+            game.speed = (hand) ? CRUISE_SPEED : 35
+            side : hand*(PLASMA_X - 0.1)
+            if [ abs[ hand ] == 2 ] side = hand*7
+            game.offset = side
             game.height_m = game.support[]
             game.place[]
             game.throttle = true
@@ -574,24 +540,30 @@ expect func t_mars_crossings [] -> bool
                 game.advance[ dt ]
                 if [ game.launched ]
                     if [ !air ] lip = game.speed
-                    el [ abs[ z - game.climb - GRAVITY*dt ] > 0.0001 ]
+                    el [ abs[ z - game.climb - gravity*dt ] > 0.0001 ]
                         return false
                     steps += 1
                     high : game.height_m - lane.floor_z[ cut.x ]
                     peak = max[ peak, high - HOVER ]
                 if [ air && !game.launched ] break
-            log 'Mars gap {span} m, side {hand}, launch {lip} m/s, peak {peak} m above road on Z, time aloft {steps*dt} s, track Y {game.distance} m, retries {game.shocks}'
-            if [ !steps || game.launched || game.airborne ] return false
-            if [ hand ]
-                if [ game.retry_s <= 0 || game.spent ] return false
+            log '{title} gap {span} m, track X {side} m, launch {lip} m/s, peak {peak} m above road on Z, time aloft {steps*dt} s, track Y {game.distance} m, far edge at {cut.y} m, retries {game.shocks}'
+            if [ !steps || game.launched ] return false
+            if [ abs[ hand ] == 2 ]
+                if [ !check_mars_crash[ game ] || game.spent ]
+                    return false
                 if [ game.distance >= cut.x - MARS_LEAD ] return false
-                if [ game.shocks != 1 || peak > 20 ] return false
-                for [ i: i32 0, i < 1000, i += 1 ]
+                limit : (road.pluto) ? 22 : 20
+                if [ game.shocks != 1 || peak > limit ] return false
+                for [ i: i32 0, i < 1150, i += 1 ]
                     game.advance[ dt ]
                     if [ game.landed > 0 ] break
                 if [ game.shocks != 1 || game.landed <= 0 ] return false
                 continue
+            if [ game.airborne || game.arrow_pending != PURPLE_ARROWS ]
+                return false
             if [ game.distance <= cut.y || peak < 50 ] return false
+            if [ road.pluto && (peak < 100 || !game.plasma_landing) ]
+                return false
             if [ game.shocks || game.landed <= 0 ] return false
             if [ abs[ game.height_m - game.support[] ] > 0.01 ]
                 return false
@@ -608,10 +580,10 @@ expect func t_mars_aim [] -> bool
             game.offset = 2*hand
             game.height_m = game.support[]
             game.place[]
-            if [ hand ] game.pad_time = 2.6
             game.throttle = hand != 0
+            if [ game.super_lane[] != game.throttle ] return false
             side : f32 0
-            for [ i: i32 0, i < 920, i += 1 ]
+            for [ i: i32 0, i < 1440, i += 1 ]
                 air : game.launched
                 game.turn_left = hand < 0 && air && i < 22
                 game.turn_right = hand > 0 && air
@@ -624,7 +596,8 @@ expect func t_mars_aim [] -> bool
             log 'Mars steering {hand}, farthest track X {side} m, landed {game.landed} s, retries {game.shocks}'
             if [ hand < 0 ]
                 if [ game.landed <= 0 || side > -4 ] return false
-            el [ game.shocks != 1 ] return false
+            el [ game.shocks != 1 || !check_mars_crash[ game ] ]
+                return false
             if [ hand > 0 && side <= RAIL_X ] return false
     return true
 
@@ -656,31 +629,37 @@ expect func t_mars_momentum [] -> bool
             game.throttle = true
             lip : f32 0
             pad : false
-            for [ j: i32 0, j < 840, j += 1 ]
-                if [ game.pad_time > 0 ] pad = true
-                game.braking = pad && game.distance > cut.x - 52
+            for [ j: i32 0, j < 1440, j += 1 ]
+                if [ game.pad_time > 0 ] return false
+                if [ game.signal_kind == PURPLE_ARROWS ] pad = true
+                game.braking = i && pad && game.distance > cut.x - 52
                 air : game.launched
                 game.advance[ 1.0/120 ]
                 if [ !air && game.launched ] lip = game.speed
-                if [ game.retry_s > 0 ] break
-            log 'Mars {game.car_asset[]} launch {lip} m/s, hit pad and braked {pad}, retries {game.shocks}'
-            if [ lip <= 0 || game.shocks != 1 ] return false
-            if [ i && !pad ] return false
-            if [ i == 0 && (pad || lip > 10) ] return false
+                if [ game.impact_s > 0 ]
+                    if [ !check_mars_crash[ game ] ] return false
+                    break
+            log 'Mars {game.car_asset[]} launch {lip} m/s, braking {game.braking}, retries {game.shocks}'
+            if [ lip <= 0 || game.shocks != 1 || game.spent ]
+                return false
+            if [ !pad || (i == 0 && lip > 30) ] return false
     return true
 
 expect func t_mars_race [] -> bool
-    road : Course [ mars: true ]
+    return check_gap_race[ Course [ mars: true ], 'Mars' ]
+
+func check_gap_race [ road: Course, title: string ] -> bool
     game : europaplay [ road: road ]
     saved : game.car_slot
     best : game.best
     passed : true
+    seconds : (road.pluto) ? road.metres/90 : 130
     for [ slot: i32 0, slot < CAR_COUNT, slot += 1 ]
         game.car_slot = slot
         game.reset_run[]
         hops : i32 0
         far : f32 0
-        for [ i: i32 0, i < 120*130*RACE_LAPS, i += 1 ]
+        for [ i: i32 0, i < 120*seconds*RACE_LAPS, i += 1 ]
             if [ i % 8 == 0 ]
                 d : game.distance
                 q : road.point[ d + 5 + game.speed*0.39 ]
@@ -705,7 +684,7 @@ expect func t_mars_race [] -> bool
             if [ air && !game.airborne && game.landed > 0 ] hops += 1
             far = max[ far, abs[ game.offset ] ]
             if [ game.finished[] ] break
-        log 'Mars {car_name[ slot ]} elapsed {game.race_time} s, {game.laps} laps, {hops} landings, {game.shocks} shocks, maximum offset {far} m on track X'
+        log '{title} {car_name[ slot ]} elapsed {game.race_time} s, {game.laps} laps, {hops} landings, {game.shocks} shocks, maximum offset {far} m on track X'
         if [ !game.finished[] || game.shocks
             || hops != RACE_LAPS*road.track.hops.count ]
             passed = false
@@ -715,20 +694,31 @@ expect func t_mars_race [] -> bool
     return passed
 
 expect func t_mars_records [] -> bool
+    return check_gap_records[ MARS, 7 ]
+
+expect func t_pluto_records [] -> bool
+    return check_gap_records[ PLUTO, 8 ]
+
+func check_gap_records [ world: i32, slot: i32 ] -> bool
     if [ !coil_track[] || getenv[ "EUROPA_CLASSIC" ] ] return true
     game : europaplay [ road: Course [] ]
     old : game.best
     saved : game.mars_best
+    ice : game.pluto_best
     game.racing = false
     game.reset_run[]
     game.best = 91
     game.mars_best = 0
-    game.select_world[ MARS ]
-    ok : game.best == 0 && game.road.mars && game.track_slot[] == 7
+    game.pluto_best = 0
+    game.select_world[ world ]
+    ok : game.best == 0 && game.world[] == world
+    ok = ok && game.track_slot[] == slot
+    ok = ok && game.road.mars == (world == MARS)
+    ok = ok && game.road.pluto == (world == PLUTO)
     game.best = 72
     game.select_world[ EUROPA ]
     ok = ok && game.best == 91 && game.world[] == EUROPA
-    game.select_world[ MARS ]
+    game.select_world[ world ]
     game.start_race[]
     gaps : game.road.track.hops
     game.distance = gaps[ gaps.count - 1 ].x + 120
@@ -741,11 +731,13 @@ expect func t_mars_records [] -> bool
     game.courses = null
     game.road = null
     game.load_course[]
-    ok = ok && game.paused && game.launched && game.road.mars
+    ok = ok && game.paused && game.launched && game.road.mariner[]
+    ok = ok && game.road.track.pluto == (world == PLUTO)
     ok = ok && game.best == 72
     ok = ok && game.road.track.gap_at[ game.distance ]
     game.racing = false
     game.select_world[ EUROPA ]
     game.best = old
     game.mars_best = saved
-    return ok && !game.mars && !game.launched
+    game.pluto_best = ice
+    return ok && !game.mars && !game.pluto && !game.launched

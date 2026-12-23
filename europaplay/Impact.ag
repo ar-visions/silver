@@ -37,7 +37,8 @@ ImpactLight ImpactBurst
 
     func vertex [] -> GLSL none {
         float t=ubo.impact.w;
-        if (t<=0.) {
+        bool lava=ubo.strike.z==.5;
+        if (t<=0. || (a_pos.x==5. && !lava)) {
             gl_Position=vec4(2.,0.,0.,1.);
             return;
         }
@@ -86,7 +87,6 @@ ImpactLight ImpactBurst
                 fade*=1.-smoothstep(.18,.35+f*.84,t);
             }
         }
-        bool lava=ubo.strike.z==.5;
         float gravity=18.;
         if (lava) {
             gravity=36.;

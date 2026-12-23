@@ -9,6 +9,7 @@ enum ShaderStage
 # a freed object touched: Au aborts with both stacks (AU_QUARANTINE)
 func au_dead_check [ a: Au, where: cstr ] -> none
 func au_module_erase_hook [ fn: handle ] -> none
+func trinity_gpu_rank [ vendor: u32, kind: u32 ] -> i32
 
 # a module's types leave the shader cache with the module
 func vk_module_erased [ m: Au_t ] -> none
@@ -1801,6 +1802,14 @@ class vk_context
         return uri
 
 
+    func verify_gpu []
+        props : VkPhysicalDeviceProperties
+        vkGetPhysicalDeviceProperties[ physical_device, @props ]
+        rank : trinity_gpu_rank[ props.vendorID, props.deviceType ]
+        expect rank > 0, "GPU rejected. Europa requires a discrete NVIDIA GPU."
+        card : cstr [ @props.deviceName[ 0 ] ]
+        log 'Vulkan GPU {card}'
+
     func init [ ]
         hold[]
         qlock = mutex [ ]
@@ -1866,39 +1875,26 @@ class vk_context
 
         # enumerate physical devices
         device_count: u32 0
-        vkEnumeratePhysicalDevices[ instance, @device_count, null ]
-        expect device_count > 0, "failed to find GPUs with Vulkan support"
+        result = vkEnumeratePhysicalDevices[ instance,
+            @device_count, null ]
+        expect result == VK_SUCCESS && device_count > 0,
+            "No Vulkan hardware GPU found. Europa requires NVIDIA."
         physical_devices: local VkPhysicalDevice [ device_count ]
-        vkEnumeratePhysicalDevices[ instance, @device_count,
-                                    physical_devices ]
-        physical_device = physical_devices[0]
-        # a discrete gpu over the cpu's integrated one: the loader lists
-        # the igpu first, and it runs every frame at a fraction of the
-        # speed
+        result = vkEnumeratePhysicalDevices[ instance,
+            @device_count, physical_devices ]
+        expect result == VK_SUCCESS, "Cannot read the Vulkan GPU list"
+        choice : i32 -1
+        rank : i32 0
         for [ i: u32 0, i < device_count, i += 1 ]
-            dtprops : VkPhysicalDeviceProperties
-            vkGetPhysicalDeviceProperties[ physical_devices[i],
-                    @dtprops ]
-            if [
-                dtprops.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ]
-                physical_device = physical_devices[i]
-                break
-        # SILVER_VK_VENDOR pins the device by vendor (amd/nvidia/intel).
-        # a venus consumer must sample on the SAME gpu that replays
-        # venus, or a cross-gpu dma-buf imports as tiled garbage.
-        vendor_env : cstr [ getenv[ 'SILVER_VK_VENDOR' ] ]
-        if [ vendor_env ]
-            vsel : string [ vendor_env ]
-            want : u32 [
-                (vsel == 'amd') ? u32[ 0x1002 ] : (vsel == 'nvidia')
-                ? u32[ 0x10de ] : u32[ 0x8086 ] ]
-            for [ i: u32 0, i < device_count, i += 1 ]
-                pdprops : VkPhysicalDeviceProperties
-                vkGetPhysicalDeviceProperties[ physical_devices[i],
-                        @pdprops ]
-                if [ pdprops.vendorID == want ]
-                    physical_device = physical_devices[i]
-                    break
+            props : VkPhysicalDeviceProperties
+            vkGetPhysicalDeviceProperties[ physical_devices[i], @props ]
+            score : trinity_gpu_rank[ props.vendorID, props.deviceType ]
+            if [ score <= rank ] continue
+            choice = i
+            rank = score
+        expect choice >= 0, "No eligible GPU. Europa requires a discrete NVIDIA GPU and forbids vendor overrides."
+        physical_device = physical_devices[ choice ]
+        verify_gpu[]
 
         # check device extensions
         ext_count: u32 0

@@ -27,6 +27,26 @@ HOST_API const char* host_log_dir() {
 // this library outlive the swap, the module's objects do not. host_kept gives
 // a value back once and forgets it; a key kept twice holds only the newest
 #include <cstring>
+#ifdef __linux__
+#include <unistd.h>
+#endif
+
+HOST_API int trinity_gpu_rank(uint32_t vendor, uint32_t type) {
+    const bool discrete = type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    if (!discrete && type != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+        return 0;
+#ifdef __linux__
+    char host[256] = {};
+    if (gethostname(host, sizeof host) != 0) return 0;
+    if (!strcmp(host, "europa") || !strncmp(host, "europa.", 7)) {
+        const char *requested = getenv("SILVER_VK_VENDOR");
+        if (requested && strcmp(requested, "nvidia")) return 0;
+        return discrete && vendor == 0x10de ? 2 : 0;
+    }
+#endif
+    return discrete ? 2 : 1;
+}
+
 #define HOST_KEEP 32
 static struct { char key[64]; void* value; } g_host_keep[HOST_KEEP];
 

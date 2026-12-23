@@ -1,0 +1,585 @@
+extend europaplay
+
+struct PathStop
+    key : i32
+    at : f32
+
+func track_folder [] -> path
+    dir : getenv[ "EUROPA_TRACKS" ]
+    if [ dir ] return path [ dir ]
+    return path [ '{path.path_share_path[]}/tracks' ]
+
+func read_spans [ fp: @FILE ] -> vec vec2f
+    n : read_int[ fp ]
+    if [ !n ] return null
+    spans : vec vec2f [ n ]
+    expect fread[ @spans[ 0 ], 8, n, fp ] == n, 'Missing jump data'
+    return spans
+
+func copy_points [ points: vec vec3f ] -> vec vec3f
+    result : vec vec3f [ points.count ]
+    memcpy[ @result[ 0 ], @points[ 0 ], 12*points.count ]
+    return result
+
+func coord_mm [ p: vec3f, axis: i32 ] -> i32
+    if [ axis == 0 ] return round[ p.x*1000 ]
+    if [ axis == 1 ] return round[ p.y*1000 ]
+    return round[ p.z*1000 ]
+
+func coord_name [ axis: i32 ] -> string
+    if [ !axis ] return 'x_mm'
+    if [ axis == 1 ] return 'y_mm'
+    return 'z_mm'
+
+func same_points [ left: vec vec3f, right: vec vec3f ] -> bool
+    if [ left.count != right.count ] return false
+    return memcmp[ @left[ 0 ], @right[ 0 ], left.count*12 ] == 0
+
+class TrackPath
+    public legs : vec CanyonSpline []
+    public file : path
+    public designed : bool
+    public home : vec vec3f
+    public base : vec vec3f
+    public points : vec vec3f
+    public saved : vec vec3f
+    public station : vec f32
+    public upper : vec bool
+    public handles : vec PathControl
+    public defaults : vec PathControl
+    public stored : vec PathControl
+    public pending_handles : vec PathControl
+    public links : vec PathLink []
+    public saved_links : vec PathLink []
+    public pending : vec PathLink []
+    public head : RoadHead []
+    public saved_head : RoadHead []
+    public loading : RoadHead []
+    public head_count : i32
+    public removed : i32
+    public moved : bool
+    public oriented : bool
+    public half_width : f32
+    public version : i32
+    public stamp : i64
+    public draft : vec vec3f
+    public blocked : bool
+    mutable seen : vec bool
+
+    # The same splines as the editor, without a baked guide.
+    func design_leg [ keys: vec i32, low: bool, jump: bool,
+        high: bool ]
+        first : home[ keys[ 0 ] ]
+        curve : RoadSamples [ last: first ]
+        stops : vec PathStop [] [ PathStop [ keys[ 0 ], 0 ] ]
+        for [ i: i32 1, i < keys.count, i += 1 ]
+            p : home[ keys[ i - 1 ] ]
+            q : home[ keys[ i ] ]
+            start : path_dir[ p, q ]
+            end : start
+            if [ i > 1 ]
+                start = path_joint[ home[ keys[ i - 2 ] ], p, q ]
+            el [ low || high ]
+                start = path_dir[ home[ keys[ 0 ] - 1 ], p ]
+            if [ i + 1 < keys.count ]
+                end = path_joint[ p, q, home[ keys[ i+1 ] ] ]
+            el [ !jump && keys[ 0 ] && keys[ i ] ]
+                end = path_dir[ q, home[ keys[ i ] + 1 ] ]
+                if [ low ] end.z = 0
+            expect curve.curve[ p, q, start, end ],
+                'Check the curve before path point {keys[ i ]+1}'
+            stops += PathStop [ keys[ i ], curve.at ]
+        leg : CanyonSpline [ lower: low, flight: jump, upper: high,
+            first: first, last: curve.last, metres: curve.at,
+            nominal: curve.at, samples: curve.points, knots: stops,
+            stops: stops, guide: copy_points[ curve.points ] ]
+        leg.points = leg.guide
+        legs += leg
+
+    func design []
+        designed = true
+        raw : string file.load[ typeid[string], null ]
+        lines : vec string raw.trim[].split[ '\n' ]
+        split : vec string lines[ 0 ].split[ ' ' ]
+        expect split.count == 6 && split[ 0 ] == 'split',
+            'Missing fork and join points in {file}'
+        fork : split[ 1 ].integer_value[] - 1
+        lip : split[ 2 ].integer_value[] - 1
+        landing : split[ 3 ].integer_value[] - 1
+        merge : split[ 4 ].integer_value[] - 1
+        rim : split[ 5 ].integer_value[] - 1
+        count : i32 0
+        for [ i: i32 1, i < lines.count, i += 1 ]
+            if [ lines[ i ].starts_with[ 'after ' ] ] break
+            count += 1
+        expect fork > 0 && fork < lip && lip < landing
+            && landing < merge && merge < rim && rim < count,
+            'Check fork, drop, landing, join and rim in {file}'
+        home = vec vec3f [ count ]
+        coords : prepare[]
+        expect coords, 'Invalid path coordinates in {file}'
+        for [ i: i32 0, i < count, i += 1 ] home[ i ] = coords[ i ]
+        keys : vec i32 []
+        for [ i: i32 0, i < rim, i += 1 ]
+            keys += i
+            if [ i == fork || i == lip || i == landing || i == merge ]
+                design_leg[ keys, i == lip, i == landing, false ]
+                keys = vec i32 [] [ i ]
+        keys += 0
+        design_leg[ keys, false, false, false ]
+        keys = vec i32 [] [ fork ]
+        for [ i: i32 rim, i < count, i += 1 ] keys += i
+        keys += merge
+        design_leg[ keys, false, false, true ]
+        points = copy_points[ home ]
+        handles = vec PathControl [ count ]
+        base = home
+        defaults = handles
+        stored = handles
+        saved = copy_points[ home ]
+        number_points[]
+
+    func read [ lane: RaceLine, title: string ]
+        root : track_folder[]
+        file = path [ '{root}/{title}.path' ]
+        guide : path [ '{root}/{title}.guide' ]
+        if [ !guide.exists[] ]
+            design[]
+            return
+        fp : fopen[ guide.chars, "rb" ]
+        expect fp, 'Missing {guide}'
+        expect read_int[ fp ] == 0x3152544f, 'Invalid {guide}'
+        count : read_int[ fp ]
+        home = vec vec3f [ count ]
+        lane.hops = read_spans[ fp ]
+        lane.shortcuts = read_spans[ fp ]
+        sea : read_float[ fp ]
+        lane.aquarium = vec2f [ sea, read_float[ fp ] ]
+        n : read_int[ fp ]
+        for [ i: i32 0, i < n, i += 1 ]
+            leg : CanyonSpline []
+            leg.lower = read_int[ fp ] != 0
+            leg.flight = read_int[ fp ] != 0
+            leg.metres = read_float[ fp ]
+            leg.nominal = leg.metres
+            leg.last = control[ fp ]
+            length : read_int[ fp ]
+            pts : vec vec3f [ length ]
+            expect fread[ @pts[ 0 ], 12, length, fp ] == length,
+                'Incomplete curve in {guide}'
+            leg.samples = pts
+            leg.guide = copy_points[ pts ]
+            leg.points = leg.guide
+            leg.first = pts[ 0 ]
+            keys : read_int[ fp ]
+            stops : vec PathStop [ keys ]
+            expect fread[ @stops[ 0 ], 8, keys, fp ] == keys,
+                'Missing control points in {guide}'
+            leg.knots = stops
+            leg.stops = stops
+            leg.upper = i > 1 && stops[ 0 ].key == legs[ 0 ].end_key[]
+            for [ j: i32 0, j < keys - 1, j += 1 ]
+                stop : stops[ j ]
+                home[ stop.key ] = pts[ i32[ stop.at*2 ] ]
+            legs += leg
+        fclose[ fp ]
+        handles = vec PathControl [ count ]
+        defaults = handles
+        stored = handles
+        base = home
+        points = copy_points[ home ]
+        saved = copy_points[ home ]
+        number_points[]
+
+    func coordinate [ word: string ] -> f32
+        decimal : false
+        digits : i32 0
+        if [ word.count > 18 ] return 100000
+        for [ i: i32 0, i < word.count, i += 1 ]
+            c : word.chars[ i ]
+            if [ !i && c == '-' ] continue
+            if [ c == '.' && digits && !decimal ]
+                decimal = true
+                digits = 0
+                continue
+            if [ c < '0' || c > '9' ] return 100000
+            digits += 1
+        if [ !digits ] return 100000
+        return word.real_value[]
+
+    func prepare [] -> vec vec3f
+        data : string file.load[ typeid[string], null ]
+        if [ !data ] return null
+        pending = vec PathLink []
+        loading = RoadHead []
+        head_count = 0
+        pending_handles = vec PathControl []
+        rows : vec vec3f []
+        for [ row: string ] in data.split[ '\n' ]
+            fields : vec string row.trim[].split[ ' from ' ]
+            cols : vec string fields[ 0 ].split[ ' ' ]
+            if [ designed && !rows.count && cols[ 0 ] == 'split' ]
+                continue
+            if [ fields.count > 1 ]
+                if [ !designed || fields.count != 2
+                    || rows.count >= home.count ] return null
+                # Keep the original spacing on load.
+                if [ !legs.count ] cols = fields[ 1 ].split[ ' ' ]
+            i : i32 0
+            if [ rows.count >= home.count ]
+                if [ cols.count < 6 || cols[ 0 ] != 'after' ]
+                    return null
+                prev : cols[ 1 ].integer_value[]
+                next : cols[ 2 ].integer_value[]
+                if [ min[ prev, next ] < 1
+                    || max[ prev, next ] > rows.count ] return null
+                pending += PathLink [ prev - 1, next - 1 ]
+                i = 3
+            pin : PathControl []
+            if [ cols.count >= i+6 && cols.count <= i+8 ]
+                if [ cols.count == i+8 ]
+                    pin.removed = cols[ i+7 ] == "1"
+                    if [ control_text[ pin, 'removed' ] != cols[ i+7 ] ]
+                        return null
+                if [ cols.count >= i+7 ]
+                    pin.roll = bank_value[ cols[ i+6 ] ]
+                    if [ abs[ pin.roll ] > 180 ] return null
+                pin.incoming = control_value[ cols[ i+3 ] ]
+                pin.outgoing = control_value[ cols[ i+4 ] ]
+                pin.bridge = cols[ i+5 ] == "1"
+                if [ point_record[ pin.incoming ] != cols[ i+3 ]
+                    || point_record[ pin.outgoing ] != cols[ i+4 ]
+                    || control_text[ pin, 'bridge' ] != cols[ i+5 ] ]
+                    return null
+            el [ cols.count != i+3 ] return null
+            pending_handles += pin
+            x : coordinate[ cols[ i ] ]
+            y : coordinate[ cols[ i+1 ] ]
+            z : coordinate[ cols[ i+2 ] ]
+            if [ max[ abs[ x ], max[ abs[ y ], abs[ z ] ] ] >= 100000 ]
+                return null
+            rows += vec3f [ x, y, z ]
+        if [ rows.count < home.count ] return null
+        draft = copy_points[ rows ]
+        seen = vec bool [ 3*rows.count ]
+        return rows
+
+    func addition [ n: i32, cols: vec string ] -> bool
+        kind : cols[ 1 ]
+        if [ kind == 'cut' ]
+            end : cols[ 2 ].integer_value[]
+            if [ loading.active || n > draft.count || end < 1
+                || end > draft.count ] return false
+            head_count = cols[ 3 ].integer_value[]
+            loading.edge = PathLink [ n - 1, end - 1 ]
+            loading.active = true
+            return head_count >= 0 && cols[ 3 ] == '{head_count}'
+        xyz : vec string cols[ 3 ].split[ ',' ]
+        roll : f32 0
+        if [ kind == 'head' && xyz.count == 4 ]
+            roll = bank_value[ xyz[ 3 ] ]
+            if [ abs[ roll ] > 180 ] return false
+        el [ xyz.count != 3 ] return false
+        p : vec3f [ xyz[ 0 ].integer_value[]/1000.0,
+            xyz[ 1 ].integer_value[]/1000.0,
+            xyz[ 2 ].integer_value[]/1000.0 ]
+        record : point_record[ p ]
+        if [ xyz.count == 4 ] record = '{record},{roll}'
+        if [ record != cols[ 3 ] ] return false
+        if [ kind == 'head' ]
+            if [ !loading.active || n != loading.tail.count+1
+                || cols[ 2 ] != 'at' ] return false
+            loading.tail += PathTip [ p, roll ]
+            return true
+        if [ loading.active || n <= home.count || n > draft.count+1 ]
+            return false
+        pair : vec string cols[ 2 ].split[ ',' ]
+        if [ pair.count != 2 ] return false
+        prev : pair[ 0 ].integer_value[]
+        next : pair[ 1 ].integer_value[]
+        if [ min[ prev, next ] < 1 || max[ prev, next ] >= n ]
+            return false
+        if [ n <= draft.count ]
+            old : pending[ n - 1 - home.count ]
+            return old.start == prev - 1 && old.end == next - 1
+                && point_record[ draft[ n - 1 ] ] == cols[ 3 ]
+        pending += PathLink [ prev - 1, next - 1 ]
+        pending_handles += PathControl []
+        draft += p
+        return true
+
+    func control_patch [ n: i32, cols: vec string ] -> bool
+        if [ n < 1 || n > pending_handles.count ] return false
+        pin : pending_handles[ n - 1 ]
+        kind : cols[ 1 ]
+        current : control_text[ pin, kind ]
+        if [ current == cols[ 3 ] ] return true
+        if [ current != cols[ 2 ] ] return false
+        updated : control_set[ pin, kind, cols[ 3 ] ]
+        if [ abs[ updated.roll ] > 180
+            || control_text[ updated, kind ] != cols[ 3 ] ] return false
+        pending_handles[ n - 1 ] = updated
+        return true
+
+    func patch [ n: i32, cols: vec string ] -> bool
+        if [ n < 1 || n*3 > seen.count ] return false
+        axis : (cols[ 1 ] == 'x_mm') ? 0 : 1
+        if [ cols[ 1 ] == 'z_mm' ] axis = 2
+        key : 3*(n - 1)+axis
+        if [ seen[ key ] ] return false
+        seen[ key ] = true
+        before : cols[ 2 ].integer_value[]
+        after : cols[ 3 ].integer_value[]
+        if [ cols[ 2 ] != '{before}' || cols[ 3 ] != '{after}'
+            || after <= -100000000 || after >= 100000000 ] return false
+        p : draft[ n - 1 ]
+        value : coord_mm[ p, axis ]
+        if [ value == after ] return true
+        if [ value != before ] return false
+        if [ !axis ] p.x = after/1000.0
+        el [ axis == 1 ] p.y = after/1000.0
+        el p.z = after/1000.0
+        draft[ n - 1 ] = p
+        return true
+
+    func write [ fp: @FILE ]
+        for [ i: i32 0, i < points.count, i += 1 ]
+            if [ i >= base.count ]
+                edge : links[ i - home.count ]
+                text : point_record[ points[ i ] ]
+                fprintf[ fp, "%d extend %d,%d %s\n", i+1,
+                    edge.start+1, edge.end+1, text.chars ]
+            before : PathControl []
+            if [ i < base.count ] before = defaults[ i ]
+            after : handles[ i ]
+            control_write[ fp, i, 'incoming', before, after ]
+            control_write[ fp, i, 'outgoing', before, after ]
+            control_write[ fp, i, 'bridge', before, after ]
+            control_write[ fp, i, 'roll', before, after ]
+            control_write[ fp, i, 'removed', before, after ]
+            if [ i >= base.count ] continue
+            for [ j: i32 0, j < 3, j += 1 ]
+                old : coord_mm[ base[ i ], j ]
+                next : coord_mm[ points[ i ], j ]
+                if [ old == next ] continue
+                key : coord_name[ j ]
+                fprintf[ fp, "%d %s %d %d\n", i+1,
+                    key.chars, old, next ]
+        head.write[ fp ]
+
+    func delta [ values: vec vec3f, key: i32 ] -> vec3f
+        p : values[ key ]
+        q : home[ key ]
+        return vec3f [ p.x - q.x, p.y - q.y, p.z - q.z ]
+
+    # Keep the original distances for walls and jump lips.
+    func reshape [ values: vec vec3f ] -> bool
+        if [ !join_keys[ legs, links, home.count, handles ] ]
+            return false
+        if [ !shared_bends[ legs, values, home, handles ] ]
+            return false
+        for [ leg: CanyonSpline ] in legs
+            leg.points = leg.guide
+            first : leg.knots[ 0 ].key
+            leg.connected = leg.flight && handles[ first ].bridge
+            leg.metres = leg.nominal
+            stops : leg.knots
+            for [ i: i32 1, i < stops.count, i += 1 ]
+                start : stops[ i - 1 ]
+                end : stops[ i ]
+                if [ handles[ start.key ].removed
+                    || handles[ end.key ].removed ] continue
+                from : delta[ values, start.key ]
+                to : delta[ values, end.key ]
+                left : handles[ start.key ].outgoing
+                right : handles[ end.key ].incoming
+                k : i32 [ start.at*2 ]
+                while [ k < leg.points.count && k*0.5 <= end.at ]
+                    t : (k*0.5 - start.at)/(end.at - start.at)
+                    move : blend_point[ from, to, ease_in[ t ] ]
+                    move = curve_shift[ move, left, right, t ]
+                    p : leg.samples[ k ]
+                    p.x += move.x
+                    p.y += move.y
+                    p.z += move.z
+                    if [ k > 0 ]
+                        old : leg.samples[ k - 1 ]
+                        q : leg.samples[ k ]
+                        prev : leg.points[ k - 1 ]
+                        dot : (q.x - old.x)*(p.x - prev.x)
+                        dot += (q.y - old.y)*(p.y - prev.y)
+                        if [ dot < 0.004 ] return false
+                    leg.points[ k ] = p
+                    k += 1
+            leg.first = leg.points[ 0 ]
+            leg.last = values[ leg.end_key[] ]
+            if [ !extend_leg[ leg, values, home, half_width,
+                handles ] ]
+                return false
+        return true
+
+    func number_points []
+        station = vec f32 [ points.count ]
+        upper = vec bool [ points.count ]
+        start : f32 0
+        for [ leg: CanyonSpline ] in legs
+            if [ leg.upper ] start = legs[ 0 ].metres
+            for [ j: i32 0, j < leg.stops.count - 1, j += 1 ]
+                if [ leg.upper && j == 0 ] continue
+                stop : leg.stops[ j ]
+                station[ stop.key ] = start + stop.at
+                upper[ stop.key ] = leg.upper
+            start += leg.metres
+
+    func install_route [ values: vec vec3f, edges: vec PathLink,
+        tip: RoadHead, controls: vec PathControl ] -> bool
+        if [ controls.count != values.count ] return false
+        prior : handles
+        handles = controls
+        previous : links
+        links = edges
+        ok : values.count == home.count+links.count && reshape[ values ]
+        if [ ok && tip.active ] ok = tip.locate[ legs ]
+        if [ !ok ]
+            handles = prior
+            links = previous
+            reshape[ points ]
+            return false
+        points = values
+        head = tip
+        moved = !same_points[ home, points ]
+        oriented = false
+        removed = 0
+        for [ pin: PathControl ] in handles
+            if [ pin.removed ]
+                removed += 1
+                moved = true
+                continue
+            if [ pin.roll != 0 ] oriented = true
+            if [ pin.bridge || !same_xyz[ pin.incoming, vec3f [] ]
+                || !same_xyz[ pin.outgoing, vec3f [] ] ] moved = true
+        if [ oriented ] moved = true
+        number_points[]
+        version += 1
+        return true
+
+    func changed [] -> bool
+        if [ !same_points[ saved, points ]
+            || !same_controls[ handles, stored ]
+            || head.changed[ saved_head ] ] return true
+        for [ i: i32 0, i < links.count, i += 1 ]
+            if [ links[ i ].start != saved_links[ i ].start
+                || links[ i ].end != saved_links[ i ].end ] return true
+        return false
+
+    func remove_key [ key: i32 ] -> bool
+        if [ head.active || key < base.count || key >= points.count ]
+            return false
+        values : vec vec3f []
+        edges : vec PathLink []
+        controls : vec PathControl []
+        gap : links[ key - home.count ]
+        for [ i: i32 0, i < points.count, i += 1 ]
+            if [ i == key ] continue
+            values += points[ i ]
+            controls += handles[ i ]
+            if [ i < home.count ] continue
+            edge : links[ i - home.count ]
+            if [ edge.start == key ]
+                edge.start = gap.start
+                gap.end = i
+            el [ edge.end == key ]
+                edge.end = gap.end
+                gap.start = i
+            if [ edge.start > key ] edge.start -= 1
+            if [ edge.end > key ] edge.end -= 1
+            edges += edge
+        return install_route[ values, edges, head, controls ]
+
+    func hidden [ key: i32 ] -> bool
+        return handles[ key ].removed || head.omits[ key ]
+
+    func point_roll [ key: i32 ] -> f32
+        if [ head.at_key[ key ] && head.tail.count ]
+            return head.tail[ head.selected[] ].roll
+        return handles[ key ].roll
+
+    func connect [] -> bool
+        if [ !head.active || !head.locate[ legs ] ] return false
+        values : vec vec3f []
+        for [ p: vec3f ] in points
+            values += p
+        controls : controls_copy[ handles ]
+        edges : copy_links[ links ]
+        for [ key: i32 ] in head.skipped
+            pin : controls[ key ]
+            pin.removed = true
+            controls[ key ] = pin
+        from : head.edge.start
+        for [ p: PathTip ] in head.tail
+            edges += PathLink [ from, head.anchor ]
+            from = values.count
+            values += p.point
+            controls += PathControl [ roll: p.roll ]
+        if [ head.tail.count ]
+            controls[ from ] = head.end_control[ points ]
+        return install_route[ values, edges, RoadHead [], controls ]
+
+    func install [ values: vec vec3f ] -> bool
+        return install_route[ values, links, head, handles ]
+
+func read_route [ lane: RaceLine, title: string ] -> vec CanyonSpline
+    data : TrackPath []
+    data.read[ lane, title ]
+    lane.route_data = data
+    return data.legs
+
+func stored_lane [ lane: RaceLine, title: string, edge: f32 ]
+    -> RaceLine
+    lane.legs = read_route[ lane, title ]
+    for [ leg: CanyonSpline ] in lane.legs
+        lane.metres += leg.metres
+    if [ lane.mariner[] ] fit_palette[ lane, '{title}.seg', edge ]
+    el fit_bays[ lane, '{title}.seg', null ]
+    lane.banks = bank_curve[ lane ]
+    return lane
+
+func check_path [ road: Course ] -> bool
+    lane : road.layout[]
+    route : lane.route_data
+    editor : lane.segments
+    if [ editor.error || !route || editor.unsaved ] return false
+    key : route_key[ lane, 0 ]
+    start : route.points[ key ]
+    d : route.station[ key ]
+    original : lane.point[ d ]
+    if [ !close_join[ original, start ] ] return false
+    target : vec3f [ start.x+2, start.y - 1, start.z+3 ]
+    editor.change_point[ lane, key, target ]
+    road.update_route[]
+    if [ !editor.unsaved || !route.moved
+        || !close_join[ lane.point[ d ], target ]
+        || !close_join[ road.point[ d ], target ] ] return false
+    for [ leg: CanyonSpline ] in route.legs
+        first : route.points[ leg.stops[ 0 ].key ]
+        if [ !close_join[ leg.first, first ] ] return false
+        last : route.points[ leg.end_key[] ]
+        if [ !close_join[ last, leg.last ] ] return false
+    for [ i: i32 0, i < route.points.count, i += 1 ]
+        slot : route_slot[ road, i ]
+        if [ slot < 0 || slot >= lane.slots ] return false
+        if [ route.upper[ i ] != (editor.rim_from > 0
+            && slot >= editor.rim_from) ] return false
+    editor.change_point[ lane, key, start ]
+    road.update_route[]
+    if [ editor.unsaved || !close_join[ road.point[ d ], original ] ]
+        return false
+    return check_extrusion[ road ] && check_remove[ road ]
+
+expect func t_path_keys [] -> bool
+    for [ i: i32 0, i < COURSES, i += 1 ]
+        road : test_route[ i ]
+        if [ !check_path[ road ] ]
+            log 'Check the path for {road.track.segments.name}'
+            return false
+    return true

@@ -390,24 +390,22 @@ def strata():
           (7.137,1.572),(5.327,1.537)],.037,(.192,.017))
     poly('Side return',bone,-.084,1.447,
          [(5.464,.414),(8.831,.718),(9.684,1.371),
-          (11.83,1.384),(11.938,1.869),(8.15,1.926),(7.207,1.302),
-          (6.821,1.28)],.036)
-    poly('Shoulder',red,-.135,1.38,[(5.913,1.404),(7.235,1.398),
-         (8.17,1.957),(11.795,1.93),(11.89,3.191),
+          (11.83,1.384),(11.88,2.012),(8.15,2.032),(5.85,1.482)],.036)
+    poly('Shoulder',red,-.135,1.38,[(5.913,1.404),
+         (8.17,1.957),(11.883,1.937),(11.89,3.191),
          (7.882,3.229)],.042,(.037,-.02))
-    poly('White ridge',bone,-.119,1.39,[(6.592,3.735),(7.261,3.83),
-         (9.974,3.74),(9.372,3.204),(7.898,3.195)],.029)
+    poly('White ridge',bone,-.171,1.488,
+         [(6.24,3.085),(11.892,3.085),(12,3.251),
+          (11.576,3.765),(7.261,3.83),(6.592,3.735)],.038)
     box('Crown',coal,7.274,11.291,.018,1.41,3.682,3.949,.049,.197)
-    poly('End cap',bone,-.236,1.488,[(9.41,3.021),(11.817,3.021),
-         (12,3.251),(11.576,3.765),(10.063,3.745)],.047)
     slash(8.66,2.149,.268,.717,-.135)
     box('Sill plate',iron,6.73,8.662,-.11,.16,.731,.938,.018,.31)
     for u in (7.123,8.47):
         screw(u,-.112,.834)
     for x in (7.667,8.969,10.683):
         screw(x,.653,3.95,.078,'Z')
-    for u,d,z in [(10.132,-.236,3.281),(11.617,-.236,3.224),
-                  (11.564,-.084,1.632),(7.319,-.135,1.91)]:
+    for u,d,z in [(10.132,-.171,3.281),(11.617,-.171,3.224),
+                  (11.564,-.084,1.632),(7.319,-.084,1.505)]:
         screw(u,d,z)
 
 
@@ -476,29 +474,30 @@ def marker():
     bezel('Armoured frame',iron,panel,
           [(.11,.045),(.025,.18),(.127,.339),(.23,.339),(.23,.03)])
     poly('Dark red panel',stop,.136,.19,inset(panel,.341),.026)
-    poly('Direction tail',red,.056,.21,[(1.63,.994),(4.195,3.323),
-         (5.775,3.347),(6.847,2.295),(5.164,.839)],.026)
-    for u in (6.919,8.898):
-        chevron(u,2.16,1.131,1,.097)
+    for u in (5.3,7.279,9.258):
+        chevron(u,2.16,1.131,1,.12)
     poly('Shoe cover',bone,-.182,1.553,
-         [(.19,.285),(1.692,1.27),(3.935,1.272),
+         [(.163,.252),(.35,.748),(1.537,.786),(3.935,.735),
           (5.337,.455),(4.791,.179),(2,.186)],.049)
-    poly('Raked cowl',coal,.026,1.341,[(.541,1.438),(2.121,3.693),
-         (5.315,3.756),(3.227,2.492)],.052)
-    poly('Swept rail',bone,-.141,1.475,[(.321,1.168),(.559,1.57),
-         (3.125,3.473),(4.294,3.972),(10.936,4.125),
-         (11.663,4.061),(11.945,3.779),(4.874,3.517),
-         (3.255,2.631),(.874,1.09)],.042)
-    lamp(2.712,3.277,1.05,.389,-.018,rake=.297)
+    poly('Raked cowl',coal,-.026,1.341,
+         [(.22,.222),(1.766,.222),(1.781,.489),(2.727,2.54),
+          (4.221,3.661),(4.487,3.935),(2.094,3.933),
+          (.374,1.517)],.052)
+    poly('Swept rail',bone,-.141,1.475,
+         [(.203,.69),(.357,1.793),(1.867,3.856),(2.27,4.019),
+          (10.936,4.237),(11.653,4.14),(11.941,3.875),
+          (4.245,3.664),(2.3,3.671),(2.052,3.556),
+          (.615,1.531),(.392,.654)],.042)
+    lamp(2.712,3.277,1.05,.389,-.055,rake=.297)
     lamp(9.925,.452,1.233,.339,.14,rake=.179)
     poly('Heel inlay',iron,-.221,-.162,
-         [(2.269,.253),(2.84,.644),(4.39,.676),(4.923,.392)],.022)
-    poly('Inset fin',red,-.014,.067,
-         [(3.772,1.471),(4.887,2.324),(3.927,3.284),
-          (4.587,3.301),(5.733,2.257),(4.666,1.391)],.043)
-    box('Locking shoe',coal,8.104,10.42,.182,1.264,3.96,4.186,.023,-.358)
-    for u,z in [(1.52,.608),(4.381,.528),(5.15,3.774),(11.217,3.955)]:
-        screw(u,-.185 if z<1 else -.14,z,.063)
+         [(2.269,.253),(2.84,.6),(4.39,.563),(4.923,.392)],.022)
+    poly('Locking shoe',coal,.182,1.264,
+         [(7.746,4.078),(10.42,4.145),(10.098,4.343),
+          (8.104,4.293)],.023)
+    for u,d,z in [(1.52,-.185,.608),(4.381,-.224,.417),
+                  (5.15,-.14,3.86),(11.217,-.14,4.015)]:
+        screw(u,d,z,.063)
 
 
 def cave():
@@ -662,6 +661,37 @@ def divider():
         turn('Seat rim',iron,6,-.179,z+.183,[(0,.696),(.071,.696)],24,bevel=.01)
 
 
+def open_edge():
+    start('S', 'Open edge')
+    # The local origin sits at the driveable edge.
+    section = [(-.85, .048), (-.73, .175), (.105, .175),
+               (.255, .025), (.255, -.284), (.143, -.421),
+               (.143, -2.278), (.036, -2.506), (-.477, -2.84),
+               (-1.142, -2.84), (-1.142, -1.71), (-.62, -1.13),
+               (-.62, -.21), (-.85, -.21)]
+    loft('Edge sill', [[point(u, d, z) for d, z in section]
+                       for u in (0, 12)], coal, 0)
+    box('Outside bead', iron, 0, 12, .102, .274, -.271, .04, .017)
+    box('Lower flange', iron, 0, 12, -.63, .095, -2.64, -2.43, .036)
+    for a in (0, 4, 8):
+        b = a + 4
+        box('Edge binding', iron, a+.008, b-.008,
+            -.805, -.594, .071, .189, .018)
+        box('Steel coping', bone, a+.008, b-.008,
+            -.532, .103, .132, .21, .025)
+        for u in (a+.117, b-.117):
+            screw(u, -.216, .21, .057, 'Z')
+        plate = [(a+.042, -.46), (b-.068, -.46),
+                 (b-.438, -1.86), (b-.793, -2.264),
+                 (a+.049, -2.264)]
+        poly('Edge armour', iron, .126, .209, plate, .019)
+        poly('Recessed cheek', coal, .207, .223,
+             inset(plate, .154), .007)
+        poly('Edge brace', bone, .133, .238,
+             [(b-.523, -2.262), (b-.036, -.587),
+              (b-.036, -1.484), (b-.238, -2.262)], .012)
+
+
 def studio(name, builders, elevation):
     global group,scene,root
     if pieces:
@@ -692,7 +722,8 @@ def studio(name, builders, elevation):
     cam.ortho_scale = 40.6
     cam.clip_end = 400
     obj = bpy.data.objects.new('Contact sheet',cam)
-    obj.location = target_point+towards*83
+    rows = (len(builders)+2)//3
+    obj.location = target_point+towards*83-sky*((rows-3)*4.45)
     obj.rotation_euler = (-towards).to_track_quat('-Z','Y').to_euler()
     group.objects.link(obj)
     scene.camera = obj
@@ -711,7 +742,11 @@ def studio(name, builders, elevation):
             middle = -2.11
         if part['part'] == 'Q':
             middle = -.72
-        part.location = center - Vector((middle,6,0))
+        if part['title'] == 'Open edge':
+            center += side*13.36
+            part.location = center - Vector((0,6,-2.84))
+        else:
+            part.location = center - Vector((middle,6,0))
         title = bpy.data.curves.new(part.name,'FONT')
         title.body = part['part']+'    '+part['title'].upper()
         title.align_x = 'CENTER'
@@ -759,7 +794,7 @@ def studio(name, builders, elevation):
     scene.cycles.use_denoising = True
     scene.cycles.max_bounces = 5
     scene.render.resolution_x = 2304
-    scene.render.resolution_y = 1536
+    scene.render.resolution_y = 512*rows
     scene.render.resolution_percentage = 100
     scene.view_settings.view_transform = 'AgX'
     scene.view_settings.look = 'AgX - High Contrast'
@@ -785,7 +820,7 @@ def save():
 
 
 studio('01 Barriers',[strata,guard,runway,marker,cave,screen,
-                       rumble,transition,divider],21)
+                       rumble,transition,divider,open_edge],21)
 
 def bed():
     deck('Base',coal,.015,.44,rect(.025,11.975,.119,3.322),.07)

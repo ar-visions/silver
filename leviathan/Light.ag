@@ -28,86 +28,17 @@ ModelViewProject SeaLight
         return pow(f,7.)*(exp(-r)+.069*exp(-.118*r));
     }
 
-SeaLight Photophore
+    func skin_grain [ pos: vec3f ] -> FragGLSL vec4f {
+        vec3 q=pos*vec3(.66,.38,.76);
+        float drift=mist(q+vec3(.04*ubo.time,0,0));
+        float cells=mist(q*3.6+drift);
+        float speck=mist(pos*5.7);
+        float facets=mist(pos*1.96+cells);
+        return vec4(drift,cells,speck,facets);
+    }
+
+SeaLight LivingSkin
     mutable eye : vec4f
-    mutable follow : f32
-    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
-    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
-    attrib a_part : VertexInput [ type:typeid[ vec2f ] ]
-    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
-    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib body : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib norm : VertexOutput [ type:typeid[ vec3f ] ]
-    attrib part : VertexOutput [ type:typeid[ vec2f ] ]
-    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
-    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
-
-    # Four cubic arcs span 192 units on the Y axis.
-    func route [ s: float ] -> VertGLSL vec4f {
-        const vec2 knot[4]=vec2[4](vec2(-5.8,1.1),vec2(0.,-3.4),
-            vec2(5.8,-1.1),vec2(0.,3.4));
-        float leg=mod(s/48.,4.);
-        int i=int(leg);
-        vec2 a=knot[i], d=knot[(i+1)%4];
-        vec2 b=a+.25*(d-knot[(i+3)%4]);
-        vec2 c=d-.25*(knot[(i+2)%4]-a);
-        float f=fract(leg), g=1.-f;
-        vec2 bend=g*g*(g*a+3.*f*b)+f*f*(3.*g*c+f*d);
-        vec2 slope=g*g*(b-a)+2.*g*f*(c-b)+f*f*(d-c);
-        return vec4(bend,slope*(3./48.));
-    }
-
-    # Camera tracks forward at 12 units per second.
-    func swim [ p: vec3f ] -> VertGLSL vec3f {
-        float y=p.y, t=ubo.time;
-        vec4 arc=route(y+12.*t);
-        float u=clamp((y+76.)/129.,0.,1.);
-        float tail=1.-u*u*(3.-2.*u);
-        float phase=.071*y+1.57079633*t;
-        float sweep=.28+3.65*tail*tail;
-        float gain=-7.3*tail*6.*u*(1.-u)/129.;
-        vec2 beat=vec2(sin(phase),.38*cos(phase));
-        arc.xy+=sweep*beat;
-        arc.zw+=gain*beat+.071*sweep*vec2(cos(phase),-.38*beat.x);
-        float spine=8.35-14.7*smoothstep(-62.,-29.,y);
-        spine+=6.7*smoothstep(-28.,5.,y);
-        spine-=9.35*smoothstep(14.,87.,y);
-        vec2 base=vec2(spine,-2.6);
-        vec2 arm=p.xz-base;
-        float outer=smoothstep(2.1,10.,abs(arm.x));
-        float stroke=1.15*outer*sin(.134*y+3.14159265*t);
-        arm.y+=stroke;
-        float roll=.105*sin(phase-.65)+arc.z*.42;
-        float a=cos(roll), b=sin(roll);
-        arm=mat2(a,b,-b,a)*arm;
-        vec3 forward=normalize(vec3(arc.z,1.,arc.w));
-        vec3 side=normalize(vec3(1.,-arc.z,0.));
-        vec3 up=cross(side,forward);
-        vec2 center=base+arc.xy;
-        return vec3(center.x,y,center.y)+side*arm.x+up*arm.y;
-    }
-
-    func vertex [] -> GLSL none {
-        pos=a_pos;
-        body=swim(pos);
-        vec3 axis=abs(a_normal.y)<.9 ? vec3(0,1,0) : vec3(1,0,0);
-        vec3 tangent=normalize(cross(a_normal,axis));
-        vec3 across=cross(a_normal,tangent);
-        vec3 dx=swim(pos+.025*tangent)-body;
-        vec3 dy=swim(pos+.025*across)-body;
-        norm=normalize(cross(dx,dy));
-        part=a_part;
-        uv=a_uv;
-        mat4 camera=ubo.proj*ubo.view*ubo.model;
-        gl_Position=camera*vec4(body,1.);
-        if (ubo.follow>0.) {
-            vec3 nose=vec3(-9.,78.,3.8);
-            vec4 rest=camera*vec4(nose,1.);
-            vec4 live=camera*vec4(swim(nose),1.);
-            vec2 drift=rest.xy/rest.w-live.xy/live.w;
-            gl_Position.xy+=ubo.follow*drift*gl_Position.w;
-        }
-    }
 
     func slope [ cell: vec3f, d: vec3f ] -> FragGLSL float {
         vec3 a=fract(cell*vec3(.1031,.103,.0973));
@@ -135,23 +66,20 @@ SeaLight Photophore
         return exp(-x*x);
     }
 
-    func fragment [] -> GLSL none {
+    func skin_light [ pos: vec3f, V: vec3f, N: vec3f, part: vec2f,
+        uv: vec2f, textureData: vec4f, ice: vec3f, blue: vec3f,
+        aqua: vec3f, iris: vec3f ] -> FragGLSL vec4f {
         const int shield=1, seam=2, horn=3, dorsal=4;
         const int web=5, rib=6, paddle=7, spur=8, eyelet=9, hair=10;
         int kind=int(part.x+.5);
         float t=ubo.time;
         float u=uv.x, v=uv.y;
-        vec3 V=normalize(ubo.eye.xyz-body);
-        vec3 N=normalize(norm);
         float mu=min(1.,abs(dot(N,V)));
         float rim=pow(1.-mu,2.65);
         float edge=pow(1.-mu,7.);
         float sky=clamp(.48+.5*N.z,0.,1.);
-        vec3 q=pos*vec3(.66,.38,.76);
-        float drift=mist(q+vec3(.04*t,0,0));
-        float cells=mist(q*3.6+drift);
-        float speck=mist(pos*5.7);
-        float facets=mist(pos*1.96+cells);
+        float drift=textureData.x, cells=textureData.y;
+        float speck=textureData.z, facets=textureData.w;
         float pools=.56*drift+.28*cells+.16*speck;
         float fiber=band(cells+.17*facets-.556,.047);
         float sparkle=smoothstep(.735,.934,speck);
@@ -166,10 +94,6 @@ SeaLight Photophore
         float pulse=.5+.5*cos(.264*pos.y+1.52*t-1.37);
         float wake=pulse*pulse*pulse;
         float beat=.78+.22*cos(1.87*t+part.y*.48);
-        vec3 ice=vec3(.48,.87,1.);
-        vec3 blue=vec3(.047,.50,.86);
-        vec3 aqua=vec3(.025,.86,1.);
-        vec3 iris=vec3(.46,.16,1.);
         vec3 light=mix(blue,ice,cells*cells);
         vec3 coat=vec3(.0027,.009,.021);
         vec3 fire=vec3(0.);
@@ -250,7 +174,100 @@ SeaLight Photophore
         lit+=light*(.024*fiber+.35*sparkle)*(.26+rim);
         lit+=ice*glint*(.05+.27*rim)*(.62+wake);
         lit=lit*grain+fire*(.44+1.08*facets);
+        return vec4(lit,veil);
+    }
+
+LivingSkin Photophore
+    mutable follow : f32
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_part : VertexInput [ type:typeid[ vec2f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib body : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib norm : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib part : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    # Four cubic arcs span 192 units on the Y axis.
+    func route [ s: float ] -> VertGLSL vec4f {
+        const vec2 knot[4]=vec2[4](vec2(-5.8,1.1),vec2(0.,-3.4),
+            vec2(5.8,-1.1),vec2(0.,3.4));
+        float leg=mod(s/48.,4.);
+        int i=int(leg);
+        vec2 a=knot[i], d=knot[(i+1)%4];
+        vec2 b=a+.25*(d-knot[(i+3)%4]);
+        vec2 c=d-.25*(knot[(i+2)%4]-a);
+        float f=fract(leg), g=1.-f;
+        vec2 bend=g*g*(g*a+3.*f*b)+f*f*(3.*g*c+f*d);
+        vec2 slope=g*g*(b-a)+2.*g*f*(c-b)+f*f*(d-c);
+        return vec4(bend,slope*(3./48.));
+    }
+
+    # Camera tracks forward at 12 units per second.
+    func swim [ p: vec3f ] -> VertGLSL vec3f {
+        float y=p.y, t=ubo.time;
+        vec4 arc=route(y+12.*t);
+        float u=clamp((y+76.)/129.,0.,1.);
+        float tail=1.-u*u*(3.-2.*u);
+        float phase=.071*y+1.57079633*t;
+        float sweep=.28+3.65*tail*tail;
+        float gain=-7.3*tail*6.*u*(1.-u)/129.;
+        vec2 beat=vec2(sin(phase),.38*cos(phase));
+        arc.xy+=sweep*beat;
+        arc.zw+=gain*beat+.071*sweep*vec2(cos(phase),-.38*beat.x);
+        float spine=8.35-14.7*smoothstep(-62.,-29.,y);
+        spine+=6.7*smoothstep(-28.,5.,y);
+        spine-=9.35*smoothstep(14.,87.,y);
+        vec2 base=vec2(spine,-2.6);
+        vec2 arm=p.xz-base;
+        float outer=smoothstep(2.1,10.,abs(arm.x));
+        float stroke=1.15*outer*sin(.134*y+3.14159265*t);
+        arm.y+=stroke;
+        float roll=.105*sin(phase-.65)+arc.z*.42;
+        float a=cos(roll), b=sin(roll);
+        arm=mat2(a,b,-b,a)*arm;
+        vec3 forward=normalize(vec3(arc.z,1.,arc.w));
+        vec3 side=normalize(vec3(1.,-arc.z,0.));
+        vec3 up=cross(side,forward);
+        vec2 center=base+arc.xy;
+        return vec3(center.x,y,center.y)+side*arm.x+up*arm.y;
+    }
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        body=swim(pos);
+        vec3 axis=abs(a_normal.y)<.9 ? vec3(0,1,0) : vec3(1,0,0);
+        vec3 tangent=normalize(cross(a_normal,axis));
+        vec3 across=cross(a_normal,tangent);
+        vec3 dx=swim(pos+.025*tangent)-body;
+        vec3 dy=swim(pos+.025*across)-body;
+        norm=normalize(cross(dx,dy));
+        part=a_part;
+        uv=a_uv;
+        mat4 camera=ubo.proj*ubo.view*ubo.model;
+        gl_Position=camera*vec4(body,1.);
+        if (ubo.follow>0.) {
+            vec3 nose=vec3(-9.,78.,3.8);
+            vec4 rest=camera*vec4(nose,1.);
+            vec4 live=camera*vec4(swim(nose),1.);
+            vec2 drift=rest.xy/rest.w-live.xy/live.w;
+            gl_Position.xy+=ubo.follow*drift*gl_Position.w;
+        }
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 V=normalize(ubo.eye.xyz-body);
+        vec3 N=normalize(norm);
+        vec3 ice=vec3(.48,.87,1.);
+        vec3 blue=vec3(.047,.50,.86);
+        vec3 aqua=vec3(.025,.86,1.);
+        vec3 iris=vec3(.46,.16,1.);
+        vec4 skin=skin_light(pos,V,N,part,uv,skin_grain(pos),
+            ice,blue,aqua,iris);
+        vec3 lit=skin.rgb;
         float d=length(ubo.eye.xyz-body)*ubo.eye.w;
         lit*=mix(vec3(1.),vec3(.29,.49,.6),smoothstep(.2,1.8,d));
-        fragColor=vec4(lit,veil);
+        fragColor=vec4(lit,skin.a);
     }

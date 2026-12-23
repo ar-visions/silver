@@ -1,6 +1,11 @@
 # Orion Europa
 
-## Update all ten tracks
+## Update the track assets
+
+The world menu has ten courses. Each uses its own `.path`, `.guide`
+and `.seg` files in [tracks](../europaplay/tracks). The in-game
+editor and the merge tool use these files. The update command
+also checks older assets that are outside the world menu.
 
 Save the guides and the section sheet. From the Silver root run
 
@@ -13,10 +18,8 @@ generates the game scenery and checks every course. It keeps the
 Blender files, spreadsheet and cars untouched. It exits before
 building if EuropaPlay or the track generator is running.
 
-| Course | Source | Files written for the game |
+| Course | Additional assets and scenery | Files written for the game |
 | --- | --- | --- |
-| Classic | Europa.blend and Sections.xlsx | road.glb and guide.bin |
-| Canyon | Canyon.blend | canyon.bin |
 | Coil | Coil.blend | coil.bin and Coil.rgnv |
 | Rift | Rift.ag and RiftView.ag | Rift.rgnv |
 | Breach | Breach.ag and RiftView.ag | Generated in game |
@@ -24,12 +27,14 @@ building if EuropaPlay or the track generator is running.
 | Orbit | Orbit.ag and Jovian.ag | Generated in game |
 | Earthrise | Moon.ag and MoonView.ag | Generated in game |
 | Moon Hopper | Hopper.ag, MoonView.ag and Impact.ag | Generated in game |
-| Mars | Mars-parts.blend, Mars.ag, Mariner.ag and MarsView.ag | mars.bin |
+| Valles Marineris | Mars-parts.blend, Mars.ag, Mariner.ag and MarsView.ag | mars.bin |
+| Tharsis | Tharsis.ag, Tharsis.land and the Mariner palette | Generated in game |
+| Pluto | Pluto.ag, PlutoView.ag and PlutoSea.ag | Generated in game |
 
 The Blender inputs live in `europatrack/outputs/europa`. The Silver
 course sources live in `europaplay`. The updater uses the same course
 builders as the game. It checks Breach, Orbit, both Moon courses
-and Mars in memory.
+and both courses that use the Mariner palette in memory.
 
 The [visibility tool](pvs/README.md) runs on a hardware GPU using
 Vulkan 1.2 or newer. On macOS it uses Silver's MoltenVK installation.
@@ -78,27 +83,338 @@ by 425 m and subtract 550 m to recover world Z. The game samples
 the inner basin every 8 m on world X and Y and rounds the mesh
 before calculating its lighting.
 
-## Edit the Mars sides
+## Edit a track in the game
+
+Select a world on the main menu. **Race** opens car and paint
+selection. **Track Editor** or **E** opens the selected course.
+On courses with movable terrain, choose **Segments** or **Path**
+to go from the landscape to the road.
+During a race press **P**, then **Tab** to open the editor
+at the car. **Esc** returns to the world or the paused race.
+
+Click the road to select one whole segment. A faint wireframe marks
+both edges and the surface between them. The heading shows its number
+and distance along track Y in metres. Step with the arrows or drag
+the bottom slider. Left and right follow the direction of travel.
+The grid in Segments and Path stays at world Z 0 m. Lines follow
+world X and Y at 5, 20, 100 and 500 m intervals. The label also
+shows the road height on world Z in metres. Deep below the surface
+the grid is overhead. Right or middle drag rotates
+the view. Hold **Shift** while dragging to pan. The wheel zooms
+and **Home** restores the camera.
+
+Each edge has a **Wall** and an **Extension** button. Click either
+to cycle the corresponding model. Hold **Shift** to cycle backwards.
+Right-clicking a side also cycles its wall. **Reset segment** restores
+both walls, both extension models, both widths and the bank angle
+from the module.
+
+**Auto** interpolates the bank between explicit angles. Use **A**
+or click **Auto** above a manual value to return to interpolation.
+Click the angle or press **B** to type a segment bank in degrees
+around local forward Y. Press **Enter** to apply or **Esc** to
+cancel. Use up to three decimal places.
+The minus and plus buttons go to the next whole
+degree. Hold **Shift** for five degrees. At the segment centre, a
+positive angle rolls the whole road around forward Y and raises
+the driver's right edge on a level section. Bank adds to the path's
+own roll. At 0° the segment follows the orientation of the path.
+Every course accepts angles from −180° to +180°.
+
+Drag a handle along local X. Release to preview the new width.
+Each side can move 4 m inward or 5 m outward in steps of 1 m.
+Beyond 2 m outward the extra width also raises the bank on local Z.
+The glass tube limits outward travel on tight bends. Adjacent edges
+meet halfway between the two settings. Jump lips stay fixed.
+
+### Edit the path
+
+Choose **Path** or press **F**. The cyan curve and its points appear
+on the 3D road. Click a point or use the left and right arrow keys.
+Only the selected point turns yellow. Other road points stay cyan.
+The camera centres on the selected point. Clicking empty space
+doesn't place a point.
+
+* Drag the point along course X and Y in metres. A drag starts
+  after 4 pixels of mouse movement.
+* Hold **Ctrl** or **Cmd** on a connected point to see two hollow
+  purple squares. Drag one to bend the curve entering or leaving
+  the point. Release the key to hide the squares.
+* Drag the purple **UP** handle around its ring to set the point's
+  roll around the path tangent. Click **Roll** or press **R** to
+  type an angle from −180° to +180°. Press **Enter** to apply.
+  At 0° the up direction follows the slope. At 180° the road
+  faces down. Neighbouring points turn through the shorter arc.
+  Use 0°, 90°, 180°, −90°, 0° on five points for a full roll.
+* Hold **Shift** and drag a point or handle to change its height
+  along Z. The green **Z** handle also moves the selected point
+  vertically. The up and down keys move it by 1 m.
+* Press **Z** or click **Elevation Z**, type a height in metres
+  such as `-1550`, and press **Enter**. **Esc** cancels entry.
+* Right or middle drag rotates the view. Hold **Shift** with that
+  button to pan. Use the wheel to zoom and **Home** to recentre.
+
+**Reset point** restores the point, its roll and both handles.
+Choose **Segments** or press **F** again for walls and bank angles.
+
+At a built-in drop, choose **Connect Drop** to put road between
+the lip and the landing, or **Restore Drop** to reopen the gap.
+For example, use Coil segment 38 or either of points 11 and 12.
+This control applies to the drop on Coil, Caldera and Canyon.
+It leaves the separate jump pads and their gaps alone.
+
+### Extend the course
+
+Select the last point to keep before the new stretch. Choose
+**Disconnect** or press **D**. The section immediately ahead opens.
+Its far end stays in place as a green ring marked **Join**.
+
+* To cut out a point instead, click it and press **Delete** or
+  choose **Remove**. The gap runs from its previous neighbor to
+  its next neighbor. Forks, merges and the ends of a built-in
+  drop stay in place. **Cancel** restores the removed points.
+* The editor shows 12 whole segments ahead. The first segment is
+  gold. Faint lines inside it are drawing guides.
+  **Segment Length** shows the fitted model spacing along track Y
+  in metres for this section. The path uses that spacing in the
+  horizontal X Y plane even when you change the pitch.
+* **Turn** rotates around local up and **Pitch** around local right,
+  each by up to 10° per segment. **Twist** rotates around local forward
+  by up to 4° per segment. Each segment inherits the previous orientation,
+  including when upside down. **Straight** sets all three angles to
+  0°. **Snap** centres the angle sliders when released
+  near the middle.
+* **Place** or **Space** advances one whole segment and adds a
+  single editable point at the gold line.
+* Click another point to edit it while the path is open. This
+  includes earlier cyan points and the centre of **Join**.
+  **Resume** or **Enter** returns to the open end. **Delete** at
+  **Join** moves the ring to the next point, widening the gap.
+* Select the last point and drag it to adjust it. Hold **Shift** while
+  dragging or press **Z** to set its height along course Z in metres.
+  Drag **UP** to change its roll. Drag empty space to orbit the view.
+* The gold line ends at the last placed point. **Connect** keeps
+  its direction and slope. A dotted green curve shows the return
+  to **Join** when it fits. If the ring is behind you, turn back
+  toward it with more segments or use **Delete Last**.
+* Points need 4 m of separation in 3D and between 0.5 m and 20 km
+  in the X Y plane. Red warns of a tight bend or invalid spacing.
+* **Delete Last** or **Backspace** takes back the latest point.
+  **Cancel** restores the section you disconnected.
+* From the open end, drag the last point onto the ring, click
+  its green rim, choose **Connect** or press **Enter**.
+
+**Save** keeps an open path in your user folder. Opening the editor
+again resumes that draft. Races use the last connected route.
+Connecting updates lap length and the positions of jumps and course
+items along track Y. The existing segment rows cover the new length
+of their section in the same order.
+
+The editor uses the course's X, Y and Z coordinates before any world
+transform, including Rift's dive. Each line in `.path` gives the
+absolute position of one control point in metres. The matching
+`.guide` stores the original curve sampled every 0.5 m, shared
+junctions, jumps, shortcuts and control point distances. The editor
+uses the sampled curve to set each initial handle. It applies cubic
+Bézier offsets to that curve so untouched spans retain their shape.
+Moving a point preserves the original segment numbers. Keep the
+original control points in order.
+Connected additions appear at the end of the file. For example,
+`after 1 2 4.4 -605.3 0` inserts a point between points 1 and 2
+at X 4.4 m, Y −605.3 m and Z 0 m. Its line number identifies it
+for later connections. Up to five optional fields follow the coordinates.
+The first two are the incoming and outgoing handle offsets in
+X,Y,Z millimetres. The third is 1 for a connected drop or 0 for the
+original surface. The fourth is point roll in degrees, defaulting to
+0°. The fifth is 1 for a removed point and defaults to 0. Keeping its
+row preserves the file IDs of all later points. The editor counts
+only connected points after a removal.
+For example, `39 151 0 0,0,0 0,0,8000 1 180` connects the drop
+at Coil point 11, moves its outgoing handle up 8 m on Z and turns
+the path upside down there. The segment bank is unchanged.
+
+### Move mountains, volcanoes and ridges
+
+Choose **Track Editor** on Pluto, Io or Mars to see the terrain.
+From Segments or Path, click **Terrain** or press **T**.
+The lines follow the course, including both branches.
+Grid lines are 50 m apart along world X and Y. Each dot marks a
+movable object. A ridge has one dot near the jump landing.
+
+On Mars, **1** selects the original Valles Marineris valley with
+two movable landing ridges. **2** selects Tharsis. The game builds
+its plains, craters and 32 movable mountains, mesas and shield
+volcanoes from the terrain data. Move a peak across the road or
+lower a path point into the ground to create a tunnel. **Terrain
+Test** moves the first shield volcano and the second object, a mesa,
+to change the first tunnel.
+
+* Drag a dot to move the object in whole metres on world X and Y.
+  Its height on Z and the shape of the rock stay fixed. Press **Esc**
+  during a drag to cancel it. The selected dot is gold.
+* Use **<** and **>** or the arrow keys to find another object.
+  **Focus** or **Home** centres the camera on the selected dot.
+  **Reset** returns that object to the layout's starting position.
+* Use the wheel to zoom, right drag to rotate and Shift with right
+  drag to pan. **T** goes back to the road controls.
+* **Undo** reverses one drag. **Save** writes the edits. The editor
+  shows the solid objects so you can move them again. Returning to
+  the race rebuilds the openings, shadows and collision surfaces.
+
+On the world menu, **Terrain Test** or **T** loads a test layout.
+Choose **Race** to drive it or **Track Editor** to move its objects.
+**Original** returns to your regular course. Test saves use
+`Pluto-Test.seg`, `Caldera-Test.seg`, `Mars-Test.seg` or
+`Tharsis-Test.seg` in the user folder. The merge command reads
+only regular course saves.
+
+In a `.land` file, each `mountain`, `volcano`, `mesa` or `shield`
+row gives the kind,
+original X and Y, height on Z, radii on X and Y, rust flag, then
+offsets on X and Y. All distances are in metres. Io volcano centres
+stay within −2,048 to 2,048 m on both world X and Y. A ridge row
+uses `ridge first_landing` or `ridge last_landing` followed by
+the X and Y offsets in metres. Valles Marineris keeps its cliff shape.
+Each `.test` row gives a one-based object number and its test
+offsets on X and Y in metres.
+
+### Undo and save your work
+
+Click **Undo** or press **Ctrl+Z** or **Cmd+Z** to undo the last
+change on this track. Path and segment edits share the last 100
+steps. Each drag counts once. Selecting a point and moving the
+camera take no steps. Undoing **Connect** reopens the gap with
+the placed points intact.
+
+Changes stay in memory until **Save**, **Ctrl+S** or **Cmd+S**.
+The asterisk marks unsaved changes. After undoing a saved change,
+save again to update the file. Discarding changes or reloading
+the track from disk clears its undo history.
+When leaving the editor with changes, choose **Save**, **Discard**
+or **Keep editing**.
+
+### Edit a course file
+
+The heading gives the file and line in [tracks](../europaplay/tracks).
+The first segment is line 1. The columns in order are the left and
+right wall identifiers, left and right extensions along local X in
+metres, bank around local Y in degrees or `auto`, then the left and
+right extension model identifiers. Positive extension moves outward
+on either side. Older rows default to zero width adjustment, Auto
+bank and the first available extension model for missing fields.
+
+```text
+dust_screen open_edge -2 4 12.5 basalt_deck dust_grate
+open_edge open_edge 0 0 auto rim_deck taper
+```
+
+Save the file to update the editor or paused race. An unsaved draft
+blocks conflicting reloads. The editor draws its own view. A modified
+race can draw the original groups of triangles until the next
+visibility update.
+
+Keep the rows in driving order. On a split route the lower route
+comes first, followed by the upper branch alone. The two routes
+share the approach and return rows. Keep `branch_gap` on the side
+where the roads join. That side has no separate wall or handle.
+
+[Palettes.txt](../europaplay/tracks/Palettes.txt) lists the wall and
+extension choices in cycling order. Each course entry names a wall
+palette, maximum absolute angle around forward Y in degrees and
+extension palette.
+
+| Palette | Course files | Segment spacing along local Y |
+| --- | --- | --- |
+| ice | Coil, Rift, Breach, Caldera, Orbit, Earthrise, Hopper | About 21 m |
+| mariner | Mars, Pluto | About 36 m |
+
+Canyon is a separate launch mode. It uses the ice walls and its own
+extension list. The merge tool reads only courses registered in
+`Palettes.txt`.
+
+**Save** writes changes in the user's `europaplay` folder next
+to `segments.txt`. On Linux this is `$XDG_STATE_HOME/europaplay/`
+or `~/.local/state/europaplay/`. Each edit in the user's copy of the
+course file records the line, field, original value and new value.
+The `x_mm`, `y_mm` and `z_mm` fields use the point number in the
+path file and integer millimetres. The `extend` field records a new
+point number, the two points it joins and X,Y,Z in millimetres.
+The `incoming` and `outgoing` fields record Bézier handle offsets
+in X,Y,Z millimetres. The `bridge` field records the drop setting
+at the point where the drop starts. The `roll` field records point
+roll in degrees. An open end with a nonzero roll stores it after
+the X,Y,Z millimetres in its `head` record.
+An unfinished path uses `cut` and `head` records. Connect or cancel
+and save before merging. Wall, extension and bank fields use segment
+numbers.
+
+```text
+454 right landing_curb turn_marker
+454 right_x 0 4
+1 bank auto 12.5
+1 right_deck basalt_deck dust_grate
+1 z_mm 356000 358000
+2 terrain 0,0 220,71
+```
+
+The terrain edit moves object 2 from zero offset to 220 m on
+world X and 71 m on world Y. It leaves the road in place.
+
+From the project root, preview a merge with
+`./europatrack/merge-segments Pluto`. Run
+`./europatrack/merge-segments Pluto --apply` to update the module's
+`Pluto.seg`, `Pluto.path` and `Pluto.land` and clear the merged edits. Omit the
+track name to include all registered tracks. Use `--store PATH`
+to read another designer's folder.
+If the same field has changed to a different value in the module,
+the script stops before writing. Resolve that line in the saved
+edits and preview again.
+
+### Mariner walls
+
+Every Mariner wall uses the unlit **Open edge** in **01 Barriers**.
+This steel side drops 2.84 m along local Z below the road. Choosing
+`open_edge` alone leaves it driveable up to the edge, with no
+raised barrier, lamps or rumble strip.
+
+The last argument of `fit_palette` sets `lane.edge_x`. It measures
+the distance in metres from the road centre to an open edge along
+local X. Pluto uses `RAIL_X` (21 m) and Mars uses `MARS_EDGE`
+(23.87 m). The steel under a raised wall reaches `MARS_EDGE`.
+In [Mariner.ag](../europaplay/Mariner.ag), `edge_span` gives the
+width on each side at the start, middle and end of a segment.
+The open side widens smoothly to meet a wall or a jump lip.
+The deck and steel side follow the same curve on banked turns.
+
+[Mariner.ag](../europaplay/Mariner.ag) lists the `Part` names.
+`PALETTE_STRETCH` scales local Y to 300% for the whole palette.
+The 12 m spacing between group origins gives a target of 36 m
+along track Y. The game fits a whole number of segments between
+jumps and distributes the difference evenly. If the stretch changes,
+the game spreads the same list of pairs over the new segment count.
+
+### Edit a model in Blender
 
 Open [Mars-parts.blend](outputs/europa/Mars-parts.blend). The scene
-**01 Barriers** contains A through I. **02 Shoulders** contains J
+**01 Barriers** contains A through I and S. **02 Shoulders** contains J
 through R. Select a collection's parent to move the assembly on its
 sheet. Select a mesh inside to change the part on the track.
 
-Each section runs from 0 to 12 metres along local Y. Local X runs
-across the track and Z points up. Keep the parent, material slots
-and sector names intact. The exporter reads mesh children relative
-to the parent and evaluates their bevels. Keep the paint, glass,
-fasteners and lenses separate. The game places the 07 once on the
-left on the first approach. The fork divider stays in the library
-because the route has no split.
+Each group has 12 metres of space along local Y. Parts inside a
+group can be shorter or overlap. For example, the three low rails
+in the landing curb overlap by 126 mm along local Y. Local X runs
+across the track and Z points up. Keep the group title, parent,
+material slots and sector names intact. The exporter reads mesh
+children relative to the parent and evaluates their bevels. Keep
+paint, glass, fasteners and lenses separate. The game places the
+07 once on the left on the first approach. The fork divider stays
+in the library because the route has no split.
 
-The game fits complete walls to each stretch of road, aiming for
-103.5 metres along track Y per wall and 92 metres per shoulder.
-Each grooved curb assembly spans half a shoulder. Keep the grooves
-parallel on the Blender sheet. The game reverses the left assembly
-along track Y so both sides slope the same way. The exporter cuts
-the meshes every 0.25 metres on local Y to follow the bends.
+Walls, shoulders and grooved curb groups share the same spacing
+along track Y. Keep the grooves parallel on the Blender sheet.
+The game reverses the left curb along track Y so both sides slope
+the same way. The exporter cuts the meshes every 0.25 metres on
+local Y to follow the bends.
 
 Save the Blender file. To export only the Mars sides, run
 
@@ -109,7 +425,7 @@ Save the Blender file. To export only the Mars sides, run
 This checks the solids, measures occlusion and installs
 `install/share/europa/mars.bin`. The usual launcher picks up newer
 Blender saves automatically. The game loads the parts when it
-builds the Mars scene. The plasma surface comes from the game.
+builds the Mars or Pluto scene. The plasma surface comes from the game.
 
 ## Choose a course
 
@@ -117,7 +433,7 @@ Run `./europatrack/play` from the Silver project root. On the car
 screen, click **Jupiter** at the top right and press Enter to race
 on **Orbit**. Press C during a race to return to the car screen.
 
-M cycles through Europa, Io, Jupiter, the Moon and Mars.
+M cycles through Europa, Io, Jupiter, the Moon, Mars and Pluto.
 On Europa, click **Coil**,
 **Rift** or **Breach**, press 1, 2 or 3, or use Up and Down.
 Your paint stays selected. Each track keeps its own best lap
@@ -132,16 +448,18 @@ during the session. Canyon and Classic start separately.
 | Orbit | `./europatrack/play`, then M twice | 10.60 km |
 | Earthrise | `./europatrack/play`, then M three times and 1 | 6.87 km |
 | Moon Hopper | `./europatrack/play`, then M three times and 2 | 8.94 km |
-| Valles Marineris | `./europatrack/play`, then click Mars | 11.21 km |
+| Valles Marineris | `./europatrack/play`, then Mars and 1 | 11.21 km |
+| Tharsis | `./europatrack/play`, then Mars and 2 | 8.40 km |
+| Sputnik Planitia | `./europatrack/play`, then Pluto | 23.55 km |
 | Canyon | `EUROPA_CANYON=1 ./europatrack/play` | 2.56 km by cavern, 2.58 km by rim |
 | Classic | `EUROPA_CLASSIC=1 ./europatrack/play` | 768 m |
 
-On Mars, the suspended spiral starts 1,996 metres along track Y.
+In Valles Marineris, the suspended spiral starts 1,996 metres along track Y.
 Each full turn climbs 64 metres on world Z. The 45 red arrows sit
 about 63 metres apart along track Y. Each gives 75% of the usual
 speed increase and renews the boost for 0.65 seconds. About half
-the inside of the turns has no wall. The striped curbs continue
-across these stretches. Driving off the edge costs time.
+the inside of the turns has an open steel edge. Driving off
+the edge costs time.
 
 For either valley crossing, drive over the launch arrow 114 metres
 before the lip and keep the throttle open. Steering and braking
@@ -264,8 +582,9 @@ Each jet has 30 vanes and turns on its own pivot. The red tail
 lamp sits above the centre jet. All four cars use glossy metallic
 paint. Scarab's yellow ribs glow amber and brighten with thrust.
 Click a colour or press Left and Right to change the paint.
-Redemptor adds an eighth choice to the seven shared colours.
-It shifts from blue to violet to pink as you turn the car.
+Choose Rosewing's sixth colour or Redemptor's eighth for paint
+that shifts from blue to violet to pink as you turn the car.
+Rosewing's seventh colour remains the default teal to violet.
 The game saves the colour for each car separately.
 Drag across the large car to turn it around its vertical Z axis.
 Click **Race** or press Enter to start a time trial in that car.
@@ -406,15 +725,15 @@ stripe is 4.72 m ahead of the grid centre along track Y.
 After lap 3 the car holds at the finish. The display shows
 the total time and fastest lap of this race. The camera circles
 the car once every 12 seconds. Q cycles through chase, hood,
-high and orbit views. R starts a new race. C returns to
+high, cockpit and orbit views. R starts a new race. C returns to
 selection. Your best lap on the course stays saved for the
 session.
 
-Coil and Canyon bank into each turn by up to 24° about track Y.
-The road takes its tilt and height from the bends ahead and
-behind along track Y. On the fork routes it smooths the tilt
-over 44 m in each direction. Height uses the same stretch on
-Coil and 72 m on Canyon. On the return, both use 76 m each way.
+The supplied Coil and Canyon files bank the road by up to 24°
+about track Y. The height follows the bank at nearby segments.
+On the fork routes it smooths the height over 44 m in each
+direction on Coil and 72 m on Canyon. On the return, both use
+76 m each way.
 The outside rail rises and the inside rail drops. Gravity pulls
 the car towards the inside. The ice keeps its own slope. Each
 beam face stays 1 m tall along the bank's Z axis.
@@ -477,13 +796,21 @@ and lamp seams as they get smaller than a screen pixel.
 The car follows the bank of the road. Its extra tilt about
 local Y follows sideways acceleration in the world XY plane.
 Turning the nose during a straight jump leaves the car level.
-The camera follows the direction of travel so you can see
+The chase camera follows the direction of travel so you can see
 the side of the car as its nose turns into a drift. At low
 speed and in reverse it eases back behind the nose. It sits
 9.4 m behind the car at rest and 10.3 m back at cruising
 speed, measured in the world XY plane. It moves closer near
 rock and looks down over the drop at low speed. The car and
 camera adjust 120 times a second.
+
+Press Q three times from chase to drive from the cockpit. Press
+Q again during a race to return to chase. The cockpit looks along
+the car's nose and banks with it. A and D or the left and right
+arrows turn the wheel or yoke up to 55° in either direction.
+The gauges light up as speed increases. Rosewing uses the left
+seat and both yokes move. The other three cars have one seat.
+
 The road blur reaches its normal maximum at each lap's cruising
 speed. A boost adds stronger streaks that fade in its last 0.24 s.
 
@@ -510,7 +837,8 @@ touch either side of a beam. Clearing it avoids the shock.
 | Action | Keys |
 | --- | --- |
 | Cycle through the four cars | V on the car screen |
-| Switch between Europa, Io, Jupiter, the Moon and Mars | M on the car screen |
+| Switch between Europa, Io, Jupiter, the Moon, Mars and Pluto | M on the world menu |
+| Choose Valles Marineris or Tharsis on Mars | 1 or 2, or Up and Down |
 | Choose Coil, Rift or Breach on Europa | 1, 2 or 3, or Up and Down |
 | Choose Earthrise or Moon Hopper on the Moon | 1 or 2, or Up and Down |
 | Change the camera during the race or at the finish | Q |
@@ -746,9 +1074,9 @@ Save the working Blender files, then run this from `/src/silver`.
 | Hornet | `Hornet/Hornet-Aurea.blend` |
 
 Blender runs in the background. It evaluates each car's modifiers
-and writes a detailed showroom model, a lighter race model and a
-small model for the ice reflection. The command checks the batch
-before installing all 12 files in `install/share/europa`.
+and writes four models for the showroom, racing, ice reflections
+and cockpit view. The command checks the batch before installing
+all 16 files in `install/share/europa`.
 It leaves the Blender files, tracks and
 running game alone. If you save a car during export, the command
 discards the batch. Run it again to pick up that save.
@@ -758,19 +1086,26 @@ inputs or missing or empty outputs. The game launcher uses this
 mode automatically. Use the full command after restoring an older
 save with its original file date.
 
+`europatrack/cockpit.py` builds each `<car>-cockpit.glb` from the
+saved cabin and the front of the race model. It leaves out the
+opaque glass and keeps the windshield frame. In that file, the
+steering parts store their hub's local X and Z coordinates in
+metres in the second set of UV coordinates. Each turns around
+its own Y axis. The dashboard and steering column stay fixed.
+
 ## Silver and the game
 
 Run `./europatrack/play --prepare` to build the game without opening it.
 After a change to `Rosewing/Rosewing-Swept.blend` or
-`europatrack/rosewing.py`, the launcher exports three models to
+`europatrack/rosewing.py`, the launcher exports four models to
 `install/share/europa`. The showroom uses Blender's render subdivision
 levels for `rosewing-showroom.glb` (2,289,936 triangles).
 `rosewing.glb` has 148,602 triangles and `rosewing-ice.glb` has 12,682.
 The racer keeps the separate panels, four blades per intake, glass,
 light strip and twin drives. Each part keeps its smooth surface
 normals as the exporter reduces its triangle count. The flight deck
-and seats behind the opaque glass stay in the Blender file.
-Road edits reuse all three models. The original
+and seats go into `rosewing-cockpit.glb`.
+Road edits reuse all four models. The original
 `Rosewing/Rosewing.blend` stays intact.
 
 In Blender, select **Vertical stabilizer** and press **R**, then
@@ -787,9 +1122,9 @@ its pivot along local Y. The horizontal wings and their fittings
 hinge independently at local Y −2,560 mm and Z 540 mm.
 
 After a change to `Scarab/Scarab.blend` or `europatrack/scarab.py`,
-the launcher exports `scarab-showroom.glb`, `scarab.glb` and
-`scarab-ice.glb`. The showroom uses Blender's render subdivision
-levels for 2,567,728 triangles. The racer keeps all 30 vanes in
+the launcher exports `scarab-showroom.glb`, `scarab.glb`,
+`scarab-ice.glb` and `scarab-cockpit.glb`. The showroom uses Blender's
+render subdivision levels for 2,567,728 triangles. The racer keeps all 30 vanes in
 each engine and uses 129,614 triangles, plus 8,234 for the ice
 reflection and 4 for screen effects. The second set of UV coordinates
 stores the fin and jet pivots in metres along local X and Y.
@@ -801,18 +1136,20 @@ frame 5. Export starts them straight, even after a steering test.
 
 After changes to that file, `europatrack/hornet.py` or the Scarab
 jet material mapping in `europatrack/scarab.py`, the launcher exports
-`hornet-showroom.glb` (2,009,248 triangles), `hornet.glb` (148,368)
-and `hornet-ice.glb` (12,752). The showroom retains the cockpit.
-The game shades the glass as opaque. Before race scaling, the jets
+`hornet-showroom.glb` (2,009,248 triangles), `hornet.glb` (148,368),
+`hornet-ice.glb` (12,752) and `hornet-cockpit.glb`. The showroom
+retains the cockpit. Exterior views shade the glass as opaque.
+Before race scaling, the jets
 pivot at X −1,292.5, 0 and 1,292.5 mm, Y −3,463.42 mm and Z 587.62 mm.
 Both the jets and their plumes turn up to 9 degrees around Z.
 A change to the shared exporter
-`europatrack/subdivision.py` updates all four cars.
+`europatrack/subdivision.py` or `europatrack/cockpit.py` updates all four cars.
 
 Edit Redemptor in `Red/Redemptor.blend`. The exporter checks that file
 and `europatrack/redemptor.py`.
 It exports `redemptor-showroom.glb` (3,361,856 triangles),
-`redemptor.glb` (141,762) and `redemptor-ice.glb` (12,758).
+`redemptor.glb` (141,762), `redemptor-ice.glb` (12,758) and
+`redemptor-cockpit.glb`.
 The seven body panels, wing and canopy glass use two levels of
 subdivision for racing. To clear the fixed gold housings, the
 exporter reduces the moving nozzles by 9% on X and Z.
@@ -821,8 +1158,7 @@ local X ±1,903.4 mm and Y −3,074 mm before race scaling. Each
 plume starts at the same local X as its nozzle, Y −3,177.397 mm
 and Z 1,709.166 mm. The rim lies 170 mm farther along negative Y.
 Both jets and plumes turn up to 9 degrees around Z.
-The exporter leaves the editable Blender cages and the cockpit
-behind the opaque glass in the source.
+The exporter leaves the editable Blender cages in the source.
 
 The exporter limits Rosewing, Hornet and Redemptor to 150,000 race
 triangles and 13,000 reflection triangles each. The showroom draws

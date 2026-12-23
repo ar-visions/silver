@@ -1,0 +1,1247 @@
+extend europaplay
+
+SLIDE_IN : i32 [ -4 ]
+SLIDE_OUT : i32 [ 5 ]
+BANK_FROM : f32 [ 2 ]
+BANK_LIFT : f32 [ 0.7 ]
+
+func slide_value [ word: string ] -> i32
+    for [ i: i32 SLIDE_IN, i <= SLIDE_OUT, i += 1 ]
+        if [ word == '{i}' ] return i
+    return SLIDE_IN - 1
+
+func bank_text [ pair: Walls ] -> string
+    if [ pair.auto_bank ] return 'auto'
+    return '{pair.bank}'
+
+func bank_changed [ a: Walls, b: Walls ] -> bool
+    return a.auto_bank != b.auto_bank
+        || (!a.auto_bank && a.bank != b.bank)
+
+func bank_value [ word: string ] -> f32
+    if [ !word.count || word.count > 9 ] return 181
+    dot : false
+    digits : i32 0
+    for [ i: i32 0, i < word.count, i += 1 ]
+        c : word.chars[ i ]
+        if [ !i && c == '-' ] continue
+        if [ c == '.' && !dot && digits ]
+            dot = true
+            digits = 0
+            continue
+        if [ c < '0' || c > '9' ] return 181
+        digits += 1
+    if [ !digits || digits > 3 ] return 181
+    return word.real_value[]
+
+struct EditQuad
+    a : vec2f
+    b : vec2f
+    c : vec2f
+    d : vec2f
+    key : i32
+
+func turn_at [ a: vec2f, b: vec2f, p: vec2f ] -> f32
+    return (b.x - a.x)*(p.y - a.y) - (b.y - a.y)*(p.x - a.x)
+
+func inside_quad [ q: EditQuad, p: vec2f ] -> bool
+    first : turn_at[ q.a, q.b, p ]
+    next : turn_at[ q.b, q.c, p ]
+    last : turn_at[ q.c, q.d, p ]
+    back : turn_at[ q.d, q.a, p ]
+    if [ first == 0 && next == 0 && last == 0 && back == 0 ]
+        return false
+    return (first >= 0 && next >= 0 && last >= 0 && back >= 0)
+        || (first <= 0 && next <= 0 && last <= 0 && back <= 0)
+
+func walls_changed [ a: Walls, b: Walls ] -> bool
+    return a.left != b.left || a.right != b.right
+        || a.left_x != b.left_x || a.right_x != b.right_x
+        || a.left_deck != b.left_deck || a.right_deck != b.right_deck
+        || a.cover != b.cover || a.port != b.port
+        || a.centre != b.centre || a.starboard != b.starboard
+        || bank_changed[ a, b ]
+
+class TrackEdit
+    public terrain_id : i32
+    public shift : vec2f
+    public row : i32
+    public pair : Walls
+    public covers : vec i32
+    public key : i32
+    public points : vec vec3f
+    public links : vec PathLink
+    public handles : vec PathControl
+    public head : RoadHead
+
+class Segments
+    public terrain : Terrain []
+    public trial : bool
+    public variant : string
+    public test_file : path
+    mutable test_time : i64
+    mutable pending_land : Terrain
+    mutable land_file : path
+    mutable land_time : i64
+    public history : vec TrackEdit []
+    public zones : vec EditQuad
+    public limit : i32 [ 180 ]
+    public inverts : bool
+    public gaps : vec i32 []
+    public custom : bool
+    public name : string
+    public rim_from : i32
+    public walls : vec Walls
+    public revision : i32
+    public shape : i32
+    public source : path
+    public route : TrackPath
+    public edits : path
+    public error : string
+    public changed : bool
+    public save_failed : bool
+    public unsaved : bool
+    public conflict : bool
+    mutable spans : vec PaletteRun
+    mutable saved_rows : vec Walls
+    mutable original : vec Walls
+    mutable source_time : i64
+    mutable save_time : i64
+    mutable types : vec Part
+    mutable decks : vec Part
+    mutable catalog : path
+    mutable catalog_time : i64
+
+    # A negative segment number means the left side.
+    public selected : i32
+    mutable pixels : vec u8
+    mutable width : i32
+    mutable height : i32
+    mutable red : i32
+    mutable camera : mat4f
+    mutable pointer : vec2f
+    mutable stale : bool
+
+    public drag : i32
+    public scrub : bool
+    public line : i32
+    public left_pos : vec2f
+    public right_pos : vec2f
+    public pixels_m : f32
+    mutable anchor : f32
+    mutable prior_pair : Walls
+
+    func seek [ x: f32, count: i32 ] -> i32
+        t : clamp[ (x+590)/1180, 0, 1 ]
+        reset[]
+        return round[ t*(count - 1) ]
+
+    func grab [ lane: RaceLine, key: i32, x: f32 ]
+        if [ error || !pixels_m || refresh[ lane ] ] return
+        prior_pair = walls[ abs[ key ] - 1 ]
+        id : (key < 0) ? prior_pair.left : prior_pair.right
+        if [ id == Part.branch_gap ] return
+        drag = key
+        anchor = x
+
+    func slide [ lane: RaceLine, x: f32 ]
+        row : abs[ drag ] - 1
+        value : walls[ row ]
+        left : drag < 0
+        start : (left) ? prior_pair.left_x : prior_pair.right_x
+        delta : (x - anchor)*((left) ? -1 : 1)/pixels_m
+        move : start + round[ delta ]
+        at : i32 [ clamp[ move, SLIDE_IN, SLIDE_OUT ] ]
+        if [ at == ((left) ? value.left_x : value.right_x) ] return
+        if [ left ] value.left_x = at
+        el value.right_x = at
+        walls[ row ] = value
+        changed = true
+        stale = true
+
+    func release [ lane: RaceLine ]
+        scrub = false
+        if [ drag == 0 ] return
+        row : abs[ drag ] - 1
+        drag = 0
+        pair : walls[ row ]
+        if [ pair.left_x == prior_pair.left_x
+            && pair.right_x == prior_pair.right_x ] return
+        walls[ row ] = prior_pair
+        if [ refresh[ lane ] ]
+            changed = true
+            return
+        commit[ lane, row, prior_pair, pair ]
+
+    func restore [ lane: RaceLine, row: i32 ]
+        if [ refresh[ lane ] || error ] return
+        commit[ lane, row, walls[ row ], original[ row ] ]
+
+    func grip_at [ pos: vec2f, size: vec2f ] -> i32
+        u : min[ size.x/1280, size.y/720 ]
+        for [ hand: i32 -1, hand <= 1, hand += 2 ]
+            p : (hand < 0) ? left_pos : right_pos
+            if [ abs[ pos.x - p.x ] < 36*u
+                && abs[ pos.y - p.y ] < 28*u ] return hand*line
+        return 0
+
+    func handle [ pos: vec2f, size: vec2f ] -> i32
+        id : grip_at[ pos, size ]
+        if [ id != 0 ] return id
+        id = hit[ pos, size ]
+        if [ id != 0 ] return id
+        if [ zones ]
+            for [ q: EditQuad ] in zones
+                if [ inside_quad[ q, pos ] ] return q.key
+        return 0
+
+    func reset []
+        selected = 0
+        pixels = null
+        zones = null
+
+    func needs_image [ scene: Render, pose: mat4f ] -> bool
+        if [ pixels && width == scene.width && height == scene.height
+            && memcmp[ @camera, @pose, 64 ] == 0 ]
+            return stale
+        camera = pose
+        selected = 0
+        return true
+
+    func read [ image: Texture ]
+        width = image.width
+        height = image.height
+        red = (image.vk_format == VK_FORMAT_B8G8R8A8_UNORM) ? 2 : 0
+        size : width*height*4
+        if [ !pixels || pixels.count != size ] pixels = vec u8 [ size ]
+        image.read_region[ 0, 0, width, height, @pixels[ 0 ] ]
+        stale = false
+
+    func hit [ pos: vec2f, size: vec2f ] -> i32
+        if [ !pixels || !original || size.x <= 0 || size.y <= 0 ]
+            return 0
+        x : i32 [ pos.x*width/size.x ]
+        y : i32 [ pos.y*height/size.y ]
+        if [ x < 0 || y < 0 || x >= width || y >= height ] return 0
+        k : 4*(y*width+x)
+        low : i32 [ pixels[ k+red ] ]
+        high : i32 [ pixels[ k+2 - red ] ]
+        if [ low+pixels[ k+1 ] != 255 || high < 128
+            || pixels[ k+3 ] != 255 ] return 0
+        id : low+256*(high - 128)
+        if [ id > 2*original.count ] return 0
+        if [ id % 2 ] return 0 - (id+1)/2
+        return id/2
+
+    func point [ pos: vec2f, size: vec2f ] -> bool
+        if [ selected != 0 && pointer.x == pos.x
+            && pointer.y == pos.y ]
+            return false
+        pointer = pos
+        prior : selected
+        selected = handle[ pos, size ]
+        return selected != prior
+
+    func part [ word: string ] -> Part
+        i : index[ word ]
+        if [ i < 0 ] return Part.branch_gap
+        return types[ i ]
+
+    func part_index [ list: vec Part, label: string ] -> i32
+        for [ i: i32 0, i < list.count, i += 1 ]
+            if [ label == part_name[ list[ i ] ] ] return i
+        return -1
+
+    func index [ label: string ] -> i32
+        return part_index[ types, label ]
+
+    func parse_bank [ word: string, pair: Walls ] -> Walls
+        value : pair
+        value.auto_bank = word == 'auto'
+        value.bank = (value.auto_bank) ? 0.0 : bank_value[ word ]
+        return value
+
+    func pairs [ text: string ] -> vec Walls
+        if [ text == null || !text.count ] return null
+        rows : vec Walls []
+        for [ row: string ] in text.split[ '\n' ]
+            cols : vec string row.trim[].split[ ' ' ]
+            n : cols.count
+            if [ n != 2 && n != 4 && n != 5 && n != 7
+                && n != 11 && n != 13 ]
+                return null
+            pair : Walls [ part[ cols[ 0 ] ], part[ cols[ 1 ] ] ]
+            if [ part_name[ pair.left ] != cols[ 0 ]
+                || part_name[ pair.right ] != cols[ 1 ] ] return null
+            if [ n >= 4 ]
+                pair.left_x = slide_value[ cols[ 2 ] ]
+                pair.right_x = slide_value[ cols[ 3 ] ]
+                if [ min[ pair.left_x, pair.right_x ] < SLIDE_IN ]
+                    return null
+            pair.auto_bank = true
+            if [ n >= 5 ]
+                pair = parse_bank[ cols[ 4 ], pair ]
+                if [ abs[ pair.bank ] > limit ] return null
+            pair.left_deck = decks[ 0 ]
+            pair.right_deck = decks[ 0 ]
+            if [ n == 13 ]
+                pair.item_x = route.coordinate[ cols[ 11 ] ]
+                pair.item_y = route.coordinate[ cols[ 12 ] ]
+                if [ pair.item_x < 0 || pair.item_x > PLASMA_X
+                    || abs[ pair.item_y ] > BAY_Y ] return null
+            if [ n >= 11 ]
+                for [ i: i32 0, i < 4, i += 1 ]
+                    value : brush_id[ i, cols[ 7+i ] ]
+                    if [ value < 0 ] return null
+                    pair = new_brush[ pair, i, value ]
+            if [ n >= 7 ]
+                l : part_index[ decks, cols[ 5 ] ]
+                r : part_index[ decks, cols[ 6 ] ]
+                if [ l < 0 || r < 0 ] return null
+                pair.left_deck = decks[ l ]
+                pair.right_deck = decks[ r ]
+            rows += pair
+        return rows
+
+    func files []
+        root : track_folder[]
+        source = path [ '{root}/{name}' ]
+        catalog = path [ '{root}/Palettes.txt' ]
+        land_file = path [ '{root}/{source.stem[]}.land' ]
+        test_file = path [ '{root}/{source.stem[]}.test' ]
+
+    func read_palette [] -> bool
+        if [ !catalog.exists[] ] return false
+        data : string catalog.load[ typeid[string], null ]
+        if [ !data ] return false
+        key : string null
+        deck : string null
+        degrees : i32 0
+        for [ row: string ] in data.split[ '\n' ]
+            cells : vec string row.trim[].split[ ' ' ]
+            if [ cells.count == 4 && cells[ 0 ] == name ]
+                key = cells[ 1 ]
+                deck = cells[ 3 ]
+                degrees = cells[ 2 ].integer_value[]
+        if [ !key || degrees < 1 || degrees > 180 ] return false
+        list : choices_for[ data, key ]
+        ext : choices_for[ data, deck ]
+        if [ !list || !ext ] return false
+        types = list
+        decks = ext
+        limit = degrees
+        return true
+
+    func choices_for [ data: string, key: string ] -> vec Part
+        for [ row: string ] in data.split[ '\n' ]
+            cells : vec string row.trim[].split[ ' ' ]
+            if [ cells.count < 2 || cells[ 0 ] != key ] continue
+            choices : vec Part []
+            for [ i: i32 1, i < cells.count, i += 1 ]
+                word : cells[ i ]
+                id : Au.evalue[ typeid[ Part ], word.chars ]
+                if [ id < 0 || id >= Part.branch_gap
+                    || part_name[ id ] != word ] return null
+                choices += Part [ id ]
+            return choices
+        return null
+
+    func load [ lane: RaceLine ]
+        route = lane.route_data
+        route.half_width = lane.edge_x
+        spans = vec PaletteRun []
+        for [ run: PaletteRun ] in lane.runs
+            spans += run
+        files[]
+        source_time = -1
+        refresh[ lane ]
+        if [ original ] return
+        log 'Cannot load {source}. {error}. Using open edges until corrected.'
+        walls = vec Walls []
+        for [ i: i32 0, i < lane.slots, i += 1 ]
+            walls += Walls [ Part.open_edge, Part.open_edge ]
+
+    func use_test [ active: bool ]
+        if [ active == trial ] return
+        trial = active
+        source_time = -1
+
+    func select_copy [ title: string ]
+        if [ variant == title ] return
+        variant = title
+        source_time = -1
+
+    func next_copy [] -> string
+        folder : path.path_storage[ "europaplay" ]
+        prefix : '{source.stem[]}--'
+        next : string null
+        for [ file: path ] in folder.ls[ null, false ]
+            base : file.filename[]
+            if [ !base.starts_with[ prefix ] ] continue
+            if [ !base.ends_with[ '.seg' ] ] continue
+            n : base.count - prefix.count - 4
+            if [ n <= 0 ] continue
+            title : base.mid[ prefix.count, n ]
+            if [ !valid_title[ title ] ] continue
+            if [ variant && title.compare[ variant ] <= 0 ] continue
+            if [ !next || title.compare[ next ] < 0 ] next = title
+        return next
+
+    func edit_file [] -> string
+        if [ variant ] return '{source.stem[]}--{variant}.seg'
+        if [ trial ] return '{source.stem[]}-Test.seg'
+        return name
+
+    func open [ lane: RaceLine ]
+        file : edit_file[]
+        edits = path [ '{path.path_storage[ "europaplay" ]}/{file}' ]
+        refresh[ lane ]
+
+    func apply [ rows: vec Walls, data: string ] -> bool
+        if [ data == null ] return false
+        if [ !data.count ] return true
+        seen : vec bool [ 5*rows.count ]
+        parts : vec bool [ 2*rows.count ]
+        brushes : vec bool [ 4*rows.count ]
+        terrain_rows : vec bool []
+        if [ pending_land ]
+            terrain_rows = vec bool [ pending_land.items.count ]
+        for [ row: string ] in data.split[ '\n' ]
+            cols : vec string row.trim[].split[ ' ' ]
+            if [ cols.count != 4 ] return false
+            n : cols[ 0 ].integer_value[]
+            if [ n < 1 || cols[ 0 ] != '{n}' ] return false
+            side : cols[ 1 ]
+            if [ side == 'terrain' ]
+                if [ n > terrain_rows.count || terrain_rows[ n - 1 ] ]
+                    return false
+                if [ !pending_land.patch[ n, cols[ 2 ], cols[ 3 ] ] ]
+                    return false
+                terrain_rows[ n - 1 ] = true
+                continue
+            if [ side == 'incoming' || side == 'outgoing'
+                || side == 'bridge' || side == 'roll'
+                || side == 'removed' ]
+                if [ !route || !route.control_patch[ n, cols ] ]
+                    error = 'Check {name} at {side} {n}'
+                    return false
+                continue
+            if [ side == 'extend' || side == 'cut' || side == 'head' ]
+                if [ !route || !route.addition[ n, cols ] ]
+                    error = 'Check {name} at {side} {n}'
+                    return false
+                continue
+            if [ side == 'x_mm' || side == 'y_mm' || side == 'z_mm' ]
+                if [ !route || !route.patch[ n, cols ] ]
+                    error = 'Check {name} at point {n} {side}'
+                    return false
+                continue
+            if [ n > rows.count ] return false
+            painted : false
+            for [ i: i32 0, i < 4, i += 1 ]
+                if [ side != brush_key[ i ] ] continue
+                key : 4*(n - 1)+i
+                if [ brushes[ key ] ] return false
+                brushes[ key ] = true
+                pair : rows[ n - 1 ]
+                at : brush_value[ pair, i ]
+                old : brush_id[ i, cols[ 2 ] ]
+                next : brush_id[ i, cols[ 3 ] ]
+                if [ next < 0 || old < 0 ] return false
+                if [ at != old && at != next ] return false
+                rows[ n - 1 ] = new_brush[ pair, i, next ]
+                painted = true
+                break
+            if [ painted ] continue
+            if [ side == 'bank' ]
+                key : 5*(n - 1)+4
+                if [ seen[ key ] ] return false
+                seen[ key ] = true
+                pair : rows[ n - 1 ]
+                old : parse_bank[ cols[ 2 ], pair ]
+                next : parse_bank[ cols[ 3 ], pair ]
+                if [ max[ abs[ old.bank ], abs[ next.bank ] ] > limit ]
+                    return false
+                # The original default was zero degrees.
+                legacy : pair.auto_bank && !old.auto_bank
+                    && old.bank == 0
+                if [ !legacy && bank_changed[ pair, old ]
+                    && bank_changed[ pair, next ] ]
+                    error = 'Conflict in {name} at segment {n} bank'
+                    return false
+                rows[ n - 1 ] = next
+                continue
+            if [ side == 'left_deck' || side == 'right_deck' ]
+                port : side == 'left_deck'
+                key : 2*(n - 1) + ((port) ? 0 : 1)
+                if [ parts[ key ] ] return false
+                parts[ key ] = true
+                pair : rows[ n - 1 ]
+                edge : (port) ? pair.left : pair.right
+                if [ edge == Part.branch_gap ] return false
+                old : part_index[ decks, cols[ 2 ] ]
+                next : part_index[ decks, cols[ 3 ] ]
+                if [ old < 0 || next < 0 ] return false
+                id : (port) ? pair.left_deck : pair.right_deck
+                if [ id != decks[ old ] && id != decks[ next ] ]
+                    error = 'Conflict in {name} at segment {n} {side}'
+                    return false
+                if [ port ] pair.left_deck = decks[ next ]
+                el pair.right_deck = decks[ next ]
+                rows[ n - 1 ] = pair
+                continue
+            left : side == 'left' || side == 'left_x'
+            if [ !left && side != 'right' && side != 'right_x' ]
+                return false
+            slide : side == 'left_x' || side == 'right_x'
+            key : 5*(n - 1) + ((left) ? 0 : 1) + ((slide) ? 2 : 0)
+            if [ seen[ key ] ] return false
+            seen[ key ] = true
+            pair : rows[ n - 1 ]
+            if [ ((left) ? pair.left : pair.right) == Part.branch_gap ]
+                return false
+            if [ slide ]
+                old : slide_value[ cols[ 2 ] ]
+                value : slide_value[ cols[ 3 ] ]
+                if [ min[ old, value ] < SLIDE_IN ] return false
+                at : (left) ? pair.left_x : pair.right_x
+                if [ at != old && at != value ]
+                    error = 'Conflict in {name} at segment {n} {side}'
+                    return false
+                if [ left ] pair.left_x = value
+                el pair.right_x = value
+                rows[ n - 1 ] = pair
+                continue
+            prior : index[ cols[ 2 ] ]
+            next : index[ cols[ 3 ] ]
+            if [ prior < 0 || next < 0 ] return false
+            id : (left) ? pair.left : pair.right
+            if [ id != types[ prior ] && id != types[ next ] ]
+                error = 'Conflict in {name} at segment {n} {cols[ 1 ]}'
+                return false
+            if [ left ] pair.left = types[ next ]
+            el pair.right = types[ next ]
+            rows[ n - 1 ] = pair
+        return true
+
+    func refresh [ lane: RaceLine ] -> bool
+        stamp : source.modified_time[]
+        saved : (edits) ? edits.modified_time[] : 0
+        palette : catalog.modified_time[]
+        curve : route.file.modified_time[]
+        land : land_file.modified_time[]
+        test : (trial) ? test_file.modified_time[] : 0
+        if [ source_time == stamp && save_time == saved
+            && land_time == land && test_time == test
+            && catalog_time == palette && curve == route.stamp ]
+            return false
+        if [ unsaved ]
+            if [ conflict ] return false
+            conflict = true
+            error = 'Files changed on disk. Discard to reload.'
+            return true
+        land_time = land
+        test_time = test
+        route.stamp = curve
+        catalog_time = palette
+        source_time = stamp
+        save_time = saved
+        if [ !read_palette[] ]
+            error = 'Check {name} in Palettes.txt'
+            return true
+        if [ !stamp ]
+            error = 'Missing tracks/{name}'
+            return true
+        base : pairs[ source.load[ typeid[string], null ] ]
+        if [ !base ]
+            error = 'Check walls, extensions and bank in {name}'
+            return true
+        if [ !lane.mariner[] && base.count != lane.slots ]
+            error = 'Expected {lane.slots} rows in {name}'
+            return true
+        if [ original && original.count != base.count ]
+            error = 'Expected {original.count} pairs in {name}'
+            return true
+        rows : vec Walls []
+        missing : i32 0
+        for [ pair: Walls ] in base
+            if [ pair.left == Part.branch_gap ] missing += 1
+            if [ pair.right == Part.branch_gap ] missing += 1
+            rows += pair
+        error = 'Check branch gaps in {name}'
+        if [ missing != gaps.count ]
+            error = 'Expected {gaps.count} branch gaps, found {missing}'
+            return true
+        for [ key: i32 ] in gaps
+            pair : rows[ abs[ key ] - 1 ]
+            part_id : (key < 0) ? pair.left : pair.right
+            if [ part_id != Part.branch_gap ]
+                error = 'Missing branch gap at signed row {key}'
+                return true
+        error = 'Check the path coordinates for {name}'
+        if [ !curve ] return true
+        coords : route.prepare[]
+        if [ !coords ] return true
+        defaults : controls_copy[ route.pending_handles ]
+        pending_land = Terrain []
+        if [ !pending_land.read[ land_file ]
+            || !pending_land.matches[ lane ] ]
+            error = 'Check the terrain in {land_file.filename[]}'
+            return true
+        if [ trial ]
+            if [ !test || !pending_land.layout[ test_file ] ]
+                error = 'Check {test_file.filename[]}'
+                return true
+        modified : false
+        if [ saved ]
+            error = 'Check saved edits in {name}'
+            data : string edits.load[ typeid[string], null ]
+            if [ !apply[ rows, data ] ]
+                return true
+            modified = data && data.count > 0
+        if [ !valid_items[ rows ] ]
+            error = 'Check pad spacing and item count in {name}'
+            return true
+        if [ route.loading.tail.count != route.head_count
+            || !route.install_route[ route.draft, route.pending,
+                route.loading, route.pending_handles ] ]
+            error = 'Check path points and connections for {name}'
+            return true
+        route.base = coords
+        route.defaults = defaults
+        error = null
+        save_failed = false
+        terrain = pending_land
+        pending_land = null
+        custom = modified || terrain.moved || trial
+        original = base
+        walls = rows
+        resolve_banks[]
+        history = vec TrackEdit []
+        snapshot[]
+        revision += 1
+        shape += 1
+        reset[]
+        changed = true
+        return true
+
+    func snapshot []
+        terrain.snapshot[]
+        route.saved = copy_points[ route.points ]
+        route.saved_links = copy_links[ route.links ]
+        route.stored = controls_copy[ route.handles ]
+        route.saved_head = route.head.duplicate[]
+        saved_rows = vec Walls []
+        for [ pair: Walls ] in walls
+            saved_rows += pair
+        unsaved = false
+        conflict = false
+        save_failed = false
+
+    func modified [] -> bool
+        if [ !saved_rows ] return false
+        if [ route.changed[] || terrain.changed[] ] return true
+        for [ i: i32 0, i < walls.count, i += 1 ]
+            if [ walls_changed[ walls[ i ], saved_rows[ i ] ] ]
+                return true
+        return false
+
+    func discard [ lane: RaceLine ]
+        unsaved = false
+        conflict = false
+        save_failed = false
+        walls = saved_rows
+        route.install_route[ copy_points[ route.saved ],
+            copy_links[ route.saved_links ],
+            route.saved_head.duplicate[],
+            controls_copy[ route.stored ] ]
+        source_time = -1
+        refresh[ lane ]
+
+    func save_as [ lane: RaceLine, title: string ] -> string
+        if [ drag || scrub || trial || refresh[ lane ] || error ]
+            return 'Cannot save this track yet'
+        if [ !valid_title[ title ] ] return 'Use letters and digits'
+        folder : path.path_storage[ "europaplay" ]
+        file : path [ '{folder}/{source.stem[]}--{title}.seg' ]
+        if [ file.exists[] ] return 'Name already in use'
+        prior : edits
+        edits = file
+        if [ !write_edits[ walls ] ]
+            edits = prior
+            return 'Could not save the track'
+        variant = title
+        snapshot[]
+        return null
+
+    func save [ lane: RaceLine ] -> bool
+        if [ drag || refresh[ lane ] || error ] return false
+        if [ !unsaved ] return true
+        save_failed = !write_edits[ walls ]
+        if [ save_failed ] return false
+        snapshot[]
+        return true
+
+    func write_edits [ rows: vec Walls ] -> bool
+        temp : path '{edits}.new'
+        fp : fopen[ temp.chars, "wb" ]
+        if [ !fp ] return false
+        for [ i: i32 0, i < rows.count, i += 1 ]
+            before : original[ i ]
+            after : rows[ i ]
+            for [ j: i32 0, j < 4, j += 1 ]
+                old : brush_value[ before, j ]
+                next : brush_value[ after, j ]
+                if [ old == next ] continue
+                key : brush_key[ j ]
+                left : brush_name[ j, old ]
+                right : brush_name[ j, next ]
+                fprintf[ fp, "%d %s %s %s\n", i+1, key.chars,
+                    left.chars, right.chars ]
+            if [ before.left_deck != after.left_deck ]
+                old : part_name[ before.left_deck ]
+                next : part_name[ after.left_deck ]
+                fprintf[ fp, "%d left_deck %s %s\n", i+1,
+                    old.chars, next.chars ]
+            if [ before.right_deck != after.right_deck ]
+                old : part_name[ before.right_deck ]
+                next : part_name[ after.right_deck ]
+                fprintf[ fp, "%d right_deck %s %s\n", i+1,
+                    old.chars, next.chars ]
+            if [ bank_changed[ before, after ] ]
+                old : bank_text[ before ]
+                next : bank_text[ after ]
+                fprintf[ fp, "%d bank %s %s\n", i+1,
+                    old.chars, next.chars ]
+            if [ before.left != after.left ]
+                old : part_name[ before.left ]
+                next : part_name[ after.left ]
+                fprintf[ fp, "%d left %s %s\n", i+1,
+                    old.chars, next.chars ]
+            if [ before.right != after.right ]
+                old : part_name[ before.right ]
+                next : part_name[ after.right ]
+                fprintf[ fp, "%d right %s %s\n", i+1,
+                    old.chars, next.chars ]
+            if [ before.left_x != after.left_x ]
+                fprintf[ fp, "%d left_x %d %d\n", i+1,
+                    before.left_x, after.left_x ]
+            if [ before.right_x != after.right_x ]
+                fprintf[ fp, "%d right_x %d %d\n", i+1,
+                    before.right_x, after.right_x ]
+        terrain.write[ fp ]
+        route.write[ fp ]
+        length : ftell[ fp ]
+        failed : ferror[ fp ]
+        if [ fclose[ fp ] || failed || !temp.move[ edits ] ]
+            return false
+        custom = length > 0 || terrain.moved || trial
+        save_time = edits.modified_time[]
+        return true
+
+    func before_path [ key: i32 ] -> TrackEdit
+        head : route.head.duplicate[]
+        head.picked = route.head.picked
+        return TrackEdit [ key: key, points: route.points,
+            links: route.links, handles: route.handles, head: head ]
+
+    func remember [ edit: TrackEdit ]
+        if [ history.count >= 100 ] history.shift[]
+        history += edit
+
+    func move_tip [ p: vec3f, angle: f32 ]
+        head : route.head
+        tip : head.tail[ head.selected[] ]
+        if [ same_xyz[ p, tip.point ] && angle == tip.roll ] return
+        remember[ before_path[ head.edge.start ] ]
+        head.move_pick[ p, angle ]
+        unsaved = modified[]
+
+    func move_land [ lane: RaceLine, i: i32, delta: vec2f ]
+        if [ refresh[ lane ] || error ] return
+        old : terrain.items[ i ].shift
+        if [ same_shift[ delta, old ] ] return
+        remember[ TrackEdit [ terrain_id: i+1, shift: old ] ]
+        place_land[ i, delta ]
+
+    func place_land [ i: i32, delta: vec2f ]
+        terrain.put[ i, delta ]
+        unsaved = modified[]
+        revision += 1
+
+    func undo [ lane: RaceLine ] -> TrackEdit
+        if [ !history.count || drag || scrub || refresh[ lane ]
+            || error ] return null
+        edit : history[ history.count - 1 ]
+        if [ edit.points ]
+            if [ !route.install_route[ edit.points, edit.links,
+                edit.head, edit.handles ] ] return null
+            route.blocked = false
+            new_shape[]
+        el [ edit.terrain_id ]
+            place_land[ edit.terrain_id - 1, edit.shift ]
+        el [ edit.covers ]
+            for [ i: i32 0, i < edit.covers.count, i += 1 ]
+                row : edit.row+i
+                walls[ row ] = new_brush[ walls[ row ], 0,
+                    edit.covers[ i ] ]
+            repaint[]
+        el apply_pair[ edit.row, edit.pair ]
+        history.pop[]
+        save_failed = false
+        return edit
+
+    func new_shape []
+        unsaved = modified[]
+        shape += 1
+        revision += 1
+        reset[]
+        changed = true
+
+    func bend [ lane: RaceLine, key: i32, p: vec3f, pin: PathControl ]
+        if [ refresh[ lane ] || error ] return
+        next : copy_points[ route.points ]
+        controls : controls_copy[ route.handles ]
+        next[ key ] = p
+        controls[ key ] = pin
+        if [ same_xyz[ route.points[ key ], p ]
+            && same_controls[ controls, route.handles ] ] return
+        edit : before_path[ key ]
+        route.blocked = !route.install_route[ next, route.links,
+            route.head, controls ]
+        if [ route.blocked ] return
+        remember[ edit ]
+        new_shape[]
+
+    func change_point [ lane: RaceLine, key: i32, p: vec3f ]
+        bend[ lane, key, p, route.handles[ key ] ]
+
+    func cycle [ lane: RaceLine, row: i32, left: bool, step: i32 ]
+        if [ refresh[ lane ] || error ] return
+        before : walls[ row ]
+        current : (left) ? before.left : before.right
+        if [ current == Part.branch_gap ] return
+        i : index[ part_name[ current ] ]
+        next : types[ (i + types.count + step) % types.count ]
+        pair : before
+        if [ left ] pair.left = next
+        el pair.right = next
+        commit[ lane, row, before, pair ]
+
+    func cycle_deck [ lane: RaceLine, row: i32, left: bool, step: i32 ]
+        if [ refresh[ lane ] || error ] return
+        before : walls[ row ]
+        edge : (left) ? before.left : before.right
+        if [ edge == Part.branch_gap ] return
+        current : (left) ? before.left_deck : before.right_deck
+        i : part_index[ decks, part_name[ current ] ]
+        next : decks[ (i + decks.count + step) % decks.count ]
+        pair : before
+        if [ left ] pair.left_deck = next
+        el pair.right_deck = next
+        commit[ lane, row, before, pair ]
+
+    func paint_cover [ lane: RaceLine, start: i32, end: i32,
+        value: i32 ]
+        if [ refresh[ lane ] || error ] return
+        first : min[ start, end ]
+        last : max[ start, end ]
+        covers : vec i32 []
+        dirty : false
+        for [ i: i32 first, i <= last, i += 1 ]
+            pair : walls[ i ]
+            covers += pair.cover
+            if [ pair.cover == value ] continue
+            dirty = true
+            walls[ i ] = new_brush[ pair, 0, value ]
+        if [ !dirty ] return
+        remember[ TrackEdit [ row: first, covers: covers ] ]
+        repaint[]
+
+    func repaint []
+        unsaved = modified[]
+        revision += 1
+        stale = true
+        changed = true
+
+    func paint [ lane: RaceLine, row: i32, i: i32, step: i32 ]
+        if [ refresh[ lane ] || error ] return
+        before : walls[ row ]
+        next : next_brush[ before, i, step ]
+        if [ item_count[ next ] > item_count[ before ] ]
+            count : i32 0
+            for [ part: Walls ] in walls
+                count += item_count[ part ]
+            if [ count >= 128 ] return
+        commit[ lane, row, before, next ]
+
+    func commit [ lane: RaceLine, row: i32, before: Walls,
+        pair: Walls ]
+        if [ !walls_changed[ before, pair ] ] return
+        remember[ TrackEdit [ row: row, pair: before ] ]
+        apply_pair[ row, pair ]
+
+    func apply_pair [ row: i32, pair: Walls ]
+        before : walls[ row ]
+        walls[ row ] = pair
+        if [ bank_changed[ pair, before ] ]
+            resolve_banks[]
+            shape += 1
+        repaint[]
+
+    func set_bank [ lane: RaceLine, row: i32, angle: f32 ]
+        if [ refresh[ lane ] || error ] return
+        before : walls[ row ]
+        pair : before
+        pair.bank = angle
+        pair.auto_bank = false
+        if [ bank_changed[ pair, before ] ]
+            commit[ lane, row, before, pair ]
+
+    # Jumps and forks end the bank on level ground.
+    func blend_banks [ start: i32, end: i32, total: i32, closed: bool ]
+        count : end - start
+        if [ count < 1 ] return
+        anchor : i32 0
+        wrap : closed
+        if [ wrap ]
+            while [ anchor < count && walls[ start+anchor ].auto_bank ]
+                anchor += 1
+            if [ anchor == count ]
+                anchor = 0
+                wrap = false
+        first : anchor - 1
+        prior : f32 0
+        for [ j: i32 anchor, j <= anchor+count, j += 1 ]
+            row : (start+j % count) % total
+            angle : f32 0
+            if [ wrap || j < count ]
+                if [ walls[ row ].auto_bank ] continue
+                angle = walls[ row ].bank
+            for [ k: i32 first+1, k < j, k += 1 ]
+                i : (start+k % count) % total
+                pair : walls[ i ]
+                t : f32 [ k - first ]/(j - first)
+                pair.bank = between[ prior, angle, t ]
+                walls[ i ] = pair
+            first = j
+            prior = angle
+
+    func resolve_banks []
+        inverts = false
+        for [ pair: Walls ] in walls
+            if [ !pair.auto_bank && abs[ pair.bank ] >= 89 ]
+                inverts = true
+                break
+        if [ !spans ] return
+        n : walls.count
+        if [ spans.count == 1 ]
+            blend_banks[ 0, n, n, true ]
+            return
+        # The finish joins the last run to the first one.
+        total : (rim_from > 0) ? rim_from : n
+        tail : spans[ spans.count - 1 ]
+        scale : f32 [ total ]/(tail.first+tail.count)
+        for [ i: i32 1, i < spans.count, i += 1 ]
+            run : spans[ i ]
+            start : round[ run.first*scale ]
+            end : round[ (run.first+run.count)*scale ]
+            if [ i == spans.count - 1 ]
+                end = total + round[ spans[ 0 ].count*scale ]
+            blend_banks[ start, end, total, false ]
+        if [ rim_from ] blend_banks[ rim_from, n, n, false ]
+
+    func set_auto [ lane: RaceLine, row: i32 ]
+        if [ refresh[ lane ] || error ] return
+        before : walls[ row ]
+        if [ before.auto_bank ] return
+        pair : before
+        pair.auto_bank = true
+        commit[ lane, row, before, pair ]
+
+expect func t_segment_edits [] -> bool
+    editor : Segments [ name: 'Mars.seg' ]
+    editor.files[]
+    if [ !editor.read_palette[] ] return false
+    initial : string {
+        landing_curb open_edge
+        arch_rail turn_marker -2 4
+    }
+    rows : editor.pairs[ initial.trim[] ]
+    if [ !rows || rows.count != 2 ] return false
+    changes : string {
+        1 left landing_curb strata_wall
+        2 right turn_marker cave_wall
+        1 right_x 0 5
+        2 left_x -2 -4
+        2 bank auto -12.875
+        1 right_deck basalt_deck dust_grate
+    }
+    if [ !editor.apply[ rows, changes.trim[] ]
+        || !editor.apply[ rows, changes.trim[] ] ] return false
+    if [ rows[ 0 ].left != Part.strata_wall
+        || rows[ 0 ].right != Part.open_edge
+        || rows[ 1 ].left != Part.arch_rail
+        || rows[ 1 ].right != Part.cave_wall
+        || rows[ 0 ].right_x != 5 || rows[ 1 ].left_x != -4
+        || rows[ 0 ].right_deck != Part.dust_grate
+        || rows[ 1 ].bank != -12.875
+        || rows[ 1 ].right_x != 4 ] return false
+    if [ editor.pairs[ 'open_edge rumble_strip' ] ] return false
+    for [ bad: string ] in vec string [] [ '1 left open_edge cave_wall',
+        '2 right cave_wall dust_grate', '1 side strata_wall open_edge',
+        '0 left strata_wall open_edge', '3 right open_edge arch_rail',
+        '1 bank 0 181', '1 bank 0 -180.001',
+        '1 bank 0 -', '2 bank 0 12.34',
+        '1 bank 0 0.0001', '1 bank 0 2.', '1 bank 0 .2',
+        '1 right_x 5 6', '1 left_x 0 -5', '2 left_x 0 1' ]
+        if [ editor.apply[ rows, bad ] ] return false
+    if [ !editor.apply[ rows, '1 bank auto 90' ]
+        || !editor.apply[ rows, '1 bank 90 180' ]
+        || !editor.apply[ rows, '1 bank 180 -180' ] ] return false
+    return rows[ 0 ].left == Part.strata_wall && rows[ 0 ].bank == -180
+
+expect func t_saved_bank [] -> bool
+    editor : Segments [ name: 'Coil.seg' ]
+    auto : Walls [ auto_bank: true ]
+    rows : vec Walls [] [ auto, auto, auto ]
+    edits : string {
+        1 right_x 0 5
+        2 bank 0 1
+        3 bank 0 18
+    }
+    if [ !editor.apply[ rows, edits.trim[] ] ] return false
+    if [ rows[ 0 ].right_x != 5 || rows[ 1 ].auto_bank
+        || rows[ 1 ].bank != 1 || rows[ 2 ].bank != 18 ]
+        return false
+    if [ editor.apply[ rows, '2 bank 0 2' ] ] return false
+    if [ editor.apply[ rows, '1 bank 5 10' ] ] return false
+    return true
+
+expect func t_auto_bank [] -> bool
+    editor : Segments []
+    editor.spans = vec PaletteRun [] [ PaletteRun [ 0, 80, 0, 4 ] ]
+    editor.walls = vec Walls [] [ Walls [ bank: -6.5 ],
+        Walls [ auto_bank: true ], Walls [ bank: 12.5 ],
+        Walls [ auto_bank: true ] ]
+    editor.resolve_banks[]
+    if [ editor.walls[ 1 ].bank != 3 || editor.walls[ 3 ].bank != 3 ]
+        return false
+    editor.walls[ 2 ] = Walls [ auto_bank: true ]
+    editor.resolve_banks[]
+    if [ editor.walls[ 2 ].bank != -6.5 ] return false
+    editor.walls[ 0 ] = Walls [ auto_bank: true ]
+    editor.resolve_banks[]
+    if [ editor.walls[ 1 ].bank != 0 || editor.walls[ 3 ].bank != 0 ]
+        return false
+    editor.spans = vec PaletteRun [] [ PaletteRun [ 0, 40, 0, 2 ],
+        PaletteRun [ 60, 100, 2, 2 ] ]
+    editor.walls[ 1 ] = Walls [ bank: 24 ]
+    editor.walls[ 2 ] = Walls [ bank: 6 ]
+    editor.resolve_banks[]
+    return editor.walls[ 3 ].bank == 12 && editor.walls[ 0 ].bank == 18
+
+expect func t_segment_pixels [] -> bool
+    editor : Segments [ width: 3, height: 1, red: 2 ]
+    editor.original = vec Walls [ 630 ]
+    editor.pixels = vec u8 [] [ 131, 116, 139, 255,
+        131, 115, 140, 255, 0, 0, 0, 255 ]
+    size : vec2f [ 6, 2 ]
+    return editor.hit[ vec2f [ 1, 1 ], size ] == -454
+        && editor.hit[ vec2f [ 3, 1 ], size ] == 454
+        && !editor.hit[ vec2f [ 5, 1 ], size ]
+        && !editor.hit[ vec2f [ 7, 1 ], size ]
+
+expect func t_side_width [] -> bool
+    road : Course [ pluto: true ]
+    lane : road.track
+    run : lane.runs[ 0 ]
+    d : segment_distance[ lane, 1 ]
+    right : RAIL_X + SLIDE_OUT
+    left : RAIL_X + SLIDE_IN
+    bank : cos[ road_bank[ lane, d ] ]
+    pair : lane.segments.walls[ 1 ]
+    pair.left = Part.open_edge
+    pair.right = Part.turn_marker
+    lane.segments.walls[ 1 ] = pair
+    before : road.rise[ d, right*bank ]
+    pair.left_x = SLIDE_IN
+    pair.right_x = SLIDE_OUT
+    lane.segments.walls[ 1 ] = pair
+    if [ abs[ rail_x[ lane, d, 1 ] - right ] > 0.001
+        || abs[ deck_edge[ lane, d, -1 ] - left ] > 0.001 ]
+        return false
+    if [ !road.field[ d, (0.01 - left)*bank ]
+        || road.field[ d, (0 - left - 0.01)*bank ] ] return false
+    lift : road.rise[ d, right*bank ] - before
+    if [ abs[ lift - BANK_LIFT*(SLIDE_OUT - BANK_FROM) ] > 0.001
+        || slide_lift[ right, BANK_FROM ].x != 0 ] return false
+    a : shift_span[ lane, run, 0, 1 ]
+    b : shift_span[ lane, run, 1, 1 ]
+    tail : run.count - 1
+    lane.segments.walls[ tail ] = lane.segments.walls[ 1 ]
+    return a.z == b.x && shift_span[ lane, run, tail, 1 ].z == 0
+        && slide_room[ SLIDE_OUT, GLASS_PULL ] == 0
+
+# Both branches use the same rows before and after the fork.
+func add_bays [ net: Canyon, lane: RaceLine, start: f32,
+    end: f32, split: bool ]
+    count : max[ 1, round[ (end - start)/BAY_Y ] ]
+    run : PaletteRun [ start, end, lane.slots, count ]
+    if [ split ]
+        hand : (lane == net.cave) ? -1 : 1
+        cut : bay_span[ net, lane, start, end, hand, true ]
+        run.inner = hand
+        run.clipped = cut
+        skip : round[ (cut.x - start)/BAY_Y ]
+        run.skip = clamp[ skip, 0, count - cut.z ]
+        inner : side_run[ run, hand ]
+        for [ i: i32 0, i < count, i += 1 ]
+            row : run.first+i
+            if [ row < inner.first || row >= inner.first+inner.count ]
+                lane.segments.gaps += hand*(row+1)
+    lane.runs += run
+    lane.slots += run.count
+
+func side_run [ run: PaletteRun, hand: f32 ] -> PaletteRun
+    if [ hand*run.inner <= 0 ] return run
+    v : run.clipped
+    if [ v.y - v.x < 1.5 ] return PaletteRun []
+    return PaletteRun [ v.x, v.y, run.first+run.skip, v.z ]
+
+func begin_bays [ lane: RaceLine, name: string ]
+    lane.runs = vec PaletteRun []
+    lane.edge_x = rail_span[ lane.coil ]
+    lane.segments = Segments [ name: name ]
+
+func fit_bays [ lane: RaceLine, name: string, net: Canyon ]
+    begin_bays[ lane, name ]
+    start : f32 0
+    if [ lane.hops ]
+        for [ gap: vec2f ] in lane.hops
+            add_bays[ net, lane, start, gap.x, false ]
+            start = gap.y
+    if [ !net ]
+        add_bays[ net, lane, start, lane.metres, false ]
+    el
+        high : net.rim
+        add_bays[ net, lane, start, lane.fork, false ]
+        high.runs = vec PaletteRun []
+        for [ run: PaletteRun ] in lane.runs
+            high.runs += run
+        add_bays[ net, lane, lane.fork, lane.lip, true ]
+        add_bays[ net, lane, lane.lip, lane.merge, true ]
+        add_bays[ net, lane, lane.merge, lane.metres, false ]
+        lane.segments.rim_from = lane.slots
+        high.slots = lane.slots
+        high.edge_x = lane.edge_x
+        high.segments = lane.segments
+        add_bays[ net, high, high.fork, high.merge, true ]
+        last : lane.runs[ lane.runs.count - 1 ]
+        high.runs += PaletteRun [ high.merge, high.metres,
+            last.first, last.count ]
+        lane.slots = high.slots
+    lane.segments.load[ lane ]
+
+func editing_lane [ net: Canyon, slot: i32 ] -> RaceLine
+    at : net.cave.segments.rim_from
+    if [ at && slot >= at ] return net.rim
+    return net.cave
+
+func lap_slot [ lane: RaceLine, slot: i32 ] -> i32
+    if [ slot < 0 ]
+        last : lane.runs[ lane.runs.count - 1 ]
+        return last.first+last.count+slot
+    if [ slot >= lane.slots ] return slot - lane.slots
+    return slot
+
+func angle_at [ lane: RaceLine, run: PaletteRun, i: i32 ] -> f32
+    slot : run.first+i
+    if [ i < 0 && run.start > 0 ] return 0
+    if [ i >= run.count ]
+        if [ run.end < lane.metres ] return 0
+        slot = i - run.count
+    row : palette_row[ lane, lap_slot[ lane, slot ] ]
+    return lane.segments.walls[ row ].bank
+
+func bank_rate [ prior: f32, start: f32, mid: f32,
+    end: f32, after: f32 ] -> f32
+    left : mid - start
+    right : end - mid
+    if [ left*right <= 0 ] return 0
+    cap : 2*min[ abs[ left ], abs[ right ] ]
+    slope : (8*(end - start) - (after - prior))/12
+    return clamp[ slope, 0 - cap, cap ]
+
+# Interpolate through the angles at segment centres.
+func segment_bank [ lane: RaceLine, d: f32 ] -> f32
+    run : palette_run[ lane, d ]
+    if [ !run.count ] return 0
+    p : (d - run.start)*run.count/(run.end - run.start) - 0.5
+    i : i32 [ floor[ p ] ]
+    u : p - i
+    left : angle_at[ lane, run, i ]
+    right : angle_at[ lane, run, i+1 ]
+    if [ left == right && i >= 0 && i+1 < run.count ]
+        return radians[ left ]
+    before : angle_at[ lane, run, i - 1 ]
+    after : angle_at[ lane, run, i+2 ]
+    a : bank_rate[ angle_at[ lane, run, i - 2 ], before,
+        left, right, after ]
+    b : bank_rate[ before, left, right, after,
+        angle_at[ lane, run, i+3 ] ]
+    angle : between[ left, right, ease_in[ u ] ]
+    angle += u*(1 - u)*((1 - u)*a - u*b)
+    if [ run.start > 0 && p < 0 ] angle = right*ease_in[ 2*p+1 ]
+    if [ run.end < lane.metres && p > run.count - 1 ]
+        angle = left*ease_in[ 1 - 2*u ]
+    return radians[ angle ]
+
+func check_angles [ lane: RaceLine ] -> bool
+    editor : lane.segments
+    if [ !editor || editor.error || !editor.original ] return false
+    for [ run: PaletteRun ] in lane.runs
+        for [ i: i32 0, i < run.count, i += 1 ]
+            slot : run.first+i
+            d : segment_distance[ lane, slot ]
+            row : palette_row[ lane, slot ]
+            if [ wall_row[ lane, d ] != row ] return false
+            angle : road_bank[ lane, d ]
+            if [ lane.rolls[] ] angle = lunar_bank[ lane, d ]
+            value : radians[ editor.walls[ row ].bank ]
+            if [ abs[ angle - value ] > 0.00001 ] return false
+    return true
+
+expect func t_segment_angles [] -> bool
+    for [ i: i32 0, i < COURSES, i += 1 ]
+        road : test_route[ i ]
+        if [ !check_angles[ road.track ] ] return false
+        rim : road.canyon.rim
+        if [ rim != road.track && !check_angles[ rim ] ] return false
+    return true
+
+expect func t_branch_edits [] -> bool
+    road : Course []
+    lane : road.track
+    net : road.canyon
+    high : net.rim
+    editor : lane.segments
+    first : editor.rim_from
+    if [ !first || editing_lane[ net, first ] != high ] return false
+    before : segment_bank[ lane, lane.fork + 10 ]
+    pair : editor.walls[ first ]
+    pair.bank = -17.875
+    pair.left_x = 4
+    editor.walls[ first ] = pair
+    d : segment_distance[ high, first ]
+    expected : radians[ -17.875 ]
+    if [ abs[ segment_bank[ high, d ] - expected ] > 0.00001 ]
+        return false
+    if [ segment_bank[ lane, lane.fork + 10 ] != before ]
+        return false
+    pair = editor.walls[ 0 ]
+    pair.left_x = -2
+    editor.walls[ 0 ] = pair
+    start : shift_at[ lane, 0, -1 ]
+    return start == shift_at[ lane, lane.metres, -1 ]
+        && start == shift_at[ high, high.metres, -1 ]

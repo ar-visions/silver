@@ -65,11 +65,11 @@ def fraction(obj, ice):
 def export(factory, source):
     bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False)
     car = bpy.data.collections["SCARAB   /   Single seat racer"]
-    # The cockpit is hidden behind opaque glass in the game.
-    objects = [o for o in car.all_objects if o.type == "MESH"
-               and not o.users_collection[0].name.startswith("07")]
+    meshes = [o for o in car.all_objects if o.type == "MESH"]
+    cabin = [o for o in meshes if o.users_collection[0].name.startswith("07")]
+    objects = [o for o in meshes if o not in cabin]
     fin = next(o for o in objects if o.name.startswith("FIN   /"))
     for obj in objects:
         obj.modifiers[-1].levels = obj.modifiers[-1].render_levels
     subdivision.export(factory, "scarab", objects, partial(add, fin=fin),
-                       fraction)
+                       fraction, cabin=cabin, scale=scale)

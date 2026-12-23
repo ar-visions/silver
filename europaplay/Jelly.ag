@@ -1,0 +1,237 @@
+extend europaplay
+
+JELLIES : i32 [ 31 ]
+SWIM_STEPS : i32 [ 144 ]
+SEA_MARGIN : f32 [ 250 ]
+
+func jellyfish [] -> GltfModel
+    return GltfModel.open[ path 'models/jellyfish.glb' ]
+
+func jelly_pitch [ sea: vec2f ] -> f32
+    return (sea.y - sea.x - 2*SEA_MARGIN)/(JELLIES - 1)
+
+# Sample a closed swim around the actual bend in the tube.
+func jelly_paths [ lane: RaceLine ] -> vec vec4f
+    water : lane.aquarium
+    paths : vec vec4f []
+    for [ i: i32 0, i < JELLIES, i += 1 ]
+        start : water.x + SEA_MARGIN + i*jelly_pitch[ water ]
+        size : 0.63 + 0.62*chip[ i + 179 ]
+        speed : 0.11 + 0.07*chip[ i + 193 ]
+        hand : (chip[ i + 239 ] < 0.5) ? -1 : 1
+        phase : 6.2831853*chip[ i + 277 ]
+        angle : 1.22 + i*2.4 + 0.41*sin[ phase ]
+        for [ j: i32 0, j < SWIM_STEPS, j += 1 ]
+            t : 6.2831853*j/SWIM_STEPS
+            y : 30*sin[ t+phase ] + 15*sin[ 2*t - phase ]
+            d : start + y
+            r : 65 + 3.8*cos[ 2*t+phase ]
+            a : angle + hand*t
+            axis : lane.floor_direction[ d ]
+            radial : across[ vec3f [], axis, sin[ a ], cos[ a ] ]
+            p : across[ lane.point[ d ], axis, r*sin[ a ],
+                1.9 + r*cos[ a ] ]
+            paths += vec4f [ p.x, p.y, p.z, size ]
+            paths += vec4f [ radial.x, radial.y, radial.z, speed ]
+    return paths
+
+class JellySchool
+    public body : Model
+    public skin : PlutoJelly
+    public water : vec2f
+
+    func build [ w: Window, lane: RaceLine ]
+        water = lane.aquarium
+        data : jelly_paths[ lane ]
+        paths : Buffer [ vk: w.vk, size: data.count*16,
+            u_storage: true, m_host_visible: true,
+            m_host_coherent: true ]
+        memcpy[ paths.data, data.origin, paths.size ]
+        mesh : jellyfish[]
+        expect mesh, 'Could not load models/jellyfish.glb'
+        skin = PlutoJelly [ vk: w.vk, name: 'pluto-jelly' ]
+        gel : BlendState [ src: VK_BLEND_FACTOR_ONE,
+            dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            src_a: VK_BLEND_FACTOR_ZERO,
+            dst_a: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA ]
+        body = Model [ vk: w.vk, w: w, id: mesh, s: skin,
+            cull_none: true, blend: gel,
+            samplers: map Au[string] [ 'paths': paths ] ]
+
+    func swim [ d: f32, seconds: f32, eye: vec4f, view: mat4f,
+        lens: mat4f ]
+        y : d - water.x - SEA_MARGIN
+        step : jelly_pitch[ water ]
+        first : max[ 0, i32[ ceil[ (y - 680)/step ] ] ]
+        end : min[ JELLIES, i32[ floor[ (y + 680)/step ] ]+1 ]
+        skin.states = (end > first) ? State.none : State.disable
+        if [ end <= first ] return
+        skin.first = first
+        skin.eye = eye
+        skin.view = view
+        skin.proj = lens
+        skin.time = seconds
+        for [ pipe: Pipeline ] in body.pipelines
+            pipe.instances = end - first
+
+LivingSkin PlutoJelly
+    mutable first : i32
+    mutable steps : i32 [ SWIM_STEPS ]
+    attrib paths : StorageBuffer [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ vec4f ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_part : VertexInput [ type:typeid[ vec2f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib tissue : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib norm : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib part : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    # The bell contracts before the wave reaches the tips.
+    func stroke [ p: vec3f, beat: float ] -> VertGLSL vec3f {
+        float tail=clamp((-p.y-1.)/36.,0.,1.);
+        float phase=beat+.065*p.y;
+        float pulse=cos(phase);
+        float size=1.-.105*pulse;
+        vec2 arm=p.xz;
+        float curl=.31*tail*sin(phase+.17*p.z);
+        arm=mat2(cos(curl),sin(curl),-sin(curl),cos(curl))*arm;
+        vec2 wave=vec2(sin(phase+.21*p.x),cos(phase-.15*p.z));
+        arm=arm*size+tail*(1.8+3.3*tail)*wave;
+        float y=p.y*(1.+.14*pulse*(1.-smoothstep(0.,.4,tail)));
+        return vec3(arm.x,y,arm.y);
+    }
+
+    func vertex [] -> GLSL none {
+        int id=ubo.first+gl_InstanceIndex;
+        int n=ubo.steps;
+        int start=id*2*n;
+        float size=paths[start].w;
+        float rate=paths[start+1].w;
+        float beat=ubo.time*(1.+6.9*rate)+float(id)*2.39;
+        float swim=ubo.time*rate+.028*sin(beat);
+        vec3 p=stroke(a_pos,beat);
+        // Each arm trails along the bell's earlier path.
+        float s=(swim+p.y*size/65.)*(float(n)/6.2831853);
+        int i=int(mod(floor(s),float(n)));
+        float f=fract(s);
+        int k=start+2*i;
+        int next=start+2*((i+1)%n);
+        vec3 a=paths[start+2*((i+n-1)%n)].xyz;
+        vec3 b=paths[k].xyz;
+        vec3 c=paths[next].xyz;
+        vec3 d=paths[start+2*((i+2)%n)].xyz;
+        vec3 along=normalize(mix(c-a,d-b,f));
+        vec3 radial=mix(paths[k+1].xyz,paths[next+1].xyz,f);
+        vec3 right=normalize(cross(along,radial));
+        vec3 up=cross(right,along);
+        pos=mix(b,c,f)+size*(right*p.x+up*p.z);
+        vec3 axis=abs(a_normal.y)<.9 ? vec3(0,1,0) : vec3(1,0,0);
+        vec3 tangent=normalize(cross(a_normal,axis));
+        vec3 across=cross(a_normal,tangent);
+        vec3 dx=stroke(a_pos+.025*tangent,beat)-p;
+        vec3 dy=stroke(a_pos+.025*across,beat)-p;
+        norm=mat3(right,along,up)*normalize(cross(dx,dy));
+        tissue=a_pos*.62+vec3(float(id)*4.9,0.,0.);
+        part=a_part;
+        uv=a_uv;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=ubo.eye.xyz-pos;
+        vec3 V=normalize(v);
+        vec3 N=normalize(norm);
+        if (dot(N,V)<0.) N=-N;
+        const int seam=2, web=5, rib=6, eyelet=9, hair=10;
+        int kind=int(part.x+.5);
+        bool amber=kind==seam || kind==rib || kind==eyelet;
+        vec3 ice=amber ? vec3(1.,.98,.32) : vec3(.86,.36,1.);
+        vec3 blue=amber ? vec3(.94,.29,0.) : vec3(.21,.006,.76);
+        vec3 aqua=amber ? vec3(1.,.76,.003) : vec3(.50,.018,1.);
+        vec4 skin=skin_light(tissue,V,N,part,uv,skin_grain(tissue),
+            ice,blue,aqua,aqua);
+        float peak=max(skin.r,max(skin.g,skin.b));
+        float power=peak/(peak+.53);
+        float edge=1.-smoothstep(.1,.55,dot(N,V));
+        float fine=smoothstep(.38,1.28,length(fwidth(norm)));
+        if (kind!=web) edge=mix(edge,.3,fine);
+        if (kind==web) edge=max(edge,smoothstep(.94,.996,uv.x));
+        float rim=.024+.78*edge;
+        float alpha=kind==web ? rim : .055+.48*edge;
+        if (kind==hair) alpha+=.34*(1.-.7*uv.x);
+        if (kind==seam) alpha+=.23;
+        if (kind==eyelet) alpha+=.09*power;
+        vec3 hue=mix(aqua,skin.rgb/max(peak,.001),.35);
+        vec3 c=hue*(.39+1.5*power+1.2*edge);
+        c+=ice*(.14*peak+.29*edge*edge);
+        vec3 cell=tissue*2.65;
+        float blur=smoothstep(.48,1.35,length(fwidth(cell)));
+        if (amber) {
+            vec3 flow=tissue*vec3(.22,.12,.22);
+            flow+=ubo.time*vec3(.09,.42,-.07);
+            float phase=.34*tissue.y+.09*tissue.x+1.84*ubo.time;
+            float crest=cos(phase+1.9*perlin(flow));
+            float reveal=smoothstep(.73,.99,crest);
+            if (reveal==0.) discard;
+            float spot=smoothstep(.09,.49,perlin(cell));
+            spot=mix(spot,.22,blur);
+            alpha=mix(max(alpha,rim),.82,.34*spot)*reveal;
+            c*=.72+1.74*spot;
+        }
+        float dist=length(v);
+        float water=exp(-.0036*max(0.,dist-135.));
+        water*=1.-smoothstep(365.,500.,dist);
+        fragColor=vec4(c*alpha,alpha)*water;
+    }
+
+expect func t_jelly_school [] -> bool
+    mesh : jellyfish[]
+    if [ !mesh || mesh.meshes.count != 1 ] return false
+    prim : mesh.meshes[ 0 ].primitives[ 0 ]
+    if [ prim.attributes.count != 4 ] return false
+    if [ !mesh.accessors[ prim.indices ].count ] return false
+    lane : pluto_lane[]
+    kit : Barrier [ lane: lane, side: 1 ]
+    sea : lane.aquarium
+    paths : jelly_paths[ lane ]
+    if [ paths.count != JELLIES*SWIM_STEPS*2 ] return false
+    room : f32 1000
+    largest : f32 0
+    for [ i: i32 0, i < JELLIES, i += 1 ]
+        start : sea.x + SEA_MARGIN + i*jelly_pitch[ sea ]
+        axis : lane.floor_direction[ start ]
+        first : i*SWIM_STEPS*2
+        size : paths[ first ].w
+        largest = max[ largest, size ]
+        top : f32 0
+        bottom : f32 0
+        left : f32 0
+        right : f32 0
+        for [ j: i32 0, j < SWIM_STEPS, j += 1 ]
+            v : paths[ first + 2*j + 1 ]
+            if [ v.w <= 0 ] return false
+            x : axis.y*v.x - axis.x*v.y
+            top = max[ top, v.z ]
+            bottom = min[ bottom, v.z ]
+            left = min[ left, x ]
+            right = max[ right, x ]
+        if [ top < 0.95 || bottom > -0.95 ] return false
+        if [ right < 0.9 || left > -0.9 ] return false
+        # A full pulse fits within 20 m at unit scale.
+        limit : PLUTO_GLASS + 0.22 + 20*size
+        for [ d: f32 start - 90, d <= start + 90, d += 2 ]
+            kit.frame[ d ]
+            q : kit.point[ 0.0 - RAIL_X, TUBE_Z ]
+            for [ j: i32 0, j < SWIM_STEPS, j += 1 ]
+                p : paths[ first + 2*j ]
+                x : p.x - q.x
+                y : p.y - q.y
+                z : p.z - q.z
+                gap : sqrt[ x*x + y*y + z*z ] - limit
+                room = min[ room, gap ]
+    log 'Pluto has {JELLIES} jellyfish. The largest scale is {largest}. The smallest sampled gap to the glass supports is {room} m.'
+    return room > 2 && largest > 1.18

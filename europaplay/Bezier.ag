@@ -1,0 +1,237 @@
+extend europaplay
+
+struct PathControl
+    incoming : vec3f
+    outgoing : vec3f
+    bridge : bool
+    removed : bool
+    roll : f32
+
+struct PathTip
+    point : vec3f
+    roll : f32
+
+func controls_copy [ values: vec PathControl ] -> vec PathControl
+    next : vec PathControl []
+    for [ part: PathControl ] in values
+        next += part
+    return next
+
+func same_xyz [ p: vec3f, q: vec3f ] -> bool
+    return p.x == q.x && p.y == q.y && p.z == q.z
+
+func same_controls [ left: vec PathControl, right: vec PathControl ]
+    -> bool
+    if [ left.count != right.count ] return false
+    for [ i: i32 0, i < left.count, i += 1 ]
+        p : left[ i ]
+        q : right[ i ]
+        if [ p.bridge != q.bridge || p.roll != q.roll
+            || p.removed != q.removed
+            || !same_xyz[ p.incoming, q.incoming ]
+            || !same_xyz[ p.outgoing, q.outgoing ] ] return false
+    return true
+
+func shift_xyz [ p: vec3f, change: vec3f, scale: f32 ] -> vec3f
+    return vec3f [ p.x+change.x*scale, p.y+change.y*scale,
+        p.z+change.z*scale ]
+
+func delta_xyz [ p: vec3f, q: vec3f ] -> vec3f
+    return vec3f [ p.x - q.x, p.y - q.y, p.z - q.z ]
+
+func curve_shift [ p: vec3f, left: vec3f, right: vec3f, t: f32 ]
+    -> vec3f
+    u : 1 - t
+    first : shift_xyz[ p, left, 3*t*u*u ]
+    return shift_xyz[ first, right, 3*u*t*t ]
+
+func control_value [ text: string ] -> vec3f
+    xyz : vec string text.split[ ',' ]
+    if [ xyz.count != 3 ] return vec3f []
+    return vec3f [ xyz[ 0 ].integer_value[]/1000.0,
+        xyz[ 1 ].integer_value[]/1000.0,
+        xyz[ 2 ].integer_value[]/1000.0 ]
+
+func control_text [ pin: PathControl, kind: string ] -> string
+    if [ kind == 'removed' ] return (pin.removed) ? "1" : "0"
+    if [ kind == 'roll' ] return '{pin.roll}'
+    if [ kind == 'incoming' ] return point_record[ pin.incoming ]
+    if [ kind == 'outgoing' ] return point_record[ pin.outgoing ]
+    return (pin.bridge) ? "1" : "0"
+
+func control_set [ pin: PathControl, kind: string, value: string ]
+    -> PathControl
+    next : pin
+    if [ kind == 'roll' ] next.roll = bank_value[ value ]
+    el [ kind == 'incoming' ] next.incoming = control_value[ value ]
+    el [ kind == 'outgoing' ] next.outgoing = control_value[ value ]
+    el [ kind == 'removed' ] next.removed = value == "1"
+    el next.bridge = value == "1"
+    return next
+
+func control_write [ fp: @FILE, key: i32, kind: string,
+    before: PathControl, after: PathControl ]
+    old : control_text[ before, kind ]
+    next : control_text[ after, kind ]
+    if [ old == next ] return
+    fprintf[ fp, "%d %s %s %s\n", key+1, kind.chars, old.chars,
+        next.chars ]
+
+func roll_between [ start: f32, end: f32, t: f32 ] -> f32
+    delta : end - start
+    if [ delta > 180 ] delta -= 360
+    if [ delta < -180 ] delta += 360
+    return start + delta*ease_in[ t ]
+
+func path_roll [ lane: RaceLine, d: f32 ] -> f32
+    data : lane.route_data
+    if [ !data || !data.oriented ] return 0
+    at : d - floor[ d/lane.metres ]*lane.metres
+    for [ leg: CanyonSpline ] in lane.legs
+        if [ at >= leg.metres ]
+            at -= leg.metres
+            continue
+        keys : leg.stops
+        low : i32 0
+        high : keys.count - 1
+        while [ low+1 < high ]
+            mid : (low+high)/2
+            if [ keys[ mid ].at <= at ] low = mid
+            el high = mid
+        a : keys[ low ]
+        b : keys[ high ]
+        t : (at - a.at)/(b.at - a.at)
+        first : data.handles[ previous_key[ leg, high ] ].roll
+        last : data.handles[ next_key[ leg, low ] ].roll
+        if [ !low && leg.entry ] t = 0.5+0.5*t
+        if [ high+1 == keys.count && leg.exit ] t *= 0.5
+        return radians[ roll_between[ first, last, t ] ]
+    return 0
+
+func drop_key [ lane: RaceLine ] -> i32
+    for [ leg: CanyonSpline ] in lane.legs
+        if [ leg.flight ] return leg.knots[ 0 ].key
+    return -1
+
+func near_drop [ lane: RaceLine, slot: i32 ] -> bool
+    if [ lane.landing <= lane.lip ] return false
+    d : segment_distance[ lane, slot ]
+    run : palette_run[ lane, d ]
+    if [ !run.count ] return false
+    half : (run.end - run.start)/(2*run.count)
+    return d >= lane.lip - half - 0.01 && d <= lane.landing+half
+
+func drop_point [ lane: RaceLine, key: i32 ] -> bool
+    for [ leg: CanyonSpline ] in lane.legs
+        if [ !leg.flight ] continue
+        if [ leg.stops[ 0 ].key == key || leg.end_key[] == key ]
+            return true
+    return false
+
+func preview_cut [ lane: RaceLine ] -> vec2f
+    head : lane.route_data.head
+    if [ !head.active ] return vec2f []
+    start : f32 0
+    low : f32 -1
+    high : f32 -1
+    for [ leg: CanyonSpline ] in lane.legs
+        if [ leg == head.first ] low = start+leg.stops[ head.low ].at
+        if [ leg == head.last ] high = start+leg.stops[ head.high ].at
+        start += leg.metres
+    if [ low < 0 || high < 0 ] return vec2f []
+    return vec2f [ low, high ]
+
+expect func t_curve_handles [] -> bool
+    road : Course []
+    lane : road.layout[]
+    route : lane.route_data
+    key : drop_key[ lane ]
+    if [ key < 0 || !lane.open_drop[] ] return false
+    d : (lane.lip+lane.landing)/2
+    before : lane.point[ d ]
+    pin : route.handles[ key ]
+    original : pin
+    pin.bridge = true
+    pin.outgoing.z += 8
+    lane.segments.bend[ lane, key, route.points[ key ], pin ]
+    road.update_route[]
+    if [ lane.open_drop[] || !route.changed[]
+        || abs[ lane.floor_z[ d ] - before.z - 3 ] > 0.05 ]
+        return false
+    lane.segments.bend[ lane, key, route.points[ key ], original ]
+    road.update_route[]
+    return lane.open_drop[] && !route.changed[]
+        && close_join[ before, lane.point[ d ] ]
+
+expect func t_curve_depth [] -> bool
+    road : Course [ pluto: true ]
+    lane : road.layout[]
+    route : lane.route_data
+    key : i32 0
+    for [ i: i32 1, i < route.points.count, i += 1 ]
+        if [ route.points[ i ].z < route.points[ key ].z ] key = i
+    p : route.points[ key ]
+    p.z -= 50
+    lane.segments.change_point[ lane, key, p ]
+    road.update_route[]
+    return route.changed[] && p.z < -1000
+        && close_join[ p, lane.point[ route.station[ key ] ] ]
+
+expect func t_curve_inversion [] -> bool
+    road : Course []
+    lane : road.layout[]
+    d : segment_distance[ lane, 1 ]
+    lane.segments.set_bank[ lane, 1, 90 ]
+    road.update_route[]
+    right : moon_frame[ lane, d ].right
+    below : ice_drop[ lane, d, 0 ]
+    if [ !lane.rolls[] || road_bank[ lane, d ] != 0
+        || right.z < 0.99 || below < right.z*RAIL_X ] return false
+    lane.segments.set_bank[ lane, 1, 180 ]
+    road.update_route[]
+    f : moon_frame[ lane, d ]
+    p : f.centre
+    p.z += 1
+    at : lunar_position[ lane, d, p ]
+    return f.up.z < -0.99 && abs[ at.z - f.centre.z+1 ] < 0.01
+        && ice_drop[ lane, d, PLASMA_X ] > HULL_Z+HOVER
+
+expect func t_point_roll [] -> bool
+    road : Course []
+    lane : road.layout[]
+    route : lane.route_data
+    editor : lane.segments
+    edge : edge_after[ lane, 0 ]
+    p : route.points[ 0 ]
+    q : route.points[ edge.end ]
+    pin : route.handles[ 0 ]
+    pin.roll = 180
+    editor.bend[ lane, 0, p, pin ]
+    road.update_route[]
+    if [ !route.oriented || editor.inverts ] return false
+    if [ abs[ path_roll[ lane, 0 ] - radians[ 180 ] ] > 0.001 ]
+        return false
+    d : segment_distance[ lane, 1 ]
+    base : path_roll[ lane, d ]
+    editor.set_bank[ lane, 1, 12 ]
+    road.update_route[]
+    if [ abs[ lunar_bank[ lane, d ] - base - radians[ 12 ] ] > 0.001 ]
+        return false
+    if [ abs[ roll_between[ 170, -170, 0.5 ] - 180 ] > 0.001 ]
+        return false
+    n : route.points.count
+    route.head = RoadHead [ edge: edge, active: true ]
+    head : route.head
+    angle : route.point_roll[ 0 ]
+    head.tail += PathTip []
+    mid : blend_point[ p, q, 0.5 ]
+    mid.z += 2
+    head.move_pick[ mid, angle ]
+    if [ !same_xyz[ head.tip[ route.points ], mid ] ] return false
+    if [ head.changed[ head.duplicate[] ] ] return false
+    if [ !route.connect[] || !same_xyz[ route.points[ n ], mid ] ]
+        return false
+    road.update_route[]
+    at : route.station[ n ]
+    return route.handles[ n ].roll == 180
+        && abs[ path_roll[ lane, at ] - radians[ 180 ] ] < 0.001

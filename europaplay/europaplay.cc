@@ -1,6 +1,7 @@
 #include "../europatrack/pvs/rgnv.hpp"
 #include "../trinity/vk_mem_alloc.h"
 #include <array>
+#include <unordered_map>
 
 #ifdef _WIN32
 #define RACE_API extern "C" __declspec(dllexport)
@@ -551,4 +552,586 @@ RACE_API int rgnv_record(Scene *s, VkCommandBuffer cmd, Word pass, Word width,
     s->failed = true;
     fallback(e);
     return -1;
+}
+
+// Quintic interpolation keeps the slopes continuous.
+RACE_API float land_noise(float x, float y) {
+    int ix = int(floor(x)), iy = int(floor(y));
+    auto gradient = [=](int a, int b) {
+        uint32_t h = uint32_t(a) * 0x8da6b343u ^ uint32_t(b) * 0xd8163841u;
+        h = (h ^ (h >> 16)) * 0x7feb352du;
+        h ^= h >> 15;
+        float u = x-a, v = y-b;
+        if (h & 1) u = -u;
+        if (h & 2) v = -v;
+        return (h & 4) ? .70710678f*(u+v) : (h & 8) ? u : v;
+    };
+    auto fade = [](float t) { return t*t*t*(t*(t*6-15)+10); };
+    float u = fade(x-ix), v = fade(y-iy);
+    float low = (1-u)*gradient(ix,iy) + u*gradient(ix+1,iy);
+    float high = (1-u)*gradient(ix,iy+1) + u*gradient(ix+1,iy+1);
+    return (1-v)*low + v*high;
+}
+
+extern "C" float cave_lift(float x, float y);
+
+namespace tunnel {
+using namespace std;
+using Vertex = array<float, 10>;
+
+struct Station {
+    float x, y, z, width, dx, dy, top, depth;
+};
+
+struct Cell {
+    vector<int> rows;
+    vector<int> faces;
+};
+
+int block(float x) { return int(floor(x / 24)); }
+
+uint64_t key(int x, int y) {
+    return (uint64_t(uint32_t(x)) << 32) | uint32_t(y);
+}
+
+struct Cut {
+    const float *data;
+    const Word *ids;
+    int size, stride;
+    float relief;
+    unordered_map<uint64_t, Cell> cells;
+    vector<Station> road;
+    vector<float> extra;
+    vector<Word> faces;
+
+    Cut(const float *v, const Word *ix, int n, int width, float lift)
+        : data(v), ids(ix), size(n), stride(width), relief(lift) {}
+
+    float lift(float x, float y) const {
+        return relief ? relief*cave_lift(x,y) : 0.f;
+    }
+
+    // Overlap the rough roof by one more two-metre row.
+    float overlap() const { return min(2.f, relief*.2f); }
+
+    const float *point(Word i) const { return &data[i * stride]; }
+
+    void station(const float *p) {
+        int i = int(road.size());
+        road.push_back({p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7]});
+        if (!p[3]) return;
+        float r = p[3] + 10;
+        for (int y = block(p[1]-r); y <= block(p[1]+r); ++y)
+            for (int x = block(p[0]-r); x <= block(p[0]+r); ++x)
+                cells[key(x,y)].rows.push_back(i);
+    }
+
+    // Positive distances are outside the driveable arch.
+    float gap(const float *p, const Station **closest = nullptr) const {
+        auto it = cells.find(key(block(p[0]), block(p[1])));
+        float result = 1000;
+        if (it == cells.end()) return result;
+        float extraZ = lift(p[0],p[1]);
+        for (int i : it->second.rows) {
+            auto &s = road[i];
+            float x = p[0]-s.x, y = p[1]-s.y, z = p[2]-s.z;
+            float along = x*s.dx+y*s.dy;
+            if (abs(along) > 5) continue;
+            float rise = max(0.f, z-5)/(abs(s.top)+extraZ-5+1.25f);
+            float radius = s.width+1.1f;
+            float side = (x*x+y*y)/(radius*radius);
+            float wall = (side+rise*rise-1)*radius*.5f;
+            float d = max(wall, -z-s.depth);
+            if (d < result) {
+                if (closest) *closest = &s;
+                result = d;
+            }
+        }
+        return result;
+    }
+
+    // Index only faces close to a possible tunnel.
+    void index(int at) {
+        auto a = point(ids[at]), b = point(ids[at+1]);
+        auto c = point(ids[at+2]);
+        int left = block(min({a[0],b[0],c[0]}));
+        int right = block(max({a[0],b[0],c[0]}));
+        int bot = block(min({a[1],b[1],c[1]}));
+        int top = block(max({a[1],b[1],c[1]}));
+        for (int y = bot; y <= top; ++y)
+            for (int x = left; x <= right; ++x) {
+                auto it = cells.find(key(x,y));
+                if (it != cells.end()) it->second.faces.push_back(at);
+            }
+    }
+
+    float surface(float x, float y) const {
+        auto it = cells.find(key(block(x),block(y)));
+        float top = -1e20f;
+        if (it == cells.end()) return top;
+        for (int i : it->second.faces) {
+            auto a = point(ids[i]), b = point(ids[i+1]);
+            auto c = point(ids[i+2]);
+            float bx = b[0]-a[0], by = b[1]-a[1];
+            float cx = c[0]-a[0], cy = c[1]-a[1];
+            float det = bx*cy-by*cx;
+            if (abs(det) < 1e-7f) continue;
+            float u = ((x-a[0])*cy-(y-a[1])*cx)/det;
+            float v = ((y-a[1])*bx-(x-a[0])*by)/det;
+            if (u < 0 || v < 0 || u+v > 1) continue;
+            top = max(top, a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]));
+        }
+        return top;
+    }
+
+    Word append(const Vertex &v) {
+        Word i = size + extra.size()/stride;
+        extra.insert(extra.end(), v.begin(), v.begin()+stride);
+        return i;
+    }
+
+    struct Corner {
+        Vertex v;
+        float d;
+        Word id;
+    };
+
+    Corner original(Word i, float d) const {
+        Corner p{{},d,i};
+        copy_n(point(i),stride,p.v.begin());
+        return p;
+    }
+
+    Vertex mix(const Corner &a, const Corner &b, float t) const {
+        Vertex v{};
+        for (int i = 0; i < stride; i++)
+            v[i] = a.v[i]+(b.v[i]-a.v[i])*t;
+        return v;
+    }
+
+    // Return the cut edge into the rock lining.
+    Vertex rim(Vertex p) const {
+        const Station *s = nullptr;
+        gap(p.data(), &s);
+        if (!s || s->top < 0) return p;
+        float side = (p[0]-s->x)*s->dy-(p[1]-s->y)*s->dx;
+        float rise = max(0.f, p[2]-s->z-5);
+        float scale = (1.25f+.5f*overlap()) / max(1.f,hypotf(side,rise));
+        if (p[2] < s->z-s->depth+1 && abs(side) < s->width-2) {
+            p[2] += .55f;
+        } else {
+            p[0] -= scale*side*s->dy;
+            p[1] += scale*side*s->dx;
+            p[2] -= scale*rise;
+        }
+        if (relief) p[3] = 1.f;
+        return p;
+    }
+
+    // Visibility tiles use six indices per face.
+    void clip(const Corner &a, const Corner &b, const Corner &c,
+              bool outside = false) {
+        Word out[4];
+        int n = 0, edges = 0;
+        Word edge[2], inner[2];
+        const Corner *prev = &c;
+        for (auto p : {&a,&b,&c}) {
+            if ((p->d < 0) != (prev->d < 0)) {
+                float t = prev->d/(prev->d-p->d);
+                auto v = mix(*prev,*p,t);
+                out[n++] = append(v);
+                if (outside) {
+                    edge[edges] = out[n-1];
+                    inner[edges++] = append(rim(v));
+                }
+            }
+            if (p->d >= 0)
+                out[n++] = p->id == ~0u ? append(p->v) : p->id;
+            prev = p;
+        }
+        if (n < 3) return;
+        faces.insert(faces.end(), {out[0],out[1],out[2],
+            out[0],out[2],out[n-1]});
+        if (edges == 2)
+            faces.insert(faces.end(), {edge[0],edge[1],inner[1],
+                edge[0],inner[1],inner[0]});
+    }
+
+    // Match the spacing of the lining at uneven edges.
+    void slice(Corner a, Corner b, Corner c, int level = 0) {
+        if (level < 9) {
+            auto span = [this](const Vertex &u, const Vertex &v) {
+                float z = abs(u[2]-v[2]);
+                if (!relief) return z;
+                return max({z,abs(u[0]-v[0]),abs(u[1]-v[1])});
+            };
+            auto ab = span(a.v,b.v);
+            auto bc = span(b.v,c.v);
+            auto ca = span(c.v,a.v);
+            if (max({ab,bc,ca}) > (relief ? 2.5f : 5.f)) {
+                if (ab > ca && ab >= bc) {
+                    swap(a,b);
+                    swap(b,c);
+                } else if (bc > ca) {
+                    swap(b,c);
+                    swap(a,b);
+                }
+                Corner mid{mix(a,c,.5f),0,~0u};
+                mid.d = gap(mid.v.data());
+                slice(a,b,mid,level+1);
+                slice(mid,b,c,level+1);
+                return;
+            }
+        }
+        clip(a,b,c,true);
+    }
+
+    void carve(int first, int count) {
+        faces.reserve(count);
+        faces.insert(faces.end(),ids,ids+first);
+        vector<float> dist(size);
+        for (int i = 0; i < size; i++)
+            dist[i] = gap(point(i));
+        for (int i = first; i < count; i += 6) {
+            bool cut = false;
+            for (int k : {i,i+3}) {
+                index(k);
+                auto a = ids[k], b = ids[k+1], c = ids[k+2];
+                cut |= min({dist[a],dist[b],dist[c]}) < 0;
+                if (!cut && max({dist[a],dist[b],dist[c]}) < 1000) {
+                    float low = min({point(a)[2],point(b)[2],point(c)[2]});
+                    float high = max({point(a)[2],point(b)[2],point(c)[2]});
+                    cut = high-low > 16 &&
+                        min({dist[a],dist[b],dist[c]}) < high-low;
+                }
+            }
+            if (!cut) {
+                faces.insert(faces.end(),ids+i,ids+i+6);
+                continue;
+            }
+            for (int k : {i,i+3})
+                slice(original(ids[k],dist[ids[k]]),
+                      original(ids[k+1],dist[ids[k+1]]),
+                      original(ids[k+2],dist[ids[k+2]]));
+        }
+    }
+
+    // Terminate the inner wall at the actual rock surface.
+    int line(float material, float *cover) {
+        constexpr int sides = 40, base = sides + 3, steps = 20;
+        using Ring = array<Corner, base + steps + 1>;
+        Ring prev{}, next{};
+        int total = 0;
+        bool connect = false;
+        for (size_t i = 0; i < road.size(); ++i) {
+            auto &s = road[i];
+            if (s.top <= 0) {
+                connect = false;
+                continue;
+            }
+            for (int j = 0; j < int(next.size()); j++) {
+                float a = (clamp(j-1,0,sides)-sides/2)*3.14159265f/sides;
+                float sn = sin(a), cs = cos(a);
+                bool floor = j >= base;
+                if (floor) sn = 1.f-2.f*(j-base)/steps;
+                float side = s.width*sn;
+                float x = s.x+side*s.dy, y = s.y-side*s.dx;
+                float extraZ = lift(x,y);
+                float z = s.z+5+(s.top+extraZ-5)*cs;
+                if (!j || j >= sides+2) z = s.z-s.depth;
+                float height = surface(x,y);
+                if (j == sides/2+1 && height > z) {
+                    cover[i] = height-s.z;
+                    total++;
+                }
+                float depth = clamp(height-z+2.f+overlap(),-15.f,15.f);
+                float nx = floor ? 0 : -sn*s.dy;
+                float ny = floor ? 0 : sn*s.dx;
+                float nz = floor ? 1.f : -cs;
+                if (relief && !floor && height >= z-4) {
+                    nx += cs*cs*(lift(x+1,y)-lift(x-1,y))*.5f;
+                    ny += cs*cs*(lift(x,y+1)-lift(x,y-1))*.5f;
+                }
+                next[j] = {{x,y,z,material,1,nx,ny,nz,.6f,.5f},
+                            depth,~0u};
+            }
+            if (connect) {
+                for (int j = 1; j < int(next.size()); j++) {
+                    if (j == base) continue;
+                    clip(prev[j-1],prev[j],next[j]);
+                    clip(prev[j-1],next[j],next[j-1]);
+                }
+            }
+            prev = next;
+            connect = true;
+        }
+        return total;
+    }
+};
+
+// A single surface crosses the hill, portal and tunnel.
+struct Relief {
+    struct Bed {
+        float z = -1e9f, kind = 0, tint = 0, rust = 0;
+    };
+    struct Arch {
+        float side, width, bottom, height, crown, round;
+    };
+    struct Column {
+        float x, y;
+        Bed bed;
+        vector<Arch> cuts;
+        int low, high;
+    };
+    struct Value { float d, cave; };
+    Cut &mesh;
+    vector<float> xs, ys;
+    vector<Bed> beds;
+    static constexpr float step = 3.5f;
+
+    vector<float> axis(int dim) {
+        float low = 1e9f, high = -low;
+        for (int i = 0; i < mesh.size; i++) {
+            float p = mesh.point(i)[dim];
+            low = min(low, p);
+            high = max(high, p);
+        }
+        float start = high, end = low;
+        for (auto &s : mesh.road) {
+            float at = dim ? s.y : s.x;
+            start = min(start, at-170);
+            end = max(end, at+170);
+        }
+        float pitch = max(4.f, (end-start)/1230);
+        vector<float> a;
+        for (float p = max(low,start); p > low;) {
+            p -= pitch + .035f*(start-p);
+            a.push_back(max(p,low));
+        }
+        reverse(a.begin(),a.end());
+        for (float p = max(low,start); p < high;) {
+            a.push_back(p);
+            p += pitch + .035f*max(0.f,p-end);
+        }
+        a.push_back(high);
+        return a;
+    }
+
+    // Sample the actual moved hills in world XY.
+    void heights(int count) {
+        xs = axis(0);
+        ys = axis(1);
+        beds.resize(xs.size()*ys.size());
+        for (int i = 0; i < count; i += 3) {
+            auto a = mesh.point(mesh.ids[i]);
+            auto b = mesh.point(mesh.ids[i+1]);
+            auto c = mesh.point(mesh.ids[i+2]);
+            float bx = b[0]-a[0], by = b[1]-a[1];
+            float cx = c[0]-a[0], cy = c[1]-a[1];
+            float det = bx*cy-by*cx;
+            if (abs(det) < 1e-7f) continue;
+            auto first = lower_bound(xs.begin(),xs.end(),
+                min({a[0],b[0],c[0]})) - xs.begin();
+            auto row = lower_bound(ys.begin(),ys.end(),
+                min({a[1],b[1],c[1]})) - ys.begin();
+            float right = max({a[0],b[0],c[0]});
+            float top = max({a[1],b[1],c[1]});
+            for (; row < int(ys.size()) && ys[row] <= top; ++row) {
+                float dy = ys[row]-a[1];
+                for (int j = first; j < int(xs.size()) && xs[j] <= right; ++j) {
+                    float dx = xs[j]-a[0];
+                    float u = (dx*cy-dy*cx)/det, v = (dy*bx-dx*by)/det;
+                    if (min({u,v,1-u-v}) < -1e-5f) continue;
+                    auto mix = [&](int k) {
+                        return a[k]+u*(b[k]-a[k])+v*(c[k]-a[k]);
+                    };
+                    auto &p = beds[row*xs.size()+j];
+                    float z = mix(2);
+                    if (z <= p.z) continue;
+                    p = {z,mix(3),mix(4),mesh.stride > 8 ? mix(9) : 0};
+                }
+            }
+        }
+    }
+
+    // Resolve the closest section on each crossing.
+    void prepare(Column &p, int x, int y) {
+        p.x = xs[x];
+        p.y = ys[y];
+        p.bed = beds[y*xs.size()+x];
+        p.cuts.clear();
+        p.low = p.high = int(floor(p.bed.z/step));
+        if (p.bed.z < -1e8f) return;
+        auto tile = mesh.cells.find(key(block(p.x),block(p.y)));
+        if (tile == mesh.cells.end()) return;
+        int prev = -100, nearest = -1;
+        float best = 1e9f;
+        auto add = [&] {
+            if (nearest < 0) return;
+            auto &s = mesh.road[nearest];
+            float base = s.z-s.depth;
+            if (base > p.bed.z+10) return;
+            float dx = p.x-s.x, dy = p.y-s.y;
+            float side = abs(dx*s.dy-dy*s.dx);
+            if (side > s.width+10) return;
+            float crown = abs(s.top)+mesh.lift(p.x,p.y)-5;
+            float lip = 6+4*land_noise(p.x/23,p.y/32);
+            p.cuts.push_back({side,s.width,base,s.z+5,crown,lip});
+            p.low = min(p.low,int(floor((base-10)/step)));
+        };
+        for (int i : tile->second.rows) {
+            auto &s = mesh.road[i];
+            float dx = p.x-s.x, dy = p.y-s.y;
+            float along = abs(dx*s.dx+dy*s.dy);
+            if (along > 3) continue;
+            if (i-prev > 5) {
+                add();
+                best = 1e9f;
+            }
+            if (along < best) { best = along; nearest = i; }
+            prev = i;
+        }
+        add();
+    }
+
+    // Smooth subtraction rounds the two sides of the lip.
+    Value sample(const Column &p, float z) const {
+        float rock = p.bed.z-z;
+        float cave = 0;
+        for (auto &s : p.cuts) {
+            float u = s.side/s.width;
+            float v = max(0.f,z-s.height)/s.crown;
+            float arch = (sqrt(u*u+v*v)-1)*min(s.width,s.crown);
+            float gap = max(arch,s.bottom-z);
+            float t = clamp(.5f+.5f*(rock-gap)/s.round,0.f,1.f);
+            rock += t*(gap-rock)-s.round*t*(1-t);
+            cave = max(cave,t);
+        }
+        return {rock,cave};
+    }
+
+    // Each crossing contributes to its four neighbouring cells.
+    unordered_map<uint64_t,Word> rows[2];
+    vector<int> samples;
+    Word corner(int i, int j, int k, const Vertex &v) {
+        auto &row = rows[j&1];
+        auto inserted = row.emplace(key(i,k),Word(samples.size()));
+        Word id = inserted.first->second;
+        if (inserted.second) {
+            mesh.append(v);
+            samples.push_back(1);
+        } else {
+            auto p = mesh.extra.data()+id*mesh.stride;
+            for (int n = 0; n < mesh.stride; n++) p[n] += v[n];
+            samples[id]++;
+        }
+        return id;
+    }
+
+    void edge(int i, int j, int k, int axis, const Column &a,
+              const Column &b, Value from, Value to) {
+        if ((from.d < 0) == (to.d < 0)) return;
+        float t = from.d/(from.d-to.d);
+        float u = 1-t;
+        float mix = u*from.cave+t*to.cave;
+        float x = u*a.x+t*b.x, y = u*a.y+t*b.y;
+        float z = step*(k+(axis == 2 ? t : 0));
+        float kind = u*a.bed.kind+t*b.bed.kind;
+        float tint = u*a.bed.tint+t*b.bed.tint;
+        float rust = u*a.bed.rust+t*b.bed.rust;
+        if (mesh.stride == 10) {
+            kind = mix;
+            tint = max(2.f,tint);
+        } else {
+            kind = kind*(1-mix)-mix;
+        }
+        Vertex v{x,y,z,kind,tint,0,0,0,1,rust};
+        Word q[4];
+        for (int n = 0; n < 4; n++) {
+            int off[3]{};
+            off[(axis+1)%3] = (n == 1 || n == 2) ? 0 : -1;
+            off[(axis+2)%3] = n >= 2 ? 0 : -1;
+            q[n] = corner(i+off[0],j+off[1],k+off[2],v);
+        }
+        if (from.d < 0) swap(q[1],q[3]);
+        mesh.faces.insert(mesh.faces.end(),
+            {q[0],q[1],q[2],q[0],q[2],q[3]});
+    }
+
+    int build(int count, float *cover) {
+        heights(count);
+        int covered = 0;
+        for (int i = 0; i < int(mesh.road.size()); i++) {
+            auto &s = mesh.road[i];
+            if (s.top <= 0) continue;
+            auto x = lower_bound(xs.begin(),xs.end(),s.x) - xs.begin();
+            auto y = lower_bound(ys.begin(),ys.end(),s.y) - ys.begin();
+            if (x >= int(xs.size()) || y >= int(ys.size())) continue;
+            float depth = beds[y*xs.size()+x].z-s.z;
+            if (depth <= s.top+mesh.lift(s.x,s.y)) continue;
+            cover[i] = depth;
+            ++covered;
+        }
+        mesh.size = 0;
+        mesh.extra.reserve(beds.size()*mesh.stride);
+        mesh.faces.reserve(beds.size()*6);
+        vector<Column> prev(xs.size()), row(xs.size());
+        for (int j = 0; j < int(ys.size()); j++) {
+            rows[j&1].clear();
+            for (int i = 0; i < int(xs.size()); i++) {
+                auto &a = row[i];
+                prepare(a,i,j);
+                if (a.bed.z < -1e8f) continue;
+                int low = a.low, high = a.high;
+                bool left = i && row[i-1].bed.z > -1e8f;
+                bool south = j && prev[i].bed.z > -1e8f;
+                if (left) low = min(low,row[i-1].low);
+                if (south) low = min(low,prev[i].low);
+                if (i) high = max(high,row[i-1].high);
+                if (j) high = max(high,prev[i].high);
+                Value top = sample(a,step*low);
+                for (int k = low; k <= high+1; k++) {
+                    float z = step*k;
+                    if (left) edge(i-1,j,k,0,row[i-1],a,sample(row[i-1],z),top);
+                    if (south) edge(i,j-1,k,1,prev[i],a,sample(prev[i],z),top);
+                    auto next = sample(a,z+step);
+                    edge(i,j,k,2,a,a,top,next);
+                    top = next;
+                }
+            }
+            row.swap(prev);
+        }
+        for (int i = 0; i < int(samples.size()); i++) {
+            auto p = mesh.extra.data()+i*mesh.stride;
+            for (int n = 0; n < mesh.stride; n++) p[n] /= samples[i];
+        }
+        return covered;
+    }
+};
+} // namespace tunnel
+
+RACE_API tunnel::Cut *land_cut(const float *v, int n, int stride,
+    const Word *ids, int first, int count, const float *road, int rows,
+    float material, float relief, float *cover, int *sizes) {
+    auto cut = new tunnel::Cut(v, ids, n, stride, relief);
+    for (int i = 0; i < rows; i++) cut->station(road+8*i);
+    if (relief) {
+        tunnel::Relief field{*cut};
+        sizes[2] = field.build(count,cover);
+    } else {
+        cut->carve(first,count);
+        sizes[2] = cut->line(material,cover);
+    }
+    sizes[0] = cut->size*stride + int(cut->extra.size());
+    sizes[1] = int(cut->faces.size());
+    return cut;
+}
+
+RACE_API void land_result(tunnel::Cut *cut, float *v, Word *faces) {
+    if (cut->size) std::copy_n(cut->data,cut->size*cut->stride,v);
+    if (!cut->extra.empty())
+        std::copy(cut->extra.begin(),cut->extra.end(),
+                  v+cut->size*cut->stride);
+    std::copy(cut->faces.begin(),cut->faces.end(),faces);
+    delete cut;
 }

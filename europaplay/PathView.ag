@@ -1,0 +1,659 @@
+extend europaplay
+
+func route_key [ lane: RaceLine, slot: i32 ] -> i32
+    data : lane.route_data
+    d : segment_distance[ lane, slot ]
+    upper : lane.segments.rim_from > 0 && slot >= lane.segments.rim_from
+    key : i32 0
+    nearest : lane.metres
+    for [ i: i32 0, i < data.points.count, i += 1 ]
+        if [ data.hidden[ i ] || data.upper[ i ] != upper ] continue
+        gap : abs[ data.station[ i ] - d ]
+        dist : min[ gap, lane.metres - gap ]
+        if [ dist >= nearest ] continue
+        nearest = dist
+        key = i
+    return key
+
+func route_slot [ road: Course, key: i32 ] -> i32
+    lane : road.layout[]
+    route : lane.route_data
+    if [ road.canyon ]
+        lane = road.canyon.route[ !route.upper[ key ] ]
+    d : route.station[ key ]
+    at : i32 0
+    best : lane.metres
+    for [ run: PaletteRun ] in lane.runs
+        t : clamp[ d, run.start, run.end ]
+        if [ abs[ t - d ] > best ] continue
+        best = abs[ t - d ]
+        at = run.first + run_index[ run, t ]
+    return at
+
+enum StepDial : i32
+    idle
+    pitch
+    turn
+    twist
+
+FORECAST_COUNT : i32 [ 12 ]
+PATH_RANGE : f32 [ 208 ]
+STEP_BAR : f32 [ 176 ]
+STEP_PANEL : f32 [ 170 ]
+
+func dial_centre [ dial: StepDial ] -> vec2f
+    if [ dial == StepDial.pitch ] return vec2f [ -315, 147 ]
+    if [ dial == StepDial.turn ] return vec2f [ -315, 107 ]
+    return vec2f [ -315, 67 ]
+
+func dial_range [ dial: StepDial ] -> f32
+    if [ dial == StepDial.twist ] return 4
+    return 10
+
+class PathMap
+    public size : vec2f
+    public u : f32
+    public scale : f32
+    public down : bool
+    public dragged : bool
+    public lifting : bool
+    public moving_tip : bool
+    public dial : StepDial
+    public segment_m : f32
+    public reach : f32
+    public floor_px : f32
+    public joining : bool
+    public preview : RoadSamples
+    public connection : RoadSamples
+    public rolls : vec vec2f
+    public anchor : vec2f
+    public original : vec3f
+    public target : vec3f
+    public key : i32
+    public grip : i32
+    public prior : i32
+    public next : i32
+    public left : vec3f
+    public right : vec3f
+    public focus : vec3f
+    public axis : vec3f
+    public pose : mat4f
+    public rift : bool
+    public height_pin : vec2f
+    public turning : bool
+    public angle : f32
+    public roll_pin : vec2f
+    public orient : MoonFrame
+    public radius : f32
+    mutable drag_axes : MoonFrame
+    mutable saved : PathControl
+
+    func aim [ game: europaplay ]
+        if [ down ] return
+        lane : game.edit_lane[]
+        rift = lane.rift
+        route : lane.route_data
+        key = game.path_key
+        focus = route.points[ key ]
+        axis = arms[ lane ]
+        reach = game.path_range
+        if [ route.head.picked ]
+            focus = route.head.tail[ route.head.selected[] ].point
+        if [ route.head.building[ key ] ]
+            run : slot_run[ lane, game.edit_slot ]
+            segment_m = segment_length[ run ]
+            tip : route.head.tip[ route.points ]
+            f : frame[ route, tip, route.point_roll[ key ] ]
+            span : segment_m*FORECAST_COUNT
+            reach *= max[ 1, span/PATH_RANGE ]
+            focus = shift_xyz[ tip, f.ahead, reach*0.22 ]
+
+    func arms [ lane: RaceLine ] -> vec3f
+        route : lane.route_data
+        direction : vec3f [ 0, 1, 0 ]
+        prior = -1
+        next = -1
+        for [ leg: CanyonSpline ] in lane.legs
+            keys : leg.stops
+            for [ i: i32 1, i < keys.count, i += 1 ]
+                a : keys[ i - 1 ]
+                b : keys[ i ]
+                if [ a.key != key && b.key != key ] continue
+                if [ a.key == key ] next = next_key[ leg, i - 1 ]
+                if [ b.key == key ] prior = previous_key[ leg, i ]
+                if [ route.head.active ]
+                    edge : route.head.edge
+                    if [ key == edge.start ] next = edge.end
+                    if [ key == edge.end ] prior = edge.start
+                values : route.points
+                home : route.home
+                span : b.at - a.at
+                if [ a.key >= home.count || b.key >= home.count
+                    || route.handles[ a.key ].removed
+                    || route.handles[ b.key ].removed
+                    || (route.removed > 0 && link_index[ leg.knots,
+                        PathLink [ a.key, b.key ] ] < 0) ]
+                    span = horizontal[ values[ previous_key[ leg, i ] ],
+                        values[ next_key[ leg, i - 1 ] ] ]
+                pin : route.handles[ key ]
+                p : values[ key ]
+                if [ a.key == key ]
+                    v : path_tangent[ leg, i - 1, values, home, false ]
+                    direction = v
+                    arm : shift_xyz[ p, v, span/3 ]
+                    right = shift_xyz[ arm, pin.outgoing, 1 ]
+                el
+                    v : path_tangent[ leg, i, values, home, true ]
+                    arm : shift_xyz[ p, v, 0 - span/3 ]
+                    left = shift_xyz[ arm, pin.incoming, 1 ]
+        return direction
+
+    func frame [ route: TrackPath, p: vec3f, roll: f32 ] -> MoonFrame
+        forward : path_dir[ route.points[ key ], right ]
+        head : route.head
+        if [ head.at_key[ key ] && head.tail.count ]
+            forward = path_dir[ head.preceding[ route.points ], p ]
+        if [ forward.x == 0 && forward.y == 0 ] forward = axis
+        return road_axes[ p, forward, radians[ roll ] ]
+
+    func prepare [ game: europaplay, viewport: vec2f, lens: mat4f,
+        density: f32 ]
+        size = viewport
+        u = min[ size.x/1280, size.y/720 ]
+        scale = density
+        pose = lens
+        route : game.edit_lane[].route_data
+        preview = null
+        floor_px = size.y - 47*u
+        if [ !turning ] angle = route.point_roll[ key ]
+        if [ route.head.active ]
+            if [ route.head.building[ key ] ]
+                floor_px = size.y - STEP_PANEL*u
+            preview = plan[ route ]
+        p : value[ route, key ]
+        at : project[ p ]
+        height_pin = vec2f [ at.x, at.y - 91*u ]
+        orient = frame[ route, p, angle ]
+        radius = 50*u/scale
+        roll_pin = project[ moon_point[ orient, 0, radius ] ]
+
+    func project [ point: vec3f ] -> vec2f
+        p : point
+        if [ rift ] p = rift_world[ p ]
+        clip : pose.mul_v4[ vec4f [ p.x, p.y, p.z, 1 ] ]
+        if [ clip.w <= 1 ] return vec2f [ -10000, -10000 ]
+        return vec2f [ (1+clip.x/clip.w)*size.x/2,
+            (1+clip.y/clip.w)*size.y/2 ]
+
+    func visible [ p: vec2f ] -> bool
+        return p.x > 0 && p.x < size.x && p.y > 80*u
+            && p.y < floor_px
+
+    func value [ route: TrackPath, i: i32 ] -> vec3f
+        if [ down && !grip && i == key ] return target
+        if [ route.head.at_key[ i ] && route.head.tail.count ]
+            return route.head.tail[ route.head.selected[] ].point
+        return route.points[ i ]
+
+    func near_pin [ p: vec2f, q: vec2f ] -> bool
+        x : q.x - p.x
+        y : q.y - p.y
+        return x*x+y*y <= 100*u*u
+
+    func pick [ game: europaplay, p: vec2f, lift: bool ]
+        lane : game.edit_lane[]
+        route : lane.route_data
+        head : route.head
+        if [ down ] return
+        dragged = false
+        grip = 0
+        if [ near_pin[ p, roll_pin ]
+            && !near_pin[ p, project[ orient.centre ] ] ]
+            turning = true
+            down = true
+            anchor = p
+            original = orient.centre
+            target = original
+            return
+        drag_axes = orient
+        joining = false
+        extending : head.at_key[ key ]
+        has_z : !extending || head.tail.count > 0
+        vertical : has_z && near_pin[ p, height_pin ]
+        lifting = lift || vertical
+        original = value[ route, key ]
+        if [ !vertical && !near_pin[ p, project[ original ] ] ]
+            if [ head.building[ key ] ]
+                ring : project[ route.points[ head.edge.end ] ]
+                dx : p.x - ring.x
+                dy : p.y - ring.y
+                r : dx*dx+dy*dy
+                if [ r <= 225*u*u && r >= 81*u*u ]
+                    game.finish_cut[]
+                    return
+            bends : !extending && game.curve_tools[]
+            if [ bends && near_pin[ p, project[ left ] ] ]
+                original = left
+                grip = -1
+            el [ bends && near_pin[ p, project[ right ] ] ]
+                original = right
+                grip = 1
+            el
+                best : i32 -1
+                dist : 100*u*u
+                for [ i: i32 0, i < route.points.count, i += 1 ]
+                    if [ route.hidden[ i ] ] continue
+                    q : project[ value[ route, i ] ]
+                    x : q.x - p.x
+                    y : q.y - p.y
+                    if [ !visible[ q ] || x*x+y*y > dist ] continue
+                    dist = x*x+y*y
+                    best = i
+                picked : i32 0
+                for [ i: i32 0, i < head.tail.count, i += 1 ]
+                    q : project[ head.tail[ i ].point ]
+                    x : q.x - p.x
+                    y : q.y - p.y
+                    if [ !visible[ q ] || x*x+y*y > dist ] continue
+                    dist = x*x+y*y
+                    best = head.edge.start
+                    picked = (i+1 < head.tail.count) ? i+1 : 0
+                if [ best < 0 ] return
+                game.select_point[ best ]
+                head.picked = picked
+                key = best
+                arms[ game.edit_lane[] ]
+                original = value[ route, key ]
+                if [ head.at_key[ key ] ] return
+        moving_tip = head.at_key[ key ]
+        if [ moving_tip && !head.tail.count ]
+            moving_tip = false
+            return
+        saved = route.handles[ key ]
+        anchor = p
+        target = original
+        down = true
+        route.blocked = false
+
+    func drag_point [ p: vec2f ] -> vec3f
+        dx : p.x - anchor.x
+        dy : p.y - anchor.y
+        at : original
+        if [ lifting ]
+            if [ dy != 0 ] at.z = round[ (at.z - dy/scale)*10 ]/10.0
+            return at
+        if [ dx == 0 && dy == 0 ] return at
+        across : vec3f [ 1, 0, 0 ]
+        along : vec3f [ 0, 1, 0 ]
+        if [ moving_tip ]
+            across = drag_axes.right
+            along = drag_axes.ahead
+        goal : project[ at ]
+        goal.x += dx
+        goal.y += dy
+        for [ i: i32 0, i < 4, i += 1 ]
+            q : project[ at ]
+            dx = goal.x - q.x
+            dy = goal.y - q.y
+            if [ dx*dx+dy*dy < 0.0001 ] break
+            x : project[ shift_xyz[ at, across, 1 ] ]
+            y : project[ shift_xyz[ at, along, 1 ] ]
+            xx : x.x - q.x
+            xy : x.y - q.y
+            yx : y.x - q.x
+            yy : y.y - q.y
+            area : xx*yy - xy*yx
+            if [ abs[ area ] < 0.000001 ] return target
+            at = shift_xyz[ at, across, (dx*yy - dy*yx)/area ]
+            at = shift_xyz[ at, along, (dy*xx - dx*xy)/area ]
+        at.x = round[ at.x*10 ]/10.0
+        at.y = round[ at.y*10 ]/10.0
+        if [ moving_tip ] at.z = round[ at.z*10 ]/10.0
+        return at
+
+    func turn [ p: vec2f ]
+        at : project[ orient.centre ]
+        dx : p.x - at.x
+        dy : p.y - at.y
+        if [ dx*dx+dy*dy < 36*u*u ] return
+        right : project[ moon_point[ orient, radius, 0 ] ]
+        up : project[ moon_point[ orient, 0, radius ] ]
+        xx : right.x - at.x
+        xy : right.y - at.y
+        yx : up.x - at.x
+        yy : up.y - at.y
+        area : xx*yy - xy*yx
+        if [ abs[ area ] < 0.01 ] return
+        side : (dx*yy - dy*yx)/area
+        lift : (dy*xx - dx*xy)/area
+        next : wrap_angle[ radians[ angle ] - atan2[ side, lift ] ]
+        angle = round[ next/radians[ 1 ] ]
+
+    func pin [ point: vec3f ] -> PathControl
+        delta : delta_xyz[ point, original ]
+        part : saved
+        if [ grip < 0 ]
+            part.incoming = shift_xyz[ saved.incoming, delta, 1 ]
+        el [ grip > 0 ]
+            part.outgoing = shift_xyz[ saved.outgoing, delta, 1 ]
+        return part
+
+    func move [ game: europaplay, p: vec2f ]
+        if [ !down ] return
+        if [ !dragged ]
+            dx : p.x - anchor.x
+            dy : p.y - anchor.y
+            if [ dx*dx+dy*dy < 16 ] return
+            dragged = true
+        route : game.edit_lane[].route_data
+        if [ turning ]
+            turn[ p ]
+            return
+        pos : drag_point[ p ]
+        if [ moving_tip ]
+            dest : route.points[ route.head.edge.end ]
+            joining = !lifting && !route.head.picked
+                && near_pin[ p, project[ dest ] ]
+            target = (joining) ? original : pos
+            return
+        trial : copy_points[ route.points ]
+        if [ grip ] route.handles[ key ] = pin[ pos ]
+        el trial[ key ] = pos
+        route.blocked = !route.reshape[ trial ]
+        if [ route.blocked ]
+            if [ grip ] route.handles[ key ] = pin[ target ]
+            el trial[ key ] = target
+            route.reshape[ trial ]
+        el target = pos
+        route.handles[ key ] = saved
+
+    func plan [ route: TrackPath ] -> RoadSamples
+        connection = null
+        head : route.head
+        edge : head.edge
+        pins : vec vec3f []
+        pins += route.points[ edge.start ]
+        for [ p: PathTip ] in head.tail
+            pins += p.point
+        if [ moving_tip && !joining ] pins[ head.selected[]+1 ] = target
+        if [ pins.count == 1 ] return null
+        end : pins.count - 1
+        if [ !head.first && !head.locate[ route.legs ] ] return null
+        values : route.points
+        from : path_tangent[ head.first, head.low, values,
+            route.home, false ]
+        if [ edge.start >= route.home.count ]
+            prev : previous_key[ head.first, head.low ]
+            from = path_joint[ values[ prev ],
+                pins[ 0 ], pins[ 1 ] ]
+        curve : RoadSamples [ last: pins[ 0 ] ]
+        first : route.handles[ edge.start ].roll
+        rolls = vec vec2f [] [ vec2f [ 0, first ] ]
+        for [ i: i32 1, i <= end, i += 1 ]
+            tangent : path_dir[ pins[ i - 1 ], pins[ i ] ]
+            if [ i < end ]
+                tangent = path_joint[ pins[ i - 1 ], pins[ i ],
+                    pins[ i+1 ] ]
+            span : horizontal[ pins[ i - 1 ], pins[ i ] ]
+            if [ i == 1 ]
+                arm : route.handles[ edge.start ].outgoing
+                from = bend_tangent[ from, arm, span, false ]
+            if [ !curve.curve[ pins[ i - 1 ], pins[ i ], from,
+                tangent ] ]
+                curve.invalid = true
+                return curve
+            twist : head.tail[ i - 1 ].roll
+            if [ i == head.selected[]+1 && head.at_key[ key ] ]
+                twist = angle
+            rolls += vec2f [ curve.at, twist ]
+            from = tangent
+        tip : pins[ end ]
+        dest : values[ edge.end ]
+        to : path_tangent[ head.last, head.high, values,
+            route.home, true ]
+        if [ edge.end >= route.home.count ]
+            to = path_joint[ tip, dest,
+                values[ next_key[ head.last, head.high ] ] ]
+        arm : route.handles[ edge.end ].incoming
+        to = bend_tangent[ to, arm, horizontal[ tip, dest ], true ]
+        link : RoadSamples [ last: tip ]
+        if [ link.curve[ tip, dest, from, to ]
+            && link.radius > route.half_width ]
+            connection = link
+        return curve
+
+    func edge_frames [ step: i32, end_roll: f32 ] -> vec MoonFrame
+        frames : vec MoonFrame []
+        points : preview.points
+        i : i32 1
+        for [ k: i32 0, k < points.count, k += step ]
+            d : k*0.5
+            while [ i+1 < rolls.count && d > rolls[ i ].x ] i += 1
+            start : rolls[ i - 1 ]
+            end : rolls[ i ]
+            t : (d - start.x)/(end.x - start.x)
+            roll : roll_between[ start.y, end.y, t ]
+            v : path_dir[ points[ max[ 0, k - 1 ] ],
+                points[ min[ points.count - 1, k+1 ] ] ]
+            frames += road_axes[ points[ k ], v, radians[ roll ] ]
+        frames += orient
+        if [ connection ]
+            points = connection.points
+            for [ k: i32 step, k < points.count, k += step ]
+                t : k*0.5/connection.at
+                roll : roll_between[ angle, end_roll, t ]
+                v : path_dir[ points[ k - 1 ],
+                    points[ min[ points.count - 1, k+1 ] ] ]
+                frames += road_axes[ points[ k ], v, radians[ roll ] ]
+        return frames
+
+    func release [ game: europaplay ]
+        if [ !down ] return
+        down = false
+        if [ !dragged ]
+            grip = 0
+            turning = false
+            moving_tip = false
+            return
+        lane : game.edit_lane[]
+        route : lane.route_data
+        if [ turning ]
+            turning = false
+            game.set_roll[ angle ]
+            return
+        if [ moving_tip ]
+            moving_tip = false
+            if [ joining ]
+                joining = false
+                game.finish_cut[]
+                return
+            head : route.head
+            start : head.preceding[ route.points ]
+            route.blocked = !step_fits[ start, target ]
+            if [ head.picked && !route.blocked ]
+                after : head.tail[ head.picked ].point
+                route.blocked = !step_fits[ target, after ]
+            if [ !route.blocked ]
+                lane.segments.move_tip[ target, angle ]
+            return
+        route.reshape[ route.points ]
+        if [ original.x != target.x || original.y != target.y
+            || original.z != target.z ]
+            point : (grip) ? route.points[ key ] : target
+            lane.segments.bend[ lane, key, point, pin[ target ] ]
+        grip = 0
+
+expect func t_step_placement [] -> bool
+    game : europaplay [ road: Course [], chart: PathMap [] ]
+    game.path_key = 0
+    game.edit_slot = 0
+    game.path_range = PATH_RANGE
+    game.step_angles = vec3f []
+    lane : game.edit_lane[]
+    route : lane.route_data
+    walls : lane.segments.walls.count
+    slots : lane.slots
+    edge : edge_after[ lane, 0 ]
+    route.head = RoadHead [ edge: edge, active: true ]
+    chart : game.chart
+    chart.aim[ game ]
+    p : route.points[ 0 ]
+    f : chart.frame[ route, p, route.point_roll[ 0 ] ]
+    run : lane.runs[ 0 ]
+    span : (run.end - run.start)/run.count
+    if [ chart.segment_m != span ] return false
+    goal : road_step[ f, game.step_angles, span ]
+    game.step_press[ -315+STEP_BAR, 107 ]
+    game.step_slide[ -315+STEP_BAR, true ]
+    head : route.head
+    if [ game.step_angles.y != 10 || head.tail.count ] return false
+    game.step_angles = vec3f []
+    game.place_step[]
+    if [ head.tail.count != 1
+        || !same_xyz[ head.tip[ route.points ], goal.centre ] ]
+        return false
+    chart.down = true
+    chart.dragged = true
+    chart.moving_tip = true
+    chart.original = goal.centre
+    chart.target = shift_xyz[ goal.centre, f.ahead, 0.5 ]
+    chart.release[ game ]
+    if [ head.tail.count != 1
+        || !same_xyz[ head.tip[ route.points ], chart.target ] ]
+        return false
+    game.place_step[]
+    if [ head.tail.count != 2 ] return false
+    game.undo_cut[ false ]
+    return head.tail.count == 1 && lane.slots == slots
+        && lane.segments.walls.count == walls
+
+expect func t_track_undo [] -> bool
+    game : europaplay [ road: Course [], chart: PathMap [] ]
+    game.select_point[ 0 ]
+    lane : game.edit_lane[]
+    editor : lane.segments
+    route : editor.route
+    start : editor.walls[ 0 ]
+    editor.set_bank[ lane, 0, 7 ]
+    editor.set_bank[ lane, 0, 7 ]
+    game.set_roll[ 12 ]
+    game.begin_cut[]
+    game.place_step[]
+    before : route.head.duplicate[]
+    game.finish_cut[]
+    if [ route.head.active || editor.history.count != 5 ] return false
+    editor.snapshot[]
+    game.undo_edit[]
+    if [ !editor.unsaved || route.head.changed[ before ] ]
+        return false
+    game.undo_edit[]
+    if [ !route.head.active || route.head.tail.count ] return false
+    game.undo_edit[]
+    if [ route.head.active || route.point_roll[ 0 ] != 12 ]
+        return false
+    game.undo_edit[]
+    if [ route.point_roll[ 0 ] != 0 || editor.walls[ 0 ].bank != 7 ]
+        return false
+    game.undo_edit[]
+    return !editor.history.count && !game.path_mode
+        && !walls_changed[ editor.walls[ 0 ], start ]
+
+func check_remove [ road: Course ] -> bool
+    lane : road.layout[]
+    route : lane.route_data
+    game : europaplay [ road: road, chart: PathMap [] ]
+    for [ key: i32 0, key < route.points.count, key += 1 ]
+        edge : around_key[ lane, key ]
+        if [ edge.start < 0 ] continue
+        head : RoadHead [ edge: edge, active: true ]
+        if [ !head.locate[ route.legs ] || head.skipped.count != 1
+            || !head.omits[ key ] ] return false
+    game.select_point[ 0 ]
+    game.remove_point[]
+    head : route.head
+    if [ !head.active || !route.hidden[ 0 ] ] return false
+    gap : preview_cut[ lane ]
+    if [ gap.x <= gap.y ] return false
+    game.undo_cut[ true ]
+    if [ route.changed[] || route.hidden[ 0 ] ] return false
+    game.remove_point[]
+    game.finish_cut[]
+    if [ route.head.active || route.removed != 1 ] return false
+    if [ !close_join[ lane.point[ lane.metres - 0.01 ],
+        lane.point[ 0 ] ] ] return false
+    edge : head.edge
+    if [ edge_after[ lane, edge.start ].end != edge.end ] return false
+    game.begin_cut[]
+    if [ !route.head.active ] return false
+    game.select_point[ edge.end ]
+    if [ game.chart.value[ route, edge.end ].y
+        != route.points[ edge.end ].y ] return false
+    game.select_point[ edge.start ]
+    game.undo_cut[ true ]
+    return !route.head.active && route.hidden[ 0 ]
+
+expect func t_open_slope [] -> bool
+    route : TrackPath [ half_width: rail_span[ true ] ]
+    route.read[ RaceLine [], 'Coil' ]
+    head : RoadHead [ edge: PathLink [ 1, 2 ], active: true ]
+    route.head = head
+    chart : PathMap []
+    f : road_axes[ route.points[ 1 ], vec3f [ 0, 1, 0 ], 0 ]
+    for [ i: i32 0, i < 4, i += 1 ]
+        f = road_step[ f, vec3f [ 6, 0, 0 ], 316.0/15 ]
+        head.tail += step_tip[ f ]
+    tip : head.tip[ route.points ]
+    draft : chart.plan[ route ]
+    if [ !draft || draft.invalid || chart.connection
+        || !close_join[ draft.last, tip ] ] return false
+    for [ p: vec3f ] in draft.points
+        if [ p.y > tip.y || p.z > tip.z ] return false
+    if [ route.connect[] || !route.head.active
+        || route.head.tail.count != 4 ] return false
+    head.pop[]
+    draft = chart.plan[ route ]
+    link : chart.connection
+    if [ !draft || draft.invalid || !link || !route.connect[] ]
+        return false
+    leg : route.legs[ 0 ]
+    start : route.station[ 1 ]
+    for [ curve: RoadSamples ] in vec RoadSamples [] [ draft, link ]
+        for [ i: i32 0, i < curve.points.count, i += 1 ]
+            p : leg.point[ start+i*0.5 ]
+            if [ !close_join[ p, curve.points[ i ] ] ] return false
+        start += curve.at
+    return !route.head.active && close_join[ link.last,
+        route.points[ head.edge.end ] ]
+
+RaceLight EditorGrid
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        vec4 p=inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray=transpose(mat3(ubo.view))*p.xyz;
+        gl_Position=vec4(a_pos.xy,.999999,1.);
+    }
+
+    func grid_line [ xy: vec2f, span: float ] -> FragGLSL float {
+        vec2 px=max(fwidth(xy),vec2(.0001));
+        vec2 gap=abs(fract(xy/span+.5)-.5)*span;
+        vec2 line=1.-smoothstep(vec2(.0),vec2(1.),gap/px);
+        line*=1.-smoothstep(.1,.45,px/span);
+        return max(line.x,line.y);
+    }
+
+    func fragment [] -> GLSL none {
+        float depth=-ubo.eye.z/(ray.z==0. ? .00001 : ray.z);
+        vec2 xy=ubo.eye.xy+depth*ray.xy;
+        vec2 px=max(fwidth(xy),vec2(.0001));
+        vec2 axis=1.-smoothstep(vec2(.25),vec2(1.4),abs(xy)/px);
+        float fine=grid_line(xy,5.)*.47+grid_line(xy,20.)*.54;
+        float coarse=grid_line(xy,100.)*.62+grid_line(xy,500.)*.4;
+        vec3 ink=vec3(.10,.21,.29)*max(fine,coarse);
+        ink+=vec3(.24,.51,.55)*max(axis.x,axis.y);
+        vec3 bg=vec3(.023,.05,.095);
+        float fade=1.-smoothstep(12.,42.,max(px.x,px.y));
+        fragColor=vec4(bg+(depth>0. ? ink*fade : vec3(0.)),1.);
+    }

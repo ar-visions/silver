@@ -6,34 +6,9 @@ ORBIT_HALF : f32 [ ORBIT_RUN + ORBIT_TURN ]
 ORBIT_GRID : f32 [ 120 ]
 ORBIT_SPACING : f32 [ 218 ]
 
-# The grid sits 120 m into the first straight.
-func orbit_point [ d: f32 ] -> vec3f
-    along : d + ORBIT_GRID
-    half : floor[ along / ORBIT_HALF ]
-    u : along - half*ORBIT_HALF
-    radius : ORBIT_TURN/3.14159265
-    run : max[ 0.0, u - ORBIT_RUN ]
-    angle : run/radius
-    x : radius*(cos[ angle ] - 1)
-    y : min[ u, ORBIT_RUN ] + radius*sin[ angle ]
-    z : 64*ease_in[ run/ORBIT_TURN ]
-    if [ half == 1 ]
-        x = -2*radius - x
-        y = ORBIT_RUN - y
-        z = 64 - z
-    return vec3f [ x, y - ORBIT_GRID, z ]
-
 func orbit_lane [] -> RaceLine
-    span : 2*ORBIT_HALF
-    leg : CanyonSpline [ metres: span, points: vec vec3f [] ]
-    leg.first = orbit_point[ 0 ]
-    leg.last = leg.first
-    for [ d: f32 0, d < span, d += 0.5 ]
-        leg.points += orbit_point[ d ]
-    lane : RaceLine [ coil: true, orbit: true, metres: span,
-        legs: vec CanyonSpline [] [ leg ] ]
-    lane.banks = bank_curve[ lane ]
-    return lane
+    lane : RaceLine [ coil: true, orbit: true ]
+    return stored_lane[ lane, 'Orbit', 0 ]
 
 func orbit_items [ lane: RaceLine ] -> vec TrackItem
     items : vec TrackItem []

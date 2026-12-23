@@ -24,7 +24,10 @@ bool visible(uint i) {
     vec3 a = project(i), b = project(i+1), c = project(i+2);
     vec3 low = min(a,min(b,c)), high = max(a,max(b,c));
     float nearZ = low.z-.01, farZ = high.z+.01;
-    if (farZ<.08 || nearZ>520. ||
+    // Apply the depth tolerance to the far plane too.
+    const float tolerance = .4;
+    float farPlane = cam.lens.w/(1.+cam.lens.z);
+    if (farZ<.08 || nearZ>farPlane+tolerance ||
         any(greaterThan(max(low.xy,-high.xy),vec2(farZ)))) return false;
     if (nearZ<.16) return true;
     vec2 x = a.xy/a.z, y = b.xy/b.z, z = c.xy/c.z;
@@ -42,7 +45,7 @@ bool visible(uint i) {
     int width = (cam.size.x+3)/4;
     for (int v=first.y; v<=last.y; v++)
         for (int u=first.x; u<=last.x; u++)
-            if (depth[v*width+u]>=nearZ-.4) return true;
+            if (depth[v*width+u]>=nearZ-tolerance) return true;
     return false;
 }
 void main() {

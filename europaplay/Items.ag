@@ -18,19 +18,24 @@ class TrackItem
     public x : f32
     public y : f32
     public lane : RaceLine
+    public approach : f32 [ PLASMA_LEAD_M ]
+
+    func deck_half [] -> f32
+        return (launcher[]) ? half_run[] : pad_deck_run[]
 
     func arrows [] -> bool
         return kind == ARROWS || kind == PURPLE_ARROWS
             || kind == RED_ARROWS
 
     func launcher [] -> bool
-        return lane.breach && kind == PURPLE_ARROWS
+        return (lane.breach || lane.mariner[]) && kind == PURPLE_ARROWS
 
     func half_span [] -> f32
         return (launcher[]) ? PLASMA_X : PAD_HALF
 
     func half_run [] -> f32
-        return (launcher[]) ? BREACH_CLIMB*0.5 : PAD_RUN
+        if [ !launcher[] ] return PAD_RUN
+        return (lane.mariner[]) ? MARS_LEAD*0.5 : BREACH_CLIMB*0.5
 
     # Signed distance to the nearest end of the pad.
     func edge_gap [ along: f32 ] -> f32
@@ -38,18 +43,16 @@ class TrackItem
 
     # Negative gain carries red through the plasma mesh.
     func arrow_gain [ along: f32 ] -> f32
-        if [ along >= 0 ] return 0
+        if [ along >= 0 || (lane.mariner[] && launcher[]) ] return 0
         lead : 0.0 - along - pad_deck_run[]
         if [ launcher[] ] lead = 0.0 - edge_gap[ along ]
-        if [ lead >= PLASMA_LEAD_M ] return 0
-        run : (lane.mars) ? mars_light_run[ lane, y ] : PLASMA_LEAD_M
-        gain : 1 - clamp[ lead/run, 0, 1 ]
+        if [ lead >= approach ] return 0
+        gain : 1 - clamp[ lead/approach, 0, 1 ]
         return (kind == RED_ARROWS) ? 0 - gain : gain
 
     func position [ side: f32, along: f32, up: f32 ] -> vec3f
         d : y + along
-        if [ lane.moon ]
-            return moon_point[ moon_frame[ lane, d ], x + side, up ]
+        if [ lane.moon ] return hop_point[ lane, d, x + side, up ]
         frame : lane.profile[ d ]
         p : lane.point[ d ]
         p.z = lane.floor_z[ d ] + frame.y
@@ -57,6 +60,7 @@ class TrackItem
         p.z += plasma_rise[ right, field_pull[ lane, d ], frame ]
         pos : across[ p, lane.floor_direction[ d ],
             right*cos[ frame.x ], right*sin[ frame.x ] + up ]
+        if [ lane.rolls[] ] pos = lunar_position[ lane, d, pos ]
         if [ lane.rift ] return rift_world[ pos ]
         return pos
 
@@ -150,74 +154,14 @@ expect func t_item_warning [] -> bool
         if [ lit != (item.kind == MINE) ] return false
     return true
 
-func coil_items [ net: Canyon ] -> vec TrackItem
-    items : vec TrackItem []
-    low : net.cave
-    high : net.rim
-    items += mark[ low, 26, 0, ARROWS ]
-    items += mark[ low, 60, -4.7, SHIELD ]
-    items += mark[ low, 60, 4.7, TURBO ]
-    items += mark[ low, 180, -5, MINE ]
-    items += mark[ low, 286, 5, MINE ]
-    items += mark[ low, 380, 0, ARROWS ]
-    items += mark[ low, 510, -4.7, TURBO ]
-    items += mark[ low, 510, 4.7, SHIELD ]
-
-    fork : low.fork
-    items += mark[ high, fork + 96, -4, ARROWS ]
-    items += mark[ high, fork + 215, 5, MINE ]
-    items += mark[ high, fork + 292, -4, SHIELD ]
-    items += mark[ high, fork + 373, -4, MINE ]
-    items += mark[ high, fork + 470, 4, ARROWS ]
-    items += mark[ low, fork + 114, 4, ARROWS ]
-    items += mark[ low, low.landing + 92, -4, TURBO ]
-    items += mark[ low, low.landing + 92, 4, SHIELD ]
-    items += mark[ low, low.merge - 100, -4, MINE ]
-
-    # Both routes use metres from the arch junction.
-    join : low.merge
-    items += mark[ low, join + 92, 5, MINE ]
-    items += mark[ low, join + 160, -4, SHIELD ]
-    items += mark[ low, join + 376, -4, MINE ]
-    items += mark[ low, join + 552, 2, ARROWS ]
-    items += mark[ low, join + 678, 5, MINE ]
-    items += mark[ low, join + 678, -5, MINE ]
-    items += mark[ low, join + 838, 3, SHIELD ]
-    items += mark[ low, join + 993, 0, ARROWS ]
-    items += mark[ low, join + 1124, 5, TURBO ]
-    items += mark[ low, join + 1320, -5, MINE ]
-    items += mark[ low, join + 1495, 4, ARROWS ]
-    items += mark[ low, join + 1634, 4, MINE ]
-    items += mark[ low, join + 1794, -4, SHIELD ]
-    items += mark[ low, join + 1860, -4, ARROWS ]
-    items += mark[ low, join + 1980, 5, MINE ]
-    items += mark[ low, join + 2160, -4, TURBO ]
-    items += mark[ low, join + 2318, 0, ARROWS ]
-    items += mark[ low, join + 2450, 5, MINE ]
-    items += mark[ low, join + 2450, -5, MINE ]
-    items += mark[ low, join + 2570, 4, TURBO ]
-
-    items += mark[ low, join + 2680, -4, SHIELD ]
-    items += mark[ low, join + 2740, 3, ARROWS ]
-    items += mark[ low, join + 3102, 0, MINE ]
-    items += mark[ low, join + 3360, 4, ARROWS ]
-    items += mark[ low, join + 3488, 4, MINE ]
-    items += mark[ low, join + 3598, -4, MINE ]
-    items += mark[ low, join + 3724, -4, TURBO ]
-    items += mark[ low, join + 3724, 4, SHIELD ]
-    items += mark[ low, join + 3850, 3, MINE ]
-    items += mark[ low, join + 3960, -4, MINE ]
-    items += mark[ low, join + 4092, 0, ARROWS ]
-    items += mark[ low, join + 4228, -5, MINE ]
-    items += mark[ low, join + 4388, 0, MINE ]
-
-    items += mark[ low, join + 4478, 5, SHIELD ]
-    items += mark[ low, join + 4603, -5, MINE ]
-    items += mark[ low, join + 4710, 4, TURBO ]
-    items += mark[ low, join + 4858, 3, ARROWS ]
-    items += mark[ low, join + 4990, -5, MINE ]
-    items += mark[ low, join + 5077, -4, SHIELD ]
-    items += mark[ low, join + 5218, 3, MINE ]
-    items += mark[ low, join + 5322, -4, TURBO ]
-    expect items.count <= 63, 'Too many Coil items for one lap'
-    return items
+func light_spans [ items: vec TrackItem ]
+    if [ !items ] return
+    for [ pad: TrackItem ] in items
+        if [ !pad.arrows[] ] continue
+        edge : pad.y - pad.deck_half[]
+        pad.approach = PLASMA_LEAD_M
+        for [ prev: TrackItem ] in items
+            if [ prev.lane != pad.lane || !prev.arrows[] ] continue
+            if [ prev.y >= pad.y ] continue
+            space : edge - prev.y - prev.deck_half[]
+            pad.approach = min[ pad.approach, max[ 0, space ] ]

@@ -2503,6 +2503,7 @@ abstract live_app media_app
         existing_vk : handle Au.live_vk_get[]
         if [ existing_vk ]
             vk = cast vk_context [ existing_vk ]
+            vk.verify_gpu[]
             dh : u64 [ cast u64 [ vk.dev_handle[] ] ]
             log 'media_app: reusing vk device {dh}'
         el

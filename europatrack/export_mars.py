@@ -12,8 +12,21 @@ from mathutils.bvhtree import BVHTree
 
 started = time.monotonic()
 target = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
-assets = [dict(points={}, faces=[]) for _ in range(21)]
-parts = {}
+# Keep the packed mesh order compatible with Mariner.ag.
+barriers = (
+    'strata_wall', 'arch_rail', 'landing_curb', 'turn_marker',
+    'cave_wall', 'dust_screen', 'rumble_strip', 'rail_transition',
+    'fork_divider', 'open_edge',
+)
+shoulders = (
+    'basalt_deck', 'rim_deck', 'cave_deck', 'dust_grate',
+    'launch_deck', 'landing_deck', 'taper', 'plasma_channel',
+    'mirrored_pair',
+)
+details = ('wall_number', 'deck_number', 'dust_glass')
+assets = {name: dict(points={}, faces=[])
+          for name in barriers + shoulders + details}
+parts = set()
 faults = []
 meshes = 0
 
@@ -41,18 +54,20 @@ def slices(triangle):
     yield front
 
 
-def fit_hardware(ob, slot, local):
+def fit_hardware(ob, part, local):
     # Keep the hardware round when extending the housings.
     name = ob.name.split('.')[0]
     centre = local.translation.y
     ratio = 1.
     if name in ('Socket head', 'Recess ring'):
-        ratio = .20 if slot < 9 else .44
-        if slot == 6:
+        ratio = .20 if part in barriers else .44
+        if part == 'open_edge':
+            ratio = 1/3
+        if part == 'rumble_strip':
             ratio = .32
     if name in ('Ferrule', 'Damper shaft', 'Compression spring'):
         centre, ratio = 3.574, .20
-    if slot == 18:
+    if part == 'wall_number':
         centre, ratio = 5.44, .22
     if name in ('Reflector', 'Opal lens', 'Optical partition'):
         ratio = .52
@@ -88,8 +103,9 @@ def occlusion(points,ids):
                 if w <= 0:
                     continue
                 weight += w
-                distance = cast(pos,ray,.83)[3]
-                if distance is not None:
+                _, hit, _, distance = cast(pos, ray, .83)
+                # Mirroring X reverses the face normals.
+                if hit is not None and hit.dot(ray) > 0:
                     sample += w*(1-distance/.83)**2
         shade = sample/weight if weight else 0.
         yield struct.pack('<8f',*p[:4],shade,*p[5:])
@@ -101,18 +117,20 @@ for scene in bpy.data.scenes:
     for piece in scene.objects:
         if 'part' not in piece:
             continue
-        name = piece['part']
-        key = ord(name)-ord('A')
-        parts[name] = len(piece.children)
+        name = '_'.join(piece['title'].lower().split())
+        if name not in barriers + shoulders or name in parts:
+            raise ValueError(f'Unknown or duplicate model {name}')
+        parts.add(name)
         for ob in piece.children:
             if ob.type != 'MESH' or ob.hide_render:
                 continue
-            idx = key
+            part = name
             if ob.name.startswith('Sector '):
-                idx = 18 if name == 'A' else 19
+                part = ('wall_number' if name == 'strata_wall'
+                        else 'deck_number')
             if ob.data.materials[0].name == 'Smoke quartz':
-                idx = 20
-            batch = assets[idx]
+                part = 'dust_glass'
+            batch = assets[part]
             indices, points = batch['faces'], batch['points']
             result = ob.evaluated_get(deps)
             data = result.to_mesh()
@@ -125,10 +143,10 @@ for scene in bpy.data.scenes:
             if bad or area < 1e-12 or volume <= 0:
                 faults.append((piece.name,ob.name,bad,area,volume))
             bm.free()
-            if name == 'H' and idx == 19:
+            if name == 'rail_transition' and part == 'deck_number':
                 result.to_mesh_clear()
                 continue
-            local = fit_hardware(ob, idx, result.matrix_local.copy())
+            local = fit_hardware(ob, part, result.matrix_local.copy())
             norms = local.to_3x3().inverted().transposed()
             data.calc_loop_triangles()
             corners = data.corner_normals
@@ -153,8 +171,9 @@ for scene in bpy.data.scenes:
                             indices.extend(t)
             result.to_mesh_clear()
 
-if sorted(parts) != list('ABCDEFGHIJKLMNOPQR'):
-    raise ValueError(sorted(parts))
+missing = set(barriers + shoulders) - parts
+if missing:
+    raise ValueError(f'Missing models {sorted(missing)}')
 print('Collections',len(parts),'evaluated meshes',meshes)
 if faults:
     for row in faults[:15]:
@@ -165,21 +184,19 @@ from io import BytesIO
 
 with BytesIO() as handle:
     handle.write(struct.pack('<II',0x4d415253,len(assets)))
-    for index, batch in enumerate(assets):
+    for name, batch in assets.items():
         points = batch['points']
         ids = batch['faces']
         count = len(points)
         if not count or max(ids) >= count or len(ids)%3:
-            raise ValueError(index)
+            raise ValueError(f'Invalid mesh for {name}')
         handle.write(struct.pack('<II',count,len(ids)))
         handle.write(b''.join(occlusion(points,ids)))
         handle.write(struct.pack('<%sI' % len(ids),*ids))
         rows = [struct.unpack('<8f',p) for p in points]
         if min(a[1] for a in rows)<-.001 or max(a[1] for a in rows)>12.001:
-            raise ValueError('Outside 12 m on local Y in part '+chr(65+index))
-        kind = (chr(index+65) if index<18 else
-                ['Wall number','Deck number','Glass'][index-18])
-        print(kind, count, 'points',len(ids)//3,'triangles',
+            raise ValueError(f'Outside 12 m on local Y in {name}')
+        print(name, count, 'points',len(ids)//3,'triangles',
               'X, Y, Z ranges in metres',
               [(round(min(a),3),round(max(a),3))
                for a in list(zip(*rows))[:3]],flush=True)

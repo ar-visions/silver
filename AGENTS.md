@@ -1,18 +1,6 @@
 Never make or keep secret plans. Tell the user what you will do before acting. Save project memory only when the user explicitly asks.
 9# silver
 
-## Rule #1 — Quality analysis first, on every change
-
-Before a change: trace the whole path the user's action takes,
-with timings and the real state, and name every fault found on
-it, not only the one reported. After a change: check each effect
-the user would see (speed, place, look, every case of the
-action), with numbers, and list what is still wrong. A fix
-reported without that analysis is not done (Dec 14: pause took
-30 s and landed nowhere after several "fixes").
-
----
-
 ## Rule #1a — Tell the user what is happening
 
 Report failures, delays, blockers and unexpected findings as
@@ -104,6 +92,11 @@ A variable is a name (a word or a short word like cv), or
 i / x / y. Never a numbered name (wx9, lp9, a9): pick a real
 name instead of a digit to dodge a clash.
 
+Silver is a Web 4 language. Its identifiers must stay compatible
+with web identifiers, including names with hyphens. Silver reads
+`n-1` as one name. Always put spaces on both sides of the
+subtraction operator, as in `n - 1`.
+
 ---
 
 ## Rule #3c — Casts: never redundant
@@ -161,10 +154,6 @@ f.save[ '#!/bin/sh\n{up.trim[]}\n', null ]
 
 ---
 
-## Rule #4 — Isolate and validate every fix and feature
-
-Fix one component at a time. Reproduce the exact failure with the smallest focused test before editing. Change the component that owns the bug; do not add a workaround in another parser, model, build, or runtime layer. Run the focused test after the edit, then validate the affected module, then validate the requested integration target. Report each result separately. Do not call a fix complete unless its focused test and affected module both pass. If integration exposes another failure, treat it as a separate bug. Remove all temporary tracing before reporting results.
-
 ## Rule #4b — A crash: build debug first
 
 A crash or fault is chased on a debug build from the start:
@@ -189,17 +178,6 @@ A module may keep its own beside its source, the user's call:
 flightsim/AGENTS.md is flightsim's (its live lists live there).
 
 ---
-
-## Rule #5b — The first attempt is the real one
-
-The first version of anything asked for is built as the thing
-itself, at the strength and scale asked, not a faint or thin
-stand-in to be tuned up later. Before reporting, look at it
-where it shows (the sun's spot ON the land, the aurora FROM the
-side) and measure it; a change that cannot be seen or measured
-is not done. When several items are named, every one lands in
-the same pass. The aurora took six builds and the land specular
-eight asks: an unmeasured first pass costs more than doing it.
 
 ## Rule #5c — A style ask is a style change
 
@@ -419,6 +397,14 @@ object, not loose in an element, and crosses the reload (persist
 slots, filled before the swap, taken on the first frame).
 ctrl / cmd + shift + R applies a ready reload in any trinity app.
 
+## Rule #12c — Always give the user a Save action
+
+Every editor has a visible Save button and Ctrl+S or Cmd+S.
+Edits stay in a draft until the user chooses Save. Never
+overwrite saved work automatically. Mark unsaved changes
+clearly. Before leaving with unsaved work, offer Save,
+Discard and Keep editing. A failed save keeps the draft.
+
 ## Rule #13 — No overlaid windows
 
 Never put a dialog, popup,
@@ -451,6 +437,21 @@ The exception (Dec 1, the user's): an agent already standing by in
 a trinity app (its exchange or console) may be talked to over that
 app's socket (one app's own: no line is a broadcast). Starting one
 is still the user's word alone.
+
+---
+
+## EuropaPlay track rules (Dec 22 2026)
+
+- Use one hardware GPU for a run. This machine has two.
+- Use one set of rules across tracks. Tracks assign palette
+  IDs as data. Never branch the placement rules by track.
+- The palette is a model. Draw the selected wall group by its
+  palette ID, including its own side faces. Never generate a
+  substitute wall or make the wall depend on an extension.
+- An extension has one face. It slides out across track X.
+  The side is a separate group and works without an extension.
+- Keep assignments editable in the existing .ag files. Saving
+  while paused must keep the car and camera in place.
 
 ---
 

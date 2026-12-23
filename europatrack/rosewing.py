@@ -97,11 +97,12 @@ def export(factory, source):
     car = bpy.data.collections["ROSEWING   /   01"]
     rudder = car.all_objects["Vertical stabilizer"]
     rudder.rotation_euler.z = 0
-    # The opaque glass hides the flight deck and seats.
-    objects = [o for o in car.all_objects if o.type == "MESH"
-               and group(o) not in ("06", "07")]
+    meshes = [o for o in car.all_objects if o.type == "MESH"]
+    cabin = [o for o in meshes if group(o) in ("06", "07")]
+    objects = [o for o in meshes if o not in cabin]
     for obj in objects:
         sub = next(m for m in obj.modifiers if m.type == "SUBSURF")
         sub.levels = sub.render_levels
     subdivision.export(factory, "rosewing", objects,
-                       partial(add, rudder=rudder), fraction, race_level)
+                       partial(add, rudder=rudder), fraction, race_level,
+                       cabin=cabin, scale=scale)

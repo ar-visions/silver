@@ -1,0 +1,153 @@
+extend europaplay
+
+func tharsis_lane [] -> RaceLine
+    lane : RaceLine [ coil: true, mars: true, tharsis: true,
+        cave_relief: 13 ]
+    return stored_lane[ lane, 'Tharsis', MARS_EDGE ]
+
+func tharsis_items [ lane: RaceLine ] -> vec TrackItem
+    items : vec TrackItem []
+    next : f32 210
+    for [ d: f32 next, d < lane.metres - 140, d += 18 ]
+        if [ d < next ] continue
+        a : lane.direction[ d ]
+        b : lane.direction[ d+100 ]
+        if [ a.x*b.x+a.y*b.y < 0.96 ] continue
+        items += mark[ lane, d, 0, ARROWS ]
+        next = d+540
+    return items
+
+func tharsis_bed [ x: f32, y: f32 ] -> f32
+    wind : moon_noise[ x/180, y/215 ]
+    dunes : moon_noise[ x/82, y/48 ]
+    grit : moon_noise[ x/21, y/19 ]
+    ground : 27*wind+10*dunes+3*grit - 24
+    cell : f32 540
+    row : floor[ y/cell ]
+    u : x+row*cell*0.5
+    col : floor[ u/cell ]
+    id : col+row*163
+    cx : cell*(col+0.35+0.3*chip[ id+19 ])
+    cy : cell*(row+0.35+0.3*chip[ id+39 ])
+    radius : 54+93*chip[ id+91 ]
+    radius *= 0.9+0.13*dunes+0.06*grit
+    return ground+radius*moon_bowl[ u - cx, y - cy, radius ]
+
+func tharsis_axis [ i: i32 ] -> f32
+    edge : max[ 0, abs[ i ] - 192 ]
+    reach : 10*abs[ i ]+edge*edge*3
+    return (i < 0) ? 0 - reach : reach
+
+func tharsis_plain [ rock: IceMesh ]
+    extent : i32 240
+    width : 2*extent+1
+    for [ i: i32 0 - extent, i <= extent, i += 1 ]
+        y : tharsis_axis[ i ]
+        for [ j: i32 0 - extent, j <= extent, j += 1 ]
+            x : tharsis_axis[ j ]
+            z : tharsis_bed[ x, y ]
+            stone : moon_noise[ x/142, y/196 ]
+            basalt : ease_in[ (stone - 0.6)*3 ]
+            p : vec3f [ x, y, z ]
+            k : rock.mapped[ p, 0, 2+basalt, vec2f [ 1, 0.2 ] ]
+            if [ i > 0 - extent && j > 0 - extent ]
+                rock.ice_quad[ k - width - 1, k - width, k, k - 1 ]
+
+func tharsis_peak [ rock: IceMesh, part: Landform ]
+    wide : i32 [ ceil[ part.wide/4 ] ]
+    deep : i32 [ ceil[ part.deep/4 ] ]
+    span : min[ part.wide, part.deep ]
+    width : wide*2+1
+    for [ i: i32 0 - deep, i <= deep, i += 1 ]
+        v : 1.23*i/deep
+        y : part.site.y+part.deep*v
+        for [ j: i32 0 - wide, j <= wide, j += 1 ]
+            u : 1.23*j/wide
+            x : part.site.x+part.wide*u
+            r : sqrt[ u*u+v*v ]
+            rock_face : moon_noise[ x/95, y/83 ] - 0.5
+            joint : moon_noise[ x/27, y/26 ] - 0.5
+            grit : moon_noise[ x/9, y/10 ] - 0.5
+            warp : 0.19*rock_face+0.071*joint+0.023*grit
+            spur : land_noise[ x/88, y/107 ]
+            toe : 0.11*spur+0.045*land_noise[ y/32, x/40 ]
+            d : r+warp*ease_in[ r*3 ] + toe*ease_in[ r ]
+            relief : 1 - d
+            basalt : f32 0
+            if [ part.kind == LandKind.shield ]
+                vent : ease_in[ (0.18 - d)/0.08 ]
+                relief = 1.03 - d - 0.39*vent
+                relief += 0.092*ease_in[ (0.25 - d)/0.14 ]
+                basalt = 1 - ease_in[ (d - 0.52)/0.41 ]
+            el [ part.kind == LandKind.mesa ]
+                cap : 1 - ease_in[ (d - 0.42)/0.12 ]
+                shelf : 1 - ease_in[ (d - 0.6)/0.14 ]
+                relief = 0.42*cap+0.23*shelf+0.35*(1 - d*d)
+            el
+                relief += 0.16*rock_face+0.063*joint
+            z : part.height*relief+6*joint+3*grit
+            east : x+part.shift.x
+            north : y+part.shift.y
+            base : tharsis_bed[ east, north ]
+            rise : z - base
+            blend : foothill[ east, north, rise, span ]
+            blend *= 1 - ease_in[ (r - 1.04)/0.18 ]
+            z = base+rise*blend - 3*(1 - blend)
+            p : vec3f [ x, y, z ]
+            tint : between[ 0.2, (part.rust) ? 0.59 : 0.15, blend ]
+            dust : moon_noise[ east/142, north/196 ]
+            basalt = between[ ease_in[ (dust - 0.6)*3 ], basalt,
+                blend ]
+            k : rock.mapped[ p, 0, 2+basalt, vec2f [ 1, tint ] ]
+            if [ i > 0 - deep && j > 0 - wide ]
+                rock.ice_quad[ k - width - 1, k - width, k, k - 1 ]
+
+func tharsis_land [ lane: RaceLine ] -> IceMesh
+    land : lane.segments.terrain
+    rock : IceMesh [ stride: SMOOTH_STRIDE ]
+    land.begin[]
+    tharsis_plain[ rock ]
+    for [ part: Landform ] in land.items
+        start : rock.vertices.count
+        tharsis_peak[ rock, part ]
+        land.place[ rock, start ]
+    land.carve[ rock, 0, lane, null, 2 ]
+    mars_sun[ rock ]
+    return rock
+
+expect func t_tharsis [] -> bool
+    if [ !coil_track[] || getenv[ "EUROPA_CLASSIC" ] ] return true
+    game : europaplay [ road: Course [] ]
+    world : game.world[]
+    selected : game.tharsis
+    valley : game.mars_best
+    shield : game.tharsis_best
+    regular : game.regular_best
+    best : game.best
+    game.tharsis = false
+    game.tharsis_best = 0
+    game.reset_run[]
+    game.select_world[ MARS ]
+    first : game.road
+    game.best = 111
+    game.select_track[ 1 ]
+    lane : game.road.track
+    ok : game.road.tharsis && game.best == 0
+    ok = ok && lane.segments.name == 'Tharsis.seg'
+    ok = ok && lane.segments.walls.count == lane.slots
+    ok = ok && game.road.items.count && game.can_test[]
+    game.best = 87
+    game.switch_test[]
+    ok = ok && game.terrain_test && game.best == 0
+    game.select_track[ 0 ]
+    ok = ok && game.road == first && game.best == 111
+    game.select_track[ 1 ]
+    ok = ok && game.road.track == lane && game.best == 87
+    ok = ok && !game.terrain_test
+    game.select_world[ world ]
+    game.tharsis = selected
+    game.mars_best = valley
+    game.tharsis_best = shield
+    game.regular_best = regular
+    game.best = best
+    return ok

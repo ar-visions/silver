@@ -6802,19 +6802,14 @@ enode aether_e_create(aether a, etype mdl, Au args, bool no_pool) { sequencer
                         LLVMBuildMemCpy(B, gep, 4, src_ptr, 4, LLVMConstInt(LLVMInt64TypeInContext(a->module_ctx), sz, false));
                     } else {
                         LLVMValueRef store_val = fields[i];
-                        if (LLVMGetInstructionOpcode(store_val) == LLVMAlloca) {
-                            LLVMTypeRef alloc_ty = LLVMGetAllocatedType(store_val);
-                            LLVMTypeKind kind    = LLVMGetTypeKind(alloc_ty);
-                            if (kind == LLVMArrayTypeKind) {
-                                // array alloca (local array var): load the stored pointer
-                                LLVMTypeRef field_ty = LLVMStructGetTypeAtIndex(lltype(mdl), i);
-                                store_val = LLVMBuildLoad2(B, field_ty, store_val, "field_deref");
-                            } else if (smem && smem->src && smem->src->is_struct && !smem->src->is_pointer) {
-                                // embedded struct: copy struct data, not the pointer
-                                LLVMTypeRef field_ty = LLVMStructGetTypeAtIndex(lltype(mdl), i);
-                                store_val = LLVMBuildLoad2(B, field_ty, store_val, "struct_val");
-                            }
-                            // else: struct alloca for pointer field (ref x) — address is the value
+                        LLVMTypeRef field_ty = LLVMStructGetTypeAtIndex(lltype(mdl), i);
+                        LLVMTypeKind kind = LLVMGetTypeKind(field_ty);
+                        if (kind == LLVMStructTypeKind &&
+                            LLVMGetTypeKind(LLVMTypeOf(store_val)) == LLVMPointerTypeKind) {
+                            store_val = LLVMBuildLoad2(B, field_ty, store_val, "struct_val");
+                        } else if (LLVMIsAAllocaInst(store_val) &&
+                                   LLVMGetTypeKind(LLVMGetAllocatedType(store_val)) == LLVMArrayTypeKind) {
+                            store_val = LLVMBuildLoad2(B, field_ty, store_val, "field_deref");
                         }
                         LLVMBuildStore(B, store_val, gep);
                     }

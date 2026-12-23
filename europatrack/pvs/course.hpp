@@ -61,6 +61,11 @@ template <typename T> struct List {
 };
 struct Line {
     Base base;
+    float edge;
+    void *segments, *cover;
+    float coverStart, caveRelief;
+    void *runs;
+    int slots;
     bool rift, breach, coil, io, orbit;
     void *legs;
     float length, fork, join, lip, landing, bottom;
@@ -78,8 +83,8 @@ struct Course {
     Line *line;
     float length;
     int sections, samples;
-    void *guide, *joints, *ice, *items;
-    bool moon, hopper, mars;
+    void *guide, *joints, *ice, *cliffs, *items;
+    bool moon, hopper, mars, tharsis, pluto;
 };
 struct Mesh {
     Base base;
@@ -156,7 +161,9 @@ void Sight_along(Sight *, Mesh *);
 Mesh *rift_ice(Line *, Mesh *);
 Mesh *moon_terrain(Line *);
 Mesh *mars_scenery(Line *);
-bool check_mariner(Line *);
+Mesh *pluto_mesh(Course *);
+Mesh *pluto_vault(Line *);
+bool check_mariner(Course *);
 Q rift_frame(float, float);
 void rift_fold(Mesh *);
 }
@@ -180,7 +187,9 @@ void checkLayout() {
                                              {"items", offsetof(Course, items)},
                                              {"moon", offsetof(Course, moon)},
                                              {"hopper", offsetof(Course, hopper)},
-                                             {"mars", offsetof(Course, mars)}});
+                                             {"mars", offsetof(Course, mars)},
+                                             {"tharsis", offsetof(Course, tharsis)},
+                                             {"pluto", offsetof(Course, pluto)}});
     checkFields(silver_europaplay_RaceLine_i, {{"breach", offsetof(Line, breach)},
                                                {"metres", offsetof(Line, length)},
                                                {"fork", offsetof(Line, fork)},
@@ -249,24 +258,27 @@ struct Track {
     explicit Track(string which, bool geometry = false) : name(which) {
         bool extra = which == "Classic" || which == "Canyon" ||
                      which == "Breach" || which == "Earthrise" ||
-                     which == "Moon Hopper" || which == "Mars";
+                     which == "Moon Hopper" || which == "Mars" ||
+                     which == "Tharsis" || which == "Pluto";
         if (which != "Coil" && which != "Caldera" && which != "Rift" &&
             which != "Orbit" && !(geometry && extra))
             throw runtime_error(geometry
                 ? "Choose Classic, Canyon, Coil, Rift, Breach, Caldera, "
-                  "Orbit, Earthrise, Moon Hopper or Mars"
+                  "Orbit, Earthrise, Moon Hopper, Mars, Tharsis or Pluto"
                 : "Choose Coil, Rift, Caldera or Orbit");
         auto t = Clock::now();
         auto r = make<Course>(silver_europaplay_Course_i,
                               {"io", "orbit", "rift", "breach", "classic",
-                               "moon", "hopper", "mars"});
+                               "moon", "hopper", "mars", "tharsis", "pluto"});
         r->io = name == "Caldera";
         r->rift = name == "Rift";
         r->orbit = name == "Orbit";
         r->breach = name == "Breach";
         r->classic = name == "Classic";
         r->hopper = name == "Moon Hopper";
-        r->mars = name == "Mars";
+        r->tharsis = name == "Tharsis";
+        r->mars = name == "Mars" || r->tharsis;
+        r->pluto = name == "Pluto";
         r->moon = name == "Earthrise" || r->hopper;
         Course_init(r);
         Au_hold_members(r);
@@ -280,7 +292,8 @@ struct Track {
                    r->length, r->sections, r->samples);
             return;
         }
-        mirror = !r->rift && !r->orbit && !r->breach && !r->moon && !r->mars;
+        mirror = !r->rift && !r->orbit && !r->breach && !r->moon &&
+                 !r->mars && !r->pluto;
         auto net = r->net;
         if (net->coil == (name == "Canyon"))
             throw runtime_error("Wrong course selected for " + name);
@@ -298,8 +311,15 @@ struct Track {
             add("canyon", mars_scenery(r->line), nullptr, false);
             add("plasma", g->rails, nullptr, false);
             add("banks", g->banks, nullptr, false);
-            if (objects.size() != 3 || !check_mariner(r->line))
+            if (objects.size() != 3 || !check_mariner(r))
                 throw runtime_error("Missing Mars geometry");
+        } else if (r->pluto) {
+            add("mountains", pluto_mesh(r), nullptr, false);
+            add("ice", pluto_vault(r->line), nullptr, false);
+            add("plasma", g->rails, nullptr, false);
+            add("banks", g->banks, nullptr, false);
+            if (objects.size() != 4)
+                throw runtime_error("Missing Pluto geometry");
         } else if (r->moon) {
             add(r->hopper ? "moon hopper" : "earthrise", g->banks, nullptr, false);
             add("highlands", moon_terrain(r->line), nullptr, false);
@@ -343,6 +363,7 @@ struct Track {
 };
 void init(int n, char **v) {
     setbuf(stdout, nullptr);
+    setenv("EUROPA_TRACKS", SILVER_INSTALL "/share/silver-europaplay/tracks", 1);
     au_main_args(n, v);
     silver_europaplay_initializer();
     checkLayout();

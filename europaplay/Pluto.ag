@@ -1,0 +1,371 @@
+extend europaplay
+
+PLUTO_FAR : f32 [ 16500 ]
+PLUTO_APPROACH : f32 [ 2600 ]
+PLUTO_STEP : f32 [ 240 ]
+
+func pluto_lane [] -> RaceLine
+    lane : RaceLine [ coil: true, pluto: true, cave_relief: 13 ]
+    return stored_lane[ lane, 'Pluto', RAIL_X ]
+
+func pluto_tunnel [ lane: RaceLine ] -> vec2f
+    return vec2f [ lane.aquarium.x - PLUTO_APPROACH,
+        lane.aquarium.y + PLUTO_APPROACH ]
+
+func pluto_inside [ lane: RaceLine, d: f32 ] -> bool
+    span : pluto_tunnel[ lane ]
+    return d >= span.x && d <= span.y
+
+func pluto_cover [ lane: RaceLine, d: f32 ] -> f32
+    tube : pluto_tunnel[ lane ]
+    return ease_in[ (min[ d - tube.x, tube.y - d ] + 24)/68 ]
+
+func pluto_items [ lane: RaceLine ] -> vec TrackItem
+    items : vec TrackItem []
+    tube : pluto_tunnel[ lane ]
+    items += mark[ lane, 790, 0, ARROWS ]
+    items += mark[ lane, 2940, 0, ARROWS ]
+    items += mark[ lane, tube.x - 625, 0, ARROWS ]
+    items += mark[ lane, tube.x + 200, 0, ARROWS ]
+    items += mark[ lane, tube.x + 820, 0, ARROWS ]
+    dive : lane.aquarium.x
+    items += mark[ lane, dive + 320, -3, ARROWS ]
+    items += mark[ lane, dive + 1000, 3, ARROWS ]
+    items += mark[ lane, dive + 1440, 3, ARROWS ]
+    items += mark[ lane, dive + 1900, -3, ARROWS ]
+    items += mark[ lane, dive + 2640, 0, ARROWS ]
+    items += mark[ lane, dive + 3370, 3, ARROWS ]
+    items += mark[ lane, dive + 4120, -3, ARROWS ]
+    items += mark[ lane, dive + 4820, -3, ARROWS ]
+    items += mark[ lane, dive + 5520, 3, ARROWS ]
+    top : tube.y + 24
+    count : i32 [ PLUTO_APPROACH/PLUTO_STEP ]
+    for [ i: count, i >= 0, i -= 1 ]
+        items += mark[ lane, top - i*PLUTO_STEP, 0, ARROWS ]
+    centre : lane.hops[ 0 ].x - MARS_LEAD*0.5
+    items += mark[ lane, centre, 0, PURPLE_ARROWS ]
+    spiral_arrows[ lane, items ]
+    items += mark[ lane, lane.metres - 212, 0, ARROWS ]
+    return items
+
+func pluto_stage [ lane: RaceLine, d: f32 ] -> string
+    tube : pluto_tunnel[ lane ]
+    if [ d < tube.x ] return 'SUMMIT SWITCHBACKS'
+    if [ d < lane.aquarium.x ] return 'ICE DESCENT'
+    if [ d < lane.aquarium.y ] return 'SUBGLACIAL SEA'
+    cut : lane.hops[ 0 ]
+    if [ d < cut.x - 365 ] return 'ICE ASCENT'
+    if [ d < cut.x ]
+        left : i32 [ ceil[ cut.x - d ] ]
+        return 'LAUNCH IN {left} m'
+    if [ d < cut.y ] return 'CREVASSE CROSSING'
+    if [ d < lane.legs[ 0 ].metres + lane.legs[ 1 ].metres ]
+        return 'SPIRAL ASCENT'
+    hop : lane.next_hop[ d ]
+    if [ mars_step[ hop ] && d > hop.x - 210 ]
+        if [ d >= hop.x ] return 'SUMMIT CROSSING'
+        left : i32 [ ceil[ hop.x - d ] ]
+        return 'HOP IN {left} m    SPACE'
+    return 'SUMMIT RETURN'
+
+expect func t_pluto_bends [] -> bool
+    road : Course [ pluto: true ]
+    lane : road.track
+    sea : lane.aquarium
+    tube : pluto_tunnel[ lane ]
+    turns : i32 0
+    high : i32 0
+    last : f32 0
+    low : lane.point[ sea.x ].z
+    for [ d: f32 sea.x, d < sea.y, d += 5 ]
+        if [ !low_curb[ road.canyon, lane, d, -1 ]
+            || !low_curb[ road.canyon, lane, d, 1 ] ] return false
+        if [ field_pull[ lane, d ] > FIELD_PULL ] high += 5
+        low = min[ low, lane.point[ d ].z ]
+        turn : lane.profile[ d ].z
+        if [ abs[ turn ] < 0.4 ] continue
+        if [ last*turn < 0 ] turns += 1
+        last = turn
+    game : europaplay [ road: road ]
+    count : i32 0
+    glass : i32 0
+    entry : i32 0
+    uphill : i32 0
+    spiral : i32 0
+    if [ road.items.count > 128 ] return false
+    game.reset_run[]
+    for [ i: i32 0, i < road.items.count, i += 1 ]
+        pad : road.items[ i ]
+        if [ pad.y >= tube.x && pad.y < sea.x ] entry += 1
+        if [ pad.y >= sea.x && pad.y <= sea.y ]
+            if [ pad.y - pad.half_run[] < sea.x
+                || pad.y + pad.half_run[] > sea.y ] return false
+            glass += 1
+        if [ pad.kind == ARROWS && pad.y > sea.y
+            && pad.y < lane.hops[ 0 ].x ]
+            if [ pad.y + pad.half_run[] > lane.hops[ 0 ].x - MARS_LEAD ]
+                return false
+            uphill += 1
+        game.pad_time = 0
+        game.distance = pad.y
+        game.offset = pad.x*cos[ road_bank[ lane, pad.y ] ]
+        game.speed = CRUISE_SPEED
+        game.height_m = game.support[]
+        game.place[]
+        if [ game.item_used[ i ] ] return false
+        game.use_items[ road.tangent[ pad.y ] ]
+        if [ !game.item_used[ i ] ] return false
+        if [ pad.kind == RED_ARROWS ]
+            if [ !mars_stack[ lane, pad.y ] ] return false
+            spiral += 1
+        if [ pad.kind != ARROWS ] continue
+        if [ game.pad_time <= 0 || game.speed <= CRUISE_SPEED ]
+            return false
+        count += 1
+    log 'Pluto has {count} working yellow arrows, {entry} on the descent, {glass} under glass and {uphill} on the way out. The sea has {turns} changes of direction and reaches {low} m on world Z'
+    game.reset_run[]
+    if [ game.spent || game.spent_high ] return false
+    log 'Pluto has {spiral} red speed arrows on the spiral and {high} m of high banks along track Y under glass'
+    return count == 26 && entry == 2 && glass == 9 && uphill == 11
+        && spiral == 23 && turns >= 8 && low < -1500
+
+expect func t_pluto_dive [] -> bool
+    game : europaplay [ road: Course [ pluto: true ] ]
+    lane : game.road.track
+    tube : pluto_tunnel[ lane ]
+    for [ lap: i32 0, lap < RACE_LAPS, lap += 1 ]
+        game.reset_run[]
+        game.laps = lap
+        game.distance = tube.x
+        game.speed = game.cruise_limit[]
+        game.height_m = game.support[]
+        game.place[]
+        game.climb = game.grade
+        game.throttle = true
+        steep : f32 0
+        for [ tick: i32 0, tick < 3600, tick += 1 ]
+            game.advance[ 1.0/120 ]
+            slope : lane.direction[ game.distance ]
+            steep = max[ steep, 0 - atan[ slope.z ]*57.29578 ]
+            if [ abs[ slope.y ] > 0.002 || game.airborne ] return false
+            if [ abs[ game.height_m - game.support[] ] > 0.03 ]
+                return false
+            if [ game.distance >= lane.aquarium.x ] break
+        log 'Pluto descent on lap {lap+1} peaks at {steep} degrees below horizontal along world X'
+        if [ game.distance < lane.aquarium.x || steep < 55
+            || game.health != FULL_HEALTH || game.shocks ] return false
+    return true
+
+expect func t_pluto_launch [] -> bool
+    game : europaplay [ road: Course [ pluto: true ] ]
+    lane : game.road.track
+    gap : lane.hops[ 0 ]
+    for [ run: i32 0, run < 2*RACE_LAPS, run += 1 ]
+        lap : run % RACE_LAPS
+        climb : run >= RACE_LAPS
+        game.reset_run[]
+        game.laps = lap
+        game.distance = pluto_tunnel[ lane ].y
+        if [ climb ] game.distance = lane.aquarium.y
+        game.speed = game.cruise_limit[]
+        game.height_m = game.support[]
+        game.place[]
+        game.throttle = true
+        entry : f32 0
+        half : f32 0
+        lip : f32 0
+        air : i32 0
+        game.climb = game.grade
+        for [ tick: i32 0, tick < 3600, tick += 1 ]
+            game.advance[ 1.0/120 ]
+            left : gap.x - game.distance
+            if [ left >= MARS_LEAD ] entry = game.speed
+            if [ left >= MARS_LEAD*0.5 ] half = game.speed
+            if [ !game.launched ]
+                if [ air ] break
+                continue
+            if [ !air ] lip = game.speed
+            air += 1
+            if [ air == 121 ]
+                log 'Pluto lap {lap+1}, full climb {climb}, speed along track Y in m/s at entry {entry}, halfway {half}, takeoff {lip}, after 1 second {game.speed}'
+                if [ game.speed > 150 || game.pad_time > 0 ]
+                    return false
+        if [ climb ]
+            items : game.road.items
+            for [ i: i32 0, i < items.count, i += 1 ]
+                pad : items[ i ]
+                if [ pad.y <= lane.aquarium.y || pad.y >= gap.x ]
+                    continue
+                if [ !game.item_used[ i ] ] return false
+        if [ entry <= 0 || half < entry*1.15 || lip <= half ]
+            return false
+        if [ lip < BOOST_SPEED*game.lap_scale[]*1.95 ] return false
+        if [ air <= 121 || game.shocks || !game.plasma_landing
+            || game.distance <= gap.y
+            || game.distance >= lane.legs[ 0 ].metres ] return false
+    return true
+
+func check_open_turn [ road: Course, d: f32, hand: f32,
+    speed: f32, side: f32 ] -> bool
+    game : europaplay [ road: road ]
+    game.reset_run[]
+    game.distance = d
+    game.offset = hand*(RAIL_X - 4)
+    game.speed = speed
+    game.sideways = hand*side
+    game.place[]
+    game.height_m = game.support[]
+    game.started = true
+    game.jump[]
+    outside : false
+    for [ i: i32 0, i < 300, i += 1 ]
+        game.advance[ 1.0/120 ]
+        if [ game.shocks || game.impact_s ] return false
+        if [ !road.field[ game.distance, game.offset ] ]
+            if [ !game.airborne ] return false
+            outside = true
+        if [ !game.airborne ] break
+    log 'Jump from track Y {d} m to {game.distance} m, crossed open edge {outside}, landed {game.on_deck[]}'
+    return outside && game.on_deck[] && game.landed > 0
+        && game.health == FULL_HEALTH && game.distance > d + 60
+
+expect func t_open_turns [] -> bool
+    road : Course [ pluto: true ]
+    if [ !check_open_turn[ road, 1640, 1, 57.945, 16.589 ]
+        || !check_open_turn[ road, 2824, -1, 57.856, 16.588 ] ]
+        return false
+    return check_open_turn[ Course [ tharsis: true ], 7416,
+        -1, 58.55, 12.63 ]
+
+expect func t_edge_steering [] -> bool
+    game : europaplay [ road: Course [ pluto: true ] ]
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        game.reset_run[]
+        game.distance = 820
+        game.offset = hand*(RAIL_X - 0.02)
+        game.speed = 42
+        game.sideways = hand*10
+        game.place[]
+        game.height_m = game.support[]
+        game.advance[ 1.0/120 ]
+        if [ !game.airborne || game.impact_s ] return false
+        game.turn_left = hand > 0
+        game.turn_right = hand < 0
+        for [ i: i32 0, i < 84, i += 1 ]
+            game.advance[ 1.0/120 ]
+        if [ game.impact_s || abs[ game.pitch ] > 0.05
+            || game.distance < 845 || hand*game.sideways > 6 ]
+            return false
+    return true
+
+func check_pluto_fall [ road: Course, d: f32, hand: f32 ] -> bool
+    game : europaplay [ road: road ]
+    lane : road.track
+    if [ !open_side[ lane, d, hand ] ] return false
+    dt : f32 [ 1.0/120 ]
+    game.reset_run[]
+    game.distance = d
+    edge : deck_edge[ lane, d, hand ]*cos[ road_bank[ lane, d ] ]
+    game.offset = hand*(edge - 0.02)
+    game.height_m = game.support[]
+    game.speed = 42
+    game.sideways = hand*10
+    game.place[]
+    game.laps = 1
+    game.spent = 7
+    game.health = 68
+    top : game.height_m
+    game.advance[ dt ]
+    if [ !game.airborne || game.impact_s || game.climb >= 0 ]
+        return false
+    start : game.distance
+    for [ i: i32 0, i < 120, i += 1 ]
+        x : game.world_x
+        y : game.world_y
+        game.advance[ dt ]
+        if [ abs[ game.world_x - x - dt*game.vx ] > 0.001
+            || abs[ game.world_y - y - dt*game.vy ] > 0.001 ]
+            return false
+    if [ abs[ game.height_m - top + 0.5*MOON_GRAVITY ] > 0.3
+        || game.distance <= start || game.impact_s ] return false
+    for [ i: i32 0, i < 960 && game.impact_s == 0
+        && game.airborne, i += 1 ]
+        if [ game.health != 68 || game.climb >= 0 ]
+            return false
+        game.advance[ dt ]
+    if [ game.laps != 1 || game.spent != 7 ] return false
+    if [ d > lane.legs[ 0 ].metres ]
+        log 'Pluto spiral drop of {top - game.height_m} m on world Z from track Y {d} m to Y {game.distance} m'
+        return game.on_deck[] && game.landed > 0 && game.health == 68
+            && game.distance < d - 1000 && !game.impact_s
+            && game.height_m == game.support[] && game.speed > 0
+    site : game.impact_point
+    log 'Pluto fall from track Y {d} m dropped {top - site.z} m on world Z before impact'
+    if [ abs[ site.z - pluto_bed[ site.x, site.y ] - HULL_Z ] > 0.01 ]
+        return false
+    return check_mars_crash[ game ] && game.distance == d
+
+expect func t_pluto_edges [] -> bool
+    road : Course [ pluto: true ]
+    lane : road.track
+    game : europaplay [ road: road ]
+    dt : f32 [ 1.0/120 ]
+    open : i32 0
+    total : i32 0
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        for [ d: f32 0, d < lane.metres, d += 1 ]
+            if [ lane.gap_at[ d ] ] continue
+            if [ open_side[ lane, d, hand ] ] open += 1
+            total += 1
+        game.reset_run[]
+        game.distance = lane.aquarium.x + 10
+        game.offset = hand*(RAIL_X - 0.25)
+        game.speed = 42
+        game.sideways = hand*7
+        game.height_m = game.support[]
+        game.place[]
+        game.throttle = true
+        for [ i: i32 0, i < 30, i += 1 ] game.advance[ dt ]
+        if [ game.on_deck[] || game.health >= FULL_HEALTH
+            || game.health < 92 || game.impact_s > 0 ] return false
+        game.turn_left = hand > 0
+        game.turn_right = hand < 0
+        for [ i: i32 0, i < 180, i += 1 ]
+            game.advance[ dt ]
+            if [ game.on_deck[] ] break
+        log 'Pluto returned at track X {game.offset} m with {game.health} health and {game.shocks} shocks'
+        if [ !game.on_deck[] || game.shocks || game.retry_s > 0
+            || game.health <= 0 || game.health >= FULL_HEALTH ]
+            return false
+        game.reset_run[]
+        game.distance = lane.aquarium.x + 50
+        game.offset = hand*(RAIL_X + 1)
+        game.speed = 60
+        game.sideways = hand*19
+        game.height_m = game.support[]
+        game.place[]
+        for [ i: i32 0, i < 60, i += 1 ]
+            game.advance[ dt ]
+            if [ abs[ game.offset ] + HULL_X > PLUTO_GLASS ]
+                return false
+        if [ !game.wall_pending || game.health <= 0 ] return false
+        game.reset_run[]
+        game.distance = 5250
+        game.offset = hand*(RAIL_X + 1)
+        game.speed = 153
+        game.height_m = game.support[]
+        game.place[]
+        game.climb = game.grade
+        game.throttle = true
+        for [ i: i32 0, i < 120, i += 1 ] game.advance[ dt ]
+        log 'Pluto off the downhill edge after 1 second, height above the road on Z {game.height_m - game.support[] + HOVER} m, health {game.health}'
+        if [ game.airborne || game.health != FULL_HEALTH - 30 ]
+            return false
+        if [ !check_pluto_fall[ road, 820, hand ] ] return false
+    spiral : lane.legs[ 0 ].metres + 1800
+    if [ !check_pluto_fall[ road, spiral, 1 ] ] return false
+    log 'Pluto has {open} m of open edges out of {total} m on both sides along track Y'
+    return open > total*0.7 && open < total*0.93
+
+expect func t_pluto_race [] -> bool
+    return check_gap_race[ Course [ pluto: true ], 'Pluto' ]

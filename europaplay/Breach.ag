@@ -51,64 +51,9 @@ func breach_glacier [ mesh: IceMesh ]
             p : vec3f [ x, y, z ]
             rift_vertex[ mesh, p, 36 + 0.018*x, y, i, col, 216 ]
 
-# The end tangents both point along world Y.
-func breach_bend [ leg: CanyonSpline, x: f32, y: f32 ]
-    p : leg.last
-    h : 0.38*(y - p.y)
-    leg.arc[ vec3f [ p.x, p.y + h, p.z ],
-        vec3f [ x, y - h, p.z ], vec3f [ x, y, p.z ] ]
-
-# Six quarter circles form each stacked bend.
-func spiral_node [ centre: vec3f, hand: f32, i: i32,
-    handle: f32 ] -> vec3f
-    t : i/6.0
-    x : cos[ 1.57079633*i ]
-    y : sin[ 1.57079633*i ]
-    arm : 0.55228475*handle
-    h : ease_in[ t ] + handle*t*(1 - t)/3
-    return vec3f [ centre.x + 168*(x - arm*y),
-        centre.y + hand*168*(y + arm*x),
-        centre.z - hand*BREACH_TURN*h ]
-
-func breach_spiral [ leg: CanyonSpline, hand: f32 ]
-    centre : leg.last
-    centre.x -= 168
-    for [ i: i32 0, i < 6, i += 1 ]
-        leg.arc[ spiral_node[ centre, hand, i, 1 ],
-            spiral_node[ centre, hand, i+1, -1 ],
-            spiral_node[ centre, hand, i+1, 0 ] ]
-
 func breach_lane [] -> RaceLine
-    leg : CanyonSpline []
-    leg.begin[ vec3f [ 0, -1488, 0 - BREACH_DEPTH ] ]
-    breach_bend[ leg, 96, -1188 ]
-    breach_bend[ leg, 0, -888 ]
-    lip : leg.metres + BREACH_CLIMB
-    cut : vec2f [ lip, lip + BREACH_GAP ]
-    breach_bend[ leg, 0, 888 ]
-    breach_bend[ leg, 96, 1188 ]
-    breach_bend[ leg, 0, 1488 ]
-    breach_spiral[ leg, 1 ]
-    breach_bend[ leg, -536, 1060 ]
-    breach_bend[ leg, -300, 664 ]
-    breach_bend[ leg, -450, 284 ]
-    breach_bend[ leg, 450, -476 ]
-    breach_bend[ leg, 300, -870 ]
-    breach_bend[ leg, 532, -1272 ]
-    breach_bend[ leg, 336, -1800 ]
-    breach_spiral[ leg, -1 ]
-    breach_bend[ leg, 0, -1488 ]
-    for [ i: i32 0, i < leg.points.count, i += 1 ]
-        d : 0.5*i
-        room : max[ cut.x - d, d - cut.y ]
-        if [ room >= BREACH_CLIMB ] continue
-        p : leg.points[ i ]
-        p.z = breach_rise[ room ]
-        leg.points[ i ] = p
-    lane : RaceLine [ coil: true, breach: true, metres: leg.metres,
-        legs: vec CanyonSpline [] [ leg ], hops: vec vec2f [] [ cut ] ]
-    lane.banks = bank_curve[ lane ]
-    return lane
+    lane : RaceLine [ coil: true, breach: true ]
+    return stored_lane[ lane, 'Breach', 0 ]
 
 func breach_items [ lane: RaceLine ] -> vec TrackItem
     cut : lane.hops[ 0 ]
@@ -242,7 +187,7 @@ expect func t_breach_signs [] -> bool
     for [ hand: i32 -1, hand <= 1, hand += 2 ]
         kit.bays[ lane, 0, lip, hand, false ]
         for [ d : lip - BREACH_CLIMB, d < lip, d += 1 ]
-            if [ decking[ net, lane, d, hand, 0 ] != SILVER_DECK ]
+            if [ decking[ lane, d, hand ] != SILVER_DECK ]
                 return false
     left : kit.bulbs.left
     right : kit.bulbs.right

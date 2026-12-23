@@ -1,0 +1,215 @@
+extend europaplay
+
+COVER_AUTO : i32 [ 0 ]
+COVER_ICE : i32 [ 1 ]
+COVER_SEA : i32 [ 2 ]
+COVER_OPEN : i32 [ 3 ]
+
+func valid_title [ title: string ] -> bool
+    if [ !title || !title.count || title.count > 14 ] return false
+    for [ i: i32 0, i < title.count, i += 1 ]
+        c : title.chars[ i ]
+        if [ c >= 'A' && c <= 'Z' ] continue
+        if [ c >= '0' && c <= '9' ] continue
+        if [ i && c == '-' ] continue
+        return false
+    return true
+
+func stroke_value [ mode: i32 ] -> i32
+    if [ mode == 1 ] return COVER_SEA
+    if [ mode == 2 ] return COVER_ICE
+    if [ mode == 3 ] return COVER_OPEN
+    return COVER_AUTO
+
+func brush_key [ i: i32 ] -> string
+    if [ i == 0 ] return 'cover'
+    if [ i == 1 ] return 'port'
+    if [ i == 2 ] return 'centre'
+    return 'starboard'
+
+func brush_value [ pair: Walls, i: i32 ] -> i32
+    if [ i == 0 ] return pair.cover
+    if [ i == 1 ] return pair.port
+    if [ i == 2 ] return pair.centre
+    return pair.starboard
+
+func brush_name [ i: i32, value: i32 ] -> string
+    if [ !i ]
+        if [ value == COVER_ICE ] return 'ice'
+        if [ value == COVER_SEA ] return 'sea'
+        if [ value == COVER_OPEN ] return 'open'
+        return 'auto'
+    if [ value == ARROWS ] return 'speed'
+    if [ value == MINE ] return 'mine'
+    if [ value == SHIELD ] return 'shield'
+    if [ value == TURBO ] return 'turbo'
+    if [ value == RED_ARROWS ] return 'boost'
+    return 'none'
+
+func new_brush [ pair: Walls, i: i32, value: i32 ] -> Walls
+    next : pair
+    if [ i == 0 ] next.cover = value
+    el [ i == 1 ] next.port = value
+    el [ i == 2 ] next.centre = value
+    el next.starboard = value
+    return next
+
+func brush_id [ i: i32, word: string ] -> i32
+    last : (i) ? RED_ARROWS : COVER_OPEN
+    for [ k: i32 0, k <= last, k += 1 ]
+        if [ brush_name[ i, k ] == word ] return k
+    return -1
+
+func item_count [ pair: Walls ] -> i32
+    n : i32 0
+    if [ pair.port ] n += 1
+    if [ pair.centre ] n += 1
+    if [ pair.starboard ] n += 1
+    return n
+
+func next_brush [ pair: Walls, i: i32, step: i32 ] -> Walls
+    value : brush_value[ pair, i ]
+    if [ !i ] return new_brush[ pair, i, (value+step+4) % 4 ]
+    options : vec i32 [] [ 0, ARROWS, RED_ARROWS, SHIELD, TURBO, MINE ]
+    count : options.count
+    for [ j: i32 0, j < count, j += 1 ]
+        if [ options[ j ] != value ] continue
+        next : options[ (j+step+count) % count ]
+        if [ next == ARROWS || next == RED_ARROWS ]
+            empty : new_brush[ pair, i, 0 ]
+            if [ item_count[ empty ] ] next = (step > 0) ? SHIELD : 0
+        for [ k: i32 1, k <= 3, k += 1 ]
+            other : brush_value[ pair, k ]
+            if [ i != k && (other == ARROWS || other == RED_ARROWS) ]
+                return pair
+        return new_brush[ pair, i, next ]
+    return pair
+
+func valid_items [ rows: vec Walls ] -> bool
+    count : i32 0
+    for [ pair: Walls ] in rows
+        n : item_count[ pair ]
+        count += n
+        if [ n < 2 ] continue
+        for [ i: i32 1, i <= 3, i += 1 ]
+            id : brush_value[ pair, i ]
+            if [ id == ARROWS || id == RED_ARROWS ] return false
+    return count <= 128
+
+func painted_items [ net: Canyon ] -> vec TrackItem
+    result : vec TrackItem []
+    rows : net.cave.segments.walls
+    for [ i: i32 0, i < rows.count, i += 1 ]
+        pair : rows[ i ]
+        if [ !item_count[ pair ] ] continue
+        lane : editing_lane[ net, i ]
+        run : slot_run[ lane, i ]
+        room : segment_length[ run ]*0.5
+        y : segment_distance[ lane, i ]
+        y += clamp[ pair.item_y, 0 - room, room ]
+        x : (pair.item_x) ? pair.item_x : 5.5
+        for [ j: i32 1, j <= 3, j += 1 ]
+            id : brush_value[ pair, j ]
+            if [ id ] result += mark[ lane, y, (j - 2)*x, id ]
+    return result
+
+func add_passage [ spans: vec vec2f, start: f32, end: f32 ]
+    i : spans.count - 1
+    if [ spans.count && abs[ spans[ i ].y - start ] < 0.01 ]
+        spans[ i ] = vec2f [ spans[ i ].x, end ]
+    el spans += vec2f [ start, end ]
+
+func passages [ lane: RaceLine ]
+    route : lane.route_data
+    if [ !route.designed && !route.moved ]
+        painted : false
+        for [ pair: Walls ] in lane.segments.walls
+            if [ pair.cover ] painted = true
+        if [ !painted ]
+            lane.ice_tunnels = null
+            lane.windows = null
+            return
+    lane.ice_tunnels = vec vec2f []
+    lane.windows = vec vec2f []
+    for [ run: PaletteRun ] in lane.runs
+        length : (run.end - run.start)/run.count
+        for [ i: i32 0, i < run.count, i += 1 ]
+            pair : lane.segments.walls[ run.first+i ]
+            start : run.start + length*i
+            end : run.start + length*(i+1)
+            mid : (start+end)/2
+            cover : pair.cover
+            if [ cover == COVER_OPEN ] continue
+            if [ !cover && !route.designed ]
+                along : mid - lane.merge
+                left : lane.metres - mid
+                if [ along >= GALLERY_IN && along < GALLERY_OUT ]
+                    cover = COVER_SEA
+                if [ left > COIL_EXIT && left < COIL_MOUTH ]
+                    cover = COVER_ICE
+            if [ !cover && lane.floor_z[ mid ] >= 0 ] continue
+            add_passage[ lane.ice_tunnels, start, end ]
+            if [ cover == COVER_SEA ]
+                add_passage[ lane.windows, start, end ]
+
+func nearest_span [ spans: vec vec2f, d: f32 ] -> vec2f
+    best : vec2f [ 0, -1 ]
+    room : f32 -1000000
+    for [ span: vec2f ] in spans
+        inset : min[ d - span.x, span.y - d ]
+        if [ inset <= room ] continue
+        room = inset
+        best = span
+    return best
+
+func cover_inset [ spans: vec vec2f, d: f32 ] -> f32
+    if [ !spans || !spans.count ] return -1000
+    span : nearest_span[ spans, d ]
+    return min[ d - span.x, span.y - d ]
+
+func sea_view [ lane: RaceLine, d: f32 ] -> vec2f
+    if [ lane.windows ]
+        if [ !lane.windows.count ] return vec2f [ -2000, -1000 ]
+        return nearest_span[ lane.windows, d ]
+    return vec2f [ lane.merge+GALLERY_IN, lane.merge+GALLERY_OUT ]
+
+expect func t_underground [] -> bool
+    road : test_route[ DESIGN_SLOT ]
+    lane : road.track
+    editor : lane.segments
+    route : editor.route
+    if [ editor.error || lane.windows.count != 2 ] return false
+    if [ !route.designed || !lane.open_drop[] ] return false
+    for [ run: PaletteRun ] in lane.runs
+        for [ i: i32 0, i < run.count, i += 1 ]
+            row : run.first+i
+            d : segment_distance[ lane, row ]
+            cover : editor.walls[ row ].cover
+            if [ gallery[ lane, d ] != (cover == COVER_SEA) ]
+                return false
+            if [ cover ] continue
+            under : coil_inset[ lane, d ] >= 0
+            if [ under != (lane.floor_z[ d ] < 0) ]
+                return false
+    key : i32 2
+    p : route.points[ key ]
+    d : route.station[ key ]
+    if [ coil_inset[ lane, d ] >= 0 ] return false
+    p.z = -22
+    editor.change_point[ lane, key, p ]
+    road.update_route[]
+    if [ coil_inset[ lane, d ] <= 0 || gallery[ lane, d ] ]
+        return false
+    row : wall_row[ lane, d ]
+    editor.paint_cover[ lane, row+1, row - 1, COVER_SEA ]
+    road.update_route[]
+    if [ !gallery[ lane, d ] || editor.history.count != 2 ]
+        return false
+    if [ tube_inset[ lane, d ] < BAY_Y ] return false
+    if [ !editor.undo[ lane ] ] return false
+    road.update_route[]
+    if [ gallery[ lane, d ] || coil_inset[ lane, d ] < 0 ]
+        return false
+    if [ !editor.undo[ lane ] ] return false
+    road.update_route[]
+    return coil_inset[ lane, d ] < 0 && !editor.unsaved

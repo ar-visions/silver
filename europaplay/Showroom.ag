@@ -2,6 +2,7 @@ extend europaplay
 
 FINISHES : i32 [ 7 ]
 IRIDESCENT : i32 [ FINISHES ]
+ROSE_IRIDESCENT : i32 [ 5 ]
 ROSE_TEAL : i32 [ 6 ]
 DOCK_PITCH : f32 [ 212.0 ]
 DOCK_FIRST : f32 [ -410.0 ]
@@ -41,8 +42,12 @@ func race_hit [ size: vec2f, p: vec2f ] -> bool
 func dock_x [ slot: i32 ] -> f32
     return DOCK_FIRST + slot*DOCK_PITCH
 
+func is_iridescent [ body: RaceCar, slot: i32 ] -> bool
+    if [ slot == IRIDESCENT ] return true
+    return slot == ROSE_IRIDESCENT && body.asset == 'rosewing'
+
 func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
-    if [ slot == IRIDESCENT ]
+    if [ is_iridescent[ body, slot ] ]
         return vec4f [ 0.082, 0.153, 0.735, studio ]
     if [ slot == 0 ] return vec4f [ 0.9, 0.94, 1.0, studio ]
     if [ slot == 1 && body.asset == 'hornet' ]
@@ -60,7 +65,7 @@ func finish_for [ body: RaceCar, slot: i32, studio: f32 ] -> vec4f
 
 # One saved swatch selects both face and grazing colours.
 func sheen_for [ body: RaceCar, slot: i32 ] -> vec4f
-    if [ slot == IRIDESCENT ]
+    if [ is_iridescent[ body, slot ] ]
         return vec4f [ 0.816, 0.086, 0.516, 2 ]
     if [ slot == 0 ] return vec4f [ 0.18, 0.53, 1.0, 1 ]
     if [ slot == 1 && body.asset == 'hornet' ]
@@ -329,7 +334,9 @@ expect func t_chameleon_paint [] -> bool
         for [ slot: i32 0, slot < finish_count[ i ], slot += 1 ]
             face : finish_for[ car, slot, 0 ]
             edge : sheen_for[ car, slot ]
-            if [ edge.w != ((slot == IRIDESCENT) ? 2 : 1)
+            rose : i == ROSEWING && slot == 5
+            red : i == REDEMPTOR && slot == 7
+            if [ edge.w != ((rose || red) ? 2 : 1)
                 || swatch_ink[ face ] == swatch_ink[ edge ] ]
                 return false
     return true
@@ -340,6 +347,17 @@ expect func t_rose_paint [] -> bool
     violet : sheen_for[ car, ROSE_TEAL ]
     return teal.x < 0.02 && teal.y > teal.z && teal.z > 0.4
         && violet.z > violet.x && violet.x > violet.y
+
+expect func t_shared_paint [] -> bool
+    rose : RaceCar [ asset: car_name[ ROSEWING ] ]
+    red : RaceCar [ asset: car_name[ REDEMPTOR ] ]
+    blue : finish_for[ rose, ROSE_IRIDESCENT, 1 ]
+    pink : sheen_for[ rose, ROSE_IRIDESCENT ]
+    race : finish_for[ red, IRIDESCENT, 0 ]
+    edge : sheen_for[ red, IRIDESCENT ]
+    return swatch_ink[ blue ] == swatch_ink[ race ]
+        && swatch_ink[ pink ] == swatch_ink[ edge ]
+        && blue.w == 1 && race.w == 0 && pink.w == 2 && edge.w == 2
 
 expect func t_red_paint [] -> bool
     car : RaceCar [ asset: car_name[ REDEMPTOR ] ]

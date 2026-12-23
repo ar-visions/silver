@@ -27,42 +27,133 @@ func shelf_approach [ lane: RaceLine, d: f32 ] -> f32
     return ease_in[ (lane.plain[ d ] - 0.64) / 0.29 ]
 
 ROAD_CURVE : f32 [ 1.5 ]
+FIELD_PULL : f32 [ 2.85 ]
+GLASS_PULL : f32 [ FIELD_PULL*3 ]
+EXTENSION_X : f32 [ RAIL_X - BEAM_HALF - HULL_X ]
+EXTENSION_GRADE : f32 [ 2*GLASS_PULL*EXTENSION_X/(RAIL_X*RAIL_X) ]
+EXTENSION_TILT : f32 [ tan[ radians[ 8.0 ] ] ]
 PLASMA_DIP : f32 [ 1.55 ]
 PLASMA_LIFT : f32 [ PLASMA_DIP - 0.62 ]
 
 func field_open [ lane: RaceLine, d: f32 ] -> f32
-    if [ lane.ocean[] || lane.orbit ] return 1
     if [ !lane.coil ] return 0
+    if [ !lane.fork ] return 1
     span : min[ abs[ lane.fork - d ], abs[ lane.merge - d ] ]
     if [ d > lane.fork && d < lane.merge ]
         span = min[ d - lane.divider.x, lane.divider.y - d ]
     return ease_in[ span/112 ]
 
+func glass_inset [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.windows ] return tube_inset[ lane, d ]
+    if [ lane.pluto ]
+        return min[ d - lane.aquarium.x, lane.aquarium.y - d ]
+    return ocean_inset[ lane, d ]
+
 func field_pull [ lane: RaceLine, d: f32 ] -> f32
-    if [ lane.moon || lane.mars ] return 0
-    if [ lane.ocean[] || lane.orbit ] return 0.38
     if [ !lane.coil ] return 0
+    base : FIELD_PULL
+    if [ !lane.pluto && !lane.ocean[] ]
+        base = open_pull[ lane, d ]
+        if [ !lane.windows ] return base
+    inset : glass_inset[ lane, d ]
+    if [ inset <= 0 ] return base
+    turn : abs[ lane.profile[ d ].z ]
+    if [ lane.pluto ] turn = (turn - 0.64)/0.36
+    bend : ease_in[ turn ]*ease_in[ inset/96 ]
+    return between[ base, GLASS_PULL, bend ]
+
+func open_pull [ lane: RaceLine, d: f32 ] -> f32
+    # Leave the open sides of the lunar shortcuts level.
+    if [ lane.shortcuts ]
+        for [ cut: vec2f ] in lane.shortcuts
+            gap : min[ abs[ d - cut.x ], abs[ d - cut.y ] ]
+            if [ gap < 108 ] return FIELD_PULL*ease_in[ (gap - 60)/48 ]
+    if [ !lane.fork ] return FIELD_PULL
     open : field_open[ lane, d ]
     shelf : max[ shelf_approach[ lane, d ], lane.hop_level[ d ] ]
-    return open*between[ 2.85, 0.64, shelf ]
+    return open*between[ FIELD_PULL, 0.64, shelf ]
 
-# The slope continues onto the steel shoulders.
+# The sign of the bend points to the outside lane.
+func side_pull [ x: f32, pull: f32, frame: vec4f ] -> f32
+    if [ x*frame.z <= 0 ] return min[ pull, FIELD_PULL ]
+    return pull
+
+func glass_bend [ pull: f32 ] -> f32
+    return max[ 0, pull - FIELD_PULL ]/(GLASS_PULL - FIELD_PULL)
+
+# Blend the normal rim into a parabola in glass bends.
+func field_shape [ pull: f32 ] -> vec2f
+    arc : GLASS_PULL*glass_bend[ pull ]
+    return vec2f [ pull - arc, arc ]
+
 func field_rise [ x: f32, pull: f32 ] -> f32
-    u : min[ 1.0, abs[ x ]/RAIL_X ]
-    return pull*u*u*u*u
+    shape : field_shape[ pull ]
+    u : x/RAIL_X
+    rim : min[ 1.0, u*u ]
+    return shape.x*rim*rim + shape.y*u*u
+
+# Add 8 degrees where the hull reaches the outer rail.
+func extension [ x: f32, pull: f32, sine: f32 ] -> vec2f
+    span : abs[ x ] - PLASMA_X
+    if [ span <= 0 || pull <= FIELD_PULL ] return vec2f []
+    side : (x < 0) ? -1.0 : 1.0
+    c : sqrt[ 1 - sine*sine ]
+    g : EXTENSION_GRADE + side*sine
+    extra : EXTENSION_TILT*(c*c + g*g)/(c - EXTENSION_TILT*g)
+    extra *= glass_bend[ pull ]
+    # Ease up from the plasma, then hold the added slope.
+    width : EXTENSION_X - PLASMA_X
+    run : min[ span, width ]
+    grade : extra*run/width
+    return vec2f [ grade*(span - run/2), side*grade ]
+
+func steel_rise [ x: f32, pull: f32, sine: f32 ] -> f32
+    return field_rise[ x, pull ] + extension[ x, pull, sine ].x
+
+func lane_rise [ lane: RaceLine, d: f32, x: f32 ] -> f32
+    if [ lane.joints ] return circuit_rise[ lane, d, x ]
+    bank : lane.profile[ d ]
+    pull : field_pull[ lane, d ]
+    local_x : x/cos[ bank.x ]
+    up : plasma_rise[ local_x, pull, bank ]
+    if [ lane.segments && abs[ local_x ] > PLASMA_X ]
+        up += slide_lift[ local_x, slide_x[ lane, d, x ] ].x
+    return bank.y + x*tan[ bank.x ] + up
+
+func side_rise [ lane: RaceLine, d: f32, hand: f32 ] -> f32
+    shift : slide_x[ lane, d, hand ]
+    x : hand*rail_x[ lane, d, hand ]
+    frame : lane.profile[ d ]
+    height : plasma_rise[ x, field_pull[ lane, d ], frame ]
+    return height + slide_lift[ x, shift ].x
 
 func dip_depth [ frame: vec4f ] -> f32
     return frame.w*(1 - 0.6*frame.z*frame.z)
 
 func extra_dip [ frame: vec4f, pull: f32 ] -> f32
-    height : dip_depth[ frame ] + field_rise[ PLASMA_X, pull ]
+    # The centre stays fixed as the glass sides rise.
+    rim : field_rise[ PLASMA_X, min[ FIELD_PULL, pull ] ]
+    height : dip_depth[ frame ] + rim
     # Leave the shallow landing trough clear of the nose.
     return (ROAD_CURVE - 1)*height*ease_in[ (frame.w - 0.16)/0.6 ]
 
+# Leave room for both edges throughout a roll.
+func roll_clearance [ lane: RaceLine, d: f32 ] -> f32
+    if [ !lane.rolls[] ] return 0
+    radius : RAIL_X + SLIDE_OUT + 2*CELL
+    angle : min[ abs[ wrap_angle[ lunar_bank[ lane, d ] ] ],
+        radians[ 90 ] ]
+    return radius*sin[ angle ]
+
 func ice_drop [ lane: RaceLine, d: f32, x: f32 ] -> f32
-    if [ !lane.coil || abs[ x ] >= RAIL_X ] return 0
+    width : RAIL_X + SLIDE_OUT
+    margin : 6*CELL
+    fade : ease_in[ (width+margin - abs[ x ])/margin ]
+    room : roll_clearance[ lane, d ]*fade
+    if [ !lane.coil || abs[ x ] >= RAIL_X ] return room
     more : extra_dip[ lane.profile[ d ], field_pull[ lane, d ] ]
-    return more*ease_in[ (RAIL_X - abs[ x ])/(RAIL_X - PLASMA_X) ]
+    more *= ease_in[ (RAIL_X - abs[ x ])/(RAIL_X - PLASMA_X) ]
+    return room+more
 
 # Return vertical displacement and its slope across X.
 func plasma_dip [ x: f32, frame: vec4f, pull: f32 ] -> vec2f
@@ -70,79 +161,103 @@ func plasma_dip [ x: f32, frame: vec4f, pull: f32 ] -> vec2f
     rim : 1 - u*u
     bias : 0.375*frame.w*frame.z
     depth : dip_depth[ frame ] + extra_dip[ frame, pull ] - bias*u
+    if [ pull > FIELD_PULL ]
+        # Match the outer arc at the lip and ease inward.
+        span : PLASMA_X/RAIL_X
+        arc : field_shape[ pull ].y*span*span
+        depth += arc*u*u*(1 + u*u)
+        bias -= 2*arc*u*(1 + 2*u*u)
     grade : rim*(4*u*depth + rim*bias)/PLASMA_X
     return vec2f [ 0 - depth*rim*rim, grade ]
 
-func plasma_rise [ x: f32, pull: f32, frame: vec4f ] -> f32
+func plasma_rise [ x: f32, rise: f32, frame: vec4f ] -> f32
+    pull : side_pull[ x, rise, frame ]
+    if [ abs[ x ] > PLASMA_X ]
+        return steel_rise[ x, pull, sin[ frame.x ] ]
     return field_rise[ x, pull ] + plasma_dip[ x, frame, pull ].x
 
-func cross_slope [ x: f32, frame: vec4f, pull: f32 ] -> f32
+func cross_slope [ x: f32, frame: vec4f, rise: f32 ] -> f32
+    pull : side_pull[ x, rise, frame ]
     c : cos[ frame.x ]
     width : RAIL_X*c
     u : x/width
-    road : tan[ frame.x ] + 4*pull*u*u*u/width
+    shape : field_shape[ pull ]
+    road : tan[ frame.x ] + 2*shape.y*u/width
+    if [ abs[ u ] <= 1 ] road += 4*shape.x*u*u*u/width
+    if [ abs[ x/c ] > PLASMA_X ]
+        return road + extension[ x/c, pull, sin[ frame.x ] ].y/c
     return road + plasma_dip[ x/c, frame, pull ].y/c
+
+expect func t_super_extensions [] -> bool
+    for [ bank: f32 ] in vec f32 [] [ -0.24, 0, 0.16 ]
+        c : cos[ bank ]
+        for [ hand: i32 -1, hand <= 1, hand += 2 ]
+            frame : vec4f [ bank, 0, hand, PLASMA_DIP ]
+            x : hand*EXTENSION_X
+            inside : plasma_rise[ 0 - x, GLASS_PULL, frame ]
+            if [ inside != field_rise[ x, FIELD_PULL ] ] return false
+            for [ i: i32 -12, i <= 12, i += 1 ]
+                z : plasma_rise[ i + 0.01, GLASS_PULL, frame ]
+                z -= plasma_rise[ i - 0.01, GLASS_PULL, frame ]
+                rate : cross_slope[ i*c, frame, GLASS_PULL ]
+                if [ abs[ rate*c - sin[ bank ] - z/0.02 ] > 0.002 ]
+                    return false
+            edge : hand*PLASMA_X
+            before : (EXTENSION_GRADE + hand*sin[ bank ])/c
+            after : hand*cross_slope[ x*c, frame, GLASS_PULL ]
+            added : atan[ after ] - atan[ before ]
+            if [ abs[ added - radians[ 8.0 ] ] > 0.00001 ]
+                return false
+            if [ extension[ x, FIELD_PULL, sin[ bank ] ].x != 0 ]
+                return false
+            if [ extension[ edge, GLASS_PULL, sin[ bank ] ].x != 0 ]
+                return false
+            dz : plasma_rise[ x + 0.01, GLASS_PULL, frame ]
+            dz -= plasma_rise[ x - 0.01, GLASS_PULL, frame ]
+            actual : hand*(dz/0.02 + sin[ bank ])/c
+            if [ abs[ actual - after ] > 0.001 ] return false
+    return true
 
 BANK_STEP : f32 [ 2.0 ]
 BANK_RADIUS : i32 [ 22 ]
 CANYON_RADIUS : i32 [ 36 ]
 RETURN_RADIUS : i32 [ 38 ]
 
-# Leave room to level out at the fork, arch and drop.
-func bank_goal [ lane: RaceLine, d: f32, turn: f32 ] -> vec2f
-    if [ lane.mars ]
-        return vec2f [ clamp[ turn*1.34, -0.245, 0.245 ], 0 ]
-    if [ lane.orbit ]
-        return vec2f [ clamp[ turn*3.5, -MAX_BANK, MAX_BANK ], 0.95 ]
+func road_height [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.moon || lane.mariner[] ] return 0
     if [ lane.breach ]
-        return vec2f [ clamp[ turn*1.04, -0.24, 0.24 ], 0.95 ]
-    if [ lane.rift ]
-        return vec2f [ clamp[ 0.52*turn, -0.11, 0.11 ], 0.95 ]
-    shelf : shelf_approach[ lane, d ]
-    base : between[ 2.15, 0.95, shelf ]
-    if [ lane.coil ] base = 0.95
-    flat : vec2f [ 0, base ]
-    reach : RETURN_RADIUS*BANK_STEP
-    room : min[ d - lane.divider.x, abs[ d - lane.merge ] - reach ]
-    if [ lane.io && d < lane.fork ]
-        room = min[ d - 28, lane.fork - d - 32 ]
-    room = min[ room, lane.metres - d - reach ]
-    if [ lane.landing > 0 ]
-        gap : max[ lane.lip - d, d - lane.landing ]
-        room = min[ room, gap - 52 ]
-    if [ room <= 0 ] return flat
-    ramp : (d > lane.merge) ? 72.0 : 22.0
-    if [ lane.coil && d <= lane.merge ] ramp = 126
-    if [ lane.io && d < lane.fork ] ramp = 70
-    open : ease_in[ room/ramp ]*(1 - shelf)
-    a : lane.direction[ d - 36 ]
-    b : lane.direction[ d + 36 ]
-    bend : (a.x*b.y - b.x*a.y)/sin[ radians[ 23.0 ] ]
-    goal : MAX_BANK*open*clamp[ bend, -1.0, 1.0 ]
-    fall : RAIL_X*sin[ goal ]
+        return 0.95 - field_rise[ PLASMA_X, FIELD_PULL ]
+    if [ !lane.fork ] return 0.95
+    base : f32 0.95
+    if [ !lane.coil ]
+        base = between[ 2.15, 0.95, shelf_approach[ lane, d ] ]
+    if [ lane.rolls[] ] return base
+    fall : RAIL_X*sin[ segment_bank[ lane, d ] ]
     soft : (lane.coil) ? 2.0 : 1.2
     lift : sqrt[ fall*fall + soft ] - sqrt[ soft ]
     if [ lane.coil ] lift *= 0.82
-    return vec2f [ goal, base + lift ]
+    return base + lift
 
 # Both routes share the same samples from the finish back.
 func bank_curve [ lane: RaceLine ] -> vec vec4f
     count : i32 [ ceil[ lane.metres/BANK_STEP ] ]
     # Breach bends across the line. Sample both laps.
     pad : (lane.breach) ? RETURN_RADIUS : 0
-    goals : vec vec3f []
+    goals : vec vec2f []
     for [ i: i32 0 - pad, i <= count + pad, i += 1 ]
         d : lane.metres - i*BANK_STEP
-        before : lane.direction[ d - 18 ]
-        after : lane.direction[ d + 18 ]
-        turn : before.x*after.y - after.x*before.y
-        goal : bank_goal[ lane, d, turn ]
+        turn : f32 0
+        if [ lane.moon ] turn = lunar_turn[ lane, d, 18 ]
+        el
+            before : lane.direction[ d - 18 ]
+            after : lane.direction[ d + 18 ]
+            turn = before.x*after.y - after.x*before.y
+        height : road_height[ lane, d ]
         bend : clamp[ turn/0.20, -1, 1 ]
-        goals.push[ vec3f [ goal.x, goal.y, bend ] ]
+        goals.push[ vec2f [ height, bend ] ]
     curve : vec vec4f []
     edge : (lane.breach) ? 1 : 0
     for [ i: i32 0 - edge, i <= count + edge, i += 1 ]
-        angle : f32 0
         lift : f32 0
         bend : f32 0
         weight : f32 0
@@ -151,7 +266,6 @@ func bank_curve [ lane: RaceLine ] -> vec vec4f
             span = RETURN_RADIUS
         # Smooth the extra lift of Canyon's wider banks.
         radius : (lane.coil) ? span : max[ span, CANYON_RADIUS ]
-        angular : f32 0
         for [ j: i32 1 - radius, j < radius, j += 1 ]
             k : clamp[ i + j + pad, 0, goals.count - 1 ]
             goal : goals[ k ]
@@ -159,20 +273,10 @@ func bank_curve [ lane: RaceLine ] -> vec vec4f
             u /= radius
             w : 1.0 - u*u
             w = w*w*w
-            tilt : w
-            if [ radius > span ]
-                u = f32[ j ]/span
-                tilt = max[ 0.0, 1.0 - u*u ]
-                tilt = tilt*tilt*tilt
-            angular += tilt
-            angle += tilt*goal.x
-            lift += w*goal.y
-            bend += w*goal.z
+            lift += w*goal.x
+            bend += w*goal.y
             weight += w
         d : lane.metres - i*BANK_STEP
-        if [ lane.mars ]
-            curve += vec4f [ angle/angular, 0, bend/weight, 0 ]
-            continue
         depth : PLASMA_DIP
         extra : PLASMA_LIFT
         bend /= weight
@@ -194,8 +298,12 @@ func bank_curve [ lane: RaceLine ] -> vec vec4f
         level : lane.hop_level[ d ]
         high = between[ high, 2.75, level ]
         depth = between[ depth*open, 0.24, level ]
-        bank : angle/angular*(1 - level)
-        curve.push[ vec4f [ bank, high, bend*(1 - level), depth ] ]
+        frame : vec4f [ 0, high, bend*(1 - level), depth ]
+        # Keep the jump and landing centre at the guide.
+        if [ lane.moon || lane.mariner[] ]
+            pull : (lane.moon) ? field_pull[ lane, d ] : FIELD_PULL
+            frame.y = 0 - plasma_rise[ 0, pull, frame ]
+        curve.push[ frame ]
     return curve
 
 func road_bank [ lane: RaceLine, d: f32 ] -> f32
@@ -206,7 +314,8 @@ func has_beam [ net: Canyon, lane: RaceLine, d: f32,
     if [ lane.gap_at[ d ] ] return false
     if [ d < lane.fork || d >= lane.merge ] return true
     if [ right == (lane == net.cave) ] return true
-    return net.divide[ lane, d ] >= RAIL_X
+    hand : (right) ? 1 : -1
+    return net.divide[ lane, d ] >= rail_x[ lane, d, hand ]
 
 func hull_reach [ yaw: f32, wing: f32 ] -> f32
     c : abs[ cos[ yaw ] ]

@@ -1,63 +1,208 @@
 extend europaplay
 
-# Match the collection order in Mars-parts.blend.
-STRATA : i32 [ 0 ]
-ARCH_RAIL : i32 [ 1 ]
-LANDING_CURB : i32 [ 2 ]
-TURN_MARKER : i32 [ 3 ]
-TURN_BOARD : i32 [ 4 ]
-DUST_SCREEN : i32 [ 5 ]
-RUMBLE_BLOCK : i32 [ 6 ]
-RAIL_JOIN : i32 [ 7 ]
-FORK_NOSE : i32 [ 8 ]
-BASALT : i32 [ 9 ]
-RIM_PANEL : i32 [ 10 ]
-CAVE_PANEL : i32 [ 11 ]
-DUST_GRATE : i32 [ 12 ]
-LAUNCH_PANEL : i32 [ 13 ]
-LANDING_PANEL : i32 [ 14 ]
-TAPER_PANEL : i32 [ 15 ]
-LIGHT_CHANNEL : i32 [ 16 ]
-DUAL_PANEL : i32 [ 17 ]
-WALL_NUMBER : i32 [ 18 ]
-RIM_NUMBER : i32 [ 19 ]
-DUST_GLASS : i32 [ 20 ]
-MARS_PARTS : i32 [ 21 ]
+# Keep the mesh order in sync with export_mars.py.
+enum Part : i32
+    strata_wall
+    arch_rail
+    landing_curb
+    turn_marker
+    cave_wall
+    dust_screen
+    rumble_strip
+    rail_transition
+    fork_divider
+    open_edge
+    basalt_deck
+    rim_deck
+    cave_deck
+    dust_grate
+    launch_deck
+    landing_deck
+    taper
+    plasma_channel
+    mirrored_pair
+    wall_number
+    deck_number
+    dust_glass
+    low_sill
+    open_rail
+    runway
+    turn_sign
+    glass_screen
+    graphite
+    silver_deck
+    grating
+    light_tile
+    turn_deck
+    branch_gap
 
-# Fit complete assemblies between each pair of jumps.
-MARS_WALL : f32 [ 23*4.5 ]
+MARS_MAGIC : i32 [ 0x4d415253 ]
+
+# Blender group spacing on local Y in metres.
+PALETTE_Y : i32 [ 12 ]
+PALETTE_STRETCH : f32 [ 3 ]
+MARS_BASE : f32 [ PLASMA_X + 0.35 ]
 MARS_EDGE : f32 [ RAIL_X + 2.87 ]
-MARS_SHOULDER : f32 [ 23*4 ]
+MARS_CURB : f32 [ RAIL_X - 3.03 ]
+MARS_SPREAD : f32 [ (MARS_EDGE - RAIL_X)/(RAIL_X - MARS_BASE) ]
 MARS_STEPS : i32 [ 48 ]
-MARS_FRAME : i32 [ 4+2*MARS_STEPS ]
+MARS_FRAME : i32 [ 6+2*MARS_STEPS ]
 
-func mars_span [ lane: RaceLine, d: f32 ] -> vec2f
+func fit_palette [ lane: RaceLine, name: string, edge: f32 ]
+    lane.edge_x = edge
+    lane.runs = vec PaletteRun []
+    lane.slots = 0
+    span : PALETTE_Y*PALETTE_STRETCH
     start : f32 0
-    end : lane.metres
-    for [ cut: vec2f ] in lane.hops
-        if [ d <= cut.x ]
-            end = cut.x
-            break
-        if [ d < cut.y ] return vec2f []
-        start = cut.y
-    return vec2f [ start, end ]
+    gaps : (lane.hops) ? lane.hops.count : 0
+    for [ i: i32 0, i <= gaps, i += 1 ]
+        end : lane.metres
+        if [ i < gaps ] end = lane.hops[ i ].x
+        n : i32 [ max[ 1, round[ (end - start)/span ] ] ]
+        lane.runs += PaletteRun [ start, end, lane.slots, n ]
+        lane.slots += n
+        if [ i < gaps ] start = lane.hops[ i ].y
+    lane.segments = Segments [ name: name ]
+    lane.segments.load[ lane ]
 
-# Drawing and collisions sample the same wall centre.
-func mars_open [ lane: RaceLine, d: f32, hand: f32 ] -> bool
-    bounds : mars_span[ lane, d ]
-    start : bounds.x
-    run : bounds.y - start
-    if [ run <= 0 ] return true
-    count : round[ run/MARS_WALL ]
-    span : run/count
-    index : min[ count - 1, floor[ (d - start)/span ] ]
-    mid : start + (index+0.5)*span
-    if [ hand*lane.profile[ mid ].z >= -0.11 ] return false
-    if [ hand*lane.profile[ mid - span/2 ].z > 0.1
-        || hand*lane.profile[ mid + span/2 ].z > 0.1 ] return false
-    block : i32 [ mid/MARS_WALL ]
-    phase : (block + 5) % 12
-    return phase < 2 || (phase >= 4 && phase <= 6) || phase == 10
+func palette_run [ lane: RaceLine, d: f32 ] -> PaletteRun
+    for [ run: PaletteRun ] in lane.runs
+        if [ d < run.start ] break
+        if [ d <= run.end ] return run
+    return PaletteRun []
+
+func part_name [ id: i32 ] -> string
+    return Au.estring[ typeid[ Part ], id ]
+
+# If the stretch changes, keep the pattern over the lap.
+func palette_row [ lane: RaceLine, slot: i32 ] -> i32
+    if [ lane.slots == lane.segments.walls.count ] return slot
+    return (2*slot+1)*lane.segments.walls.count/(2*lane.slots)
+
+func run_index [ run: PaletteRun, d: f32 ] -> i32
+    step : (run.end - run.start)/run.count
+    return min[ run.count - 1, i32[ (d - run.start)/step ] ]
+
+func wall_row [ lane: RaceLine, d: f32 ] -> i32
+    run : palette_run[ lane, d ]
+    if [ !run.count ] return -1
+    return palette_row[ lane, run.first + run_index[ run, d ] ]
+
+func open_side [ lane: RaceLine, d: f32, hand: f32 ] -> bool
+    row : wall_row[ lane, d ]
+    if [ row < 0 ] return true
+    ids : lane.segments.walls[ row ]
+    return ((hand < 0) ? ids.left : ids.right) == Part.open_edge
+
+func wall_width [ lane: RaceLine, slot: i32, side: f32 ] -> f32
+    index : (slot + lane.slots) % lane.slots
+    pair : lane.segments.walls[ palette_row[ lane, index ] ]
+    wall : (side < 0) ? pair.left : pair.right
+    return (wall == Part.open_edge) ? lane.edge_x : MARS_EDGE
+
+# Half-width on X in metres at start, middle and end.
+func edge_span [ lane: RaceLine, run: PaletteRun, slot: i32,
+    side: f32 ] -> vec3f
+    middle : wall_width[ lane, slot, side ]
+    a : MARS_EDGE
+    b : MARS_EDGE
+    if [ slot > run.first || run.start == 0 ]
+        a = wall_width[ lane, slot - 1, side ]
+    if [ slot + 1 < run.first + run.count || run.end == lane.metres ]
+        b = wall_width[ lane, slot + 1, side ]
+    return vec3f [ max[ a, middle ], middle, max[ b, middle ] ]
+
+func segment_shift [ lane: RaceLine, slot: i32, hand: f32 ] -> f32
+    index : lap_slot[ lane, slot ]
+    pair : lane.segments.walls[ palette_row[ lane, index ] ]
+    return (hand < 0) ? pair.left_x : pair.right_x
+
+# Share the end widths and leave both jump lips fixed.
+func shift_span [ lane: RaceLine, run: PaletteRun, slot: i32,
+    side: f32 ] -> vec4f
+    centre : segment_shift[ lane, slot, side ]
+    first : f32 0
+    last : f32 0
+    if [ slot > run.first || run.start == 0 ]
+        prev : segment_shift[ lane, slot - 1, side ]
+        first = (prev+centre)*0.5
+    if [ slot+1 < run.first+run.count || run.end == lane.metres ]
+        next_slot : (slot+1 == run.first+run.count) ? 0 : slot+1
+        next : segment_shift[ lane, next_slot, side ]
+        last = (next+centre)*0.5
+    return vec4f [ first, centre, last, 0 ]
+
+func shift_at [ lane: RaceLine, d: f32, side: f32 ] -> f32
+    if [ !lane.segments ] return 0
+    run : side_run[ palette_run[ lane, d ], side ]
+    if [ !run.count || d < run.start || d > run.end ] return 0
+    i : run_index[ run, d ]
+    span : shift_span[ lane, run, run.first+i, side ]
+    t : (d - run.start)*run.count/(run.end - run.start) - i
+    end : (t < 0.5) ? span.x : span.z
+    return between[ span.y, end, 2*ease_in[ abs[ t - 0.5 ] ] ]
+
+# A full glass bend already reaches the tube.
+func slide_room [ shift: f32, pull: f32 ] -> f32
+    return shift - max[ 0, shift ]*glass_bend[ pull ]
+
+func slide_x [ lane: RaceLine, d: f32, side: f32 ] -> f32
+    if [ !lane.segments ] return 0
+    pull : side_pull[ side, field_pull[ lane, d ], lane.profile[ d ] ]
+    shift : shift_at[ lane, d, side ]
+    if [ (lane.windows || lane.ocean[]) && tube_inset[ lane, d ] >= 0 ]
+        return min[ 0, shift ]
+    return slide_room[ shift, pull ]
+
+func steel_x [ lane: RaceLine, d: f32, side: f32, x: f32 ] -> f32
+    if [ !lane.segments ] return x
+    if [ !lane.mariner[] ] return x + slide_x[ lane, d, side ]
+    pull : side_pull[ side, field_pull[ lane, d ], lane.profile[ d ] ]
+    wide : (x - MARS_BASE)*MARS_SPREAD*glass_bend[ pull ]
+    return x + wide + slide_room[ shift_at[ lane, d, side ], pull ]
+
+func rail_x [ lane: RaceLine, d: f32, side: f32 ] -> f32
+    return steel_x[ lane, d, side, RAIL_X ]
+
+# Extra height on Z and slope across X, in metres.
+func slide_lift [ x: f32, shift: f32 ] -> vec2f
+    if [ shift <= BANK_FROM || abs[ x ] <= MARS_BASE ]
+        return vec2f []
+    width : RAIL_X + shift - MARS_BASE
+    u : (abs[ x ] - MARS_BASE)/width
+    h : BANK_LIFT*(shift - BANK_FROM)*u
+    grade : (x < 0) ? -2*h/width : 2*h/width
+    return vec2f [ h*u, grade ]
+
+func deck_edge [ lane: RaceLine, d: f32, x: f32 ] -> f32
+    if [ !lane.mariner[] ] return rail_x[ lane, d, x ]
+    run : palette_run[ lane, d ]
+    if [ !run.count ] return lane.edge_x
+    i : run_index[ run, d ]
+    span : edge_span[ lane, run, run.first+i, x ]
+    t : (d - run.start)*run.count/(run.end - run.start) - i
+    end : (t < 0.5) ? span.x : span.z
+    # Steel behind the wall cannot support the car.
+    edge : lane.edge_x + (end - span.y)*ease_in[ abs[ 2*t - 1 ] ]
+    return steel_x[ lane, d, x, edge ]
+
+func extension_part [ lane: RaceLine, row: i32, side: f32 ] -> Part
+    pair : lane.segments.walls[ row ]
+    return (side < 0) ? pair.left_deck : pair.right_deck
+
+func has_curb [ wall: bool, deck: Part ] -> bool
+    return wall && deck != Part.launch_deck
+        && deck != Part.landing_deck
+
+# Use the same segment centre as the visible deck.
+func curb_at [ lane: RaceLine, d: f32, side: f32 ] -> bool
+    run : palette_run[ lane, d ]
+    if [ !run.count ] return false
+    step : (run.end - run.start)/run.count
+    mid : run.start + (run_index[ run, d ]+0.5)*step
+    wall : !open_side[ lane, mid, side ]
+    return has_curb[ wall, extension_part[ lane, wall_row[ lane, mid ],
+        side ] ]
 
 # Keep the existing emitter at both inner edges.
 func mars_section [ profile: vec vec2f ] -> vec vec2f
@@ -67,7 +212,9 @@ func mars_section [ profile: vec vec2f ] -> vec vec2f
     cuts += vec2f [ 0.11, 0.242 ]
     cuts += vec2f [ CHANNEL_DEPTH, 0.172 ]
     cuts += vec2f [ CHANNEL_DEPTH, -0.827 ]
-    cuts += vec2f [ 4, -0.827 ]
+    # Keep the underside lip inside the steel wall.
+    width : RAIL_X + SLIDE_IN - PLASMA_X - 1.35
+    cuts += vec2f [ width/SIDE_SCALE, -0.827 ]
     return cuts
 
 class MarinerPart
@@ -76,6 +223,12 @@ class MarinerPart
     public frames : vec vec4f []
     public model : Model
     public paint : MarinerPaint
+    public mounts : Buffer
+
+    func upload []
+        paint.instances = stations.count
+        if [ frames.count ]
+            memcpy[ mounts.data, frames.origin, frames.count*16 ]
 
     func load [ fp: @FILE ]
         points : read_int[ fp ]
@@ -90,21 +243,75 @@ class MarinerPart
         expect fread[ @mesh.indices[ 0 ], 4, count, fp ] == count,
             'Missing Mars triangle data'
 
+    # Subdivide wide faces before bending the steel.
+    func fit_curve []
+        ids : mesh.indices
+        data : mesh.vertices
+        i : i32 0
+        while [ i < ids.count ]
+            wide : f32 0.48
+            edge : i32 -1
+            for [ j: i32 0, j < 3, j += 1 ]
+                left : ids[ i+j ]*mesh.stride
+                right : ids[ i+(j+1)%3 ]*mesh.stride
+                span : abs[ data[ right ] - data[ left ] ]
+                if [ span > wide ]
+                    edge = j
+                    wide = span
+            if [ edge < 0 ]
+                i += 3
+                continue
+            left : ids[ i+edge ]
+            right : ids[ i+(edge+1)%3 ]
+            last : ids[ i+(edge+2)%3 ]
+            mid : data.count/mesh.stride
+            for [ j: i32 0, j < mesh.stride, j += 1 ]
+                x : data[ left*mesh.stride+j ]
+                y : data[ right*mesh.stride+j ]
+                data += (x+y)*0.5
+            ids[ i+(edge+1)%3 ] = mid
+            ids += mid
+            ids += right
+            ids += last
+
     func place [ lane: RaceLine, start: f32, end: f32,
-        hand: f32, dims: vec4f ]
+        hand: f32, dims: vec4f, first_strip: i32 ]
+        fit_span[ lane, start, end, hand, dims, first_strip, vec4f [] ]
+
+    func fit_span [ lane: RaceLine, start: f32, end: f32,
+        hand: f32, dims: vec4f, first_strip: i32, flare: vec4f ]
         mid : (start+end)*0.5
         stations += mid
         frames += dims
-        along : (end - start)/12
-        shade : mars_cover[ lane, mid ]
-        frames += vec4f [ hand, hand*dims.y, shade, along ]
+        along : (end - start)/PALETTE_Y
+        shade : (lane.pluto) ? pluto_cover[ lane, mid ]
+            : mars_cover[ lane, mid ]
+        # The sign of the file line selects the track side.
+        key : hand*(wall_row[ lane, mid ] + 1)
+        frames += vec4f [ key, first_strip, shade, along ]
         for [ i: i32 0, i <= MARS_STEPS, i += 1 ]
             d : between[ start, end, f32[ i ]/MARS_STEPS ]
             p : lane.point[ d ]
             v : lane.floor_direction[ d ]
-            b : road_bank[ lane, d ]
-            frames += vec4f [ p.x, p.y, p.z, sin[ b ] ]
-            frames += vec4f [ v.x, v.y, v.z, cos[ b ] ]
+            frame : lane.profile[ d ]
+            b : frame.x
+            slope : sin[ b ]
+            if [ lane.rolls[] ]
+                slope = lunar_bank[ lane, d ]
+                up : moon_frame[ lane, d ].up
+                p = shift_xyz[ p, up, frame.y ]
+            el p.z += frame.y
+            frames += vec4f [ p.x, p.y, p.z, slope ]
+            pull : side_pull[ hand, field_pull[ lane, d ], frame ]
+            frames += vec4f [ v.x, v.y, v.z, pull ]
+        run : palette_run[ lane, mid ]
+        slot : run.first + run_index[ run, mid ]
+        slide : shift_span[ lane, run, slot, hand ]
+        if [ end < start ]
+            slide = vec4f [ slide.z, slide.y, slide.x, 0 ]
+        slide.w = (lane.rolls[]) ? 0 - mid : mid
+        frames += slide
+        frames += flare
 
     # Stations are in lap order, including the finish line.
     func show [ d: f32, lap: f32, reach: f32 ]
@@ -121,9 +328,58 @@ class MarinerPart
                 inside = true
             el inside = false
         paint.first = first
+        paint.selected = 0
+        paint.omit = vec2f []
         paint.states = (count > 0) ? State.none : State.disable
         for [ pipe: Pipeline ] in model.pipelines
             pipe.instances = count
+
+func wall_fit [ kind: i32 ] -> vec4f
+    height : (kind == Part.turn_marker) ? 1.5 : 1.67
+    return vec4f [ RAIL_X + 0.04, 1.7, 0.09, height ]
+
+func load_mariner [ lane: RaceLine, parts: vec MarinerPart ]
+    file : race_file[ 'mars.bin' ]
+    fp : fopen[ file.chars, "rb" ]
+    expect fp, 'Export Mars-parts.blend with export_mars.py'
+    magic : read_int[ fp ]
+    count : read_int[ fp ]
+    expect magic == MARS_MAGIC && count == Part.dust_glass + 1,
+        'Expected the Mars parts library'
+    tops : vec f32 [ Part.open_edge*MARS_STEPS ]
+    for [ i: i32 0, i < count, i += 1 ]
+        if [ !parts && i == Part.open_edge ] break
+        part : MarinerPart []
+        part.load[ fp ]
+        if [ i < Part.open_edge ]
+            fit : wall_fit[ i ]
+            points : part.mesh.vertices
+            for [ j: i32 0, j < points.count, j += part.mesh.stride ]
+                t : points[ j+1 ]*MARS_STEPS/PALETTE_Y
+                strip : i32 [ clamp[ t, 0, MARS_STEPS - 1 ] ]
+                k : i*MARS_STEPS+strip
+                z : fit.z+points[ j+2 ]*fit.w
+                tops[ k ] = max[ tops[ k ], z ]
+        if [ !parts ] continue
+        if [ i == Part.rumble_strip || i == Part.open_edge
+            || (i >= Part.basalt_deck && i <= Part.mirrored_pair) ]
+            part.fit_curve[]
+        parts += part
+    fclose[ fp ]
+    lane.wall_tops = tops
+
+# The model and the collision profile share the same Y.
+func mariner_top [ lane: RaceLine, d: f32, hand: f32 ] -> f32
+    run : palette_run[ lane, d ]
+    if [ !run.count ] return 0
+    i : run_index[ run, d ]
+    row : lane.segments.walls[ palette_row[ lane, run.first+i ] ]
+    kind : (hand < 0) ? row.left : row.right
+    if [ kind == Part.open_edge ] return 0
+    if [ !lane.wall_tops ] load_mariner[ lane, null ]
+    t : (d - run.start)*run.count/(run.end - run.start) - i
+    strip : i32 [ clamp[ t*MARS_STEPS, 0, MARS_STEPS - 1 ] ]
+    return lane.wall_tops[ kind*MARS_STEPS+strip ]
 
 class MarinerKit
     public parts : vec MarinerPart []
@@ -131,149 +387,155 @@ class MarinerKit
     public lamps : TrackLamps
 
     func init []
-        file : race_file[ 'mars.bin' ]
-        fp : fopen[ file.chars, "rb" ]
-        expect fp, 'Export Mars-parts.blend with export_mars.py'
-        magic : read_int[ fp ]
-        count : read_int[ fp ]
-        expect magic == 1296126547 && count == MARS_PARTS,
-            'Expected the Mars parts library'
-        for [ i: i32 0, i < count, i += 1 ]
-            part : MarinerPart []
-            part.load[ fp ]
-            parts += part
-        fclose[ fp ]
+        load_mariner[ lane, parts ]
 
-    func fence_at [ d: f32, side: f32 ] -> i32
-        for [ jump: vec2f ] in lane.hops
-            if [ abs[ jump.x - d ] < 110 || abs[ jump.y - d ] < 104 ]
-                return LANDING_CURB
-        if [ mars_stack[ lane, d ] > 0 ]
-            if [ side > 0 ] return LANDING_CURB
-            return ARCH_RAIL
-        turn : side*lane.profile[ d+19 ].z
-        block : i32 [ d/75 ]
-        if [ turn > 0.4 ]
-            if [ mars_roof[ lane, d ] > -40 ] return TURN_BOARD
-            if [ block % 3 == 1 ] return TURN_BOARD
-            return TURN_MARKER
-        if [ side*lane.profile[ d+42 ].z > 0.4 ] return TURN_MARKER
-        if [ d < 72 ] return (side < 0) ? STRATA : ARCH_RAIL
-        if [ side > 0 ]
-            if [ d > 680 && d < 900 ] return DUST_SCREEN
-            east : d - lane.hops[ 0 ].y
-            if [ east > 84 && east < 304 ] return DUST_SCREEN
-            if [ turn < -0.42 ] return LANDING_CURB
-            return ARCH_RAIL
-        if [ gallery[ lane, d ] ]
-            if [ block % 3 == 0 ] return RAIL_JOIN
-            return STRATA
-        if [ turn < -0.38 ] return STRATA
-        if [ block % 5 == 1 ] return DUST_SCREEN
-        if [ block % 5 == 3 ] return RAIL_JOIN
-        return ARCH_RAIL
-
-    func shoulder_at [ d: f32, side: f32 ] -> i32
-        for [ cut: vec2f ] in lane.hops
-            if [ mars_step[ cut ] ] continue
-            if [ abs[ cut.x - d ] < 108 ] return LAUNCH_PANEL
-            if [ abs[ cut.y - d ] < 108 ] return LANDING_PANEL
-        if [ gallery[ lane, d ] ]
-            if [ side < 0 ] return BASALT
-            if [ d > 270 && d < 465 ] return LIGHT_CHANNEL
-            east : d - mars_east_cave[ lane ].x
-            if [ east >= 0 && east < 290 ] return CAVE_PANEL
-            return BASALT
-        block : i32 [ d/MARS_SHOULDER ]
-        if [ block % 17 == 4 ] return DUST_GRATE
-        if [ block % 17 == 8 ] return TAPER_PANEL
-        if [ block % 17 == 12 ] return DUAL_PANEL
-        if [ side*lane.profile[ d ].z > 0.36 ] return RIM_PANEL
-        return BASALT
-
-    func walls [ start: f32, end: f32 ]
-        n : i32 [ round[ (end - start)/MARS_WALL ] ]
+    func interval [ run: PaletteRun ]
+        start : run.start
+        end : run.end
+        n : run.count
         section : (end - start)/n
-        rail : vec4f [ RAIL_X + 0.04, 1.7, 0.09, 1.67 ]
         for [ i: i32 0, i < n, i += 1 ]
             a : start + i*section
             b : (i+1 == n) ? end : start + (i+1)*section
-            d : (a+b)*0.5
+            slot : run.first + i
+            ids : lane.segments.walls[ palette_row[ lane, slot ] ]
+            shoulders[ run, a, b, slot, ids ]
             for [ j: i32 -1, j <= 1, j += 2 ]
                 side : f32 [ j ]
-                if [ mars_open[ lane, d, side ] ] continue
-                fence : fence_at[ d, side ]
-                reverse : fence == TURN_BOARD || fence == ARCH_RAIL
-                if [ reverse ]
-                    parts[ fence ].place[ lane, b, a, side, rail ]
-                el parts[ fence ].place[ lane, a, b, side, rail ]
-                if [ fence == DUST_SCREEN ]
-                    parts[ DUST_GLASS ].place[ lane, a, b, side, rail ]
-                if [ start == 0 && !i && j < 0 ]
-                    parts[ WALL_NUMBER ].place[ lane, a, b, side, rail ]
-                light : fence == TURN_BOARD || fence == TURN_MARKER
+                fence : (j < 0) ? ids.left : ids.right
+                if [ fence == Part.open_edge ] continue
+                fit : wall_fit[ fence ]
+                parts[ fence ].place[ lane, a, b, side, fit, 0 ]
+                if [ fence == Part.dust_screen ]
+                    parts[ Part.dust_glass ].place[ lane, a, b, side,
+                        fit, 0 ]
+                if [ fence == Part.strata_wall && !slot && j < 0 ]
+                    parts[ Part.wall_number ].place[ lane, a, b, side,
+                        fit, 0 ]
+                light : fence == Part.turn_marker
                 for [ k: i32 0, k < 5, k += 1 ]
                     t : a + (k+0.5)*section/5
                     p : lane.point[ t ]
                     v : lane.floor_direction[ t ]
-                    bank : road_bank[ lane, t ]
-                    x : side*RAIL_X
+                    frame : lane.profile[ t ]
+                    x : side*rail_x[ lane, t, side ]
                     h : (light) ? 3.5 : 0.85
-                    q : across[ p, v, x*cos[ bank ], x*sin[ bank ]+h ]
+                    lift : field_pull[ lane, t ]
+                    pull : side_pull[ side, lift, frame ]
+                    h += frame.y + steel_rise[ x, pull, sin[ frame.x ] ]
+                    h += slide_lift[ x, slide_x[ lane, t, side ] ].x
+                    q : across[ p, v, x*cos[ frame.x ],
+                        x*sin[ frame.x ] + h ]
+                    if [ lane.rolls[] ]
+                        q = lunar_position[ lane, t, q ]
                     bulb : vec4f [ q.x, q.y, q.z, (light) ? -1 : SILL ]
                     if [ j < 0 ] lamps.left += bulb
                     el lamps.right += bulb
 
-    func interval [ start: f32, end: f32 ]
-        walls[ start, end ]
-        n : i32 [ round[ (end - start)/MARS_SHOULDER ] ]
-        section : (end - start)/n
-        base : PLASMA_X + 0.35
-        width : MARS_EDGE - base
-        curb : vec4f [ RAIL_X - 3.03, 1.24, 0.065, 0.92 ]
-        for [ i: i32 0, i < n, i += 1 ]
-            a : start + i*section
-            b : (i+1 == n) ? end : start + (i+1)*section
-            d : (a+b)*0.5
-            left : shoulder_at[ d, -1 ]
-            right : shoulder_at[ d, 1 ]
-            # Store each pair together in driving order.
-            tile : parts[ RUMBLE_BLOCK ]
-            for [ half: i32 0, half < 2, half += 1 ]
-                low : (half) ? d : a
-                high : (half) ? b : d
-                if [ left != LAUNCH_PANEL && left != LANDING_PANEL ]
-                    tile.place[ lane, high, low, -1, curb ]
-                if [ right != LAUNCH_PANEL && right != LANDING_PANEL ]
-                    tile.place[ lane, low, high, 1, curb ]
-            for [ j: i32 -1, j <= 1, j += 2 ]
-                side : f32 [ j ]
-                kind : (j < 0) ? left : right
-                dim : vec4f [ base, width/3.4, -1.18, 1.25 ]
-                if [ kind == LIGHT_CHANNEL ]
-                    strip : vec4f [ base, 1.65, -1.18, 1.25 ]
-                    parts[ kind ].place[ lane, a, b, side, strip ]
-                    dim.x += 2.62
-                    dim.y = (width - 2.62)/3.4
-                    kind = BASALT
-                if [ kind == TAPER_PANEL ]
-                    dim.y = width/(3.4*1.217)
-                    pair : vec4f [ base+width, 0 - dim.y, -1.18, 1.25 ]
-                    parts[ kind ].place[ lane, b, a, side, pair ]
-                parts[ kind ].place[ lane, a, b, side, dim ]
+    func curbs [ start: f32, end: f32, hand: f32, id: i32 ]
+        base : MARS_CURB
+        fit : vec4f [ base, 1.24, 0.065, 0.92 ]
+        tile : parts[ Part.rumble_strip ]
+        first : tile.frames.count + 2
+        tile.place[ lane, start, end, hand, fit, id ]
+        for [ i: i32 0, i < 3, i += 1 ]
+            # Panel centres on model Y are 3, 7 and 11 m.
+            y : (hand < 0) ? 11 - 4*i : 3 + 4*i
+            k : first + 2*(MARS_STEPS*y/PALETTE_Y)
+            p : tile.frames[ k ]
+            v : tile.frames[ k+1 ]
+            if [ lane.rolls[] ] p.w = 0
+            c : sqrt[ 1 - p.w*p.w ]
+            at : between[ start, end, y/12.0 ]
+            move : slide_x[ lane, at, hand ]
+            off : fit.x+1.08
+            off += (off - MARS_BASE)*MARS_SPREAD*glass_bend[ v.w ]
+            x : hand*(off+move)
+            dx : x*c - 0.44*p.w
+            z : p.z + x*p.w + 0.44*c + steel_rise[ x, v.w, p.w ]
+            z += slide_lift[ x, move ].x
+            q : vec3f [ p.x + v.y*dx, p.y - v.x*dx, z ]
+            if [ lane.rolls[] ]
+                f : moon_frame[ lane, at ]
+                lift : lane.profile[ at ].y
+                q = moon_point[ f, dx, z - p.z + lift ]
+            bulb : vec4f [ q.x, q.y, q.z, 0 - id - i ]
+            if [ hand < 0 ] lamps.deck_left += bulb
+            el lamps.deck_right += bulb
+
+    func shoulders [ run: PaletteRun, start: f32, end: f32,
+        slot: i32, ids: Walls ]
+        base : MARS_BASE
+        left : ids.left_deck
+        right : ids.right_deck
+        wall_l : ids.left != Part.open_edge
+        wall_r : ids.right != Part.open_edge
+        curb_l : has_curb[ wall_l, left ]
+        curb_r : has_curb[ wall_r, right ]
+        # Keep the pulse in phase across the finish line.
+        last : lane.runs[ lane.runs.count - 1 ]
+        first_id : 1 + 3*((slot + last.count) % lane.slots)
+        if [ curb_l ] curbs[ end, start, -1, first_id ]
+        if [ curb_r ] curbs[ start, end, 1, first_id ]
+        for [ j: i32 -1, j <= 1, j += 2 ]
+            side : f32 [ j ]
+            kind : (j < 0) ? left : right
+            span : edge_span[ lane, run, slot, side ]
+            width : span.y - base
+            # The edge moves out as the deck widens.
+            flare : vec4f [ span.x - span.y, span.z - span.y, 1, 0 ]
+            rim : vec4f [ span.y, 1, 0, 1 ]
+            parts[ Part.open_edge ].fit_span[ lane, start, end,
+                side, rim, 0, flare ]
+            # A negative ID marks steel beside the curb.
+            pad : (j < 0) ? curb_l : curb_r
+            near : (pad) ? 0 - first_id : 0
+            deck : f32 3.4
+            if [ kind == Part.taper ] deck *= 1.217
+            flare.z = 0
+            flare.w = 1/deck
+            dim : vec4f [ base, width/deck, -1.18, 1.25 ]
+            if [ kind == Part.plasma_channel ]
+                strip : vec4f [ base, 1.65, -1.18, 1.25 ]
+                parts[ kind ].place[ lane, start, end, side,
+                    strip, near ]
+                dim.x += 2.62
+                dim.y = (width - 2.62)/deck
+                kind = Part.basalt_deck
+            if [ kind == Part.taper ]
+                pair : vec4f [ span.y, 0 - dim.y, -1.18, 1.25 ]
+                back : vec4f [ flare.y, flare.x, 1, 0 - flare.w ]
+                parts[ kind ].fit_span[ lane, end, start, side,
+                    pair, near, back ]
+            parts[ kind ].fit_span[ lane, start, end, side,
+                dim, near, flare ]
 
     func build []
-        start : f32 0
-        for [ gap: vec2f ] in lane.hops
-            interval[ start, gap.x ]
-            start = gap.y
-        interval[ start, lane.metres ]
+        for [ run: PaletteRun ] in lane.runs
+            interval[ run ]
+        lane.segments.changed = false
+
+    func update [ target: Render ]
+        lamps.left.clear[]
+        lamps.right.clear[]
+        lamps.deck_left.clear[]
+        lamps.deck_right.clear[]
+        for [ part: MarinerPart ] in parts
+            part.stations.clear[]
+            part.frames.clear[]
+        build[]
+        target.sync_fence[]
+        for [ part: MarinerPart ] in parts
+            if [ part.model ] part.upload[]
 
     func show [ d: f32 ]
         start : lane.legs[ 0 ].metres
-        end : lane.hops[ 0 ].x
-        left : d - 1200
-        right : d + 1200
+        end : start
+        if [ lane.hops && lane.hops.count ] end = lane.hops[ 0 ].x
+        if [ lane.pluto ] end = start + lane.legs[ 1 ].metres
+        reach : (lane.pluto) ? 2400 : 1200
+        left : d - reach
+        right : d + reach
         if [ left < end && right > start ]
             left = min[ left, start - 550 ]
             right = max[ right, end + 550 ]
@@ -282,6 +544,17 @@ class MarinerKit
 
 RaceLight MarinerPaint
     mutable first : i32
+    mutable instances : i32
+    mutable picking : i32
+    mutable selected : i32
+    mutable omit : vec2f
+    mutable curb_x : f32 [ MARS_CURB ]
+    mutable bank : vec2f [ BANK_FROM, BANK_LIFT ]
+    mutable model_y : f32 [ PALETTE_Y ]
+    mutable curve : vec3f [ RAIL_X, FIELD_PULL, GLASS_PULL ]
+    mutable shoulder : vec2f [ MARS_BASE, MARS_SPREAD ]
+    mutable steel : vec4f [ PLASMA_X, EXTENSION_X,
+        EXTENSION_GRADE, EXTENSION_TILT ]
     attrib mounts : StorageBuffer [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ vec4f ] ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
@@ -291,19 +564,29 @@ RaceLight MarinerPaint
     attrib pos : VertexOutput [ type:typeid[ vec4f ] ]
     attrib normal : VertexOutput [ type:typeid[ vec4f ] ]
     attrib finish : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib curb : VertexOutput [ type:typeid[ vec4f ] ]
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
     func vertex [] -> GLSL none {
         int steps=48;
-        int stride=4+2*steps;
-        int k=(ubo.first+gl_InstanceIndex)*stride % mounts.length();
+        int stride=6+2*steps;
+        int k=(ubo.first+gl_InstanceIndex)%ubo.instances*stride;
         vec4 pivot=mounts[k+2+steps];
-        if (distance(pivot.xyz,ubo.eye.xyz)>1150.) {
+        float reach=ubo.strike.z==1.375 ? 2400. : 1150.;
+        float station=abs(mounts[k+stride-2].w);
+        bool cut=ubo.omit.x>ubo.omit.y ?
+            station>ubo.omit.x || station<ubo.omit.y :
+            station>ubo.omit.x && station<ubo.omit.y;
+        if (cut || distance(pivot.xyz,ubo.eye.xyz)>reach) {
             gl_Position=vec4(2.,2.,2.,1.);
             return;
         }
         vec4 fit=mounts[k], control=mounts[k+1];
-        float t=clamp(a_pos.y*float(steps)/12.,0.,float(steps));
+        float y=a_pos.y/ubo.model_y;
+        vec4 flare=mounts[k+stride-1];
+        float extraWidth=mix(flare.x,flare.y,step(.5,y));
+        fit.xy+=flare.zw*extraWidth*smoothstep(0.,1.,abs(2.*y-1.));
+        float t=clamp(y*float(steps),0.,float(steps));
         int i=min(steps-1,int(t));
         int j=k+2+2*i;
         float s=t-float(i);
@@ -312,19 +595,82 @@ RaceLight MarinerPaint
         vec4 axis=mix(mounts[j+1],mounts[end+1],s);
         vec3 along=normalize(axis.xyz);
         vec3 right=vec3(axis.y,-axis.x,0.);
-        vec3 side=right*axis.w+vec3(0.,0.,base.w);
-        vec3 up=vec3(0.,0.,axis.w)-right*base.w;
-        float x=(fit.x+a_pos.x*fit.y)*control.x;
+        bool rolling=mounts[k+stride-2].w<0.;
+        float roll=0.;
+        if (rolling) {
+            float arc=mounts[end].w-mounts[j].w;
+            roll=mounts[j].w+s*atan(sin(arc),cos(arc));
+            base.w=0.;
+        }
+        float c=sqrt(max(0.,1.-base.w*base.w));
+        vec3 side=right*c+vec3(0.,0.,base.w);
+        vec3 up=vec3(0.,0.,c)-right*base.w;
+        float hand=sign(control.x);
+        vec3 curve=ubo.curve;
+        float bend=max(0.,axis.w-curve.y)/(curve.z-curve.y);
+        float arc=curve.z*bend;
+        float stretch=bend*ubo.shoulder.y;
+        float x=(fit.x+a_pos.x*fit.y)*hand;
+        vec3 shift=mounts[k+stride-2].xyz;
+        float edge=y<.5 ? shift.x : shift.z;
+        float mixX=2.*smoothstep(0.,1.,abs(clamp(y,0.,1.)-.5));
+        float slide=mix(shift.y,edge,mixX);
+        slide-=max(0.,slide)*bend;
+        float inner=ubo.shoulder.x;
+        float reachX=clamp((abs(x)-inner)/(ubo.curb_x-.44-inner),0.,1.);
+        x+=(x-hand*inner)*stretch+hand*slide*reachX;
         float z=fit.z+a_pos.z*fit.w;
-        pos=vec4(base.xyz+x*side+z*up,x);
-        vec3 n=a_normal/vec3(control.y,control.w,fit.w);
+        pos=vec4(base.xyz+x*side+z*up,x-hand*slide);
+        float u=x/curve.x, rim=clamp(u,-1.,1.);
+        float rise=(axis.w-arc)*rim*rim*rim;
+        pos.z+=rise*rim+arc*u*u;
+        float slope=(2.*arc*u+(abs(u)<1. ? 4.*rise : 0.))/curve.x;
+        vec4 steel=ubo.steel;
+        float span=max(0.,abs(x)-steel.x);
+        float run=min(span,steel.y-steel.x);
+        float g=steel.z+sign(x)*base.w;
+        float extra=steel.w*(c*c+g*g)/(c-steel.w*g);
+        float grade=extra*(arc/curve.z)*run/(steel.y-steel.x);
+        pos.z+=grade*(span-.5*run);
+        slope+=sign(x)*grade;
+        if (slide>ubo.bank.x) {
+            float width=curve.x+slide-inner;
+            float t=max(0.,abs(x)-inner)/width;
+            float h=ubo.bank.y*(slide-ubo.bank.x)*t;
+            pos.z+=h*t;
+            slope+=sign(x)*2.*h/width;
+        }
+        vec3 n=a_normal/vec3(hand*fit.y*(1.+stretch),control.w,fit.w);
+        n.x=(n.x-slope*c*n.z)/(1.+slope*base.w);
+        if (rolling) {
+            float v=cos(roll), w=sin(roll);
+            vec3 vertical=normalize(cross(right,along));
+            side=normalize(right)*v+vertical*w;
+            up=vertical*v-normalize(right)*w;
+            pos.xyz=base.xyz+x*side+(pos.z-base.z)*up;
+        }
         normal=vec4(normalize(side*n.x+along*n.y+up*n.z),
             a_pos.y*control.w);
         finish=vec4(a_uv.x,control.z,z,a_uv.y);
+        curb=vec4(0.,control.x,ubo.model_y*abs(control.w)/3.,0.);
+        curb.w=ubo.curb_x+(ubo.curb_x-inner)*stretch;
+        if (control.y!=0.) {
+            if (control.w<0.) y=1.-y;
+            float centre=hand<0. ? .25 : .75;
+            curb.x=abs(control.y)+3.*y-centre;
+            if (control.y>0. && a_uv.x==1.) finish.x=-round(curb.x);
+        }
+        if (a_uv.x==10.) curb.x=float(k/stride);
         gl_Position=ubo.proj*ubo.view*vec4(pos.xyz,1.);
     }
 
     func fragment [] -> GLSL none {
+        if (ubo.picking!=0) {
+            int id=int(round(abs(curb.y)))*2-(curb.y<0. ? 1 : 0);
+            int lo=id&255;
+            fragColor=vec4(lo,255 - lo,128+(id>>8),255)/255.;
+            return;
+        }
         vec3 v=normalize(ubo.eye.xyz-pos.xyz);
         vec3 n=normalize(normal.xyz);
         if (dot(n,v)<0.) n=-n;
@@ -348,10 +694,11 @@ RaceLight MarinerPaint
         sky+=vec3(.348,.183,.089)*max(n.x,0.);
         float base=.51+.49*smoothstep(-.35,.8,finish.z);
         light=mix(light,sky,roof)*base;
-        int mat=int(finish.x+.5);
+        // Negative values hold red curb light IDs.
+        float strip=max(0.,-round(finish.x));
+        int mat=strip>0. ? 8 : int(finish.x+.5);
         vec3 paint=vec3(.84,.79,.74);
         float spec=.47;
-        if (mat==1) paint=vec3(.676,.093,.017);
         if (mat==2) paint=vec3(.21,.22,.26);
         if (mat==3) paint=vec3(.65,.66,.69);
         if (mat==4) {
@@ -360,7 +707,8 @@ RaceLight MarinerPaint
         }
         if (mat==5) paint=vec3(.925,.192,.014);
         if (mat==6) paint=vec3(.36,.136,.049);
-        if (mat==14) paint=vec3(.713,.271,.026);
+        if (mat==14) paint=vec3(.26,.09,.48);
+        paint*=.3;
         if (mat==3 || mat==5 || mat==6) spec=1.17;
         vec3 gloss=vec3(1.,.674,.414)*high*1.73;
         gloss+=vec3(.425,.33,.301)*rim;
@@ -375,6 +723,7 @@ RaceLight MarinerPaint
         c+=bounce*falloff*(1.-.5*ao)*spec;
         float across=abs(n.z)>.6 ? pos.w : finish.z;
         vec2 uv=vec2(across,normal.w);
+        float mask=0.;
         if (mat==0 || mat==2 || mat==3 || mat==5 || mat==6) {
             vec4 steel=brushed(pos.xyz,uv*vec2(1.15,.5),
                 vec2(0.,mat),0.,n);
@@ -383,27 +732,41 @@ RaceLight MarinerPaint
             c-=hot*hot/(hot+.28);
             float lines=filtered_noise(uv*vec2(28.,1.8))-.5;
             c*=1.+.14*lines+.32*steel.a;
-        } else if (mat==1 || mat==8) {
-            vec2 film=arrow_film(uv.yx/3.,pos.xyz,v,n);
-            if (mat==8) {
-                float pulse=sign_glow(0.);
-                c=vec3(.53,.006,.003)+vec3(.3,.015,.007)*pulse;
-                c+=.15*gloss;
-            } else {
-                c+=paint*light*shade;
+            if (ubo.strike.z==1.375) {
+                float rim=pow(max(0.,1.-abs(dot(n,v))),3.);
+                float frost=smoothstep(.29,.71,grit+.18*lines);
+                c*=vec3(.56,.72,.94);
+                c+=vec3(.155,.21,.34)*rim*shade*(.46+.54*frost);
             }
-            c+=vec3(.079,.01,.005)*film.x;
-            c*=film.y;
-            float hot=max(0.,c.r-.86);
-            c.r-=hot*hot/(hot+.14);
+        } else if (mat==1 || mat==8 || mat==10) {
+            bool cyan=mat==10;
+            vec2 film=arrow_film(uv.yx/3.,pos.xyz,v,n);
+            float pulse=sign_glow(cyan ? round(curb.x) : strip);
+            float exposed=1.-smoothstep(.06,.72,ao);
+            mask=.22*pulse*exposed;
+            vec3 tint=cyan ? vec3(.004,.19,.27) : vec3(.48,.006,.003);
+            vec3 beam=cyan ? vec3(.01,.46,.52) : vec3(.21,.015,.007);
+            vec3 flash=cyan ? vec3(.008,.07,.079) : vec3(.079,.01,.005);
+            c=tint+beam*pulse+.15*gloss;
+            c*=.14+.86*exposed;
+            c=(c+flash*film.x)*film.y;
+            vec3 hot=max(vec3(0.),c-.86);
+            c-=hot*hot/(hot+.14);
         } else {
             float rough=.821+.18*wear+.13*grit-.35*chip;
             c+=paint*light*rough*shade;
         }
+        if (curb.x>0. && mat<=6 && mat!=1) {
+            float id=round(curb.x);
+            float x=abs(pos.w)-curb.w;
+            float y=curb.z*max(0.,abs(curb.x-id)-.232);
+            vec3 d=vec3(x-clamp(x,-.4,2.55),y,finish.z-.4);
+            float spill=sign_glow(id)*exp(-1.32*dot(d,d));
+            c+=vec3(.58,.029,.012)*spill*(.42+.58*shade);
+        }
         if (mat==7) c=vec3(1.41,2.,2.91);
         if (mat==9) c=vec3(5.82,3.43,2.94);
-        if (mat==10) c=vec3(.061,2.149,3.72);
-        if (mat==11) c=vec3(3.65,1.986,.086);
+        if (mat==11) c=1.25*item_hue(6.)+.14;
         if (mat==12) c=vec3(1.576,.093,3.156);
         if (mat==13) {
             float alpha=.19+.51*fres;
@@ -412,69 +775,246 @@ RaceLight MarinerPaint
             return;
         }
         c=car_light(pos.xyz,c);
-        fragColor=vec4(dust(c,pos.xyz,roof)+.22*paper(),1.);
+        vec4 air=mars_fog(pos.xyz,roof);
+        c=mix(c,air.rgb,air.a)+.22*paper();
+        if (ubo.selected!=0 && abs(int(round(curb.y)))==ubo.selected)
+            c=mix(c,vec3(.35,.86,1.),.08);
+        fragColor=vec4(c,1.-mask*(1.-air.a));
     }
 
-func check_mariner [ lane: RaceLine ] -> bool
+func check_piece [ kit: MarinerKit, seen: vec i32,
+    kind: Part, d: f32, hand: i32 ] -> bool
+    part : kit.parts[ kind ]
+    i : seen[ kind ]
+    if [ i >= part.stations.count ] return false
+    control : part.frames[ i*MARS_FRAME+1 ]
+    if [ kind == Part.open_edge ]
+        fit : part.frames[ i*MARS_FRAME ]
+        width : (open_side[ kit.lane, d, hand ]) ? kit.lane.edge_x
+            : MARS_EDGE
+        if [ fit.x != width || fit.y != 1 || fit.z || fit.w != 1
+            || control.y || control.w <= 0 ] return false
+        count : part.stations.count
+        if [ count != 2*kit.lane.slots ] return false
+        prev : (i + count - 2) % count
+        last : part.frames[ prev*MARS_FRAME ]
+        tail : part.frames[ (prev+1)*MARS_FRAME - 1 ]
+        tip : part.frames[ (i+1)*MARS_FRAME - 1 ]
+        if [ tip.z != 1 || tip.w ] return false
+        if [ abs[ fit.x + tip.x - last.x - tail.y ] > 0.001 ]
+            log 'Steel edges do not meet along X near track Y {d} m'
+            return false
+    seen[ kind ] = i+1
+    return abs[ part.stations[ i ] - d ] < 0.01
+        && hand*control.x == wall_row[ kit.lane, d ] + 1
+
+func check_rows [ road: Course, kit: MarinerKit ] -> bool
+    lane : road.track
+    seen : vec i32 [ kit.parts.count ]
+    fixtures : i32 0
+    jumps : i32 0
+    for [ gap: vec2f ] in lane.hops
+        jumps += 1
+        if [ wall_row[ lane, (gap.x+gap.y)*0.5 ] >= 0 ] return false
+    for [ run: PaletteRun ] in lane.runs
+        length : run.end - run.start
+        target : PALETTE_Y*PALETTE_STRETCH
+        if [ abs[ length/target - run.count ] > 0.5 ] return false
+        step : length/run.count
+        for [ i: i32 0, i < run.count, i += 1 ]
+            d : run.start + (i+0.5)*step
+            row : palette_row[ lane, run.first+i ]
+            if [ wall_row[ lane, d - step*0.5 + 0.01 ] != row
+                || wall_row[ lane, d + step*0.5 - 0.01 ] != row ]
+                return false
+            pair : lane.segments.walls[ row ]
+            axis : road.tangent[ d ]
+            yaw : atan2[ axis.x, axis.y ]
+            c : cos[ road_bank[ lane, d ] ]
+            for [ j: i32 -1, j <= 1, j += 2 ]
+                kind : (j < 0) ? pair.left : pair.right
+                wall : kind != Part.open_edge
+                if [ open_side[ lane, d, j ] == wall ] return false
+                if [ !check_piece[ kit, seen, Part.open_edge, d, j ] ]
+                    return false
+                if [ wall ]
+                    fixtures += 5
+                    if [ !check_piece[ kit, seen, kind, d, j ] ]
+                        return false
+                deck : (j < 0) ? pair.left_deck : pair.right_deck
+                if [ !check_piece[ kit, seen, deck, d, j ] ]
+                    return false
+                if [ deck == Part.taper || deck == Part.plasma_channel ]
+                    extra : (deck == Part.taper) ? deck
+                        : Part.basalt_deck
+                    if [ !check_piece[ kit, seen, extra, d, j ] ]
+                        return false
+                pad : has_curb[ wall, deck ]
+                x : steel_x[ lane, d, j, MARS_CURB ] + 1.25
+                touch : road.shoulder_share[ d, j*x*c, yaw, true ]
+                if [ (touch > 0) != pad ] return false
+                if [ pad && !check_piece[ kit, seen,
+                    Part.rumble_strip, d, j ] ] return false
+    for [ i: i32 0, i <= Part.mirrored_pair, i += 1 ]
+        if [ seen[ i ] != kit.parts[ i ].stations.count ] return false
+    if [ kit.lamps.left.count + kit.lamps.right.count != fixtures ]
+        return false
+    log 'Checked {lane.slots} segments against {lane.segments.walls.count} rows in {lane.segments.name}, skipping {jumps} jumps'
+    return true
+
+func check_mariner [ road: Course ] -> bool
+    lane : road.track
     start : Au.epoch_micros[]
     kit : MarinerKit [ lane: lane, lamps: TrackLamps [] ]
     kit.build[]
+    if [ !check_rows[ road, kit ] ] return false
     mounted : i32 0
     walls : i32 0
-    curb_run : f32 0
-    for [ i: i32 0, i < MARS_PARTS, i += 1 ]
+    left : i32 0
+    right : i32 0
+    for [ i: i32 0, i < kit.parts.count, i += 1 ]
+        name : part_name[ i ]
         f : kit.parts[ i ]
         count : f.stations.count
         mounted += count
         if [ f.frames.count != count*MARS_FRAME ]
-            log 'Incomplete Mars frame at part {i}'
+            log 'Incomplete Mars frame at part {name}'
             return false
-        if [ i == WALL_NUMBER && count != 1 ]
-            log 'Mars has {count} numbered walls'
-            return false
-        if [ !count && i != FORK_NOSE && i != RIM_NUMBER ]
-            log 'Missing Mars part at index {i}'
+        if [ i == Part.wall_number ]
+            first : lane.segments.walls[ palette_row[ lane, 0 ] ]
+            if [ count != ((first.left == Part.strata_wall) ? 1 : 0) ]
+                return false
+        if [ i == Part.dust_glass
+            && count != kit.parts[ Part.dust_screen ].stations.count ]
             return false
         for [ j: i32 0, j < count, j += 1 ]
             d : f.stations[ j ]
             if [ j > 0 && d < f.stations[ j - 1 ] ]
-                log 'Part {i} goes backwards at track Y {d} m'
+                log 'Part {name} goes backwards at track Y {d} m'
                 return false
-            metres : abs[ f.frames[ j*MARS_FRAME+1 ].w ]*12
-            want : (i < BASALT || i >= WALL_NUMBER)
-                ? MARS_WALL : MARS_SHOULDER
-            if [ i == RUMBLE_BLOCK ] want = MARS_SHOULDER
-            region : mars_span[ lane, d ]
-            length : region.y - region.x
-            if [ length <= 0 ] return false
-            fit : length/round[ length/want ]
-            if [ i == RUMBLE_BLOCK ]
-                fit *= 0.5
-                curb_run += metres
-            el [ i < BASALT ]
-                side : f.frames[ j*MARS_FRAME+1 ].x
-                if [ mars_open[ lane, d, side ] ] return false
+            control : f.frames[ j*MARS_FRAME+1 ]
+            metres : abs[ control.w ]*PALETTE_Y
+            region : palette_run[ lane, d ]
+            if [ !region.count ] return false
+            fit : (region.end - region.start)/region.count
+            if [ i == Part.rumble_strip ]
+                if [ control.y < 1 || control.x*control.w < 0 ]
+                    return false
+                if [ !curb_at[ lane, d, control.x ] ] return false
+                bulbs : kit.lamps.deck_left
+                next : left
+                if [ control.x < 0 ] left += 3
+                el
+                    bulbs = kit.lamps.deck_right
+                    next = right
+                    right += 3
+                if [ next+3 > bulbs.count ] return false
+                for [ k: i32 0, k < 3, k += 1 ]
+                    if [ bulbs[ next+k ].w != 0 - control.y - k ]
+                        return false
+            el [ i < Part.basalt_deck && i != Part.open_edge ]
+                if [ control.w <= 0 ]
+                    log 'Mars wall {name} faces backwards at track Y {d} m'
+                    return false
+                side : (control.x < 0) ? -1.0 : 1.0
+                if [ open_side[ lane, d, side ] ] return false
                 walls += 1
             if [ abs[ metres - fit ] > 0.01 ]
-                log 'Mars part {i} at Y {d} m spans {metres} m instead of {fit} m'
+                log 'Mars part {name} at Y {d} m spans {metres} m instead of {fit} m'
                 return false
             if [ lane.gap_at[ d ]
                 || lane.gap_at[ d - metres*0.5 + 0.01 ]
                 || lane.gap_at[ d + metres*0.5 - 0.01 ] ]
-                log 'Mars part {i} at Y {d} m crosses an opening'
+                log 'Mars part {name} at Y {d} m crosses an opening'
                 return false
         for [ idx: u32 ] in f.mesh.indices
             if [ idx*8 >= f.mesh.vertices.count ] return false
-    run : lane.metres
-    for [ cut: vec2f ] in lane.hops
-        run -= cut.y - cut.x
-    share : curb_run/(2*run)
-    log 'Grooved curbs cover {100*share}% of both Mars road edges'
-    if [ share < 0.94 || share >= 1 ] return false
+    if [ !left || !right || kit.lamps.deck_left.count != left
+        || kit.lamps.deck_right.count != right ] return false
+    log 'Mars rumble pads beside walls, {left} on the left and {right} on the right'
     elapsed : Au.epoch_micros[] - start
     log 'Mounted {mounted} Mars pieces, elapsed {elapsed} microseconds'
     return kit.lamps.left.count + kit.lamps.right.count == 5*walls
 
+expect func t_pluto_rumbles [] -> bool
+    road : Course [ pluto: true ]
+    lane : road.track
+    pair : lane.segments.walls[ 1 ]
+    pair.left = Part.turn_marker
+    pair.right = Part.strata_wall
+    pair.left_x = SLIDE_IN
+    pair.right_x = SLIDE_OUT
+    lane.segments.walls[ 1 ] = pair
+    kit : MarinerKit [ lane: lane, lamps: TrackLamps [] ]
+    kit.build[]
+    if [ !check_rows[ road, kit ] ] return false
+    game : europaplay [ road: road ]
+    for [ part: i32 0, part < Part.rumble_strip, part += 1 ]
+        wall : kit.parts[ part ]
+        for [ i: i32 0, i < wall.stations.count, i += 1 ]
+            base : wall.frames[ i*MARS_FRAME ].x
+            if [ abs[ base - RAIL_X - 0.04 ] > 0.001 ]
+                return false
+            side : (wall.frames[ i*MARS_FRAME+1 ].x < 0) ? -1 : 1
+            d : wall.stations[ i ]
+            game.distance = d
+            c : cos[ road_bank[ lane, d ] ]
+            curb : steel_x[ lane, d, side, MARS_CURB ]
+            rail : rail_x[ lane, d, side ]
+            for [ x: f32 ] in vec f32 [] [ curb, rail - 1 ]
+                game.offset = side*x*c
+                game.height_m = game.support[]
+                game.place[]
+                game.barrier[ road.tangent[ d ], game.offset ]
+                if [ game.touching != (x > curb) ] return false
+    pads : kit.parts[ Part.rumble_strip ]
+    left : i32 0
+    right : i32 0
+    for [ i: i32 0, i < pads.stations.count, i += 1 ]
+        k : i*MARS_FRAME
+        d : pads.stations[ i ]
+        control : pads.frames[ k+1 ]
+        half : abs[ control.w ]*PALETTE_Y*0.5
+        side : (control.x < 0) ? -1 : 1
+        if [ side < 0 ] left += 3
+        el right += 3
+        if [ abs[ control.x ] != wall_row[ lane, d ] + 1
+            || control.x*control.w <= 0
+            || pads.frames[ k ].x != MARS_CURB ]
+            return false
+        if [ open_side[ lane, d - half + 0.01, side ]
+            || open_side[ lane, d, side ]
+            || open_side[ lane, d + half - 0.01, side ] ] return false
+        axis : road.tangent[ d ]
+        yaw : atan2[ axis.x, axis.y ]
+        curb : steel_x[ lane, d, side, MARS_CURB ]
+        x : side*(curb + 1.25)*cos[ road_bank[ lane, d ] ]
+        if [ road.shoulder_share[ d, x, yaw, true ] < 0.86 ]
+            return false
+        if [ road.shoulder_share[ d, side*PLASMA_X, yaw, true ] ]
+            return false
+    log 'Pluto rumble pads beside walls, {left} on the left and {right} on the right'
+    for [ kind: Part ] in vec Part [] [ Part.dust_screen,
+        Part.strata_wall, Part.turn_marker ]
+        name : part_name[ kind ]
+        walls : kit.parts[ kind ].stations
+        if [ walls.count ]
+            log 'Pluto {name}, {walls.count} sections starting near track Y {walls[ 0 ]} m'
+    if [ !left || !right || kit.lamps.deck_left.count != left
+        || kit.lamps.deck_right.count != right ] return false
+    for [ part: i32 [ Part.basalt_deck ],
+        part <= Part.mirrored_pair, part += 1 ]
+        steel : kit.parts[ part ]
+        for [ i: i32 0, i < steel.stations.count, i += 1 ]
+            control : steel.frames[ i*MARS_FRAME+1 ]
+            d : steel.stations[ i ]
+            side : (control.x < 0) ? -1 : 1
+            if [ !open_side[ lane, d, side ] ] continue
+            if [ control.y != 0 ] return false
+            if [ road.shoulder_share[ d, side*19, 0, true ] ]
+                return false
+    return true
+
 expect func t_mariner_parts [] -> bool
-    return check_mariner[ mars_lane[] ]
+    return check_mariner[ Course [ mars: true ] ]
 

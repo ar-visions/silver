@@ -1,92 +1,5 @@
 extend europaplay
 
-func io_routes [] -> vec CanyonSpline
-    grid : vec3f [ 0, -540, 0 ]
-    split : vec3f [ 0, 60, 0 ]
-    join : vec3f [ 0, 1290, 3 ]
-    lead : CanyonSpline []
-    lead.begin[ grid ]
-    lead.arc[ vec3f [ 0, -514, 0 ], vec3f [ 0, -488, 0 ],
-        vec3f [ 0, -462, 0 ] ]
-    lead.arc[ vec3f [ 0, -400, 0 ], vec3f [ 50, -350, 0 ],
-        vec3f [ 112, -350, 0 ] ]
-    lead.arc[ vec3f [ 160, -350, 0 ], vec3f [ 199, -389, 0 ],
-        vec3f [ 199, -437, 0 ] ]
-    lead.arc[ vec3f [ 199, -496, 0 ], vec3f [ 246, -543, 0 ],
-        vec3f [ 305, -543, 0 ] ]
-    lead.arc[ vec3f [ 364, -543, 0 ], vec3f [ 411, -496, 0 ],
-        vec3f [ 411, -437, 0 ] ]
-    lead.arc[ vec3f [ 411, -329, 0 ], vec3f [ 475, -291, 0 ],
-        vec3f [ 555, -291, 0 ] ]
-    lead.arc[ vec3f [ 588, -291, 0 ], vec3f [ 621, -291, 0 ],
-        vec3f [ 654, -291, 0 ] ]
-    lead.arc[ vec3f [ 708, -291, 0 ], vec3f [ 752, -247, 0 ],
-        vec3f [ 752, -193, 0 ] ]
-    lead.arc[ vec3f [ 752, -139, 0 ], vec3f [ 708, -95, 0 ],
-        vec3f [ 654, -95, 0 ] ]
-    lead.arc[ vec3f [ 609, -95, 0 ], vec3f [ 571, -95, 0 ],
-        vec3f [ 536, -95, 0 ] ]
-    lead.arc[ vec3f [ 485, -95, 0 ], vec3f [ 444, -54, 0 ],
-        vec3f [ 444, -3, 0 ] ]
-    lead.arc[ vec3f [ 444, 60, 0 ], vec3f [ 496, 100, 0 ],
-        vec3f [ 553, 108, 0 ] ]
-    lead.arc[ vec3f [ 622, 118, 0 ], vec3f [ 656, 146, 0 ],
-        vec3f [ 656, 203, 0 ] ]
-    lead.arc[ vec3f [ 656, 256, 0 ], vec3f [ 612, 299, 0 ],
-        vec3f [ 554, 299, 0 ] ]
-    lead.arc[ vec3f [ 422, 299, 0 ], vec3f [ 312, 268, 0 ],
-        vec3f [ 312, 114, 0 ] ]
-    lead.arc[ vec3f [ 312, -43, 0 ], vec3f [ 260, -139, 0 ],
-        vec3f [ 118, -139, 0 ] ]
-    lead.arc[ vec3f [ 53, -139, 0 ], vec3f [ 0, -86, 0 ],
-        vec3f [ 0, -21, 0 ] ]
-    lead.arc[ vec3f [ 0, 6, 0 ], vec3f [ 0, 33, 0 ], split ]
-
-    rim : CanyonSpline []
-    rim.begin[ split ]
-    rim.arc[ vec3f [ 0, 115, 0 ], vec3f [ -184, 202, 20 ],
-        vec3f [ -184, 362, 20 ] ]
-    rim.arc[ vec3f [ -184, 490, 20 ], vec3f [ -96, 528, 7 ],
-        vec3f [ -96, 657, 7 ] ]
-    rim.arc[ vec3f [ -96, 815, 7 ], vec3f [ -212, 855, 23 ],
-        vec3f [ -212, 990, 23 ] ]
-    rim.arc[ vec3f [ -212, 1125, 23 ], vec3f [ 0, 1232, 3 ], join ]
-
-    lip : CanyonSpline [ lower: true ]
-    lip.begin[ split ]
-    lip.arc[ vec3f [ 0, 115, 0 ], vec3f [ 150, 205, 6 ],
-        vec3f [ 150, 352, 6 ] ]
-    fall : CanyonSpline [ flight: true ]
-    fall.begin[ lip.last ]
-    fall.arc[ vec3f [ 150, 398, 6 ], vec3f [ 150, 448, -14 ],
-        vec3f [ 150, 494, -14 ] ]
-    tube : CanyonSpline []
-    tube.begin[ fall.last ]
-    tube.arc[ vec3f [ 150, 620, -14 ], vec3f [ 53, 694, -22 ],
-        vec3f [ 53, 812, -22 ] ]
-    tube.arc[ vec3f [ 53, 914, -22 ], vec3f [ 154, 955, -17 ],
-        vec3f [ 154, 1040, -17 ] ]
-    tube.arc[ vec3f [ 154, 1150, -17 ], vec3f [ 0, 1232, 3 ], join ]
-
-    back : CanyonSpline []
-    back.begin[ join ]
-    back.arc[ vec3f [ 0, 1450, 3 ], vec3f [ -140, 1580, 0 ],
-        vec3f [ -300, 1580, 0 ] ]
-    back.arc[ vec3f [ -460, 1580, 0 ], vec3f [ -605, 1450, -12 ],
-        vec3f [ -605, 1290, -12 ] ]
-    back.arc[ vec3f [ -605, 1110, -12 ], vec3f [ -814, 1060, 12 ],
-        vec3f [ -814, 879, 12 ] ]
-    back.arc[ vec3f [ -814, 671, 12 ], vec3f [ -531, 611, 4 ],
-        vec3f [ -531, 403, 4 ] ]
-    back.arc[ vec3f [ -531, 191, 4 ], vec3f [ -800, 134, 19 ],
-        vec3f [ -800, -105, 19 ] ]
-    back.arc[ vec3f [ -800, -354, 19 ], vec3f [ -596, -381, 2 ],
-        vec3f [ -596, -548, 2 ] ]
-    back.arc[ vec3f [ -596, -708, 2 ], vec3f [ -468, -836, 10 ],
-        vec3f [ -301, -836, 10 ] ]
-    back.arc[ vec3f [ -134, -836, 10 ], vec3f [ 0, -700, 0 ], grid ]
-    return vec CanyonSpline [] [ lead, rim, lip, fall, tube, back ]
-
 func io_items [ net: Canyon ] -> vec TrackItem
     items : vec TrackItem []
     low : net.cave
@@ -137,33 +50,8 @@ func io_items [ net: Canyon ] -> vec TrackItem
     return items
 
 # World XYZ vent positions and eruption heights in metres.
-func io_vents [] -> vec vec4f
-    return vec vec4f [] [
-        vec4f [ 111, -243, 43, 67 ],
-        vec4f [ 304, -428, 42, 63 ],
-        vec4f [ 335, -707, 76, 119 ],
-        vec4f [ 664, -458, 65, 107 ],
-        vec4f [ 861, -66, 46, 82 ],
-        vec4f [ 572, 5, 38, 51 ],
-        vec4f [ 852, 332, 72, 110 ],
-        vec4f [ 507, 521, 69, 104 ],
-        vec4f [ -116, -67, 39, 71 ],
-        vec4f [ 8, 314, 54, 95 ],
-        vec4f [ -305, 525, 65, 98 ],
-        vec4f [ -224, 739, 42, 52 ],
-        vec4f [ 247, 765, 57, 75 ],
-        vec4f [ -20, 1075, 65, 89 ],
-        vec4f [ -344, 1320, 64, 112 ],
-        vec4f [ -731, 1384, 46, 72 ],
-        vec4f [ -922, 948, 58, 78 ],
-        vec4f [ -590, 860, 51, 91 ],
-        vec4f [ -688, 384, 63, 96 ],
-        vec4f [ -401, 273, 68, 94 ],
-        vec4f [ -936, -102, 48, 77 ],
-        vec4f [ -607, -93, 51, 72 ],
-        vec4f [ -721, -535, 35, 55 ],
-        vec4f [ -295, -503, 62, 112 ],
-        vec4f [ -320, -946, 41, 62 ] ]
+func vent_of [ item: Landform ] -> vec4f
+    return vec4f [ item.site.x, item.site.y, item.height, item.wide ]
 
 func basalt [ x: f32, y: f32 ] -> f32
     u : ease_in[ x - floor[ x ] ]
@@ -207,8 +95,10 @@ func io_outcrops [ mesh: IceMesh, base: i32, vent: vec4f, seed: f32 ]
             p.z -= 0.44*size
             io_boulder[ mesh, p, size, grain ]
 
-func io_cones [ mesh: IceMesh ]
-    for [ vent: vec4f ] in io_vents[]
+func io_cones [ mesh: IceMesh, terrain: Terrain ]
+    terrain.begin[]
+    for [ part: Landform ] in terrain.items
+        vent : vent_of[ part ]
         seed : 23*chip[ vent.x + 0.72*vent.y ]
         domes : io_spurs[ seed ]
         base : i32 [ mesh.vertices.count/mesh.stride ]
@@ -254,12 +144,14 @@ func io_cones [ mesh: IceMesh ]
                 if [ row && i ]
                     mesh.ice_quad[ k - 130, k - 1, k, k - 129 ]
         io_outcrops[ mesh, base, vent, seed ]
+        terrain.place[ mesh, base*mesh.stride ]
 
 # The boxes bound each march, including drifting ash.
-func io_boxes [] -> GltfModel
+func ash_boxes [ terrain: Terrain ] -> IceMesh
     mesh : IceMesh [ stride: 8 ]
-    for [ vent: vec4f ] in io_vents[]
-        base : vec3f [ vent.x, vent.y, vent.z ]
+    for [ part: Landform ] in terrain.items
+        vent : vent_of[ part ]
+        base : shifted[ vec3f [ vent.x, vent.y, vent.z ], part.shift ]
         seed : chip[ vent.x ]
         for [ i: i32 0, i < 8, i += 1 ]
             x : (i & 1) ? 2.8 : -0.8
@@ -276,7 +168,10 @@ func io_boxes [] -> GltfModel
         mesh.quad[ k+2, k+3, k+7, k+6 ]
         mesh.quad[ k, k+2, k+6, k+4 ]
         mesh.quad[ k+1, k+5, k+7, k+3 ]
-    return mesh.model[ 'io-plumes' ]
+    return mesh
+
+func io_boxes [ terrain: Terrain ] -> GltfModel
+    return ash_boxes[ terrain ].model[ 'io-plumes' ]
 
 func io_vault [ lane: RaceLine ] -> GltfModel
     mesh : IceMesh []
@@ -305,7 +200,8 @@ expect func t_io_vents [] -> bool
     if [ !coil_track[] ] return true
     net : Canyon [ io: true ]
     clearance : f32 1000
-    for [ vent: vec4f ] in io_vents[]
+    for [ part: Landform ] in net.cave.segments.terrain.items
+        vent : vent_of[ part ]
         for [ lane: RaceLine ] in vec RaceLine [] [ net.cave, net.rim ]
             for [ d: f32 0, d < lane.metres, d += 2 ]
                 p : lane.point[ d ]
@@ -389,13 +285,6 @@ expect func t_io_turns [] -> bool
 LAVA_X : f32 [ SHELF_X ]
 LAVA_Z : f32 [ 0.09 ]
 
-# Track Y in metres from the grid to each pair of lips.
-func io_hops [] -> vec vec2f
-    return vec vec2f [] [
-        vec2f [ 380, 402 ], vec2f [ 713, 737 ],
-        vec2f [ 1394, 1424 ], vec2f [ 1785, 1809 ],
-        vec2f [ 2102, 2130 ], vec2f [ 3010, 3034 ] ]
-
 expect func t_io_hops [] -> bool
     road : Course [ io: true ]
     for [ lane: RaceLine ] in vec RaceLine [] [
@@ -421,20 +310,33 @@ expect func t_io_hops [] -> bool
                     return false
     return true
 
-func hop_point [ lane: RaceLine, d: f32, x: f32, z: f32 ] -> vec3f
-    if [ lane.moon ] return moon_point[ moon_frame[ lane, d ], x, z ]
-    frame : lane.profile[ d ]
+func lip_width [ lane: RaceLine ] -> f32
+    return (lane.mariner[]) ? RAIL_X+2.9 : RAIL_X
+
+func lip_rim [ lane: RaceLine ] -> f32
+    return (lane.mariner[]) ? 0.235 : 0.13
+
+func lip_base [ lane: RaceLine, top: f32 ] -> f32
+    return (lane.moon || lane.mariner[]) ? top - 3.125 : -0.4
+
+func hop_rise [ lane: RaceLine, d: f32, x: f32, frame: vec4f ] -> f32
     rise : plasma_rise[ x, field_pull[ lane, d ], frame ]
-    top : frame.y + x*sin[ frame.x ] + rise + z
+    return frame.y + x*sin[ frame.x ] + rise
+
+func hop_point [ lane: RaceLine, d: f32, x: f32, z: f32 ] -> vec3f
+    frame : lane.profile[ d ]
+    top : hop_rise[ lane, d, x, frame ] + z
+    if [ lane.rolls[] ]
+        return moon_point[ moon_frame[ lane, d ], x, top ]
     return across[ lane.point[ d ], lane.floor_direction[ d ],
         x*cos[ frame.x ], top ]
 
 func hop_lip [ mesh: IceMesh, lane: RaceLine, d: f32, side: f32 ]
     face : vec3f [ 1, side, 0 ]
     band : vec3f [ 2, side, 0 ]
-    width : (lane.mars) ? RAIL_X+2.9 : RAIL_X
-    rim : (lane.mars) ? 0.235 : 0.13
-    depth : (lane.mars) ? 2.1 : 0.96
+    width : lip_width[ lane ]
+    rim : lip_rim[ lane ]
+    depth : (lane.mariner[]) ? 2.1 : 0.96
     for [ i: i32 0, i <= 56, i += 1 ]
         x : width*(i/28.0 - 1)
         top : hop_point[ lane, d, x, rim ]
@@ -442,7 +344,7 @@ func hop_lip [ mesh: IceMesh, lane: RaceLine, d: f32, side: f32 ]
         k : mesh.ice[ top, x, 0, band ]
         mesh.ice[ back, x, 1, band ]
         mesh.ice[ top, x, 0, face ]
-        base : (lane.moon || lane.mars) ? top.z - 3.125 : -0.4
+        base : lip_base[ lane, top.z ]
         mesh.ice[ vec3f [ top.x, top.y, base ], x, top.z - base, face ]
         if [ i ]
             mesh.quad[ k - 4, k, k+1, k - 3 ]
@@ -467,7 +369,7 @@ func hop_lip [ mesh: IceMesh, lane: RaceLine, d: f32, side: f32 ]
                     mesh.quad[ k - j, k - 2, k - 1, k ]
 
 func hop_marks [ mesh: IceMesh, lane: RaceLine, lip: f32, side: f32 ]
-    z : (lane.mars) ? 0.183 : 0.12
+    z : (lane.mariner[]) ? 0.183 : 0.12
     for [ row: i32 0, row < 4, row += 1 ]
         for [ i: i32 -20, i <= 20, i += 1 ]
             x : i*0.32
@@ -483,8 +385,9 @@ func hop_mesh [ lane: RaceLine ] -> GltfModel
     for [ cut: vec2f ] in lane.hops
         hop_lip[ mesh, lane, cut.x, 1 ]
         hop_lip[ mesh, lane, cut.y, -1 ]
-        hop_marks[ mesh, lane, cut.x, 1 ]
-        if [ lane.mars ]
+        if [ !lane.mariner[] || mars_step[ cut ] ]
+            hop_marks[ mesh, lane, cut.x, 1 ]
+        if [ lane.mariner[] ]
             mars_terminal[ mesh, lane, cut.x, 1 ]
             mars_terminal[ mesh, lane, cut.y, -1 ]
             continue
@@ -530,16 +433,18 @@ expect func t_io_lava [] -> bool
                 game.laps = 1
                 game.gate = floor[ 4*game.lap_fraction[] ]
                 game.place[]
-                if [ run != 0 && run != 4 ]
-                    # Line up with the landing before takeoff.
-                    reach : game.distance + game.speed*0.8
-                    at : max[ cut.y + 8, reach ]
-                    end : lane.point[ at ]
-                    dx : end.x - game.world_x
-                    dy : end.y - game.world_y
-                    game.heading = atan2[ dx, dy ]
-                    game.vx = game.speed*sin[ game.heading ]
-                    game.vy = game.speed*cos[ game.heading ]
+                # Aim at the gap before takeoff.
+                at : cut.y + 8
+                jump_key : run != 0 && run != 4
+                if [ jump_key ]
+                    at = max[ at, game.distance + game.speed*0.8 ]
+                end : lane.point[ at ]
+                dx : end.x - game.world_x
+                dy : end.y - game.world_y
+                game.heading = atan2[ dx, dy ]
+                game.vx = game.speed*sin[ game.heading ]
+                game.vy = game.speed*cos[ game.heading ]
+                if [ jump_key ]
                     vx : game.vx
                     vy : game.vy
                     game.jump[]
@@ -551,10 +456,10 @@ expect func t_io_lava [] -> bool
                 for [ step: i32 0, step < 330, step += 1 ]
                     game.advance[ 1.0/120 ]
                     if [ game.health != 65 ] return false
-                    sunk : game.lava_s > 0 && game.height_m <= LAVA_Z
+                    sunk : game.lava_hit[] && game.height_m <= LAVA_Z
                     if [ (game.impact_s > 0) != sunk ] return false
                     if [ sunk ]
-                        p : game.fall_point
+                        p : game.impact_point
                         if [ p.x != game.world_x || p.y != game.world_y
                             || p.z != LAVA_Z || game.speed != 0 ]
                             return false
@@ -565,7 +470,7 @@ expect func t_io_lava [] -> bool
                         if [ game.lava_pending ] return false
                         hit = true
                     if [ game.distance >= cut.y ] crossed = true
-                    if [ hit && game.lava_s == 0 ] break
+                    if [ hit && game.impact_s == 0 ] break
                     if [ crossed && !game.airborne ] break
                 jump : run == 2 || run == 3
                 if [ crossed != jump || hit == jump || game.airborne ]
@@ -578,7 +483,8 @@ expect func t_io_lava [] -> bool
                         return false
                     jumps += 1
                 el
-                    if [ game.distance != cut.x - 86 || game.offset ]
+                    if [ game.distance != cut.x - JUMP_RUN_IN
+                        || game.offset ]
                         return false
                     if [ game.elapsed < 1 || game.laps != 1
                         || game.spent != 7 ] return false
@@ -587,15 +493,37 @@ expect func t_io_lava [] -> bool
     log 'Io jumps landed {jumps}, lava retries {misses}'
     return jumps == 36 && misses == 54
 
+expect func t_io_shoulder [] -> bool
+    game : europaplay [ road: Course [ io: true ] ]
+    gap : game.road.track.hops[ 0 ]
+    game.reset_run[]
+    game.pad_time = 0.9
+    game.speed = 140
+    game.offset = -10
+    game.distance = gap.x - game.speed*0.20
+    game.height_m = game.support[]
+    game.started = true
+    game.place[]
+    for [ i: i32 0, i < 120, i += 1 ]
+        game.advance[ 1.0/120 ]
+        if [ game.impact_s || game.lava_pending ] return false
+        if [ game.landed > 0 ]
+            return game.distance > gap.y && game.offset < 0 - LAVA_X
+                && game.health < FULL_HEALTH && !game.on_deck[]
+    return false
+
 expect func t_io_ridges [] -> bool
     mesh : IceMesh [ stride: 8 ]
-    io_cones[ mesh ]
-    vents : io_vents[]
+    net : Canyon [ io: true ]
+    terrain : net.cave.segments.terrain
+    io_cones[ mesh, terrain ]
+    vents : terrain.items
+    if [ vents.count != 25 ] return false
     count : mesh.vertices.count/mesh.stride/vents.count
     rough : f64 0
     samples : i32 0
     for [ i: i32 0, i < vents.count, i += 1 ]
-        vent : vents[ i ]
+        vent : vent_of[ vents[ i ] ]
         high : f32 0
         for [ j: i32 0, j < count, j += 1 ]
             k : i*count + j

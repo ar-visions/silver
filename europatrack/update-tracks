@@ -43,6 +43,9 @@ def inputs(guides, mars=False):
     files.extend(scenes / f"{name}.blend" for name in ("Europa", "Coil", "Canyon"))
     if not guides:
         files.extend(game.glob("*.ag"))
+        for pattern in ("*.seg", "*.path", "*.guide", "*.land", "*.test"):
+            files.extend((game / "tracks").glob(pattern))
+        files.append(game / "tracks/Palettes.txt")
         files.extend(game.glob("*.cc"))
         ext = "dylib" if sys.platform == "darwin" else "so"
         files.extend(build / f"libsilver-{name}.{ext}"
@@ -92,7 +95,7 @@ def generate():
     for key in ("EUROPA_CLASSIC", "EUROPA_CANYON"):
         env.pop(key, None)
     for course in ("Classic", "Canyon", "Breach", "Orbit", "Earthrise",
-                   "Moon Hopper", "Mars"):
+                   "Moon Hopper", "Mars", "Tharsis", "Pluto"):
         run(tool, "--geometry", course, env=env)
     for course in baked:
         target = game / "rgnv" / f"{course}.rgnv"
@@ -150,7 +153,7 @@ def update(guides, mars):
     if inputs(guides, mars) != saved:
         sys.exit("A track input changed during the update. No track files installed.")
     install(paths)
-    result = "All ten courses checked" if full else "Blender track export"
+    result = "All eleven courses checked" if full else "Blender track export"
     unit = "file" if len(paths) == 1 else "files"
     elapsed = monotonic() - started
     print(f"{result}. Installed {len(paths)} {unit}. Elapsed {elapsed:.2f} s.")

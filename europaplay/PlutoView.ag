@@ -1,0 +1,366 @@
+extend europaplay
+
+# X is east. Sunlight comes from the right of the grid.
+PLAIN_HALF : i32 [ 252 ]
+PLAIN_STEP : f32 [ 12 ]
+PLAIN_SIDE : i32 [ 2*PLAIN_HALF + 1 ]
+
+func pluto_grid [ i: i32 ] -> f32
+    outer : max[ 0, abs[ i ] - 216 ]
+    return i*(PLAIN_STEP + 0.041*outer*outer)
+
+func pluto_bed [ x: f32, y: f32 ] -> f32
+    drift : moon_noise[ x/184, y/182 ]
+    grain : moon_noise[ x/41, y/45 ]
+    bed : 5*drift + 1.2*grain - 3
+    # All four traverses share this north slope.
+    side : 1 - ease_in[ (abs[ x+105 ] - 423 + 72*drift)/235 ]
+    side *= ease_in[ (y+431)/429 ]*(1 - ease_in[ (y - 1490)/380 ])
+    if [ side > 0 ]
+        face : 281 - 0.15*y + 15*drift + 6*grain
+        bed += face*side
+    # Both summit hops cross one fracture.
+    if [ abs[ y+1000 ] < 175 && abs[ x - 148 ] < 294 ]
+        rim : abs[ y + 1000 + 28*(drift - 0.5) ]
+        depth : 1 - ease_in[ (rim - 48 - 32*grain)/80 ]
+        bed -= (192+48*grain)*depth*ease_in[ (294 - abs[ x - 148 ])/95 ]
+    dy : y + 1800
+    reach : 1 - ease_in[ (abs[ dy ] - 298)/275 ]
+    if [ reach > 0 ]
+        edge : abs[ x - 1460 + 58*sin[ dy/126 ] + 96*(drift - 0.5) ]
+        rift : 1 - ease_in[ (edge + 72*grain - 228)/86 ]
+        bed -= reach*rift*(158 + 89*grain)
+    return bed
+
+func pluto_peak [ land: IceMesh, x: f32, y: f32, height: f32,
+    wide: f32, deep: f32, rust: bool, shift: vec2f ]
+    size : (rust) ? 96 : 68
+    if [ height < 140 ] size = 36
+    span : size + 1
+    phase : x/53 + y/27
+    for [ row: i32 0, row <= size, row += 1 ]
+        v : 2.0*row/size - 1
+        for [ col: i32 0, col <= size, col += 1 ]
+            u : 2.0*col/size - 1
+            east : u*wide + x
+            north : v*deep + y
+            drift : moon_noise[ u*4 + phase, v*4 ] - 0.5
+            fold : moon_noise[ u*11 + phase, v*8 - phase ] - 0.5
+            grit : moon_noise[ u*29, v*28 + phase ] - 0.5
+            rake : 0.197*drift + 0.11*fold + 0.079*grit
+            east += wide*rake*0.049
+            north -= deep*rake*0.049
+            a : u + 0.21*v + 0.23*drift
+            b : v - 0.08*u - 0.21*fold
+            radius : max[ abs[ a ], abs[ b ] ]
+            radius = max[ radius, 0.76*(abs[ a ] + abs[ b ]) ]
+            radius += 0.1*abs[ a + b ] + 0.08*fold
+            top : 1 - radius + rake + 0.077*fold
+            if [ rust ] top = min[ 1.0, 1.31*top ] + 0.18*rake
+            edge : max[ abs[ u ], abs[ v ] ]
+            skew : (rust) ? 0.24 : 0.38
+            east += wide*skew*(1 - u*u)
+            a_x : east + shift.x
+            a_y : north + shift.y
+            base : pluto_bed[ a_x, a_y ]
+            rise : height*top - max[ 0, base ]
+            spread : min[ wide, deep ]
+            blend : foothill[ a_x, a_y, rise, spread ]
+            toe : 0.71+0.14*land_noise[ a_x/83, a_y/99 ]
+            blend *= 1 - ease_in[ (edge - toe)/(1 - toe) ]
+            z : base + rise*blend - 4*(1 - blend)
+            p : vec3f [ east, north, z ]
+            kind : (rust) ? 2.0 : 1.0
+            k : land.ice[ p, kind+0.4*blend, deep/size, vec3f [] ]
+            if [ col && row ]
+                land.ice_quad[ k - span - 1, k - span, k, k - 1 ]
+
+func pluto_cell [ value: f32 ] -> i32
+    if [ abs[ value ] <= 216*PLAIN_STEP ]
+        return PLAIN_HALF + round[ value/PLAIN_STEP ]
+    low : i32 0 - PLAIN_HALF
+    high : PLAIN_HALF
+    while [ low < high ]
+        mid : low + (high - low)/2
+        if [ pluto_grid[ mid ] < value ] low = mid + 1
+        el high = mid
+    return low + PLAIN_HALF
+
+# Sweep the sun's shadow over the ice from east to west.
+func pluto_shadows [ mesh: IceMesh, base: i32 ]
+    top : vec f32 [ PLAIN_SIDE*PLAIN_SIDE ]
+    data : mesh.vertices
+    for [ i: i32 0, i < base, i += mesh.stride ]
+        if [ data[ i+2 ] < 0 ] continue
+        x : pluto_cell[ data[ i ] - 1320 ]
+        y : data[ i+1 ]
+        # Cover each peak sample's full width on world Y.
+        half : data[ i+4 ]*1.12
+        low : pluto_cell[ y - half ]
+        high : pluto_cell[ y + half ]
+        for [ row: i32 low, row <= high, row += 1 ]
+            k : row*PLAIN_SIDE + x
+            top[ k ] = max[ top[ k ], data[ i+2 ] ]
+    for [ row: i32 0, row < PLAIN_SIDE, row += 1 ]
+        level : f32 0
+        end : (row + 1)*PLAIN_SIDE - 1
+        last : data[ base + end*mesh.stride ]
+        for [ col: i32 PLAIN_SIDE - 1, col >= 0, col -= 1 ]
+            k : row*PLAIN_SIDE + col
+            i : base + k*mesh.stride
+            level -= (last - data[ i ])*0.39
+            last = data[ i ]
+            z : data[ i+2 ]
+            data[ i+4 ] = 1 - ease_in[ (level - z)/17 ]
+            level = max[ level, max[ z, top[ k ] ] ]
+
+func pluto_mesh [ road: Course ] -> IceMesh
+    land : IceMesh [ stride: 8 ]
+    terrain : road.track.segments.terrain
+    terrain.begin[]
+    for [ part: Landform ] in terrain.items
+        start : land.vertices.count
+        pluto_peak[ land, part.site.x, part.site.y, part.height,
+            part.wide, part.deep, part.rust, part.shift ]
+        terrain.place[ land, start ]
+    road.cliffs = IceMap [ west: -1152, south: -2432,
+        width: 3840, height: 4608 ]
+    road.cliffs.sample[ land, null ]
+    for [ i: i32 0, i < 64, i += 1 ]
+        angle : i*2.4
+        r : 5120 + 5800*chip[ i + 824 ]
+        h : 113 + 310*chip[ i + 93 ]
+        pluto_peak[ land, 1300 + r*cos[ angle ], r*sin[ angle ],
+            h*0.64, 480 + 500*chip[ i + 33 ], 735, false, vec2f [] ]
+    base : land.vertices.count
+    for [ i: i32 0 - PLAIN_HALF, i <= PLAIN_HALF, i += 1 ]
+        y : pluto_grid[ i ]
+        for [ j: i32 0 - PLAIN_HALF, j <= PLAIN_HALF, j += 1 ]
+            x : pluto_grid[ j ] + 1320
+            p : vec3f [ x, y, pluto_bed[ x, y ] ]
+            k : land.ice[ p, 0, 1, vec3f [] ]
+            if [ i > 0 - PLAIN_HALF && j > 0 - PLAIN_HALF ]
+                a : k - PLAIN_SIDE
+                land.ice_quad[ a - 1, a, k, k - 1 ]
+    pluto_shadows[ land, base ]
+    terrain.carve[ land, 0, road.track, null, -1 ]
+    return land
+
+RaceLight PlutoSky
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib ray : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        vec4 v=inverse(ubo.proj)*vec4(a_pos.xy,.5,1.);
+        ray=transpose(mat3(ubo.view))*v.xyz;
+        gl_Position=vec4(a_pos.xy,.999999,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=normalize(ray);
+        float h=max(0.,v.z+.022);
+        vec3 c=vec3(.008,.016,.041)+vec3(.054,.078,.133)*exp(-h*9.);
+        c+=vec3(.12,.23,.47)*exp(-h*47.);
+        c+=vec3(.51,.47,.41)*exp(-h*137.);
+        vec2 q=v.xy/(1.+abs(v.z))*812.;
+        float star=seed(floor(q));
+        float spark=exp(-14.*dot(fract(q)-.5,fract(q)-.5));
+        c+=.71*smoothstep(.994,1.,star)*spark*smoothstep(0.,.14,h);
+        float ridge=.003*noise(v.xy*103.)+.002*noise(v.xy*323.);
+        c=mix(c,vec3(.705,.745,.858),smoothstep(-.003,.006,ridge-h));
+        vec3 moon=normalize(vec3(.616,1.,.094));
+        vec3 east=normalize(cross(moon,vec3(0.,0.,1.)));
+        vec3 north=cross(east,moon);
+        vec2 uv=vec2(dot(v,east),dot(v,north))/.051;
+        float r=length(uv);
+        if (r<1.02 && dot(v,moon)>0.) {
+            vec3 n=vec3(uv,sqrt(max(.0,1.-r*r)));
+            vec2 st=n.xy+.34*n.z;
+            float h=clouds(st*5.6);
+            float dust=clouds(st*41.+h*1.6);
+            float pits=0.;
+            for(int i=0;i<3;i++) {
+                vec2 q=st*(5.+8.*float(i));
+                vec2 block=floor(q);
+                float s=seed(block);
+                vec2 d=fract(q)-.5+.24*vec2(s-.5,seed(block+5.)-.5);
+                float r=length(d)/(.045+.24*s);
+                pits+=.27*smoothstep(.45,.88,s)
+                    *exp(-15.*(r-.92)*(r-.92))*d.x;
+            }
+            vec3 rock=vec3(.71,.67,.65)*(.17+.87*h+.87*dust);
+            float cap=smoothstep(.98,1.21,n.y+.44*h+.28*dust);
+            rock=mix(rock,rock*vec3(.88,.45,.31),cap);
+            float light=dot(n,normalize(vec3(.84,.54,.066)));
+            light+=.43*(dust-.52)+pits;
+            vec3 face=rock*(.08+.89*max(0.,light));
+            face+=vec3(.019,.029,.065);
+            face+=vec3(.28,.23,.2)*max(0.,uv.x)*pow(r,44.);
+            c=mix(c,face,1.-smoothstep(.988,1.01,r));
+        }
+        fragColor=vec4(c+.22*paper(),1.);
+    }
+
+RaceLight PlutoIce
+    attrib strata : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+    attrib debris : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.height, count:1, format:typeid[ rgba8 ] ]
+    attrib relief : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.normal, count:1, format:typeid[ rgba8 ] ]
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
+    attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
+    attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        pos.xy+=land_offset();
+        normal=normalize(a_normal+vec3(0.,0.,.00001));
+        uv=a_uv;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 n=normalize(normal);
+        vec3 facet=normalize(cross(dFdx(pos),dFdy(pos)));
+        if (facet.z<0.) facet=-facet;
+        n=normalize(mix(n,facet,.37));
+        vec3 sun=normalize(vec3(1.,-.07,.39));
+        vec2 st=pos.xy+pos.z*vec2(.46,-.39);
+        float broad=clouds(st*.011);
+        float thin=filtered_noise(st*.073);
+        vec4 sand=texture(debris,st/138.+.047*broad);
+        vec3 c;
+        if (uv.x<0.) {
+            vec3 q=pos/vec3(96.,96.,-78.);
+            vec3 w=n*n;
+            vec3 ice=texture(strata,q.xy).rgb*w.z;
+            ice+=texture(strata,q.yz).rgb*w.x;
+            ice+=texture(strata,q.xz).rgb*w.y;
+            float seam=fracture(st/124.+.07*vec2(broad,thin));
+            float light=.14+.58*max(0.,dot(sun,n));
+            float vein=exp(-66.*seam)+.37*exp(-17.*seam);
+            c=vec3(.04,.12,.21)*(.45+broad+.42*thin);
+            c+=ice*vec3(.32,.57,.81)*light;
+            c+=vec3(.03,.15,.22)*vein*(.4+.8*thin);
+        } else if (uv.x<.5) {
+            vec2 grid=pos.xy/248.+.11*vec2(broad,thin);
+            float d=fracture(grid);
+            float edge=exp(-74.*d)+.28*exp(-19.*d);
+            float cell=fracture(grid*2.17+.24);
+            float pit=.1*exp(-76.*cell);
+            float grain=.85+.26*broad+.096*thin+.17*(sand.a-.65);
+            vec3 plain=mix(vec3(1.,.89,.794),vec3(.91,.88,.91),
+                smoothstep(.1,.72,broad));
+            plain-=vec3(.21,.35,.45)*(edge+pit);
+            vec3 blue=vec3(.242,.339,.545);
+            float shade=smoothstep(.08,.84,uv.y+.24*(thin-.5));
+            c=mix(blue,plain,shade)*grain;
+            c+=vec3(.083,.051,.025)*shade*max(.0,n.x);
+            float rift=smoothstep(.0,31.,-pos.z);
+            vec3 ice=vec3(.108,.227,.396)*(.7+.56*thin+.32*sand.b);
+            ice*=1.-.8*smoothstep(0.,196.,-pos.z);
+            c=mix(c,ice,rift);
+        } else {
+            vec3 p=pos/vec3(286.,286.,-145.);
+            p.z+=.14*p.x-.08*p.y+.034*broad;
+            float w=n.x*n.x/max(.00001,dot(n.xy,n.xy));
+            vec4 north=texture(strata,p.xz);
+            vec4 east=texture(strata,p.yz);
+            vec4 wall=mix(north,east,w);
+            vec4 a=texture(strata,4.18*p.xz+.055*wall.b);
+            vec4 b=texture(strata,4.18*p.yz+.055*wall.b);
+            vec4 trim=mix(a,b,w);
+            vec4 fleck=texture(debris,st*.18+.12*trim.b);
+            vec3 cut=vec3(north.r,east.r,wall.g)-.5;
+            cut+=.72*(vec3(trim.rr,trim.g)-.5);
+            cut*=vec3(1.-w,w,-1.);
+            cut.xy+=.38*(fleck.rg-.5);
+            cut.xy+=.39*(texture(relief,st*.012).rg-.5);
+            vec3 face=normalize(n+2.08*(cut-n*dot(n,cut)));
+            float light=max(0.,dot(face,sun));
+            float cavity=.94+.67*(wall.a-.63)+.36*(trim.a-.6);
+            cavity+=.39*(wall.b-.5)+.25*(fleck.a-.62);
+            cavity=clamp(cavity,.28,1.25);
+            float snow=.22+.56*n.z+.49*(broad-.44)+.4*(trim.b-.5);
+            snow+=.21*thin+.17*fleck.a;
+            float cap=smoothstep(.69,.86,snow);
+            vec3 blue=mix(vec3(.068,.127,.24),vec3(.34,.45,.647),
+                smoothstep(-.4,1.2,face.z));
+            vec3 sunlit=vec3(1.09,.942,.774);
+            vec3 ice=mix(blue,sunlit,smoothstep(.0,.72,light));
+            c=ice*(.84+.25*cap);
+            if (uv.x>1.5) {
+                float seam=clouds((pos.yz+vec2(.37,.13)*pos.x)
+                    *vec2(.11,.18)+.45*wall.b);
+                vec2 bed=vec2(pos.y+.36*pos.x,pos.z+.19*pos.y);
+                float band=clouds(bed*vec2(.031,.18)+.76*trim.b);
+                float dust=.27*seam+.12*broad+.41*band+.26*wall.b;
+                float frost=clouds(bed*.17+.5*wall.b);
+                float glaze=smoothstep(.81,.99,dust+.38*n.z+.31*frost);
+                vec3 ore=mix(vec3(.087,.033,.029),vec3(.63,.23,.14),
+                    .1*broad+.68*light);
+                ore+=vec3(.026,.027,.056)*(.3+.9*n.z);
+                ore*=.024+1.01*seam+.61*trim.b+.41*band;
+                c=mix(ore,ice,glaze);
+            }
+            c*=cavity*(.62+.48*thin+.22*wall.b);
+            float foot=uv.x>1.5 ? uv.x-2. : uv.x-1.;
+            float talus=smoothstep(.0,.34,foot+.06*(thin-.5));
+            vec3 drift=mix(vec3(.37,.48,.63),vec3(.96,.88,.83),
+                smoothstep(-.13,.6,face.x+.4*face.z));
+            c=mix(drift*(.8+.28*broad),c,talus);
+        }
+        vec3 litRock=dust(c,pos,0.)+.32*paper()+land_grid(pos);
+        fragColor=vec4(litRock,1.);
+    }
+
+expect func t_pluto_clearance [] -> bool
+    road : Course [ pluto: true ]
+    land : pluto_mesh[ road ]
+    count : land.vertices.count/land.stride
+    tube : pluto_tunnel[ road.track ]
+    gap : f32 1000
+    here : f32 0
+    offset : f32 0
+    used : vec bool [ count ]
+    for [ index: u32 ] in land.indices
+        used[ index ] = true
+    for [ i: i32 0, i < count, i += 1 ]
+        if [ !used[ i ] ] continue
+        q : land.position[ i ]
+        if [ q.x < -630 || q.x > 3810 || abs[ q.y ] > 2290 ] continue
+        if [ q.z < -10 ] continue
+        at : road.locate[ q.x, q.y ]
+        if [ abs[ at.y ] > 40 ] continue
+        clearance : road.height[ at.x, at.y ] - q.z
+        if [ at.x > tube.x && at.x < tube.y ]
+            if [ clearance < -45 || abs[ at.y ] >= 36 ] continue
+        if [ clearance < gap ]
+            gap = clearance
+            here = at.x
+            offset = at.y
+    log 'Pluto terrain has {count} vertices. Minimum clearance under the track is {gap} m on Z at track X {offset} m and Y {here} m'
+    if [ gap < 3 ] return false
+    for [ cut: vec2f ] in road.track.hops
+        p : road.point[ (cut.x + cut.y)/2 ]
+        if [ road.pluto_floor[ p.x, p.y ] > -150 ] return false
+    game : europaplay [ road: road ]
+    game.reset_run[]
+    game.distance = road.track.legs[ 0 ].metres + 1800
+    game.offset = 23.1
+    game.speed = 5
+    game.sideways = 39
+    game.height_m = game.support[]
+    game.place[]
+    for [ i: i32 0, i < 600 && !game.impact_s, i += 1 ]
+        game.advance[ 1.0/120 ]
+    p : game.impact_point
+    rock : p.z - pluto_bed[ p.x, p.y ]
+    log 'Inside the Pluto spiral the car hit rock {rock} m above the ice on world Z'
+    return game.impact_s > 0 && rock > 80 && check_mars_crash[ game ]

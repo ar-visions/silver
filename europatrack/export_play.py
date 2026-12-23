@@ -240,17 +240,20 @@ def inputs(name):
     if name == "hornet":
         yield here / "scarab.py"
     yield here / "subdivision.py"
+    yield here / "cockpit.py"
 
 
 def products(name):
-    for suffix in (".glb", "-showroom.glb", "-ice.glb"):
+    for suffix in (".glb", "-showroom.glb", "-ice.glb", "-cockpit.glb"):
         yield destination / (name + suffix)
 
 
 def check_car(name):
     race = triangles[name]
     ice = triangles[name + "-ice"]
-    if not race or not ice or triangles[name + "-showroom"] < 2_000_000:
+    if not race or not ice or not triangles[name + "-cockpit"]:
+        raise ValueError(f"Incomplete driving meshes for {name}.")
+    if triangles[name + "-showroom"] < 2_000_000:
         raise ValueError(f"Incomplete game meshes for {name}.")
     if name != "scarab" and (race > 150000 or ice > 13000):
         raise ValueError(f"{name} exceeds 150000 race or 13000 ice triangles.")

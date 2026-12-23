@@ -3,6 +3,8 @@
 import bpy
 import numpy as np
 
+import cockpit
+
 
 def vectors(items, field):
     data = np.empty((len(items), 3), np.float32)
@@ -62,7 +64,8 @@ def simplified(objects, race_level=None):
         yield obj, copy, reduce
 
 
-def export(factory, name, objects, append, fraction, race_level=None):
+def export(factory, name, objects, append, fraction, race_level=None,
+           *, cabin, scale):
     graph = bpy.context.evaluated_depsgraph_get()
     showroom = factory()
     for obj in objects:
@@ -80,3 +83,5 @@ def export(factory, name, objects, append, fraction, race_level=None):
             if reduce.ratio:
                 append(mesh, obj, copy.evaluated_get(graph).data)
         mesh.save(name + "-ice" if ice else name)
+        if not ice:
+            cockpit.export(factory, name, mesh, cabin, scale, add)

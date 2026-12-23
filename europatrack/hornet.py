@@ -73,4 +73,6 @@ def export(factory, source):
     for obj in objects:
         sub = next(m for m in obj.modifiers if m.type == "SUBSURF")
         sub.levels = sub.render_levels
-    subdivision.export(factory, "hornet", objects, add, fraction, race_level)
+    cabin = [o for o in objects if group(o) == "08"]
+    subdivision.export(factory, "hornet", objects, add, fraction, race_level,
+                       cabin=cabin, scale=scarab.scale)

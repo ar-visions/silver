@@ -3,22 +3,52 @@ extend europaplay
 SKYLIGHTS : i32 [ 7 ]
 SWIMMERS : i32 [ 2*SKYLIGHTS + 1 ]
 
-# Pairs circle above the tube. The last swims below.
-func swim_station [ i: i32 ] -> f32
-    if [ i == SWIMMERS - 1 ] return RIFT_BACK - 190
-    return RIFT_SEA + 174 + 211*(i/2)
+class SwimSite
+    public lane : RaceLine
+    public along : f32
+    public below : bool
 
-func sea_pass [ lane: RaceLine, i: i32, t: f32 ] -> mat4f
-    d : swim_station[ i ]
-    if [ lane.breach ]
-        d = (i < 2) ? 125.0 : 2690 + 1170*(i/2 - 1)
-        if [ i == SWIMMERS - 1 ] d = 7730
+# Place pairs on the course once, including both branches.
+func swim_sites [ net: Canyon ] -> vec SwimSite
+    sites : vec SwimSite []
+    lane : net.cave
+    if [ lane.ocean[] ]
+        for [ i: i32 0, i < SKYLIGHTS, i += 1 ]
+            d : RIFT_SEA + 174 + 211*i
+            if [ lane.breach ]
+                d = (i == 0) ? 125.0 : 2690 + 1170*(i - 1)
+            pair : SwimSite [ lane: lane, along: d ]
+            sites += pair
+            sites += pair
+        deep : (lane.breach) ? 7730.0 : RIFT_BACK - 190
+        sites += SwimSite [ lane: lane, along: deep, below: true ]
+        return sites
+    for [ way: RaceLine ] in vec RaceLine [] [ lane, net.rim ]
+        for [ span: vec2f ] in way.windows
+            start : span.x
+            end : span.y
+            if [ way == net.rim ]
+                start = max[ start, way.fork ]
+                end = min[ end, way.merge ]
+            if [ end <= start ] continue
+            length : end - start
+            count : i32 [ max[ 1, round[ length/211 ] ] ]
+            for [ i: i32 0, i < count, i += 1 ]
+                d : start + length*(i+0.5)/count
+                pair : SwimSite [ lane: way, along: d ]
+                sites += pair
+                sites += pair
+    return sites
+
+func sea_pass [ site: SwimSite, i: i32, t: f32 ] -> mat4f
+    lane : site.lane
+    d : site.along
     axis : lane.direction[ d ]
     p : lane.point[ d ]
     if [ lane.rift ] p = rift_world[ p ]
     pair : i/2
     hand : (pair % 2 == 0) ? -1.0 : 1.0
-    below : i == SWIMMERS - 1
+    below : site.below
     phase : t*(0.18 + 0.013*(pair % 3)) + pair*2.37
     phase += (i % 2)*2.14
     phase -= 0.21*sin[ 2*phase ]
@@ -46,14 +76,16 @@ func sea_pass [ lane: RaceLine, i: i32, t: f32 ] -> mat4f
 # All the animals share one mesh and glow pass.
 SeaRenderer RiftSea
     mutable school : vec Photophore
+    mutable sites : vec SwimSite
 
-    func populate [ w: Window, host: element ]
+    func populate [ w: Window, host: element, net: Canyon ]
+        sites = swim_sites[ net ]
         a.setup[ w, host, 1.0 ]
         school = vec Photophore [] [ a.skin ]
         target : a.passes[ 0 ]
         source : target.models[ 0 ]
         shared : source.pipelines[ 0 ]
-        for [ i: i32 1, i < SWIMMERS, i += 1 ]
+        for [ i: i32 1, i < sites.count, i += 1 ]
             coat : Photophore [ vk: w.vk, name: 'leviathan' ]
             pipe : Pipeline [ w: w, vk: w.vk, r: target,
                 name: 'leviathan', s: coat, vbo: shared.vbo,
@@ -65,11 +97,10 @@ SeaRenderer RiftSea
             target.models.push[ copy ]
             school.push[ coat ]
 
-    func swim [ lane: RaceLine, view: mat4f, lens: mat4f,
-        eye: vec4f, t: f32 ]
+    func swim [ view: mat4f, lens: mat4f, eye: vec4f, t: f32 ]
         for [ i: i32 0, i < school.count, i += 1 ]
             coat : school[ i ]
-            body : sea_pass[ lane, i, t ]
+            body : sea_pass[ sites[ i ], i, t ]
             sight : view.mul[ body ]
             x : sight.m[ 12 ]
             y : sight.m[ 13 ]
@@ -245,6 +276,19 @@ COIL_LIP : f32 [ 18 ]
 COIL_SPAN : f32 [ COIL_MOUTH - COIL_EXIT - 2*COIL_LIP ]
 
 func rift_cave [ mesh: IceMesh, lane: RaceLine ]
+    if [ lane.ice_tunnels ]
+        for [ run: vec2f ] in lane.ice_tunnels
+            first : run.x
+            last : run.y
+            if [ lane.fork && !lane.landing ]
+                first = max[ first, lane.fork ]
+                last = min[ last, lane.merge ]
+            if [ lane.open_drop[] && first < lane.landing
+                && last > lane.lip ]
+                ice_span[ mesh, lane, first, lane.lip ]
+                first = lane.landing
+            ice_span[ mesh, lane, first, last ]
+        return
     span : RIFT_EXIT - RIFT_MOUTH
     start : RIFT_MOUTH
     coil : coil_cave[ lane ]
@@ -254,6 +298,16 @@ func rift_cave [ mesh: IceMesh, lane: RaceLine ]
     el [ coil ]
         start = lane.metres - COIL_MOUTH + COIL_LIP
         span = COIL_SPAN
+    carve_vault[ mesh, lane, start, span ]
+
+func ice_span [ mesh: IceMesh, lane: RaceLine, start: f32, end: f32 ]
+    if [ end <= start ] return
+    lip : min[ COIL_LIP, (end - start)*0.15 ]
+    carve_vault[ mesh, lane, start+lip, end - start - 2*lip ]
+
+func carve_vault [ mesh: IceMesh, lane: RaceLine, start: f32,
+    span: f32 ]
+    coil : coil_cave[ lane ]
     rows : i32 [ ceil[ span/VAULT_PITCH ] ]
     steps : VAULT_STEPS
     columns : steps + 1
@@ -262,6 +316,7 @@ func rift_cave [ mesh: IceMesh, lane: RaceLine ]
         s : start + span*i/rows
         d : s
         phase : (s - start)/(RIFT_EXIT - RIFT_MOUTH)
+        if [ lane.ice_tunnels ] phase *= COIL_SPAN/span
         inset : min[ s - start, start + span - s ]
         if [ d >= lane.metres ] d -= lane.metres
         p : lane.point[ d ]
@@ -275,16 +330,16 @@ func rift_cave [ mesh: IceMesh, lane: RaceLine ]
             into = ocean_inset[ lane, d ]
             tube = ease_in[ (into + 64)/55 ]
             gap = ice_opening[ lane, d ]
-        spread : (coil) ? 0.24 : 0.62
+        spread : (coil) ? 0.08 : 0.62
         open : f32 0
         if [ lane.breach ]
             depth : 0 - p.z - BREACH_DEPTH
             open = ease_in[ min[ depth, BREACH_TURN - depth ]/6 ]
             gap.x *= 1 - open
             gap.y = between[ gap.y, 1.65, open ]
-        angle : bank.x*tube
-        x : 0.0 - TUBE_Z*sin[ angle ]
-        z : bank.y + field_pull[ lane, d ] + TUBE_Z*cos[ angle ]
+        bank.x *= tube
+        centre : tube_centre[ lane, d, bank ]
+        radius : glass_radius[ lane, d ]
         # Leave a channel below the glass between the banks.
         trench : ease_in[ (into - 5)/61 ]
         trench *= 0.74 + 0.108*sin[ s*0.018 ] + 0.31*open
@@ -305,15 +360,16 @@ func rift_cave [ mesh: IceMesh, lane: RaceLine ]
             grit : rift_chip[ i, slot % steps ]
             shelf : 0.29 + 0.81*sculpt + (13 + 2*swell)*lip
             vault : 3.6 + 2.04*sculpt + 1.45*sin[ 3*t + 0.029*s ]
-            r : TUBE_RADIUS + between[ vault, shelf, tube ]
+            r : radius + between[ vault, shelf, tube ]
             r += rough*(grit - 0.5)*(0.37 + 0.39*(1 - tube))
             depth : ease_in[ (reach - 45)/15.0 ]*trench
             r += depth*depth*(13 + 4*swell + 1.5*grit)
             flare : 45 + 4*grit + 6*sin[ 5*t ] + 5*cos[ 9*t ]
             if [ coil ] flare = 21 + 2*grit + sin[ 5*t ]
             r += portal*flare
-            across_x : x + r*sin[ t - angle ]*(1 + portal*spread)
-            h : z + r*cos[ t - angle ]
+            span_x : r*sin[ t - bank.x ]*(1 + portal*spread)
+            across_x : centre.x + span_x
+            h : centre.y + r*cos[ t - bank.x ]
             q : across[ p, v, across_x, h ]
             if [ lane.rift ] q = rift_world[ q ]
             col : (j == steps/2 + 1) ? 0 : j
@@ -329,6 +385,29 @@ func rift_cave [ mesh: IceMesh, lane: RaceLine ]
             end : right*mesh.stride + j
             mesh.vertices[ k ] += mesh.vertices[ end ]
             mesh.vertices[ end ] = mesh.vertices[ k ]
+
+func coil_walls [ vault: IceMesh ] -> IceMesh
+    walls : IceMesh []
+    row : VAULT_STEPS + 2
+    count : vault.vertices.count/vault.stride
+    side : VAULT_STEPS/4
+    depth : VAULT_STEPS/8
+    pitch : depth + 2
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        for [ i: i32 0, i < count, i += row ]
+            axis : vault.position[ i ]
+            start : (hand < 0) ? i + row - 1 : i
+            for [ j: i32 -1, j <= depth, j += 1 ]
+                slot : side + max[ 0, j ]
+                p : vault.position[ start + hand*slot ]
+                if [ j < 0 ]
+                    # Steep faces can miss the metre grid.
+                    p.x += (p.x - axis.x)*0.2
+                    p.y += (p.y - axis.y)*0.2
+                k : walls.vertex[ p, 0, 0 ]
+                if [ j >= 0 && vault.vertices[ i*vault.stride+4 ] > 0 ]
+                    walls.quad[ k - pitch - 1, k - pitch, k, k - 1 ]
+    return walls
 
 func rift_deck [ lane: RaceLine, mesh: IceMesh, start: f32,
     end: f32, deck: i32 ]
@@ -526,40 +605,12 @@ RaceLight RiftIce
             float d=3000.*uv.y;
             float h=cos(t);
             vec2 p=vec2(d,19.*atan(sin(t),h));
-            vec2 width=fwidth(p);
-            float silk=clouds(p*vec2(.035,.072));
-            float dust=clouds(p*vec2(.54,1.26));
-            float grit=grain(p,vec2(17.),width).x;
-            float a=2.*t+.027*d+.57*sin(3.*t-.018*d);
-            float b=4.*t-.046*d+.68*sin(a);
-            float fold=sin(b)+.67*cos(3.*t+.039*d);
-            float crest=abs(fold+.12*(silk-.5)+.018*(dust-.5));
-            float seam=exp(-47.*crest)*(.48+.79*dust);
-            float lobe=1.-exp(-3.9*crest);
+            vec3 layers=cave_grain(p);
+            vec4 sheet=cave_ice(t,d,n,ray,layers);
+            vec3 ice=sheet.rgb;
+            float silk=layers.x,dust=layers.y,grit=layers.z;
             float sunward=dot(n,vec3(.54,-.67,.51));
-            float source=.5+.5*cos(.042*d-2.*t+2.6*silk);
-            float thin=.5+.5*sin(.021*d+.87*sin(b)+2.*t+.58*sin(t));
-            float rim=pow(1.-min(1.,abs(dot(n,ray))),3.);
-            float tint=smoothstep(.18,.8,silk+.21*sin(a));
-            float light=.135+.28*lobe+.29*source+.16*sunward;
-            light+=.25*thin+.16*(silk-.5)+.044*(dust-.5);
-            light+=.19*rim+.16*smoothstep(.4,.96,n.z);
-            light*=.82+.18*smoothstep(-.19,.49,h);
-            vec3 blue=vec3(.005,.24,.38);
-            vec3 teal=vec3(.003,.33,.31);
-            vec3 ice=mix(blue,teal,tint);
-            ice=mix(vec3(.008,.044,.097),ice,smoothstep(.2,.59,light));
-            vec3 melt=mix(vec3(.03,.68,.83),vec3(.018,.76,.59),tint);
-            ice=mix(ice,melt,smoothstep(.54,.84,light));
-            ice=mix(ice,vec3(.85,.99,.93),smoothstep(.8,1.07,light));
-            float z=3.37*h+.3*sin(.033*d+t)+.33*silk+.04*dust;
-            float stripe=abs(fract(z)-.5);
-            float blur=max(.008,fwidth(z));
-            float vein=exp(-stripe/blur)*(.009/blur);
-            float gleam=smoothstep(.31,.73,silk)*lobe;
-            ice+=vec3(.28,.61,.66)*vein*gleam*.47;
-            ice+=.084*grit+.046*(dust-.5)+.036*rim;
-            ice*=1.-.49*seam;
+            float source=sheet.a;
             vec2 stoneUV=mat2(.87,.49,-.49,.87)*p;
             stoneUV=stoneUV*vec2(.056,.062)+.047*silk;
             vec4 rock=texture(relief,stoneUV);
@@ -702,20 +753,22 @@ expect func t_rift_piers [] -> bool
         && depth > 0.2 && high < -0.025 && low > -0.38
 
 expect func t_swimming [] -> bool
-    lane : rift_lane[]
+    sites : swim_sites[ Canyon [ rift: true ] ]
+    if [ sites.count != SWIMMERS ] return false
     near : f32 0
     apart : f32 1000
     for [ t: f32 0, t < 36, t += 0.25 ]
         for [ i: i32 0, i < SWIMMERS - 1, i += 2 ]
-            left : sea_pass[ lane, i, t ]
-            right : sea_pass[ lane, i+1, t ]
+            left : sea_pass[ sites[ i ], i, t ]
+            right : sea_pass[ sites[ i+1 ], i+1, t ]
             x : left.m[ 12 ] - right.m[ 12 ]
             y : left.m[ 13 ] - right.m[ 13 ]
             apart = min[ apart, sqrt[ x*x + y*y ] ]
             z : min[ left.m[ 14 ], right.m[ 14 ] ] + RIFT_DEPTH
             if [ z < 34.8 ] return false
             near = max[ near, z ]
-        deep : sea_pass[ lane, SWIMMERS - 1, t ]
+        last : SWIMMERS - 1
+        deep : sea_pass[ sites[ last ], last, t ]
         if [ deep.m[ 14 ] + RIFT_DEPTH > -37 ] return false
     log 'Each pair stays at least {apart} m apart in world XY'
     log 'Closer swimmer rises at most {near} m on Z over the road'
@@ -745,10 +798,9 @@ func tube_ice_clear [ lane: RaceLine ] -> bool
                 return false
             continue
         p : lane.point[ d ]
-        bank : lane.profile[ d ]
-        z : TUBE_Z*cos[ bank.x ] + bank.y + field_pull[ lane, d ]
-        x : 0.0 - TUBE_Z*sin[ bank.x ]
-        q : across[ p, lane.floor_direction[ d ], x, z ]
+        centre : tube_centre[ lane, d, lane.profile[ d ] ]
+        radius : glass_radius[ lane, d ]
+        q : across[ p, lane.floor_direction[ d ], centre.x, centre.y ]
         if [ lane.rift ] q = rift_world[ q ]
         first : f32 400
         last : f32 0
@@ -761,7 +813,7 @@ func tube_ice_clear [ lane: RaceLine ] -> bool
             rock : mesh.position[ start + j ]
             gap : horizontal[ rock, q ]
             h : rock.z - q.z
-            least = min[ least, sqrt[ gap*gap + h*h ] - TUBE_RADIUS ]
+            least = min[ least, sqrt[ gap*gap + h*h ] - radius ]
         arc += (last - first - cut)/(2*HALF_TUBE)
         rings += 1
     share : 100*arc/rings

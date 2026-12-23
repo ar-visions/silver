@@ -1,0 +1,291 @@
+extend europaplay
+
+PLUTO_GLASS : f32 [ 30 ]
+PLUTO_CLEAR : f32 [ PLUTO_GLASS - 0.9 ]
+SEA_BAY : f32 [ 52 ]
+PLUTO_ENTRY : f32 [ 288 ]
+PLUTO_EXIT : f32 [ PLUTO_APPROACH/5 ]
+
+# A full steel sleeve joins the glass to the cave wall.
+func pluto_seal [ kit: Barrier, joint: f32, entry: bool ]
+    length : (entry) ? PLUTO_ENTRY : PLUTO_EXIT
+    rows : i32 [ ceil[ length/3 ] ]
+    way : (entry) ? -1 : 1
+    mesh : kit.metal
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        kit.side = hand
+        for [ j: i32 -1, j <= rows+1, j += 1 ]
+            row : clamp[ j, 0, rows ]
+            along : length*row/rows
+            kit.frame[ joint + way*along ]
+            radius : (j == row) ? PLUTO_GLASS : 56.0
+            y : along + ((j < 0) ? -1 : 1)*(radius - PLUTO_GLASS)
+            tag : vec3f [ 27, along, radius ]
+            first : mesh.vertices.count/mesh.stride
+            for [ i: i32 0, i <= TUBE_SLICES, i += 1 ]
+                t : HALF_TUBE*i/TUBE_SLICES
+                mesh.ice[ kit.arch[ t, radius ], y, t*hand, tag ]
+            if [ j >= 0 ] kit.connect[ first, TUBE_SLICES+1, false ]
+        kit.collar[ joint + way*length, 0, true ]
+        for [ i: i32 0, 24 + i*48 < length, i += 1 ]
+            kit.collar[ joint + way*(24 + i*48), i+1, true ]
+
+func pluto_windows [ kit: Barrier, lane: RaceLine ]
+    kit.lane = lane
+    span : lane.aquarium
+    pluto_seal[ kit, span.x, true ]
+    pluto_seal[ kit, span.y, false ]
+    bays : i32 [ round[ (span.y - span.x)/SEA_BAY ] ]
+    pitch : (span.y - span.x)/bays
+    for [ i: i32 0, i < bays, i += 1 ]
+        start : span.x + i*pitch
+        end : (i+1 == bays) ? span.y : span.x + (i+1)*pitch
+        for [ hand: i32 -1, hand <= 1, hand += 2 ]
+            kit.side = hand
+            kit.glazing[ start, end ]
+            if [ i+1 == bays ] kit.collar[ span.y, bays, true ]
+
+func pluto_sleeve [ lane: RaceLine, d: f32 ] -> f32
+    return min[ d - lane.aquarium.x + PLUTO_ENTRY,
+        lane.aquarium.y + PLUTO_EXIT - d ]
+
+# Match the rock at car height and the ribs under glass.
+func pluto_room [ lane: RaceLine, d: f32, hand: f32, height: f32 ]
+    -> f32
+    span : pluto_tunnel[ lane ]
+    if [ d < span.x || d > span.y ] return 0
+    if [ pluto_sleeve[ lane, d ] >= 0 ]
+        centre : tube_centre[ lane, d, lane.profile[ d ] ]
+        z : height - lane.floor_z[ d ] - centre.y
+        wide : sqrt[ max[ 0, PLUTO_CLEAR*PLUTO_CLEAR - z*z ] ]
+        return wide + hand*centre.x
+    return pluto_radius[ d, hand*HALF_TUBE*0.5, 0, 0 ].x
+
+func pluto_radius [ d: f32, t: f32, flank: f32, water: f32 ]
+    -> vec2f
+    a : sin[ t ]
+    b : cos[ t ]
+    grit : moon_noise[ 9*a + d/19, 11*b ] - 0.5
+    crag : moon_noise[ 4*a + d/42, 3*b ] - 0.5
+    r : 41 + 5*grit + 4*crag + 1.3*sin[ 6*t+d/37 ]
+    r += flank*(57 + 41*crag + 30*grit)
+    r += water*(82 + 17*crag + 11*grit)
+    return vec2f [ r, flank*(15*grit + 33*crag + 27*b) ]
+
+# Ice opens into the sea outside both ends of the glass.
+func pluto_vault [ lane: RaceLine ] -> IceMesh
+    shell : IceMesh [ stride: SMOOTH_STRIDE ]
+    tube : pluto_tunnel[ lane ]
+    sea : lane.aquarium
+    steps : i32 [ ceil[ (tube.y - tube.x)/6 ] ]
+    sides : i32 76
+    for [ row: i32 -32, row <= steps+32, row += 1 ]
+        outer : max[ 0 - row, row - steps ]
+        edge : max[ 0, outer ]
+        index : clamp[ row, 0, steps ]
+        d : between[ tube.x, tube.y, 1.0*index/steps ]
+        if [ edge > 0 ]
+            into : (row < 0) ? 1 : -1
+            d += into*(max[ 0, edge - 5 ]*25 - min[ 5, edge ]*1.4)
+        p : lane.point[ d ]
+        v : lane.floor_direction[ d ]
+        depth : min[ d - sea.x, sea.y - d ]
+        water : ease_in[ depth/155 ]
+        flank : ease_in[ edge/9.0 ]
+        # Only the mouth or the sea can touch a given ring.
+        cue : vec2f [ water - flank, tube.y - d ]
+        first : shell.vertices.count/shell.stride
+        for [ i: i32 0, i < sides, i += 1 ]
+            t : 6.2831853*i/sides
+            stone : pluto_radius[ d, t, flank, water ]
+            wide : 1 + 1.07*flank
+            q : across[ p, v, stone.x*sin[ t ]*wide, stone.x*cos[ t ] ]
+            q.x += stone.y
+            shell.mapped[ q, t, d, cue ]
+        if [ row == -32 ] continue
+        for [ i: i32 0, i < sides, i += 1 ]
+            k : first+i
+            next : first+(i+1)%sides
+            shell.ice_quad[ k - sides, next - sides, next, k ]
+    return shell
+
+Fittings PlutoVault
+    attrib a_pad : VertexInput [ type:typeid[ vec2f ] ]
+    attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
+
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        normal=normalize(a_normal);
+        uv=vec2(sin(a_uv.x),cos(a_uv.x));
+        part=vec3(a_uv.y,a_pad);
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec3 v=pos-ubo.eye.xyz;
+        float dist=length(v);
+        vec3 ray=normalize(v);
+        vec3 n=-normalize(normal);
+        float t=atan(uv.x,uv.y), d=part.x;
+        float sea=max(0.,part.y), outside=max(0.,-part.y);
+        float top=cos(t);
+        vec2 wall=vec2(d,38.*t);
+        vec3 grain=cave_grain(wall);
+        vec4 ice=cave_ice(t,d,n,ray,grain);
+        vec3 c=ice.rgb*vec3(.38,.49,.71);
+        float mask=0.;
+        float age=ubo.time;
+        if (sea>0.) {
+            vec2 st=pos.xy+pos.z*vec2(.43,-.18);
+            float wave=clouds(st*.023+vec2(.04,-.02)*age);
+            float shaft=pow(smoothstep(.19,.91,wave),3.);
+            float ridge=fracture(.042*st+wave*.31);
+            float glow=.37+.63*smoothstep(-.54,.62,top);
+            vec3 water=mix(vec3(.001,.018,.066),vec3(.013,.31,.53),
+                glow*(.48+.62*wave));
+            vec2 run=(pos.xy+vec2(.39,.18)*pos.z)*vec2(.033,.041);
+            float ripple=clouds(run+vec2(age*.056,.04*wave));
+            float beam=pow(smoothstep(.36,.81,ripple),2.);
+            water+=vec3(.03,.46,.57)*(.52*shaft+.9*beam)*glow;
+            vec2 speck=wall*vec2(.43,.16)+vec2(-.09,.12)*age;
+            water+=vec3(.54,.86,1.)*stars(speck);
+            float crest=smoothstep(.23,.98,top+.41*(wave-.5));
+            water+=vec3(.21,.75,.85)*exp(-23.*ridge)*crest;
+            water+=.28*crest*ice.rgb;
+            c=mix(c,water,sea);
+        }
+        float depth=-pos.z+top*mix(23.,69.,sea);
+        float core=smoothstep(4.,1522.,depth)*(1.-outside);
+        vec2 slab=wall*vec2(.013,.089);
+        float layer=clouds(slab+.46*grain.x);
+        float cut=fracture(slab*1.54+layer*.58);
+        float vein=exp(-24.*cut)+.31*exp(-6.*cut);
+        float thin=smoothstep(.29,.79,layer+.27*(grain.x-.5));
+        float scatter=.15+.49*thin+.36*ice.a;
+        float phase=clouds(slab*.53)*10.+1.13*slab.x;
+        float drift=cos(.57*age+slab.y-3.7*layer);
+        float tide=.5+.5*cos(age*1.36+phase+1.6*layer+.67*drift);
+        float heat=core*(.37+.63*core)*(.42+1.73*tide*tide);
+        float pool=heat*scatter*(.57+thin+.43*grain.y);
+        vec3 teal=vec3(.014,.57,.8);
+        vec3 light=mix(teal,vec3(.12,1.2,.83),thin*core);
+        c+=light*pool;
+        c+=vec3(.31,.93,1.)*heat*vein*(.19+.81*thin);
+        mask=clamp(.46*pool+.55*heat*vein,0.,.8);
+        float fog=1.-exp(-.0048*max(0.,dist-62.));
+        vec3 blue=mix(vec3(.009,.069,.146),vec3(.006,.042,.11),sea);
+        c=mix(c,blue+.15*light*pool,fog);
+        c*=mix(vec3(1.),vec3(.21,.26,.4),sea);
+        mask*=1.-.56*sea;
+        float mouth=exp(-.000074*part.z*part.z);
+        float bloom=mouth*(1.-exp(-.018*dist));
+        bloom*=smoothstep(-295.,-190.,ubo.eye.z);
+        bloom*=1.-smoothstep(-16.,44.,ubo.eye.z);
+        c=mix(c,vec3(.69,.91,1.),mouth*fog);
+        c+=vec3(.38,.49,.66)*bloom;
+        c+=vec3(.52,.79,.96)*mouth*(.28+.72*max(0.,n.x));
+        mask=mask*(1.-.85*fog)+.24*bloom;
+        if (outside>0.) {
+            vec3 sun=normalize(vec3(1.,-.07,.39));
+            float lit=max(0.,dot(n,sun));
+            vec2 st=vec2(pos.y+.47*pos.x,pos.z-.33*pos.x);
+            float seam=clouds(st*vec2(.17,.08)+.42*grain.y);
+            float dusting=noise(st*.51+seam);
+            float frost=.47*seam+.35*grain.x+.27*dusting;
+            lit+=.28*frost+.21*max(0.,n.z);
+            vec3 face=mix(vec3(.048,.106,.219),vec3(1.,.94,.87),lit);
+            face*=.36+.42*frost+.57*seam;
+            face*=.43+.86*grain.x+.25*grain.y;
+            c=mix(c,dust(face,pos,0.),outside);
+        }
+        fragColor=vec4(c+.24*paper(),1.-mask);
+    }
+
+func pluto_mouth [ lane: RaceLine ] -> GltfModel
+    d : pluto_tunnel[ lane ].y
+    p : lane.point[ d ]
+    axis : lane.direction[ d ]
+    disc : IceMesh []
+    for [ i: i32 -1, i <= 1, i += 2 ]
+        for [ x: i32 -1, x <= 1, x += 2 ]
+            disc.vertex[ across[ p, axis, x*44, i*44 ], x, i ]
+    disc.quad[ 0, 1, 3, 2 ]
+    return disc.model[ 'sunlight' ]
+
+ArcLight PlutoMouth
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        uv=a_uv;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        float r=length(uv);
+        float light=smoothstep(18.,178.,ubo.eye.x-pos.x);
+        light*=1.-smoothstep(1.03,1.21,r);
+        light*=.91+.09*exp(-6.*r*r);
+        fragColor=vec4(vec3(1.15,1.43,1.6)*light,light);
+    }
+
+expect func t_pluto_sea [] -> bool
+    lane : pluto_lane[]
+    sea : lane.aquarium
+    tube : pluto_tunnel[ lane ]
+    if [ tube.y >= lane.hops[ 0 ].x - MARS_LEAD ] return false
+    depth : PLUTO_FAR
+    for [ d: f32 sea.x, d <= sea.y, d += 5 ]
+        p : lane.point[ d ]
+        depth = min[ depth, pluto_bed[ p.x, p.y ] - p.z ]
+    kit : Barrier []
+    pluto_windows[ kit, lane ]
+    glass : kit.tubes
+    if [ !glass.indices.count || !kit.bulbs.arches.count ] return false
+    rim : vec vec3f []
+    metal : kit.metal
+    steel : f32 0
+    for [ i: i32 0, i < metal.vertices.count, i += metal.stride ]
+        v : metal.vertices
+        if [ v[ i+5 ] != 27 ] continue
+        steel = max[ steel, v[ i+6 ] ]
+        if [ v[ i+3 ] == 0 ] rim += metal.position[ i/metal.stride ]
+    ice : tube.y - sea.y - steel
+    log 'Pluto exit has {steel} m of steel and {ice} m of ice along track Y'
+    if [ abs[ ice - 4*steel ] > 0.01 ] return false
+    joint : sea.y + steel
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        z : lane.floor_z[ joint ]
+        if [ pluto_room[ lane, joint, hand, z ] >= PLUTO_GLASS ]
+            return false
+        if [ pluto_room[ lane, joint+1, hand, z ] <= PLUTO_GLASS ]
+            return false
+    if [ rim.count != 4*(TUBE_SLICES+1) ] return false
+    joined : i32 0
+    tail : glass.vertices.count - glass.stride
+    for [ i: i32 0, i < glass.vertices.count, i += glass.stride ]
+        data : glass.vertices
+        x : data[ i+5 ]
+        y : data[ i+6 ]
+        z : data[ i+7 ]
+        if [ abs[ sqrt[ x*x + y*y + z*z ] - PLUTO_GLASS ] > 0.01 ]
+            return false
+        if [ data[ i+3 ] == data[ 3 ] || data[ i+3 ] == data[ tail+3 ] ]
+            if [ joined >= rim.count ] return false
+            q : glass.position[ i/glass.stride ]
+            p : rim[ joined ]
+            if [ p.x != q.x || p.y != q.y || p.z != q.z ] return false
+            joined += 1
+    if [ joined != rim.count ] return false
+    log 'All {joined} Pluto steel and glass points match on world X, Y and Z in metres'
+    shell : pluto_vault[ lane ]
+    room : f32 1000
+    for [ i: i32 0, i < shell.vertices.count, i += shell.stride ]
+        d : shell.vertices[ i+4 ]
+        if [ d < sea.x || d > sea.y ] continue
+        kit.frame[ d ]
+        centre : kit.point[ 0.0 - RAIL_X, TUBE_Z ]
+        q : shell.position[ i/shell.stride ]
+        xy : horizontal[ centre, q ]
+        z : centre.z - q.z
+        room = min[ room, sqrt[ xy*xy + z*z ] - PLUTO_GLASS ]
+    log 'Pluto glass spans track Y {sea.x} to {sea.y} m, at least {depth} m below the surface on world Z. The closest ice is {room} m outside the glass'
+    return room > 1 && depth > 1300

@@ -3,6 +3,8 @@ extend europaplay
 GRAVITY : f32 [ 36.0 ]
 JUMP_SPEED : f32 [ 14.0 ]
 SIDE_LIFT : f32 [ 2.4 ]
+AIR_THRUST : f32 [ 11 ]
+JUMP_RUN_IN : f32 [ 110 ]
 HOVER : f32 [ 0.48 ]
 GRID_LINE : f32 [ 4.72 ]
 SPEED_SCALE : f32 [ 1.30 ]
@@ -59,6 +61,7 @@ class Course
     public rift : bool
     public breach : bool
     public classic : bool
+    public design : string
     public canyon : Canyon
     public track : RaceLine
     public metres : f32
@@ -67,14 +70,29 @@ class Course
     public guide : vec vec3f
     public joints : vec f32
     public ice : IceMap
+    public cliffs : IceMap
     public items : vec TrackItem
     public moon : bool
     public hopper : bool
     public mars : bool
+    public tharsis : bool
+    public pluto : bool
+    public circuit : RaceLine
     mutable common : i32
+    mutable route_version : i32
+    mutable design_revision : i32
+    mutable item_y : vec f32
+    mutable extended : bool
+    mutable basin : Image
+
+    func mariner [] -> bool
+        return mars || pluto
 
     func ocean [] -> bool
         return rift || breach
+
+    func layout [] -> RaceLine
+        return track
 
     func choose [ lower: bool ]
         if [ !canyon ] return
@@ -84,25 +102,22 @@ class Course
     func init []
         if [ !classic ]
             if [ hopper ] moon = true
-            canyon = Canyon [ rift: rift, breach: breach,
+            if [ tharsis ] mars = true
+            canyon = Canyon [ design: design, rift: rift,
+                breach: breach,
                 io: io, orbit: orbit, moon: moon, hopper: hopper,
-                mars: mars ]
+                mars: mars, pluto: pluto, tharsis: tharsis ]
             if [ rift ] items = rift_items[ canyon.cave ]
             el [ breach ] items = breach_items[ canyon.cave ]
             el [ io ] items = io_items[ canyon ]
             el [ orbit ] items = orbit_items[ canyon.cave ]
             el [ hopper ] items = hopper_items[ canyon.cave ]
             el [ moon ] items = moon_items[ canyon.cave ]
+            el [ pluto ] items = pluto_items[ canyon.cave ]
+            el [ tharsis ] items = tharsis_items[ canyon.cave ]
             el [ mars ] items = mars_items[ canyon.cave ]
-            el [ canyon.coil ] items = coil_items[ canyon ]
             choose[ true ]
-            guide = vec vec3f []
-            for [ d: f32 0, d < metres, d += 2 ]
-                guide.push[ track.point[ d ] ]
-            common = guide.count
-            rim : canyon.rim
-            for [ d: f32 rim.fork, d < rim.merge, d += 2 ]
-                guide.push[ rim.point[ d ] ]
+            update_route[]
             return
         file : race_file[ 'guide.bin' ]
         fp : fopen[ file.chars, "rb" ]
@@ -120,6 +135,51 @@ class Course
         for [ i: i32 0, i < sections * 30, i += 1 ]
             joints.push[ read_float[ fp ] ]
         fclose[ fp ]
+        circuit = circuit_lane[ a ]
+
+    func update_route []
+        lane : layout[]
+        if [ !lane || !lane.route_data ] return
+        route : lane.route_data
+        paint : coil_cave[ lane ]
+        if [ route_version == route.version
+            && (!paint || design_revision == lane.segments.revision) ]
+            canyon.update_banks[]
+            return
+        route_version = route.version
+        low : canyon.cave
+        rim : canyon.rim
+        changed : route.links.count > 0 || route.removed > 0
+        if [ extended || changed ]
+            fit_length[ low ]
+            if [ rim != low ] fit_length[ rim ]
+            extended = changed
+            metres = track.metres
+            if [ items && !paint ]
+                if [ !item_y ]
+                    item_y = vec f32 []
+                    for [ item: TrackItem ] in items
+                        item_y += item.y
+                for [ i: i32 0, i < items.count, i += 1 ]
+                    item : items[ i ]
+                    item.y = route_at[ item.lane, item_y[ i ] ]
+            low.banks = null
+        canyon.update_banks[]
+        low.elevations = null
+        for [ leg: CanyonSpline ] in low.legs
+            if [ leg.flight ] low.bottom = leg.last.z
+        if [ paint ]
+            design_revision = lane.segments.revision
+            passages[ low ]
+            passages[ rim ]
+            items = painted_items[ canyon ]
+        light_spans[ items ]
+        guide = vec vec3f []
+        for [ d: f32 0, d < low.metres, d += 2 ]
+            guide.push[ low.point[ d ] ]
+        common = guide.count
+        for [ d: f32 rim.fork, d < rim.merge, d += 2 ]
+            guide.push[ rim.point[ d ] ]
 
     func finish_y [] -> f32
         if [ track && track.coil ] return GRID_LINE
@@ -140,10 +200,7 @@ class Course
             between[ start.z, end.z, t ] ]
 
     func rise [ d: f32, x: f32 ] -> f32
-        bank : track.profile[ d ]
-        pull : field_pull[ track, d ]
-        up : plasma_rise[ x/cos[ bank.x ], pull, bank ]
-        return bank.y + x*tan[ bank.x ] + up
+        return lane_rise[ track, d, x ]
 
     func tangent [ d: f32 ] -> vec3f
         if [ track ] return track.floor_direction[ d ]
@@ -176,7 +233,18 @@ class Course
                 index = i
         if [ classic ] return project[ x, y, index*metres/samples ]
         if [ canyon.cave == canyon.rim ]
-            return project[ x, y, index*2.0 ]
+            d : index*2.0
+            at : project[ x, y, d ]
+            # A distant point can overshoot a hairpin.
+            p : point[ at.x ]
+            dx : x - p.x
+            dy : y - p.y
+            if [ dx*dx + dy*dy <= nearest ] return at
+            q : guide[ index ]
+            v : tangent[ d ]
+            side : (x - q.x)*v.y - (y - q.y)*v.x
+            gap : sqrt[ nearest ]
+            return vec2f [ d, (side < 0) ? 0 - gap : gap ]
         low : canyon.cave
         high : canyon.rim
         lane : (index < common) ? low : high
@@ -218,36 +286,18 @@ class Course
             along : dx*v.x + dy*v.y
             if [ abs[ along ] < 0.0001 || i == 3 ]
                 return vec2f [ d, dx*v.y - dy*v.x ]
-            if [ rift ]
+            if [ rift || (track && track.route_data.moved) ]
                 a : point[ d - 0.5 ]
                 b : point[ d + 0.5 ]
                 along /= horizontal[ a, b ]
             d = wrap[ d + along ]
         return vec2f [ d, 0 ]
 
-    func part [ k: i32, t: f32 ] -> f32
-        return between[ joints[ k ], joints[ k + 5 ], t ]
-
-    # Wall X, pivot X, bank in radians and road kerb X.
     func side [ d: f32, right: bool ] -> vec4f
-        s : wrap[ d ] * sections / metres
-        i : i32 [ s ]
-        phase : (s - i) * 2.0
-        k : (i % sections) * 30
-        if [ right ] k += 15
-        if [ phase >= 1.0 ]
-            phase -= 1.0
-            k += 5
-        t : ease_in[ phase ]
-        pivot : part[ k + 1, t ]
-        angle : radians[ part[ k + 2, t ] ]
-        angle *= ease_in[ part[ k + 3, t ] ]
-        if [ right ] angle = 0.0 - angle
-        wall : part[ k, t ]
-        width : pivot + (wall - pivot) * cos[ angle ]
-        return vec4f [ width, pivot, angle, part[ k + 4, t ] ]
+        return circuit_side[ circuit, wrap[ d ], right ]
 
-    func shoulder_share [ d: f32, x: f32, yaw: f32 ] -> f32
+    func shoulder_share [ d: f32, x: f32, yaw: f32, pads: bool ]
+        -> f32
         side_x : abs[ x ]
         inner : PLASMA_X
         outer : RAIL_X
@@ -256,8 +306,14 @@ class Course
             inner = edge.w
             outer = edge.x
         el
-            if [ !track.coil || track.gap_at[ d ] ] return 0
+            if [ track.gap_at[ d ] ] return 0
+            if [ !track.coil && decking[ track, d, x ] == 0 ] return 0
             side_x /= cos[ road_bank[ track, d ] ]
+            if [ track.segments ] outer = deck_edge[ track, d, x ]
+            if [ pads && track.mariner[] ]
+                hand : (x < 0) ? -1.0 : 1.0
+                if [ !curb_at[ track, d, hand ] ] return 0
+                inner = steel_x[ track, d, hand, MARS_CURB ]
             # The inside shoulder narrows at the fork.
             if [ d > track.fork && d < track.merge
                 && (x < 0) == (track == canyon.cave) ]
@@ -271,18 +327,74 @@ class Course
 
     func field [ d: f32, offset: f32 ] -> bool
         if [ !track || track.gap_at[ d ] ] return false
-        edge : (track.mars) ? MARS_EDGE : RAIL_X
+        edge : deck_edge[ track, d, offset ]
         return abs[ offset ] <= edge*cos[ road_bank[ track, d ] ]
+
+    func run_in [ from: f32, d: f32, last: f32 ] -> f32
+        gap : track.next_hop[ from ]
+        if [ gap.y > 0 && from <= gap.x && d > gap.x && d < gap.y ]
+            return wrap[ gap.x - JUMP_RUN_IN ]
+        if [ track.shortcuts ]
+            for [ cut: vec2f ] in track.shortcuts
+                if [ abs[ from - cut.x ] < JUMP_RUN_IN ]
+                    return wrap[ cut.x - JUMP_RUN_IN ]
+        return last
+
+    func gravity [] -> f32
+        return (moon || mariner[]) ? MOON_GRAVITY : GRAVITY
+
+    func lava_at [ d: f32, x: f32 ] -> bool
+        return io && abs[ x ] <= LAVA_X && track.gap_at[ d ]
+
+    # Ice shoulders and tube floors still support the car.
+    func open_below [ d: f32, x: f32 ] -> bool
+        if [ pluto && pluto_inside[ track, d ] ] return false
+        return moon || mariner[] || lava_at[ d, x ]
+
+    func pluto_floor [ x: f32, y: f32 ] -> f32
+        base : pluto_bed[ x, y ]
+        if [ !cliffs || x < cliffs.west || y < cliffs.south
+            || x >= cliffs.west + cliffs.width - 1
+            || y >= cliffs.south + cliffs.height - 1 ] return base
+        return cliffs.at[ x, y, base ]
+
+    # Match world Z as well as XY on the stacked spiral.
+    func nearby_road [ p: vec3f ] -> vec2f
+        best : 2*MARS_EDGE*MARS_EDGE
+        index : i32 -1
+        for [ i: i32 0, i < guide.count, i += 8 ]
+            q : guide[ i ]
+            dz : p.z - q.z
+            if [ dz*dz >= best ] continue
+            dx : p.x - q.x
+            dy : p.y - q.y
+            gap : dx*dx + dy*dy + dz*dz
+            if [ gap >= best ] continue
+            best = gap
+            index = i
+        if [ index >= 0 ]
+            at : project[ p.x, p.y, index*2.0 ]
+            if [ field[ at.x, at.y ] ] return at
+        return vec2f [ -1, 0 ]
+
+    func terrain_z [ d: f32, x: f32, y: f32 ] -> f32
+        if [ moon ] return lunar_floor[ track, x, y ]
+        if [ track.rock_cover[ d ] > 0 ]
+            return track.floor_z[ d ] - land_floor[ track, d ]
+        if [ pluto ] return pluto_floor[ x, y ]
+        if [ tharsis ] return tharsis_bed[ x, y ]
+        if [ !basin ] basin = mars_map[ 'basin' ]
+        levels : @f32 [ basin.vdata[] ]
+        return mars_bed[ levels, x, y ].x
+
+    func deck_z [ d: f32, x: f32 ] -> f32
+        edge : deck_edge[ track, d, x ]*cos[ road_bank[ track, d ] ]
+        return height[ d, clamp[ x, 0 - edge, edge ] ]
 
     func height [ d: f32, offset: f32 ] -> f32
         if [ track ]
             return track.floor_z[ d ] + rise[ d, offset ]
-        p : point[ d ]
-        edge : side[ d, offset > 0.0 ]
-        across : abs[ offset ]
-        rise : max[ 0.0, across - edge.y ] * tan[ edge.z ]
-        if [ across > edge.w && across < edge.y ] rise += 0.09
-        return p.z + rise
+        return point[ d ].z + circuit_rise[ circuit, wrap[ d ], offset ]
 
 expect func t_guide [] -> bool
     road : Course [ classic: true ]
@@ -404,14 +516,9 @@ expect func t_plasma_curve [] -> bool
         log '{mid} m, {depth} m and {side} m'
         above : centre + ice_drop[ lane, flat, 0 ]
         if [ abs[ above - 0.33 ] > 0.001 ] good = false
-        if [ route == 2 ]
-            if [ abs[ depth - 2.386 ] > 0.001 ] good = false
-            if [ abs[ mid - 1.029 ] > 0.001 ] good = false
-            if [ abs[ side + centre - 2.26 ] > 0.001 ] good = false
-        el
-            if [ abs[ depth - 2.781 ] > 0.001 ] good = false
-            if [ abs[ mid - 1.103 ] > 0.001 ] good = false
-            if [ abs[ side + centre - 4.73 ] > 0.001 ] good = false
+        if [ abs[ depth - 2.781 ] > 0.001 ] good = false
+        if [ abs[ mid - 1.103 ] > 0.001 ] good = false
+        if [ abs[ side + centre - 4.73 ] > 0.001 ] good = false
         if [ left < 0.07 || right < 0.07 ] good = false
         if [ jump > 0.004 || room < 0.10 ] good = false
     return good

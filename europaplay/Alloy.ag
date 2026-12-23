@@ -28,9 +28,11 @@ Fittings PaneDepth
         fragColor=vec4(0.);
     }
 
-Fittings ScreenGlass
+Fittings TubeGlass
+    mutable enclosed : i32
     attrib color : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+
     # Each scratch can cross into the adjoining cells.
     func abrasion [ p: vec2f, corner: vec2f, k: float ]
         -> FragGLSL float {
@@ -53,101 +55,112 @@ Fittings ScreenGlass
     }
 
     func fragment [] -> GLSL none {
-        if (ubo.strike.z>1.5) {
-            vec3 v=pos-ubo.eye.xyz;
-            vec3 ray=normalize(v);
-            vec3 n=normalize(part);
-            float facing=dot(n,ray);
-            vec2 dx=dFdx(uv), dy=dFdy(uv);
-            vec3 axis=dFdx(pos)*dy.y-dFdy(pos)*dx.y;
-            axis=normalize(axis-n*dot(n,axis));
-            axis*=sign(dx.x*dy.y-dy.x*dx.y);
-            vec2 drift=vec2(dot(ray,axis),dot(ray,cross(axis,n)));
-            float radius=length(part);
-            float pitch=ubo.sizes.z, halfBay=.5*pitch;
-            vec2 p=uv*vec2(pitch,radius);
-            float cosine=clamp(facing,0.,1.);
-            // Glass has a refractive index of 1.5 here.
-            float refractScale=inversesqrt(1.25+cosine*cosine);
-            vec2 slip=.19*drift*refractScale;
-            float seam=pitch*abs(fract(uv.x+.5)-.5);
-            float outer=abs(mod(p.x+slip.x+halfBay,pitch)-halfBay);
-            float band=abs(uv.y)>1.75 ? 2.72*radius : 10.6;
-            float rim=abs(abs(p.y)-band);
-            float lip=abs(abs(p.y+slip.y)-band);
-            float pixel=.5*fwidth(p.x);
-            float aa=clamp(pixel,.009,.18);
-            float detail=1.-smoothstep(.09,.63,pixel);
-            float lining=mod(round(uv.x),3.)<.5 ? 1. : .38;
-            detail*=mix(lining,1.,smoothstep(.9,1.7,seam));
-            float joint=min(abs(seam-.72),rim);
-            float seal=detail*exp(-joint/(aa+.025));
-            float twin=detail*exp(-min(abs(outer-.79),lip)/(.016+aa));
-            float coat=clouds(p*vec2(.48,1.24));
-            vec2 rub=p*vec2(.47,4.8);
-            vec2 hair=vec2(p.x,p.y+.31*p.x)*vec2(1.22,8.9);
-            float scuff=0.;
-            for (int i=0;i<4;i++) {
-                vec2 c=vec2(i&1,i>>1);
-                scuff+=abrasion(rub,c,seed(floor(rub)+c));
-                scuff+=abrasion(hair,c,seed(floor(hair)+c));
-            }
-            scuff*=smoothstep(.14,.55,coat);
-            float frost=smoothstep(.54,.84,coat)*(.42+.58*seal);
-            float near=1.-smoothstep(20.,76.,length(v));
-            scuff*=(.28+coat)*near;
-            float wear=.12*scuff+.54*frost*near;
-            float glint=.04+.96*pow(1.-cosine,5.);
-            float sn=sin(uv.y), cs=cos(uv.y);
-            float rx=drift.y*cs-facing*sn;
-            float rz=-facing*cs-drift.y*sn;
-            float height=radius*cs+ubo.sizes.w;
-            float path=abs(height)/max(.01,-rz*sign(height));
-            float x=abs(radius*sn+rx*path)+.14*(coat-.5);
-            float run=p.x+drift.x*path;
-            float lamp=abs(mod(run+halfBay,pitch)-halfBay)-.27*pitch;
-            float spread=.22+.022*path+.32*wear;
-            float beam=exp(-abs(x-ubo.sizes.x)/spread);
-            float red=exp(-max(abs(x-ubo.sizes.y+1.2),lamp)/spread);
-            float edge=smoothstep(.625,1.125,x/ubo.sizes.x);
-            vec3 road=(.045+.4*ubo.plasma_rgb)*(1.-edge);
-            road+=ubo.plasma_rgb*beam+vec3(1.,.21,.08)*red;
-            float bounce=2.*radius*facing/max(.02,1.-drift.x*drift.x);
-            float arch=p.x+drift.x*bounce;
-            float echo=abs(mod(arch+halfBay,pitch)-halfBay);
-            float blur=.18+.018*bounce;
-            road*=step(height*rz,0.)*exp(-.037*path);
-            vec3 c=road*(.24+.58*glint);
-            float bay=round(arch/pitch);
-            float power=mod(bay,3.)<.5 ? .13+.59*arch_pulse(bay) : .1;
-            c+=vec3(.22,.53,.66)*exp(-echo/blur-.025*bounce)*power;
-            c+=vec3(.24,.68,.85)*(.044+.21*glint+.37*twin);
-            float pool=arch_pool(uv.x);
-            float shine=power*exp(-echo/(2.4*blur)-.008*bounce);
-            float spark=.32+.6*glint+.84*pool+1.9*shine;
-            c+=wear*(vec3(.64,.88,1.)*spark+.74*road);
-            // The amber bar is slot 13 on each half ring.
-            float across=clamp(cs+rz*bounce/radius,-1.,1.);
-            vec2 angle=vec2(abs(uv.y),acos(across));
-            vec2 gap=abs(angle*(26./3.14159265)-13.5);
-            vec2 warm=1.-smoothstep(.18,.82,gap);
-            vec2 low=smoothstep(1.70,1.80,angle);
-            vec3 lit=ring_light(warm.x,low.x)*3.4*pow(pool,4.);
-            lit+=ring_light(warm.y,low.y)*5.2*power*shine;
-            lit+=road*(2.8*beam+2.1*red);
-            c+=scuff*lit;
-            float depth=.17+.07*coat+1.65*wear+.44*seal;
-            float shade=1.-(1.-glint)*exp(-1.5*refractScale*depth);
-            float under=smoothstep(1.72,2.25,abs(uv.y));
-            vec3 tint=vec3(.05,.57,.88)+.28*ubo.plasma_rgb;
-            float scatter=.83+.34*coat;
-            c*=1.-under*(.63-.42*pool);
-            c+=under*tint*pool*scatter*(.18+.21*glint);
-            shade+=under*(1.-shade)*(.61-.46*pool);
-            if (facing<=0.) discard;
-            fragColor=vec4(c,min(shade,.9));
-            return;
+        vec3 v=pos-ubo.eye.xyz;
+        vec3 ray=normalize(v);
+        vec3 n=normalize(part);
+        float facing=dot(n,ray);
+        vec2 dx=dFdx(uv), dy=dFdy(uv);
+        vec3 axis=dFdx(pos)*dy.y-dFdy(pos)*dx.y;
+        axis=normalize(axis-n*dot(n,axis));
+        axis*=sign(dx.x*dy.y-dy.x*dx.y);
+        vec2 drift=vec2(dot(ray,axis),dot(ray,cross(axis,n)));
+        float radius=length(part);
+        float pitch=ubo.sizes.z, halfBay=.5*pitch;
+        vec2 p=uv*vec2(pitch,radius);
+        float cosine=clamp(facing,0.,1.);
+        // Glass has a refractive index of 1.5 here.
+        float refractScale=inversesqrt(1.25+cosine*cosine);
+        vec2 slip=.19*drift*refractScale;
+        float seam=pitch*abs(fract(uv.x+.5)-.5);
+        float outer=abs(mod(p.x+slip.x+halfBay,pitch)-halfBay);
+        float band=abs(uv.y)>1.75 ? 2.72*radius : 10.6;
+        float rim=abs(abs(p.y)-band);
+        float lip=abs(abs(p.y+slip.y)-band);
+        float pixel=.5*fwidth(p.x);
+        float aa=clamp(pixel,.009,.18);
+        float detail=1.-smoothstep(.09,.63,pixel);
+        float lining=mod(round(uv.x),3.)<.5 ? 1. : .38;
+        detail*=mix(lining,1.,smoothstep(.9,1.7,seam));
+        float joint=min(abs(seam-.72),rim);
+        float seal=detail*exp(-joint/(aa+.025));
+        float twin=detail*exp(-min(abs(outer-.79),lip)/(.016+aa));
+        float coat=clouds(p*vec2(.48,1.24));
+        vec2 rub=p*vec2(.47,4.8);
+        vec2 hair=vec2(p.x,p.y+.31*p.x)*vec2(1.22,8.9);
+        float scuff=0.;
+        for (int i=0;i<4;i++) {
+            vec2 c=vec2(i&1,i>>1);
+            scuff+=abrasion(rub,c,seed(floor(rub)+c));
+            scuff+=abrasion(hair,c,seed(floor(hair)+c));
         }
+        scuff*=smoothstep(.14,.55,coat);
+        float frost=smoothstep(.54,.84,coat)*(.42+.58*seal);
+        float near=1.-smoothstep(20.,76.,length(v));
+        scuff*=(.28+coat)*near;
+        float wear=.12*scuff+.54*frost*near;
+        float glint=.04+.96*pow(1.-cosine,5.);
+        float sn=sin(uv.y), cs=cos(uv.y);
+        float rx=drift.y*cs-facing*sn;
+        float rz=-facing*cs-drift.y*sn;
+        float height=radius*cs+ubo.sizes.w;
+        float path=abs(height)/max(.01,-rz*sign(height));
+        float x=abs(radius*sn+rx*path)+.14*(coat-.5);
+        float run=p.x+drift.x*path;
+        float lamp=abs(mod(run+halfBay,pitch)-halfBay)-.27*pitch;
+        float spread=.22+.022*path+.32*wear;
+        float beam=exp(-abs(x-ubo.sizes.x)/spread);
+        float red=exp(-max(abs(x-ubo.sizes.y+1.2),lamp)/spread);
+        float edge=smoothstep(.625,1.125,x/ubo.sizes.x);
+        vec3 road=(.045+.4*ubo.plasma_rgb)*(1.-edge);
+        road+=ubo.plasma_rgb*beam+vec3(1.,.21,.08)*red;
+        float bounce=2.*radius*facing/max(.02,1.-drift.x*drift.x);
+        float arch=p.x+drift.x*bounce;
+        float echo=abs(mod(arch+halfBay,pitch)-halfBay);
+        float blur=.18+.018*bounce;
+        road*=step(height*rz,0.)*exp(-.037*path);
+        vec3 c=road*(.24+.58*glint);
+        float bay=round(arch/pitch);
+        float power=mod(bay,3.)<.5 ? .13+.59*arch_pulse(bay) : .1;
+        c+=vec3(.22,.53,.66)*exp(-echo/blur-.025*bounce)*power;
+        c+=vec3(.24,.68,.85)*(.044+.21*glint+.37*twin);
+        float pool=arch_pool(uv.x);
+        float shine=power*exp(-echo/(2.4*blur)-.008*bounce);
+        float spark=.32+.6*glint+.84*pool+1.9*shine;
+        c+=wear*(vec3(.64,.88,1.)*spark+.74*road);
+        // The amber bar is slot 13 on each half ring.
+        float across=clamp(cs+rz*bounce/radius,-1.,1.);
+        vec2 angle=vec2(abs(uv.y),acos(across));
+        vec2 gap=abs(angle*(26./3.14159265)-13.5);
+        vec2 warm=1.-smoothstep(.18,.82,gap);
+        vec2 low=smoothstep(1.70,1.80,angle);
+        vec3 lit=ring_light(warm.x,low.x)*3.4*pow(pool,4.);
+        lit+=ring_light(warm.y,low.y)*5.2*power*shine;
+        lit+=road*(2.8*beam+2.1*red);
+        c+=scuff*lit;
+        float depth=.17+.07*coat+1.65*wear+.44*seal;
+        float shade=1.-(1.-glint)*exp(-1.5*refractScale*depth);
+        float under=smoothstep(1.72,2.25,abs(uv.y));
+        vec3 tint=vec3(.05,.57,.88)+.28*ubo.plasma_rgb;
+        float scatter=.83+.34*coat;
+        c*=1.-under*(.63-.42*pool);
+        c+=under*tint*pool*scatter*(.18+.21*glint);
+        shade+=under*(1.-shade)*(.61-.46*pool);
+        if (facing<=0.) discard;
+        shade=min(shade,.9);
+        if (ubo.enclosed!=0) {
+            vec4 clip=ubo.proj*ubo.view*vec4(pos,1.);
+            vec2 xy=.5+.5*clip.xy/clip.w;
+            c+=(1.-shade)*1.16*textureLod(color,xy,0.).rgb;
+            shade=1.;
+        }
+        fragColor=vec4(c,shade);
+    }
+
+Fittings ScreenGlass
+    attrib color : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
+
+    func fragment [] -> GLSL none {
         vec3 view=normalize(ubo.eye.xyz-pos);
         vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
         vec3 ray=reflect(-view,n);
@@ -175,7 +188,9 @@ Fittings ScreenGlass
     }
 
 Fittings Roadside
+    mutable editing : i32
     mutable used : vec4f
+    mutable used_high : vec4f
     mutable grid_y : f32 [ GRID_LINE ]
 
     # The vertical and horizontal edges share a rounded cut.
@@ -216,6 +231,33 @@ Fittings Roadside
 
     func fragment [] -> GLSL none {
         int kind=int(part.x+.5);
+        if (ubo.editing!=0 && (kind==27 || kind==16)) discard;
+        if (kind==27) {
+            vec2 size=vec2(12.,3.14159265*30./16.);
+            vec2 p=vec2(uv.x,30.*uv.y);
+            vec2 plate=floor(p/size);
+            vec2 edge=abs(mod(p+.5*size,size)-.5*size);
+            float joint=min(edge.x,edge.y);
+            float aa=clamp(.56*fwidth(joint),.008,.23);
+            float cut=1.-smoothstep(.04-aa,.086+aa,joint);
+            vec4 steel=alloy(pos,p,plate,-.035*cut);
+            float trim=exp(-15.*abs(joint-.14));
+            vec3 c=vec3(.032,.055,.081)+.37*steel.rgb+.09*trim;
+            c*=1.-.84*cut;
+            float rib=abs(mod(part.y,48.)-24.);
+            float spill=exp(-.24*rib);
+            c+=vec3(.013,.19,.21)*spill;
+            float side=abs(p.y)-7.5*size.y;
+            float strip=clamp(round(side/size.y),-1.,1.);
+            float bar=abs(side-strip*size.y)-.13;
+            float lamp=max(bar,.65-edge.x);
+            lamp=max(lamp,part.z-30.1);
+            c+=beacon(vec3(.016,.76,.98),lamp,aa);
+            c+=fastener(length(edge-.39),.085,aa);
+            float glow=.48*(1.-smoothstep(.0,.09+aa,lamp));
+            fragColor=track_finish(c,pos,glow,0.);
+            return;
+        }
         if (kind==24) {
             float arc=fract(uv.x);
             float u=abs(arc-.5), v=uv.y;
@@ -265,6 +307,7 @@ Fittings Roadside
         if ((kind>=17 && kind<=22) || red) {
             bool purple=kind>=19 && !red;
             bool launch=kind==21 || kind==22;
+            bool mega=launch && ubo.strike.z==1.5;
             float top=red ? 25. : launch ? 21. : purple ? 19. : 17.;
             float depth=part.x-top;
             float dist=length(ubo.eye.xyz-pos);
@@ -272,7 +315,7 @@ Fittings Roadside
             float x=abs(uv.x), y=abs(uv.y);
             vec2 p=vec2(uv.x-part.y,uv.y);
             if (launch) {
-                p.x=abs(p.x)-5.;
+                p.x=mega ? p.x/3. : abs(p.x)-5.;
                 p.y=mod(p.y+11.,22.)-11.;
             }
             vec2 size=vec2(3.8,8.);
@@ -371,14 +414,15 @@ Fittings Roadside
                 return;
             }
             int id=int(part.z+.5);
-            int bits=int(ubo.used[id/16]);
+            vec4 flags=id<64 ? ubo.used : ubo.used_high;
+            int bits=int(flags[(id/16)%4]);
             bool used=(bits & (1 << (id%16)))!=0;
             float power=used && !launch ? .18 : 1.;
             float u=abs(p.x);
             float v=p.y+u*.85-.95;
-            if (ubo.strike.z>2.5) v=p.y+u*1.7-2.74;
+            if (mega || ubo.strike.z>2.5) v=p.y+u*1.7-2.74;
             float dy=abs(v-clamp(round(v/3.6),-1.,1.)*3.6);
-            float arrow=max(dy-.96,u-3.22);
+            float arrow=max(dy-(mega ? 1.08 : .96),u-3.22);
             float blur=clamp(.57*fwidth(arrow),.009,.58);
             float core=1.-smoothstep(-blur,blur,arrow);
             float wave=.5+.5*cos(v*1.06-ubo.time*8.);

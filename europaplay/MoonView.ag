@@ -105,6 +105,7 @@ func moon_fold [ mesh: IceMesh, lane: RaceLine, d: f32, first: i32 ]
     data : mesh.vertices
     for [ k: i32 first*mesh.stride, k < data.count, k += mesh.stride ]
         p : moon_point[ f, data[ k ], data[ k+2 ] ]
+        if [ !lane.moon ] p = shift_xyz[ p, f.ahead, data[ k+1 ] ]
         data[ k ] = p.x
         data[ k+1 ] = p.y
         data[ k+2 ] = p.z
@@ -171,6 +172,22 @@ func moon_edge [ v: f32, low: f32, high: f32 ] -> f32
     extra : v - clamp[ v, low, high ]
     return v + extra*abs[ extra ]*0.048
 
+func moon_grid [ i: i32, along_x: bool ] -> f32
+    v : i*MOON_STEP
+    if [ along_x ] return moon_edge[ v - MOON_X, -1616, 312 ]
+    return moon_edge[ v - MOON_Y, -1712, 1020 ]
+
+func moon_cell [ v: f32, along_x: bool ] -> f32
+    low : i32 0
+    high : (along_x) ? MOON_W - 1 : MOON_H - 1
+    while [ high - low > 1 ]
+        mid : (high + low) >> 1
+        if [ moon_grid[ mid, along_x ] <= v ] low = mid
+        el high = mid
+    a : moon_grid[ low, along_x ]
+    b : moon_grid[ high, along_x ]
+    return low + clamp[ (v - a)/(b - a), 0, 1 ]
+
 # Each crater has a centre on XY, radius and rim height.
 func hopper_craters [ lane: RaceLine ] -> vec vec4f
     pits : vec vec4f [] [
@@ -234,20 +251,24 @@ func moon_terrain [ lane: RaceLine ] -> IceMesh
         p : f.centre
         bottom : p.z - RAIL_X*abs[ f.right.z ] - 10
         if [ f.up.z < 0 ] bottom -= 9
-        col : i32 [ (p.x + MOON_X)/MOON_STEP ]
-        row : i32 [ (p.y + MOON_Y)/MOON_STEP ]
-        for [ y: i32 row - 22, y <= row + 22, y += 1 ]
-            dy : y*MOON_STEP - MOON_Y - p.y
-            for [ x: i32 col - 22, x <= col + 22, x += 1 ]
-                dx : x*MOON_STEP - MOON_X - p.x
+        col : i32 [ moon_cell[ p.x, true ] ]
+        row : i32 [ moon_cell[ p.y, false ] ]
+        west : max[ 0, col - 22 ]
+        south : max[ 0, row - 22 ]
+        east : min[ MOON_W - 1, col + 22 ]
+        north : min[ MOON_H - 1, row + 22 ]
+        for [ y: i32 south, y <= north, y += 1 ]
+            dy : moon_grid[ y, false ] - p.y
+            for [ x: i32 west, x <= east, x += 1 ]
+                dx : moon_grid[ x, true ] - p.x
                 free : max[ 0.0, sqrt[ dx*dx + dy*dy ] - 26 ]
                 k : y*MOON_W + x
                 limit[ k ] = min[ limit[ k ], bottom + free*2.4 ]
     mesh : IceMesh [ stride: 8 ]
     for [ y: i32 0, y < MOON_H, y += 1 ]
-        py : moon_edge[ y*MOON_STEP - MOON_Y, -1712, 1020 ]
+        py : moon_grid[ y, false ]
         for [ x: i32 0, x < MOON_W, x += 1 ]
-            px : moon_edge[ x*MOON_STEP - MOON_X, -1616, 312 ]
+            px : moon_grid[ x, true ]
             top : limit[ y*MOON_W + x ]
             rough : chip[ x + y*397 ]
             rock : (pits) ? hopper_ground[ px, py, pits ]
@@ -281,10 +302,10 @@ func moon_terrain [ lane: RaceLine ] -> IceMesh
 func lunar_floor [ lane: RaceLine, x: f32, y: f32 ] -> f32
     if [ !lane.elevations ] moon_terrain[ lane ]
     z : lane.elevations
-    u : (x + MOON_X)/MOON_STEP
-    v : (y + MOON_Y)/MOON_STEP
-    col : i32 [ floor[ u ] ]
-    row : i32 [ floor[ v ] ]
+    u : moon_cell[ x, true ]
+    v : moon_cell[ y, false ]
+    col : min[ MOON_W - 2, i32 [ u ] ]
+    row : min[ MOON_H - 2, i32 [ v ] ]
     a : u - col
     b : v - row
     k : col + row*MOON_W

@@ -4,7 +4,7 @@ extern "C" {
 float ice_drop(Line *, float, float);
 float RaceLine_floor_z(Line *, float);
 float IceMap_clear_view(void *, V *, V *, float, float);
-V high_eye(Line *, float, V *);
+V clear_eye(Line *, float, V *);
 }
 #include "rgnv.hpp"
 using rgnv::Region;
@@ -58,7 +58,7 @@ Shot camera(Course *r, int region, float d, float offset, int mode, float angle,
     if (r->ice) back = IceMap_clear_view(r->ice, &pos, &axis, back, lift);
     V up = {0, 0, 1};
     V eye = pos - axis * back + up * lift;
-    if (high) eye = high_eye(l, d - back, &eye);
+    if (high && !r->rift) eye = clear_eye(l, d - back * cosf(angle), &eye);
     V target = pos + axis * (high ? 3.2f : 7.f) + up * (high ? .85f : 1.61f);
     if (hood) {
         eye = pos - axis * .9f + up * 1.66f;

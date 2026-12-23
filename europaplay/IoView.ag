@@ -105,6 +105,7 @@ IceLight IoRock
 
     func vertex [] -> GLSL none {
         pos = a_pos;
+        pos.xy+=land_offset();
         normal = normalize(a_normal);
         uv = a_uv;
         gl_Position = ubo.proj*ubo.view*vec4(pos,1.);
@@ -212,7 +213,8 @@ IceLight IoRock
         vec3 haze=mix(air,vec3(.052,.009,.068),cave);
         float fog=1.-exp(-mix(.00071,.00125,cave)*max(0.,dist-27.));
         float mask=.84*sqrt(heat)*(1.-fog);
-        fragColor=vec4(mix(c,haze,fog)+.46*paper(),1.-mask);
+        vec3 litRock=mix(c,haze,fog)+.46*paper()+land_grid(pos);
+        fragColor=vec4(litRock,1.-mask);
     }
 
 IceLight IoGround
@@ -267,10 +269,12 @@ IceLight IoGround
         vec3 haze=mix(vec3(.63,.34,.183),vec3(.06,.01,.057),cave);
         float fog=1.-exp(-.0018*max(0.,dist-27.));
         float mask=.42*heat*heat*(1.-fog);
-        fragColor=vec4(mix(c,haze,fog)+.6*paper(),1.-mask);
+        vec3 ground=mix(c,haze,fog)+.6*paper();
+        fragColor=vec4(ground+land_grid(pos),1.-mask);
     }
 
 func canyon_sky [ w: Window, road: Course ] -> RaceLight
+    if [ road.pluto ] return PlutoSky [ vk: w.vk, name: 'pluto-sky' ]
     if [ road.mars ] return MarsSky [ vk: w.vk, name: 'mars-sky' ]
     if [ road.moon ]
         return EarthSky [ vk: w.vk, name: 'earth-sky',
@@ -298,6 +302,14 @@ func plume_noise [ w: Window ] -> Texture
         mip_levels: 1, linear: true, wrap_u: true, wrap_v: true ]
 
 Fittings IoPlume
+    func vertex [] -> GLSL none {
+        vec3 delta=vec3(land_offset(),0.);
+        pos=a_pos+delta;
+        uv=a_uv;
+        part=a_normal+delta;
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
     attrib ash : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.color, count:1, format:typeid[ rgba8 ],
         volume: true ]

@@ -1,0 +1,647 @@
+extend europaplay
+
+struct PathLink
+    start : i32
+    end : i32
+
+func copy_links [ links: vec PathLink ] -> vec PathLink
+    result : vec PathLink []
+    for [ edge: PathLink ] in links
+        result += edge
+    return result
+
+func link_index [ keys: vec PathStop, edge: PathLink ] -> i32
+    for [ i: i32 1, i < keys.count, i += 1 ]
+        if [ keys[ i - 1 ].key == edge.start
+            && keys[ i ].key == edge.end ] return i
+    return -1
+
+func link_span [ keys: vec PathStop, edge: PathLink ] -> PathLink
+    start : i32 -1
+    for [ i: i32 0, i < keys.count, i += 1 ]
+        if [ start >= 0 && keys[ i ].key == edge.end ]
+            return PathLink [ start, i ]
+        if [ keys[ i ].key == edge.start ] start = i
+    return PathLink [ -1, -1 ]
+
+func join_keys [ legs: vec CanyonSpline, links: vec PathLink,
+    count: i32, controls: vec PathControl ] -> bool
+    for [ leg: CanyonSpline ] in legs
+        leg.stops = leg.knots
+        leg.edited = false
+        leg.entry = null
+        leg.exit = null
+    first : count
+    for [ edge: PathLink ] in links
+        found : false
+        for [ leg: CanyonSpline ] in legs
+            gap : link_span[ leg.stops, edge ]
+            if [ gap.start < 0 ] continue
+            keys : vec PathStop []
+            for [ j: i32 0, j < leg.stops.count, j += 1 ]
+                stop : leg.stops[ j ]
+                if [ j > gap.start && j < gap.end
+                    && !controls[ stop.key ].removed ] return false
+                if [ j == gap.end ] keys += PathStop [ first ]
+                keys += stop
+            leg.stops = keys
+            leg.edited = true
+            found = true
+            break
+        if [ !found ] return false
+        first += 1
+    # Earlier insertions can still name a removed anchor.
+    for [ leg: CanyonSpline ] in legs
+        keys : leg.stops
+        kept : vec PathStop []
+        for [ i: i32 0, i < keys.count, i += 1 ]
+            stop : keys[ i ]
+            if [ controls[ stop.key ].removed ]
+                if [ !i || i+1 == keys.count ] kept += stop
+                leg.edited = true
+            el kept += stop
+        if [ leg.edited ] leg.stops = kept
+    return true
+
+func path_dir [ p: vec3f, q: vec3f ] -> vec3f
+    gap : max[ 0.01, horizontal[ p, q ] ]
+    return vec3f [ (q.x - p.x)/gap, (q.y - p.y)/gap,
+        (q.z - p.z)/gap ]
+
+# A long return must not steer the last short step.
+func path_joint [ p: vec3f, joint: vec3f, q: vec3f ] -> vec3f
+    before : horizontal[ p, joint ]
+    after : horizontal[ joint, q ]
+    t : before/max[ 0.01, before+after ]
+    v : blend_point[ path_dir[ p, joint ], path_dir[ joint, q ], t ]
+    return path_dir[ vec3f [], v ]
+
+func path_bend [ p: vec3f, q: vec3f, start: vec3f, end: vec3f,
+    t: f32 ] -> vec3f
+    u : 1 - t
+    span : horizontal[ p, q ]
+    first : span*t*u*u
+    last : span*t*t*u
+    v : blend_point[ p, q, ease_in[ t ] ]
+    v.x += first*start.x - last*end.x
+    v.y += first*start.y - last*end.y
+    v.z += first*start.z - last*end.z
+    return v
+
+# Track Y needs one horizontal sample every 0.5 m.
+func step_fits [ p: vec3f, q: vec3f ] -> bool
+    span : horizontal[ p, q ]
+    height : q.z - p.z
+    if [ span < 0.5 || span > 20000 ] return false
+    # Saved positions round to the nearest millimetre.
+    return span*span+height*height >= 3.998*3.998
+
+# Apply turn, pitch and twist about the moving road axes.
+func step_axis [ x: vec3f, y: vec3f, angle: f32 ] -> vec3f
+    return shift_xyz[ shift_xyz[ vec3f [], x, cos[ angle ] ],
+        y, sin[ angle ] ]
+
+func road_step [ f: MoonFrame, angles: vec3f, metres: f32 ]
+    -> MoonFrame
+    turn : radians[ angles.y ]
+    pitch : radians[ angles.x ]
+    twist : radians[ angles.z ]
+    along : step_axis[ f.ahead, f.right, 0 - turn ]
+    side : step_axis[ f.right, f.ahead, turn ]
+    ahead : step_axis[ along, f.up, pitch ]
+    lift : step_axis[ f.up, along, 0 - pitch ]
+    right : step_axis[ side, lift, twist ]
+    up : step_axis[ lift, side, 0 - twist ]
+    # The palette measures track Y in the horizontal plane.
+    flat : sqrt[ ahead.x*ahead.x+ahead.y*ahead.y ]
+    if [ flat*metres < 0.5 ] return f
+    centre : shift_xyz[ f.centre, ahead, metres/flat ]
+    return MoonFrame [ centre, ahead, right, up ]
+
+func step_tip [ f: MoonFrame ] -> PathTip
+    angle : atan2[ f.right.z, f.up.z ]/radians[ 1 ]
+    return PathTip [ f.centre, round[ angle*1000 ]/1000.0 ]
+
+# Store the road at half-metre intervals along track Y.
+class RoadSamples
+    public points : vec vec3f []
+    public at : f32
+    public last : vec3f
+    public radius : f32 [ 100000 ]
+    public invalid : bool
+
+    func advance [ p: vec3f ]
+        step : horizontal[ last, p ]
+        next : at+step
+        while [ points.count*0.5 < next ]
+            t : (points.count*0.5 - at)/step
+            points += blend_point[ last, p, t ]
+        last = p
+        at = next
+
+    func curve [ p: vec3f, q: vec3f, start: vec3f, end: vec3f ]
+        -> bool
+        return portion[ p, q, start, end, 0, 1 ]
+
+    func portion [ p: vec3f, q: vec3f, start: vec3f, end: vec3f,
+        low: f32, high: f32 ] -> bool
+        if [ !step_fits[ p, q ] ] return false
+        span : horizontal[ p, q ]
+        count : max[ 16, ceil[ span*2*(high - low) ] ]
+        dx : (q.x - p.x)/span
+        dy : (q.y - p.y)/span
+        ax : start.x+end.x - 2*dx
+        ay : start.y+end.y - 2*dy
+        bx : 3*dx - 2*start.x - end.x
+        by : 3*dy - 2*start.y - end.y
+        prior : vec2f [ start.x, start.y ]
+        for [ i: i32 0, i <= count, i += 1 ]
+            t : between[ low, high, f32[ i ]/count ]
+            x : (3*ax*t + 2*bx)*t + start.x
+            y : (3*ay*t + 2*by)*t + start.y
+            cross : abs[ x*(6*ay*t+2*by) - y*(6*ax*t+2*bx) ]
+            speed : sqrt[ x*x+y*y ]
+            # A reversal can fall between two samples.
+            if [ speed < 0.001 || (i && x*prior.x+y*prior.y <= 0) ]
+                return false
+            prior = vec2f [ x, y ]
+            if [ cross > 0 ]
+                radius = min[ radius, span*speed*speed*speed/cross ]
+            if [ !i ] continue
+            v : path_bend[ p, q, start, end, t ]
+            if [ horizontal[ last, v ] < 0.001 ] return false
+            advance[ v ]
+        return true
+
+    func original [ source: CanyonSpline, start: f32, end: f32 ]
+        offset : at - start
+        at += end - start
+        while [ points.count*0.5 < at ]
+            d : points.count*0.5 - offset
+            points += source.point[ clamp[ d, 0, end - 0.0001 ] ]
+        last = source.point[ end ]
+
+# Two stored sections share one continuous bend.
+class SharedBend
+    public start : i32
+    public end : i32
+    public from : vec3f
+    public to : vec3f
+    public middle : vec3f
+
+func previous_key [ leg: CanyonSpline, i: i32 ] -> i32
+    if [ i == 1 && leg.entry ] return leg.entry.start
+    return leg.stops[ i - 1 ].key
+
+func next_key [ leg: CanyonSpline, i: i32 ] -> i32
+    if [ i+2 == leg.stops.count && leg.exit ] return leg.exit.end
+    return leg.stops[ i+1 ].key
+
+func shared_bends [ legs: vec CanyonSpline, values: vec vec3f,
+    home: vec vec3f, controls: vec PathControl ] -> bool
+    for [ leg: CanyonSpline ] in legs
+        key : leg.end_key[]
+        if [ !controls[ key ].removed ] continue
+        if [ leg.flight ] return false
+        for [ other: CanyonSpline ] in legs
+            if [ other.stops[ 0 ].key != key ] continue
+            if [ other.flight || other.entry || leg.exit ] return false
+            before : leg.stops[ leg.stops.count - 2 ].key
+            after : other.stops[ 1 ].key
+            if [ controls[ before ].removed || controls[ after ].removed
+                || before == after ] return false
+            bend : SharedBend [ start: before, end: after ]
+            leg.exit = bend
+            other.entry = bend
+        if [ !leg.exit ] return false
+    for [ leg: CanyonSpline ] in legs
+        bend : leg.exit
+        if [ bend ]
+            i : leg.stops.count - 2
+            v : path_tangent[ leg, i, values, home, false ]
+            arm : controls[ bend.start ].outgoing
+            span : horizontal[ values[ bend.start ],
+                values[ bend.end ] ]
+            bend.from = bend_tangent[ v, arm, span, false ]
+        if [ leg.entry ]
+            bend = leg.entry
+            v : path_tangent[ leg, 1, values, home, true ]
+            arm : controls[ bend.end ].incoming
+            span : horizontal[ values[ bend.start ],
+                values[ bend.end ] ]
+            bend.to = bend_tangent[ v, arm, span, true ]
+    for [ leg: CanyonSpline ] in legs
+        bend : leg.exit
+        if [ !bend ] continue
+        bend.middle = path_bend[ values[ bend.start ],
+            values[ bend.end ], bend.from, bend.to, 0.5 ]
+    return true
+
+# Take each tangent once, from the unedited guide.
+func path_tangent [ leg: CanyonSpline, i: i32, values: vec vec3f,
+    home: vec vec3f, incoming: bool ] -> vec3f
+    keys : leg.stops
+    key : keys[ i ].key
+    if [ key >= home.count ]
+        return path_joint[ values[ previous_key[ leg, i ] ],
+            values[ key ], values[ next_key[ leg, i ] ] ]
+    for [ stop: PathStop ] in leg.knots
+        if [ stop.key != key ] continue
+        if [ incoming && stop.at > 0 ]
+            before : i32 [ stop.at*2 ] - 1
+            return path_dir[ leg.samples[ before ], home[ key ] ]
+        if [ !incoming && stop.at < leg.nominal ]
+            after : i32 [ stop.at*2 ]+1
+            return path_dir[ home[ key ], leg.samples[ after ] ]
+    return vec3f []
+
+func bend_tangent [ dir: vec3f, arm: vec3f, span: f32,
+    incoming: bool ] -> vec3f
+    factor : 3/max[ span, 0.01 ]
+    return shift_xyz[ dir, arm, (incoming) ? 0 - factor : factor ]
+
+func extend_leg [ leg: CanyonSpline, values: vec vec3f,
+    home: vec vec3f, width: f32, controls: vec PathControl ] -> bool
+    if [ !leg.edited ] return true
+    if [ leg.entry ] leg.first = leg.entry.middle
+    if [ leg.exit ] leg.last = leg.exit.middle
+    curve : RoadSamples [ last: leg.first ]
+    keys : leg.stops
+    actual : vec PathStop [] [ keys[ 0 ] ]
+    for [ i: i32 1, i < keys.count, i += 1 ]
+        a : keys[ i - 1 ]
+        b : keys[ i ]
+        if [ i == 1 && leg.entry ]
+            bend : leg.entry
+            if [ !curve.portion[ values[ bend.start ],
+                values[ bend.end ], bend.from, bend.to, 0.5, 1 ] ]
+                return false
+        el [ i+1 == keys.count && leg.exit ]
+            bend : leg.exit
+            if [ !curve.portion[ values[ bend.start ],
+                values[ bend.end ], bend.from, bend.to, 0, 0.5 ] ]
+                return false
+        el [ a.key < home.count && b.key < home.count
+            && link_index[ leg.knots, PathLink [ a.key, b.key ] ] > 0 ]
+            curve.original[ leg, a.at, b.at ]
+        el
+            start : path_tangent[ leg, i - 1, values, home, false ]
+            end : path_tangent[ leg, i, values, home, true ]
+            span : horizontal[ values[ a.key ], values[ b.key ] ]
+            start = bend_tangent[ start, controls[ a.key ].outgoing,
+                span, false ]
+            end = bend_tangent[ end, controls[ b.key ].incoming,
+                span, true ]
+            if [ !curve.curve[ values[ a.key ], values[ b.key ],
+                start, end ] ] return false
+        actual += PathStop [ b.key, curve.at ]
+    # A smaller radius folds the inside edge over itself.
+    if [ curve.radius <= width ] return false
+    leg.points = curve.points
+    leg.stops = actual
+    leg.metres = curve.at
+    return true
+
+func route_at [ lane: RaceLine, d: f32 ] -> f32
+    first : f32 0
+    value : d
+    for [ leg: CanyonSpline ] in lane.legs
+        if [ d > first+leg.nominal ]
+            value += leg.metres - leg.nominal
+            first += leg.nominal
+            continue
+        if [ !leg.edited ] return value
+        j : i32 0
+        a : leg.knots[ 0 ]
+        for [ i: i32 1, i < leg.knots.count, i += 1 ]
+            b : leg.knots[ i ]
+            if [ i+1 < leg.knots.count
+                && lane.route_data.handles[ b.key ].removed ] continue
+            start : leg.stops[ j ].at
+            j += 1
+            while [ leg.stops[ j ].key != b.key ] j += 1
+            if [ d > first+b.at ]
+                a = b
+                continue
+            t : (d - first - a.at)/(b.at - a.at)
+            return value - d + first + between[ start,
+                leg.stops[ j ].at, t ]
+        return value + leg.metres - leg.nominal
+    return value
+
+func shift_range [ lane: RaceLine, from: vec2f ] -> vec2f
+    return vec2f [ route_at[ lane, from.x ], route_at[ lane, from.y ] ]
+
+func shift_ranges [ lane: RaceLine, spans: vec vec2f ] -> vec vec2f
+    if [ !spans ] return null
+    next : vec vec2f []
+    for [ span: vec2f ] in spans
+        next += shift_range[ lane, span ]
+    return next
+
+class RouteLayout
+    public runs : vec PaletteRun
+    public hops : vec vec2f
+    public shortcuts : vec vec2f
+    public divider : vec2f
+    public aquarium : vec2f
+    public fork : f32
+    public merge : f32
+    public lip : f32
+    public landing : f32
+    public metres : f32
+
+    func capture [ lane: RaceLine ]
+        runs = lane.runs
+        hops = lane.hops
+        shortcuts = lane.shortcuts
+        divider = lane.divider
+        aquarium = lane.aquarium
+        fork = lane.fork
+        merge = lane.merge
+        lip = lane.lip
+        landing = lane.landing
+        metres = lane.metres
+
+    func fit [ lane: RaceLine ]
+        lane.metres = route_at[ lane, metres ]
+        lane.fork = route_at[ lane, fork ]
+        lane.merge = route_at[ lane, merge ]
+        lane.lip = route_at[ lane, lip ]
+        lane.landing = route_at[ lane, landing ]
+        lane.hops = shift_ranges[ lane, hops ]
+        lane.shortcuts = shift_ranges[ lane, shortcuts ]
+        lane.divider = shift_range[ lane, divider ]
+        lane.aquarium = shift_range[ lane, aquarium ]
+        lane.runs = vec PaletteRun []
+        for [ old: PaletteRun ] in runs
+            run : old
+            run.start = route_at[ lane, old.start ]
+            run.end = route_at[ lane, old.end ]
+            if [ old.inner != 0 ]
+                run.clipped.x = route_at[ lane, old.clipped.x ]
+                run.clipped.y = route_at[ lane, old.clipped.y ]
+            lane.runs += run
+
+func fit_length [ lane: RaceLine ]
+    if [ !lane.baseline ]
+        lane.baseline = RouteLayout []
+        lane.baseline.capture[ lane ]
+    lane.baseline.fit[ lane ]
+
+func edge_after [ lane: RaceLine, key: i32 ] -> PathLink
+    for [ leg: CanyonSpline ] in lane.legs
+        if [ leg.flight && !leg.connected ] continue
+        for [ i: i32 0, i+1 < leg.stops.count, i += 1 ]
+            if [ leg.stops[ i ].key == key ]
+                return PathLink [ key, next_key[ leg, i ] ]
+    return PathLink [ -1, -1 ]
+
+func around_key [ lane: RaceLine, key: i32 ] -> PathLink
+    before : i32 -1
+    after : i32 -1
+    for [ leg: CanyonSpline ] in lane.route_data.legs
+        keys : leg.stops
+        for [ i: i32 0, i < keys.count, i += 1 ]
+            if [ keys[ i ].key != key ] continue
+            if [ leg.flight && (!i || i+1 == keys.count) ]
+                return PathLink [ -1, -1 ]
+            if [ i ]
+                if [ before >= 0 ] return PathLink [ -1, -1 ]
+                before = previous_key[ leg, i ]
+            if [ i+1 < keys.count ]
+                if [ after >= 0 ] return PathLink [ -1, -1 ]
+                after = next_key[ leg, i ]
+    if [ before == after || after < 0 ] return PathLink [ -1, -1 ]
+    return PathLink [ before, after ]
+
+func removal_gap [ lane: RaceLine, key: i32 ] -> PathLink
+    edge : around_key[ lane, key ]
+    head : lane.route_data.head
+    if [ !head.active || edge.start < 0 ] return edge
+    if [ key == head.edge.start ] edge.end = head.edge.end
+    el [ key == head.edge.end ] edge.start = head.edge.start
+    el return PathLink [ -1, -1 ]
+    if [ edge.start == edge.end ] return PathLink [ -1, -1 ]
+    return edge
+
+func point_record [ p: vec3f ] -> string
+    x : coord_mm[ p, 0 ]
+    y : coord_mm[ p, 1 ]
+    z : coord_mm[ p, 2 ]
+    return '{x},{y},{z}'
+
+class RoadHead
+    public edge : PathLink
+    public active : bool
+    public tail : vec PathTip []
+    public picked : i32
+    public skipped : vec i32 []
+    public first : CanyonSpline
+    public last : CanyonSpline
+    public low : i32
+    public high : i32
+    public anchor : i32
+
+    func at_key [ key: i32 ] -> bool
+        return active && edge.start == key
+
+    func building [ key: i32 ] -> bool
+        return at_key[ key ] && !picked
+
+    func selected [] -> i32
+        if [ picked ] return picked - 1
+        return tail.count - 1
+
+    func preceding [ values: vec vec3f ] -> vec3f
+        i : selected[]
+        if [ i < 1 ] return values[ edge.start ]
+        return tail[ i - 1 ].point
+
+    func omits [ key: i32 ] -> bool
+        for [ i: i32 ] in skipped
+            if [ i == key ] return true
+        return false
+
+    func locate [ legs: vec CanyonSpline ] -> bool
+        if [ edge.start == edge.end ] return false
+        skipped = vec i32 []
+        first = null
+        last = null
+        for [ leg: CanyonSpline ] in legs
+            if [ leg.flight && !leg.connected ] continue
+            keys : leg.stops
+            for [ i: i32 0, i < keys.count, i += 1 ]
+                if [ keys[ i ].key == edge.start && i+1 < keys.count ]
+                    first = leg
+                    low = i
+                if [ keys[ i ].key == edge.end && i ]
+                    last = leg
+                    high = i
+            if [ first == leg && last == leg && low < high ] break
+        if [ !first || !last ] return false
+        anchor = edge.end
+        if [ first == last && low < high ]
+            for [ i: low+1, i < high, i += 1 ]
+                skipped += first.stops[ i ].key
+            return true
+        anchor = first.end_key[]
+        if [ anchor != last.stops[ 0 ].key ] return false
+        for [ i: low+1, i+1 < first.stops.count, i += 1 ]
+            skipped += first.stops[ i ].key
+        if [ !first.exit ] skipped += anchor
+        for [ i: i32 1, i < high, i += 1 ]
+            skipped += last.stops[ i ].key
+        return true
+
+    func tip [ values: vec vec3f ] -> vec3f
+        if [ !tail.count ] return values[ edge.start ]
+        return tail[ tail.count - 1 ].point
+
+    func before_tip [ values: vec vec3f ] -> vec3f
+        if [ tail.count < 2 ] return values[ edge.start ]
+        return tail[ tail.count - 2 ].point
+
+    func end_control [ values: vec vec3f ] -> PathControl
+        p : before_tip[ values ]
+        at : tip[ values ]
+        q : values[ edge.end ]
+        # Keep the tip heading when the return is attached.
+        auto : path_joint[ p, at, q ]
+        offset : delta_xyz[ path_dir[ p, at ], auto ]
+        pin : PathControl [ roll: tail[ tail.count - 1 ].roll ]
+        pin.incoming = shift_xyz[ vec3f [], offset,
+            0 - horizontal[ p, at ]/3 ]
+        pin.outgoing = shift_xyz[ vec3f [], offset,
+            horizontal[ at, q ]/3 ]
+        return pin
+
+    func move_pick [ p: vec3f, angle: f32 ]
+        tail[ selected[] ] = PathTip [ p, angle ]
+
+    func duplicate [] -> RoadHead
+        result : RoadHead [ edge: edge, active: active ]
+        result.skipped = skipped
+        for [ p: PathTip ] in tail
+            result.tail += p
+        return result
+
+    func changed [ other: RoadHead ] -> bool
+        if [ active != other.active ] return true
+        if [ !active ] return false
+        if [ edge.start != other.edge.start
+            || edge.end != other.edge.end
+            || tail.count != other.tail.count ] return true
+        for [ i: i32 0, i < tail.count, i += 1 ]
+            p : tail[ i ]
+            q : other.tail[ i ]
+            if [ p.roll != q.roll || !same_xyz[ p.point, q.point ] ]
+                return true
+        return false
+
+    func pop []
+        next : vec PathTip []
+        for [ i: i32 0, i < tail.count, i += 1 ]
+            if [ i != selected[] ] next += tail[ i ]
+        tail = next
+        picked = 0
+
+    func write [ fp: @FILE ]
+        if [ !active ] return
+        fprintf[ fp, "%d cut %d %d\n", edge.start+1, edge.end+1,
+            tail.count ]
+        for [ i: i32 0, i < tail.count, i += 1 ]
+            entry : tail[ i ]
+            text : point_record[ entry.point ]
+            if [ entry.roll != 0 ] text = '{text},{entry.roll}'
+            fprintf[ fp, "%d head at %s\n", i+1, text.chars ]
+
+func check_extrusion [ road: Course ] -> bool
+    lane : road.layout[]
+    route : lane.route_data
+    n : route.points.count
+    prior : lane.metres
+    edge : edge_after[ lane, 0 ]
+    if [ edge.start < 0 ] return false
+    q : route.points[ edge.end ]
+    mid : lane.point[ route.station[ edge.end ]/2 ]
+    mid.x += 2
+    mid.z += 2
+    route.head = RoadHead [ edge: edge, active: true ]
+    route.head.tail += PathTip [ mid, 0 ]
+    if [ !route.changed[] || !route.connect[] ] return false
+    road.update_route[]
+    if [ route.head.active || route.points.count != n+1
+        || !close_join[ lane.point[ route.station[ n ] ], mid ]
+        || !close_join[ lane.point[ route.station[ edge.end ] ], q ]
+        || road.metres != lane.metres ] return false
+    if [ edge_after[ lane, 0 ].end != n ] return false
+    if [ !route.remove_key[ n ] ] return false
+    road.update_route[]
+    return !route.changed[] && lane.metres == prior
+        && edge_after[ lane, 0 ].end == edge.end
+
+expect func t_extrusion [] -> bool
+    road : Course []
+    lane : road.layout[]
+    route : lane.route_data
+    n : route.points.count
+    before : road.metres
+    edge : edge_after[ lane, 0 ]
+    p : route.points[ edge.start ]
+    q : route.points[ edge.end ]
+    tight : blend_point[ p, q, 0.5 ]
+    tight.x += 100
+    route.head = RoadHead [ edge: edge, active: true ]
+    route.head.tail += PathTip [ tight, 0 ]
+    if [ route.connect[] || route.points.count != n
+        || !route.head.active ] return false
+    route.head.pop[]
+    for [ i: i32 1, i <= 2, i += 1 ]
+        pin : blend_point[ p, q, i/3.0 ]
+        pin.x += 4
+        pin.z += i
+        route.head.tail += PathTip [ pin, 0 ]
+    if [ !route.connect[] ] return false
+    road.update_route[]
+    if [ road.metres <= before || route.points.count != n+2 ]
+        return false
+    if [ !route.remove_key[ n ] || edge_after[ lane, 0 ].end != n ]
+        return false
+    if [ !route.remove_key[ n ] ] return false
+    road.update_route[]
+    return road.metres == before && !route.changed[]
+
+expect func t_step_axes [] -> bool
+    axis : vec3f [ 0, 1, 0 ]
+    f : road_axes[ vec3f [], axis, 0 ]
+    twist : vec3f [ 0, 0, 4 ]
+    for [ i: i32 0, i < 45, i += 1 ]
+        f = road_step[ f, twist, 8 ]
+    if [ f.up.z > -0.999 || abs[ f.centre.y - 360 ] > 0.001 ]
+        return false
+    rise : vec3f [ 10, 5, 0 ]
+    step : road_step[ f, rise, 4 ]
+    if [ step.centre.z > -0.69 || step.centre.x < 0.34 ] return false
+    if [ !step_fits[ f.centre, step.centre ] ] return false
+    if [ abs[ horizontal[ f.centre, step.centre ] - 4 ] > 0.001 ]
+        return false
+    tip : step_tip[ step ]
+    dir : path_dir[ f.centre, tip.point ]
+    next : road_axes[ tip.point, dir, radians[ tip.roll ] ]
+    return close_join[ next.up, step.up ]
+        && close_join[ next.right, step.right ]
+        && close_join[ next.ahead, step.ahead ]
+
+expect func t_step_join [] -> bool
+    p : vec3f []
+    q : vec3f [ 0, 79, 0 ]
+    axis : vec3f [ 0, 1, 0 ]
+    f : road_axes[ p, axis, 0 ]
+    step : road_step[ f, vec3f [ 2, 5, 1.7 ], 8 ]
+    mid : step.centre
+    direction : path_joint[ p, mid, q ]
+    curve : RoadSamples [ last: p ]
+    return curve.curve[ p, mid, axis, direction ]
+        && curve.curve[ mid, q, direction, axis ]
+        && curve.radius > RAIL_X

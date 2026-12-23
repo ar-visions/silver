@@ -1,7 +1,7 @@
 # RGNV triangle visibility in EuropaPlay
 
 Run `./europatrack/update-tracks` from the Silver root for the complete
-update. It builds the tool, checks all ten courses and installs the
+update. It builds the tool, checks all twelve courses and installs the
 three visibility files used by EuropaPlay.
 
 Each file has 64 regions total along track Y in metres. Both routes use
@@ -10,8 +10,9 @@ have their own regions between those points. Coil and Caldera have
 separate main and reflected views. Rift has one view.
 
 EuropaPlay loads the three files under `europaplay/rgnv` on Coil,
-Caldera and Rift. Earthrise, Moon Hopper, Mars, Orbit, Breach, Classic
-and Canyon have no RGNV files. Both the generator and game use Vulkan.
+Caldera and Rift. Earthrise, Moon Hopper, Mars, Tharsis, Pluto, Orbit,
+Breach, Classic and Canyon have no RGNV files. Both the generator and
+game use Vulkan. On the Linux host `europa`, both require NVIDIA.
 
 The generator needs a discrete or integrated GPU with Vulkan 1.2,
 graphics and compute on the same queue, and 256 threads per group.
@@ -37,14 +38,18 @@ sh "$SILVER_ROOT/europatrack/pvs/build-visibility.sh"
 ./visibility --geometry Earthrise
 ./visibility --geometry "Moon Hopper"
 ./visibility --geometry Mars
+./visibility --geometry Tharsis
+./visibility --geometry Pluto
 ./visibility Coil Coil.rgnv 3072 5 3 check
 ./visibility Coil Coil.rgnv 3072 5 3 reload
 ```
 
-`--geometry` accepts any of the ten courses and needs no graphics
+`--geometry` accepts any of the twelve courses and needs no graphics
 device. It uses installed guides and Mars parts by default. During an update,
 `EUROPA_ASSETS` points the checker at the new files in
 `install/build/europa-tracks` until the batch passes.
+The tool uses the installed module's `tracks/Palettes.txt` and
+`.seg` files. Merge the desired edits before running the update.
 
 The game expects a 3072 by 1728 pixel bake with five positions
 along track Y per region and three cameras per position. These sit

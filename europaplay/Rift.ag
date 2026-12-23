@@ -14,48 +14,9 @@ RIFT_TURN : f32 [ RIFT_LEAD + RIFT_RUN ]
 RIFT_BACK : f32 [ RIFT_TURN + 3.14159265*RIFT_RADIUS ]
 RIFT_EXIT : f32 [ RIFT_BACK + 970 ]
 
-# Keep Y in metres along the dive for steering and laps.
-func rift_point [ d: f32 ] -> vec3f
-    y : d - RIFT_LEAD
-    radius : RIFT_RADIUS
-    angle : y/radius
-    if [ y >= 0 && d < RIFT_TURN ]
-        u : max[ 0.0, (d - RIFT_SEA)/(RIFT_TURN - RIFT_SEA) ]
-        wave : 3.14159265*u
-        sway : sin[ wave ]
-        x : 72*sway*sway*sin[ 2*wave ]
-        return vec3f [ x, y, 0 ]
-    if [ d >= RIFT_BACK ]
-        y = RIFT_RUN - (d - RIFT_BACK)
-        if [ y >= 0 ]
-            wave : 3.14159265*y/RIFT_RUN
-            sway : sin[ wave ]
-            x : 52*sway*sway*sin[ 4*wave ]
-            return vec3f [ x - 2*radius, y, 0 ]
-        angle = 3.14159265 - y/radius
-    el [ d >= RIFT_TURN ] angle = (d - RIFT_TURN)/radius
-    y = radius*sin[ angle ]
-    if [ d >= RIFT_TURN && d < RIFT_BACK ] y += RIFT_RUN
-    return vec3f [ radius*(cos[ angle ] - 1), y, 0 ]
-
 func rift_lane [] -> RaceLine
-    len : 2*RIFT_RUN + 6.28318531*RIFT_RADIUS
-    leg : CanyonSpline [ points: vec vec3f [] ]
-    leg.first = rift_point[ 0 ]
-    leg.last = leg.first
-    prev : leg.first
-    for [ d: f32 0, d < len, d += 0.5 ]
-        p : rift_point[ min[ d + 0.5, len ] ]
-        step : rift_span[ prev, p ]
-        while [ leg.points.count*0.5 <= leg.metres + step ]
-            t : (leg.points.count*0.5 - leg.metres)/step
-            leg.points.push[ blend_point[ prev, p, t ] ]
-        leg.metres += step
-        prev = p
-    lane : RaceLine [ coil: true, rift: true, metres: leg.metres,
-        legs: vec CanyonSpline [] [ leg ] ]
-    lane.banks = bank_curve[ lane ]
-    return lane
+    lane : RaceLine [ coil: true, rift: true ]
+    return stored_lane[ lane, 'Rift', 0 ]
 
 # World Y and Z in metres, then the tangent along Y.
 func rift_frame [ x: f32, y: f32 ] -> vec4f

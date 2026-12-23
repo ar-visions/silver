@@ -1,0 +1,352 @@
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile auto none speed none 5.5 -5.60002
+open_rail open_rail 0 0 auto light_tile light_tile auto shield none turbo 4.7 7.3333
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+low_sill low_sill 0 0 auto graphite graphite
+low_sill low_sill 0 0 auto graphite graphite auto mine none none 5 0.93323
+low_sill low_sill 0 0 auto graphite graphite
+low_sill low_sill 0 0 auto graphite graphite
+low_sill low_sill 0 0 auto graphite graphite
+low_sill low_sill 0 0 auto graphite graphite
+low_sill low_sill 0 0 auto graphite graphite auto none none mine 5 1.59984
+low_sill low_sill 0 0 auto graphite graphite
+low_sill low_sill 0 0 auto graphite graphite
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile auto none speed none 5.5 -9.73356
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+low_sill low_sill 0 0 auto graphite graphite
+low_sill low_sill 0 0 auto graphite graphite auto turbo none shield 4.7 -6.13363
+runway runway 0 0 auto mirrored_pair mirrored_pair
+runway runway 0 0 auto mirrored_pair mirrored_pair
+runway runway 0 0 auto mirrored_pair mirrored_pair
+runway runway 0 0 auto mirrored_pair mirrored_pair
+runway runway 0 0 auto mirrored_pair mirrored_pair
+branch_gap runway 0 0 auto taper silver_deck
+branch_gap runway 0 0 0 taper silver_deck
+branch_gap low_sill 0 0 0.039 taper grating
+fork_divider turn_sign 0 0 0.216 taper turn_deck
+runway turn_sign 0 0 0.187 silver_deck turn_deck
+runway turn_sign 0 0 0.019 silver_deck turn_deck auto none none speed 4 -9.57038
+runway turn_sign 0 0 0 silver_deck turn_deck
+low_sill low_sill 0 0 auto grating grating
+low_sill low_sill 0 0 auto grating grating
+cave_wall glass_screen 0 0 auto cave_deck cave_deck
+cave_wall glass_screen 0 0 auto cave_deck cave_deck
+cave_wall glass_screen 0 0 auto cave_deck cave_deck
+cave_wall glass_screen 0 0 auto cave_deck cave_deck
+cave_wall glass_screen 0 0 auto cave_deck cave_deck
+cave_wall glass_screen 0 0 0 cave_deck cave_deck
+cave_wall glass_screen 0 0 0.002 cave_deck cave_deck
+cave_wall glass_screen 0 0 0.146 cave_deck cave_deck
+cave_wall glass_screen 0 0 1.436 cave_deck cave_deck auto turbo none shield 4 4.21304
+cave_wall glass_screen 0 0 4.261 cave_deck cave_deck
+cave_wall glass_screen 0 0 5.754 cave_deck cave_deck
+cave_wall glass_screen 0 0 4.865 cave_deck cave_deck
+cave_wall glass_screen 0 0 3.011 cave_deck cave_deck
+cave_wall glass_screen 0 0 1.101 cave_deck cave_deck auto mine none none 4 -6.66273
+fork_divider glass_screen 0 0 0.164 taper cave_deck
+branch_gap low_sill 0 0 0.004 taper grating
+branch_gap runway 0 0 0 taper silver_deck
+branch_gap runway 0 0 auto taper silver_deck
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile
+open_rail open_rail 0 0 auto light_tile light_tile auto none none mine 5 -2.48192
+low_sill low_sill 0 0 0 grating grating
+low_sill low_sill 0 0 -0.006 grating grating
+low_sill low_sill 0 0 -0.227 grating grating auto shield none none 4 2.53013
+low_sill low_sill 0 0 -1.668 grating grating
+low_sill low_sill 0 0 -5.649 grating grating
+low_sill low_sill 0 0 -11.876 grating grating
+turn_sign runway 0 0 -18.163 turn_deck silver_deck
+turn_sign runway 0 0 -22.267 turn_deck silver_deck
+turn_sign runway 0 0 -23.783 turn_deck silver_deck
+turn_sign runway 0 0 -23.998 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck auto mine none none 4 8.57031
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -23.963 turn_deck silver_deck
+cave_wall glass_screen 0 0 -23.316 cave_deck cave_deck
+cave_wall glass_screen 0 0 -20.65 cave_deck cave_deck
+cave_wall glass_screen 0 0 -15.306 cave_deck cave_deck
+cave_wall glass_screen 0 0 -8.716 cave_deck cave_deck auto none none speed 2 -4.39353
+cave_wall glass_screen 0 0 -3.384 cave_deck cave_deck
+cave_wall glass_screen 0 0 -0.726 cave_deck cave_deck
+cave_wall glass_screen 0 0 -0.054 cave_deck cave_deck
+cave_wall glass_screen 0 0 0 cave_deck cave_deck
+cave_wall glass_screen 0 0 0 cave_deck cave_deck
+cave_wall glass_screen 0 0 0.047 cave_deck cave_deck auto mine none mine 5 -4.36942
+cave_wall glass_screen 0 0 0.785 cave_deck cave_deck
+cave_wall glass_screen 0 0 3.817 cave_deck cave_deck
+cave_wall glass_screen 0 0 9.637 cave_deck cave_deck
+cave_wall glass_screen 0 0 16.409 cave_deck cave_deck
+cave_wall glass_screen 0 0 21.472 cave_deck cave_deck
+cave_wall glass_screen 0 0 23.64 cave_deck cave_deck
+runway turn_sign 0 0 23.995 silver_deck turn_deck auto none none shield 3 8.6587
+runway turn_sign 0 0 24 silver_deck turn_deck
+runway turn_sign 0 0 24 silver_deck turn_deck
+runway turn_sign 0 0 24 silver_deck turn_deck
+runway turn_sign 0 0 23.993 silver_deck turn_deck
+runway turn_sign 0 0 23.599 silver_deck turn_deck
+runway turn_sign 0 0 21.32 silver_deck turn_deck
+low_sill low_sill 0 0 16.145 grating grating
+low_sill low_sill 0 0 9.358 grating grating auto none speed none 5.5 -4.30915
+runway runway 0 0 3.631 silver_deck silver_deck
+runway runway 0 0 0.72 silver_deck silver_deck
+runway runway 0 0 0.04 silver_deck silver_deck
+runway runway 0 0 0 silver_deck silver_deck
+runway runway 0 0 -0.001 silver_deck silver_deck
+open_rail open_rail 0 0 -0.09 mirrored_pair mirrored_pair auto none none turbo 5 0.71495
+open_rail open_rail 0 0 -0.988 mirrored_pair mirrored_pair
+open_rail open_rail 0 0 -4.139 mirrored_pair mirrored_pair
+open_rail open_rail 0 0 -9.899 mirrored_pair mirrored_pair
+turn_sign runway 0 0 -16.485 turn_deck silver_deck
+turn_sign runway 0 0 -21.397 turn_deck silver_deck
+turn_sign runway 0 0 -23.567 turn_deck silver_deck
+turn_sign runway 0 0 -23.987 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck auto mine none none 5 7.75111
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -23.984 turn_deck silver_deck
+turn_sign runway 0 0 -23.526 turn_deck silver_deck
+turn_sign runway 0 0 -21.255 turn_deck silver_deck
+open_rail low_sill 0 0 -16.242 graphite graphite
+open_rail low_sill 0 0 -9.638 graphite graphite auto none none speed 4 -6.21273
+open_rail low_sill 0 0 -3.959 graphite graphite
+open_rail low_sill 0 0 -0.918 graphite graphite
+open_rail low_sill 0 0 -0.078 graphite graphite
+open_rail open_rail 0 0 0 light_tile light_tile
+open_rail open_rail 0 0 0.012 light_tile light_tile
+open_rail open_rail 0 0 0.348 light_tile light_tile auto none none mine 4 6.81138
+open_rail open_rail 0 0 2.282 light_tile light_tile
+open_rail open_rail 0 0 7.006 light_tile light_tile
+low_sill low_sill 0 0 13.624 grating grating
+runway turn_sign 0 0 19.609 silver_deck turn_deck
+runway turn_sign 0 0 22.981 silver_deck turn_deck
+runway turn_sign 0 0 23.93 silver_deck turn_deck
+runway turn_sign 0 0 23.997 silver_deck turn_deck
+runway turn_sign 0 0 23.748 silver_deck turn_deck auto shield none none 4 -1.15648
+runway turn_sign 0 0 22.006 silver_deck turn_deck
+runway turn_sign 0 0 17.494 silver_deck turn_deck
+runway runway 0 0 10.941 silver_deck silver_deck auto speed none none 4 1.85558
+runway runway 0 0 4.816 silver_deck silver_deck
+runway runway 0 0 1.22 silver_deck silver_deck
+open_rail open_rail 0 0 0.119 mirrored_pair mirrored_pair
+open_rail open_rail 0 0 0.001 mirrored_pair mirrored_pair
+open_rail open_rail 0 0 -0.042 mirrored_pair mirrored_pair
+open_rail open_rail 0 0 -0.686 mirrored_pair mirrored_pair auto none none mine 5 -4.12032
+open_rail open_rail 0 0 -3.433 mirrored_pair mirrored_pair
+low_sill glass_screen 0 0 -8.964 grating grating
+low_sill glass_screen 0 0 -15.691 grating grating
+turn_sign runway 0 0 -20.994 turn_deck silver_deck
+turn_sign runway 0 0 -23.479 turn_deck silver_deck
+turn_sign runway 0 0 -23.984 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck
+turn_sign runway 0 0 -24 turn_deck silver_deck auto turbo none none 4 7.91183
+turn_sign runway 0 0 -23.985 turn_deck silver_deck
+turn_sign runway 0 0 -23.875 turn_deck silver_deck
+turn_sign runway 0 0 -23.499 turn_deck silver_deck
+turn_sign runway 0 0 -22.656 turn_deck silver_deck
+turn_sign runway 0 0 -20.969 turn_deck silver_deck
+turn_sign runway 0 0 -17.63 turn_deck silver_deck
+open_rail low_sill 0 0 -12.482 graphite graphite
+open_rail low_sill 0 0 -6.829 graphite graphite auto none speed none 5.5 -2.05603
+open_rail low_sill 0 0 -2.531 graphite graphite
+open_rail open_rail 0 0 -0.495 light_tile light_tile
+open_rail open_rail 0 0 -0.031 light_tile light_tile
+open_rail open_rail 0 0 0 light_tile light_tile
+open_rail open_rail 0 0 0 light_tile light_tile
+open_rail open_rail 0 0 -0.001 light_tile light_tile auto mine none mine 5 3.96807
+low_sill low_sill 0 0 -0.004 grating grating
+low_sill low_sill 0 0 -0.005 grating grating
+low_sill low_sill 0 0 -0.005 grating grating
+turn_sign runway 0 0 -0.003 turn_deck silver_deck
+turn_sign runway 0 0 -0.001 turn_deck silver_deck
+turn_sign runway 0 0 0 turn_deck silver_deck auto none none turbo 4 -2.00782
+turn_sign runway 0 0 auto turn_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck auto shield none none 4 3.01227
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair auto none none speed 3 0.02432
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+low_sill glass_screen 0 0 auto grating grating
+low_sill glass_screen 0 0 auto grating grating
+low_sill glass_screen 0 0 auto grating grating
+low_sill glass_screen 0 0 auto grating grating
+low_sill glass_screen 0 0 auto grating grating
+low_sill glass_screen 0 0 auto grating grating
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+open_rail low_sill 0 0 auto graphite graphite
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck auto none mine none 5.5 5.09263
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+low_sill low_sill 0 0 auto grating grating
+runway runway 0 0 auto silver_deck silver_deck auto none none speed 4 -9.85514
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair auto none none mine 4 -7.83104
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck auto mine none none 4 -2.81095
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck auto turbo none shield 4 -2.78684
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+rumble_strip rumble_strip 0 0 auto silver_deck silver_deck
+open_rail low_sill 0 0 auto graphite graphite
+open_rail low_sill 0 0 auto graphite graphite
+open_rail low_sill 0 0 auto graphite graphite auto none none mine 3 -2.76273
+open_rail low_sill 0 0 auto graphite graphite
+open_rail low_sill 0 0 auto graphite graphite
+open_rail low_sill 0 0 auto graphite graphite
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck auto mine none none 4 2.25736
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck
+turn_sign runway 0 0 auto turn_deck silver_deck
+low_sill low_sill 0 0 auto grating grating auto none speed none 5.5 8.28146
+low_sill low_sill 0 0 auto grating grating
+low_sill low_sill 0 0 auto grating grating
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck
+runway runway 0 0 auto silver_deck silver_deck auto mine none none 5 -2.69041
+runway runway 0 0 auto silver_deck silver_deck
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+open_rail open_rail 0 0 auto mirrored_pair mirrored_pair
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 auto silver_deck turn_deck
+runway turn_sign 0 0 0 silver_deck turn_deck
+runway turn_sign 0 0 0.008 silver_deck turn_deck auto none mine none 5.5 10.33771
+runway turn_sign 0 0 0.058 silver_deck turn_deck
+runway turn_sign 0 0 0.17 silver_deck turn_deck
+low_sill glass_screen 0 0 0.269 grating grating
+low_sill glass_screen 0 0 0.271 grating grating
+rumble_strip rumble_strip 0 0 0.174 silver_deck silver_deck auto none none shield 5 -4.6422
+rumble_strip rumble_strip 0 0 0.06 silver_deck silver_deck
+rumble_strip rumble_strip 0 0 0.006 silver_deck silver_deck
+rumble_strip rumble_strip 0 0 0 silver_deck silver_deck
+rumble_strip rumble_strip 0 0 -0.015 silver_deck silver_deck
+rumble_strip rumble_strip 0 0 -0.342 silver_deck silver_deck
+open_rail low_sill 0 0 -2.072 graphite graphite auto mine none none 5 -5.61809
+open_rail low_sill 0 0 -6.297 graphite graphite
+open_rail low_sill 0 0 -12.423 graphite graphite
+turn_sign runway 0 0 -18.322 turn_deck silver_deck
+turn_sign runway 0 0 -22.087 turn_deck silver_deck
+turn_sign runway 0 0 -23.564 turn_deck silver_deck auto none none turbo 4 -3.598
+turn_sign runway 0 0 -23.921 turn_deck silver_deck
+turn_sign runway 0 0 -23.993 turn_deck silver_deck
+turn_sign runway 0 0 -23.885 turn_deck silver_deck
+turn_sign runway 0 0 -22.754 turn_deck silver_deck
+turn_sign runway 0 0 -19.174 turn_deck silver_deck
+low_sill low_sill 0 0 -13.136 grating grating
+low_sill low_sill 0 0 -6.666 grating grating auto none none speed 3 -2.56988
+low_sill low_sill 0 0 -2.162 grating grating
+low_sill low_sill 0 0 -0.341 grating grating
+low_sill low_sill 0 0 -0.013 grating grating
+runway runway 0 0 0 silver_deck silver_deck
+runway runway 0 0 -0.039 silver_deck silver_deck
+runway runway 0 0 -0.611 silver_deck silver_deck auto mine none none 5 3.45423
+runway runway 0 0 -3.051 silver_deck silver_deck
+runway runway 0 0 -8.193 silver_deck silver_deck
+open_rail open_rail 0 0 -14.781 mirrored_pair mirrored_pair
+turn_sign runway 0 0 -20.314 turn_deck silver_deck auto shield none none 4 6.4703
+turn_sign runway 0 0 -23.199 turn_deck silver_deck
+turn_sign runway 0 0 -23.937 turn_deck silver_deck
+turn_sign runway 0 0 -23.579 turn_deck silver_deck
+turn_sign runway 0 0 -21.469 turn_deck silver_deck
+turn_sign runway 0 0 -16.651 turn_deck silver_deck
+low_sill glass_screen 0 0 -10.114 grating grating
+low_sill glass_screen 0 0 -4.316 grating grating auto none none mine 3 0.49842
+low_sill glass_screen 0 0 -1.074 grating grating
+low_sill glass_screen 0 0 -0.107 grating grating
+rumble_strip rumble_strip 0 0 -0.001 silver_deck silver_deck
+rumble_strip rumble_strip 0 0 -0.002 silver_deck silver_deck
+rumble_strip rumble_strip 0 0 -0.129 silver_deck silver_deck auto turbo none none 4 -0.48149
+rumble_strip rumble_strip 0 0 -1.221 silver_deck silver_deck
+rumble_strip rumble_strip 0 0 -4.711 silver_deck silver_deck
+open_rail low_sill 0 0 -10.7 graphite graphite
+turn_sign runway 0 0 -17.197 turn_deck silver_deck
+turn_sign runway 0 0 -21.546 turn_deck silver_deck
+turn_sign runway 0 0 -22.064 turn_deck silver_deck
+turn_sign runway 0 0 -18.792 turn_deck silver_deck
+turn_sign runway 0 0 -13.052 turn_deck silver_deck
+turn_sign runway 0 0 -6.926 turn_deck silver_deck
+turn_sign runway 0 0 -2.521 turn_deck silver_deck
+turn_sign runway 0 0 -0.518 turn_deck silver_deck
+open_rail open_rail 0 0 -0.036 light_tile light_tile
+open_rail open_rail 0 0 0 light_tile light_tile
+runway branch_gap 0 0 auto silver_deck taper
+runway branch_gap 0 0 0 silver_deck taper
+open_rail branch_gap 0 0 0.003 silver_deck taper
+open_rail fork_divider 0 0 -0.127 silver_deck taper
+open_rail open_rail 0 0 -1.481 silver_deck silver_deck auto speed none none 4 2.72821
+turn_sign runway 0 0 -5.983 turn_deck silver_deck
+turn_sign runway 0 0 -12.378 turn_deck silver_deck
+turn_sign runway 0 0 -15.823 turn_deck silver_deck
+open_rail open_rail 0 0 -13.005 silver_deck silver_deck
+open_rail open_rail 0 0 -6.211 silver_deck silver_deck
+open_rail open_rail 0 0 -1.305 silver_deck silver_deck auto none none mine 5 -2.63417
+open_rail open_rail 0 0 -0.041 silver_deck silver_deck
+open_rail open_rail 0 0 0 silver_deck silver_deck
+open_rail open_rail 0 0 auto silver_deck silver_deck
+open_rail open_rail 0 0 auto silver_deck silver_deck auto shield none none 4 -8.54243
+open_rail open_rail 0 0 0 silver_deck silver_deck
+open_rail open_rail 0 0 -0.042 silver_deck silver_deck
+open_rail open_rail 0 0 -1.298 silver_deck silver_deck auto mine none none 4 10.27638
+open_rail open_rail 0 0 -6.007 silver_deck silver_deck
+open_rail runway 0 0 -12.109 silver_deck silver_deck
+turn_sign runway 0 0 -14.065 turn_deck silver_deck
+turn_sign runway 0 0 -10.382 turn_deck silver_deck
+turn_sign open_rail 0 0 -4.642 turn_deck silver_deck auto none none speed 4 3.64106
+open_rail fork_divider 0 0 -1.026 silver_deck silver_deck
+open_rail branch_gap 0 0 -0.077 silver_deck taper
+open_rail branch_gap 0 0 0 silver_deck taper
+runway branch_gap 0 0 auto silver_deck taper
+runway branch_gap 0 0 auto silver_deck taper

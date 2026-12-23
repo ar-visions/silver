@@ -4,6 +4,8 @@
 #include "../../trinity/vk_mem_alloc.h"
 #include <visibility-shaders.hpp>
 
+extern "C" int trinity_gpu_rank(uint32_t, uint32_t);
+
 using Stage = vk::PipelineStageFlagBits;
 using Access = vk::AccessFlagBits;
 using Shader = vk::ShaderStageFlagBits;
@@ -54,16 +56,14 @@ struct Device {
         uint32_t family = 0, bits = 0;
         auto devices = instance->enumeratePhysicalDevices();
         auto rank = [](auto d) {
-            auto type = d.getProperties().deviceType;
-            if (type == vk::PhysicalDeviceType::eDiscreteGpu) return 2;
-            if (type == vk::PhysicalDeviceType::eIntegratedGpu) return 1;
-            return 0;
+            auto p = d.getProperties();
+            return trinity_gpu_rank(p.vendorID, uint32_t(p.deviceType));
         };
         stable_sort(devices.begin(), devices.end(),
                     [&](auto a, auto b) { return rank(a) > rank(b); });
         for (auto d : devices) {
-            auto p = d.getProperties();
             if (!rank(d)) continue;
+            auto p = d.getProperties();
             auto &l = p.limits;
             if (p.apiVersion < VK_API_VERSION_1_2 ||
                 l.maxComputeWorkGroupInvocations < 256 ||
@@ -90,9 +90,11 @@ struct Device {
             }
             if (gpu) break;
         }
-        if (!gpu)
-            throw runtime_error(
-                "No hardware GPU supports the Vulkan 1.2 visibility shaders");
+        const bool eligible = gpu && rank(gpu) > 0;
+        assert(eligible && "Europa requires a discrete NVIDIA GPU");
+        if (!eligible)
+            throw runtime_error("No eligible GPU for visibility. "
+                                "Europa requires a discrete NVIDIA GPU.");
         auto props = gpu.getProperties();
         limits = props.limits;
         printf("Rendering with Vulkan %u.%u on %s\n",

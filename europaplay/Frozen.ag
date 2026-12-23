@@ -104,7 +104,8 @@ IceLight CanyonWall
         float range=length(ubo.eye.xyz-p);
         float depth=abs(uv.x);
         vec4 level=horizon(p);
-        float cave=mix(level.a,uv.y,smoothstep(.1,4.,abs(level.y)));
+        float cave=mix(level.a,abs(uv.y),smoothstep(.1,4.,
+            abs(level.y)));
         float outside=smoothstep(11.,34.,level.y);
         cave*=1.-outside*smoothstep(-.72,-.09,n.z);
         float light=daylight(p,level.x);
@@ -186,7 +187,19 @@ IceLight CanyonWall
         }
         float vault=cave*smoothstep(.03,.74,-n.z);
         vault*=smoothstep(4.,9.,depth);
-        if (vault>0.) {
+        if (uv.y<0.) {
+            // The drop runs along world Y at X 39 m.
+            float t=.04*(p.x-39.)-.009*p.z;
+            float d=p.y+.32*p.z;
+            vec3 layers=cave_grain(vec2(d,19.*t));
+            vec3 axis=vec3(-sin(t),0.,-cos(t));
+            vec3 face=normalize(mix(n,axis,.66));
+            vec3 ice=cave_ice(t,d,face,-v,layers).rgb;
+            float wall=smoothstep(3.,12.,level.y);
+            wall*=1.-smoothstep(.05,.66,n.z);
+            float cover=max(vault,wall*cave);
+            c=mix(c,ice,cover*smoothstep(0.,.72,-uv.y));
+        } else if (vault>0.) {
             vec2 cell=p.xy*vec2(.21,.25)+.12*p.z;
             vec2 wave=vec2(noise(cell),noise(cell+16.1))-.5;
             vec2 bend=cell*2.4+.83*wave;
@@ -324,18 +337,20 @@ RaceLight RailFinish
     attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
     attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
     attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib plate_x : VertexOutput [ type:typeid[ f32 ] ]
     attrib deck : VertexOutput [ type:typeid[ f32 ] ]
     attrib corner : VertexOutput [ type:typeid[ f32 ] ]
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
-    func channel [ point: vec3f, tex: vec2f, gain: float ]
+    func channel [ point: vec3f, tex: vec2f, pad: vec2f ]
         -> VertGLSL none {
         pos=point;
-        approach=gain;
+        approach=pad.y;
         float code=max(0.,floor((tex.x+3.)/10.));
         deck=code-4.;
         corner=tex.y<0. ? 1. : 0.;
-        uv=vec2(tex.x-10.*code,abs(tex.y));
+        plate_x=tex.x-10.*code;
+        uv=vec2(plate_x+pad.x,abs(tex.y));
         gl_Position=ubo.proj*ubo.view*vec4(point,1.);
     }
 
@@ -382,7 +397,7 @@ RaceLight RailFinish
         vec3 dx=dFdx(ray)-relative*dFdx(gl_FragCoord.w);
         vec3 dy=dFdy(ray)-relative*dFdy(gl_FragCoord.w);
         vec3 faceNormal=cross(dx,dy);
-        if (deck>.5 && x<4.5) {
+        if (deck>.5 && plate_x<4.5) {
             float dist=length(ubo.eye.xyz-pos);
             float a=clamp(.49*fwidth(x),.004,.12);
             float b=clamp(.49*fwidth(y),.005,.6);
@@ -519,7 +534,9 @@ RaceLight RailFinish
             }
             bool trim=x<.23 || rim<.062 || x>4.;
             if (trim) c=chrome*.96;
-            if (x<0.) {
+            if (plate_x<.28 && plate_x>=0.) c=chrome*.96;
+            if (plate_x>=.28 && x<.23) c=night+chrome*.31;
+            if (plate_x<0.) {
                 float h=abs(x+ubo.panel.z);
                 float lens=ubo.panel.w;
                 float lip=lens+.0465-h;
@@ -532,14 +549,15 @@ RaceLight RailFinish
                 vec3 car=ubo.model[3].xyz-pos;
                 float charge=exp(-.009*dot(car,car));
                 float light=power*on;
-                if (moon) light*=1.-.47*approach;
+                bool lunar=moon || ubo.strike.z==1.375;
+                if (lunar) light*=1.-.47*approach;
                 float flux=light*(1.+.93*charge);
                 c=mix(chrome*.92,night*.42,wall);
                 c+=chrome*.38*exp(-86.*abs(lip+.018));
                 c+=wall*chrome*.39*rib*fine;
                 vec3 hue=ubo.plasma_rgb;
                 hue=approach_hue(hue*(.31+.69*hue),approach);
-                if (moon) hue=mix(hue,vec3(.87,.96,1.),.19);
+                if (lunar) hue=mix(hue,vec3(.87,.96,1.),.19);
                 c+=(.012+.093*hue)*core;
                 if (ubo.strike.z==.5) {
                     float hot=1.-smoothstep(.23*lens-a,.75*lens+a,h);
@@ -555,7 +573,7 @@ RaceLight RailFinish
                 }
             }
             c+=.45*chrome*exp(-92.*abs(edge-.052));
-            if (x>=0. && trim) {
+            if (plate_x>=0. && trim) {
                 vec3 hot=max(vec3(0.),c-.74);
                 c-=hot*hot/(hot+.26);
             }
@@ -566,7 +584,7 @@ RaceLight RailFinish
                 float wisp=plasma_wisp(pos.xy);
                 c=mix(c,plasma*power,.09+.23*wisp);
             }
-            if (x>=0.) c=car_light(pos,c);
+            if (plate_x>=0.) c=car_light(pos,c);
             float fog=moon ? 0. : smoothstep(85.,370.,dist);
             fragColor=track_finish(c,pos,mask,fog);
             return;
@@ -622,7 +640,7 @@ RailFinish RailMount
     attrib a_pad : VertexInput [ type:typeid[ vec2f ] ]
 
     func vertex [] -> GLSL none {
-        channel(a_pos,a_uv,a_pad.y);
+        channel(a_pos,a_uv,a_pad);
         normal=vec3(0.);
     }
 
@@ -633,12 +651,12 @@ RailFinish MoonRoad
     attrib a_pad : VertexInput [ type:typeid[ vec2f ] ]
 
     func vertex [] -> GLSL none {
-        channel(a_pos,a_uv,a_pad.y);
+        channel(a_pos,a_uv,a_pad);
         normal=a_normal/max(length(a_normal),1.e-6);
     }
 
 RaceLight Plasma
-    # Track X is 2 for the open Moon spans, Y is 1 on Io.
+    # Track X is 2 on the Moon and Pluto, Y is 1 on Io.
     mutable track : vec2f
     mutable wake : vec4f
     mutable road : vec3f
@@ -680,7 +698,7 @@ RaceLight Plasma
         uv=a_uv;
         pad=a_pad;
         gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
-        if (uv.y<0. && ubo.track.x<1.5
+        if (uv.y<0. && ubo.track.x<1.5 && ubo.land_drag.w==0.
             && distance(pos,ubo.eye.xyz)>295.) {
             gl_Position.z=-1.;
             return;
@@ -751,7 +769,7 @@ RaceLight Plasma
         float glow=.06+.58*smoothstep(.13,.38,h);
         vec3 thread=.21+.79*hue;
         vec3 light=c*(1.-.48*curve)+thread*fil*glow;
-        if (ubo.strike.z==2.) {
+        if (ubo.strike.z==2. || ubo.strike.z==1.375) {
             float rim=smoothstep(.68,1.,u);
             float shade=ubo.strike.y*(1.-.75*rim);
             ink*=1.-.71*shade;
@@ -790,6 +808,9 @@ RaceLight Plasma
         float reach=1.-smoothstep(84.,280.,dist);
         if (ubo.track.x==2.) reach=1.;
         if (ubo.track.x>2.5) reach=1.-smoothstep(940.,1140.,dist);
+        if (ubo.strike.z==1.375)
+            reach=1.-smoothstep(3600.,4900.,dist);
+        if (ubo.land_drag.w>0.) reach=1.;
         float drift=.02*swell;
         if (d<0.) {
             float wisp=plasma_wisp(pos.xy);

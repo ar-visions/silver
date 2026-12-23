@@ -427,6 +427,24 @@ func mars_grid [ i: i32 ] -> f32
     far : max[ 0, abs[ i ] - 188 ]
     return i*(8 + 0.0031*far*far)
 
+func mars_bed [ levels: @f32, x: f32, y: f32 ] -> vec2f
+    row : i32 [ clamp[ 1024 + y/2, 0, 2047 ] ]
+    col : i32 [ clamp[ 1024 + x/2, 0, 2047 ] ]
+    bed : levels[ row*2048 + col ]
+    z : 425*bed - 550
+    block : moon_noise[ x/159, y/185 ]
+    crag : moon_noise[ x/71, y/81 ] - 0.5
+    side : abs[ x ] - 1280 + 355*(block - 0.5)
+    rise : ease_in[ side/498 ]
+    crown : 213 + 88*moon_noise[ x/803, y/753 ]
+    basin_y : moon_noise[ x/381, y/576 ]
+    split : ease_in[ (basin_y + 0.24*block - 0.37)/0.22 ]
+    ridge : 44*crag + 15*block - 91*(1 - split)
+    far : ease_in[ (abs[ y ] - 1740)/304 ]
+    z = between[ z, -465 + 93*block + 54*crag, far ]
+    z = between[ z, crown + ridge, rise ]
+    return vec2f [ z, crag ]
+
 func mars_land [ lane: RaceLine, lamps: vec vec3f, walls: Image ]
     -> IceMesh
     rock : IceMesh [ stride: SMOOTH_STRIDE ]
@@ -437,37 +455,33 @@ func mars_land [ lane: RaceLine, lamps: vec vec3f, walls: Image ]
     mars_cliffs[ rock, lane, south.y - lane.metres, headland,
         lamps, relief ]
     mars_cliffs[ rock, lane, north.y, south.x, lamps, relief ]
-    mars_spur[ rock, lane.point[ north.y ], 1, relief ]
-    mars_spur[ rock, lane.point[ south.y ], -1, relief ]
+    spurs : rock.indices.count
+    terrain : lane.segments.terrain
+    terrain.begin[]
+    for [ i: i32 0, i < terrain.items.count, i += 1 ]
+        start : rock.vertices.count
+        station : (i == 0) ? north.y : south.y
+        hand : (i == 0) ? 1 : -1
+        mars_spur[ rock, lane.point[ station ], hand, relief ]
+        terrain.place[ rock, start ]
     basin : mars_map[ 'basin' ]
     levels : @f32 [ basin.vdata[] ]
     width : 2*MARS_CELLS + 1
     base : rock.vertices.count/rock.stride
     for [ i: i32 -MARS_CELLS, i <= MARS_CELLS, i += 1 ]
         y : mars_grid[ i ]
-        row : i32 [ clamp[ 1024 + y/2, 0, 2047 ] ]
         for [ j: i32 -MARS_CELLS, j <= MARS_CELLS, j += 1 ]
             x : mars_grid[ j ]
-            col : i32 [ clamp[ 1024 + x/2, 0, 2047 ] ]
-            bed : levels[ row*2048 + col ]
-            z : 425*bed - 550
-            block : moon_noise[ x/159, y/185 ]
-            crag : moon_noise[ x/71, y/81 ] - 0.5
-            side : abs[ x ] - 1280 + 355*(block - 0.5)
-            rise : ease_in[ side/498 ]
-            crown : 213 + 88*moon_noise[ x/803, y/753 ]
-            basin_y : moon_noise[ x/381, y/576 ]
-            split : ease_in[ (basin_y + 0.24*block - 0.37)/0.22 ]
-            ridge : 44*crag + 15*block - 91*(1 - split)
-            far : ease_in[ (abs[ y ] - 1740)/304 ]
-            z = between[ z, -465 + 93*block + 54*crag, far ]
-            z = between[ z, crown + ridge, rise ]
+            ground : mars_bed[ levels, x, y ]
+            z : ground.x
+            crag : ground.y
             k : rock.mapped[ vec3f [ x, y, z ], 0, crag,
                 vec2f [ 0, (z + 132)/274 ] ]
             if [ i > -MARS_CELLS && j > -MARS_CELLS ]
                 rock.quad[ k - width - 1, k - width, k, k - 1 ]
     mars_round[ rock, base, width, width ]
     moon_normals[ rock ]
+    terrain.carve[ rock, spurs, lane, null, 1 ]
     return rock
 
 # A 6 m grid follows the sun from the north-west.
@@ -552,8 +566,10 @@ RaceLight MarsRock
 
     func vertex [] -> GLSL none {
         pos=a_pos;
+        pos.xy+=land_offset();
         normal=normalize(a_normal+vec3(0,0,.00001));
         uv=a_uv;
+        uv.x=min(1.,uv.x);
         cliff=a_pad;
         gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
     }
@@ -643,8 +659,21 @@ RaceLight MarsRock
             lit=stone*light*clamp(cavity,.33,1.35);
             lit-=.53*max(lit-.68,vec3(0.));
         }
+        vec3 molten=vec3(0.);
+        if(uv.y>2.) {
+            vec2 rock=pos.xy+pos.z*vec2(.374,-.49);
+            vec2 warp=vec2(noise(rock*.027),noise(rock*.025+43.));
+            float basalt=smoothstep(.08,.84,uv.y-2.);
+            lit*=mix(vec3(1.),vec3(.24,.29,.37),basalt);
+            float heat=smoothstep(.51,.78,clouds(rock*.013));
+            float seam=fracture(rock/88.+.18*warp);
+            float glow=exp(-31.*seam)+3.*exp(-158.*seam);
+            molten=vec3(1.,.175,.018)*glow*heat*basalt;
+            lit+=molten;
+        }
         if(uv.x<=0.) {
-            fragColor=vec4(dust(lit,pos,0.)+.29*paper(),1.);
+            vec3 face=dust(lit,pos,0.)+.29*paper();
+            fragColor=vec4(face+land_grid(pos),1.);
             return;
         }
         vec3 w=n*n;
@@ -678,28 +707,30 @@ RaceLight MarsRock
         float shaft=pow(max(0.,dot(-v,sun)),14.);
         cave+=vec3(.95,.218,.031)*shaft*(edge+.29);
         if(uv.x>.0) {
-            vec2 cut=vec2(dot(pos.xy,vec2(.24,.29))+.06*pos.z,
-                bed*.41+.053*pos.x+grain.z);
-            float split=fracture(cut+.27*chip.xy+.16*m);
             float fade=1.-smoothstep(81.,264.,length(pos-ubo.eye.xyz));
-            float crack=exp(-21.*split)*fade;
-            float facet=smoothstep(.01,.13,split);
+            float reliefDepth=.31*(grain.z-.5)+.14*(chip.z-.5);
             float edgeLight=pow(max(0.,dot(rough,sun)),4.);
-            cave*=.63+.52*facet+.66*abs(m.y);
+            cave*=1.+reliefDepth+.66*abs(m.y);
             cave+=vec3(.45,.075,.028)*edgeLight;
             cave+=vec3(.14,.067,.194)*pow(abs(rough.y),6.);
-            cave*=1.-.52*crack;
             cave+=vec3(.88,.225,.063)*edge*edgeLight*fade;
-            vec3 glow=2.*vec3(.021,.212,.58)*max(0.,uv.y-.5);
+            float lamp=max(0.,uv.y-.5)*(1.-smoothstep(1.7,1.95,uv.y));
+            float rockLight=smoothstep(1.95,2.,uv.y);
+            float lip=4.*uv.x*(1.-uv.x);
+            lamp+=rockLight*(.13+.48*lip)*(.62+.77*layer);
+            vec3 glow=2.*vec3(.021,.212,.58)*lamp;
+            cave+=molten;
             cave+=glow/(1.+1.34*glow);
         }
         float hue=.45+.46*grain.b+.21*chip.z+.29*fault;
         hue*=.9+.33*fleck+.11*(1.-abs(layer-.5));
         vec3 c=mix(lit,cave*hue,uv.x);
-        fragColor=vec4(dust(c,pos,uv.x)+.29*paper(),1.);
+        vec3 litRock=dust(c,pos,uv.x)+.29*paper()+land_grid(pos);
+        fragColor=vec4(litRock,1.);
     }
 
 func mars_mesh [ lane: RaceLine, walls: Image ] -> IceMesh
+    if [ lane.tharsis ] return tharsis_land[ lane ]
     lamps : vec vec3f []
     rock : mars_land[ lane, lamps, walls ]
     mars_sun[ rock ]

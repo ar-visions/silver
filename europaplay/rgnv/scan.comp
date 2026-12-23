@@ -11,6 +11,14 @@ layout(std430,binding=7) coherent buffer Counts { uint offsets[]; };
 layout(std430,binding=8) writeonly buffer Output { uint outputData[]; };
 shared uint totals[128];
 
+void drawRange(uint k, uint begin, uint end, uint base) {
+    outputData[k] = (end-begin)*3;
+    outputData[k+1] = 1;
+    outputData[k+2] = 20+begin*3;
+    outputData[k+3] = 0u-base;
+    outputData[k+4] = 0;
+}
+
 void main() {
     uint lane = gl_LocalInvocationIndex;
     uint stride = (cam.groups+127)/128;
@@ -34,14 +42,12 @@ void main() {
     if (lane==0) offsets[cam.groups] = totals[127];
     memoryBarrierBuffer();
     barrier();
-    if (lane>=4) return;
-    uint begin = lane==0 ? 0 : offsets[cam.ends[lane-1]];
-    uint finish = offsets[cam.ends[lane]];
-    // Four indexed draw commands precede the triangle data.
-    uint k = lane*5;
-    outputData[k] = (finish-begin)*3;
-    outputData[k+1] = 1;
-    outputData[k+2] = 20+begin*3;
-    outputData[k+3] = 0u-cam.bases[lane];
-    outputData[k+4] = 0;
+    if (lane!=0) return;
+    // Use constant component indices on RADV.
+    uint a = offsets[cam.ends.x], b = offsets[cam.ends.y];
+    uint c = offsets[cam.ends.z], d = offsets[cam.ends.w];
+    drawRange(0, 0, a, cam.bases.x);
+    drawRange(5, a, b, cam.bases.y);
+    drawRange(10, b, c, cam.bases.z);
+    drawRange(15, c, d, cam.bases.w);
 }

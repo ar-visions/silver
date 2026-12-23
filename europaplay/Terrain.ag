@@ -1,0 +1,468 @@
+extend europaplay
+
+enum LandKind : i32
+    mountain
+    volcano
+    ridge
+    mesa
+    shield
+
+struct Landform
+    kind : LandKind
+    site : vec2f
+    height : f32
+    wide : f32
+    deep : f32
+    rust : bool
+    shift : vec2f
+
+func land_coords [ p: vec2f ] -> string
+    return '{p.x},{p.y}'
+
+func same_shift [ a: vec2f, b: vec2f ] -> bool
+    return a.x == b.x && a.y == b.y
+
+func shifted [ p: vec3f, shift: vec2f ] -> vec3f
+    return vec3f [ p.x+shift.x, p.y+shift.y, p.z ]
+
+func land_delta [ part: Landform, delta: vec2f ] -> vec2f
+    if [ part.kind == LandKind.volcano ]
+        x : clamp[ part.site.x+delta.x, -2048, 2048 ]
+        y : clamp[ part.site.y+delta.y, -2048, 2048 ]
+        return vec2f [ x - part.site.x, y - part.site.y ]
+    return vec2f [ clamp[ delta.x, -50000, 50000 ],
+        clamp[ delta.y, -50000, 50000 ] ]
+
+func land_cut [ data: @f32, count: i32, stride: i32, ids: @u32,
+    start: i32, end: i32, road: @f32, rows: i32, material: f32,
+    relief: f32, cover: @f32, sizes: @i32 ] -> handle
+func land_result [ cut: handle, data: @f32, ids: @u32 ] -> none
+
+LAND_WIDTH : f32 [ 32.9 ]
+LAND_ROOF : f32 [ 27.75 ]
+LAND_WALL : f32 [ 5 ]
+
+func land_noise [ x: f32, y: f32 ] -> f32
+
+# The cutter and the car sample the same world XY.
+func cave_lift [ x: f32, y: f32 ] -> f32
+    warp : 11*land_noise[ x/55, y/63 ]
+    broad : land_noise[ (x+warp)/32, (y - warp)/46 ]
+    seams : land_noise[ (y+warp)/17, x/12 ]
+    grain : land_noise[ x/6.7, y/8.3 ]
+    return max[ 0, 0.53+0.94*broad+0.46*seams+0.16*grain ]
+
+# The slope and colour meet the plain at the same rate.
+func foothill [ x: f32, y: f32, height: f32, span: f32 ] -> f32
+    ridge : land_noise[ x/141, y/117 ]
+    vein : land_noise[ y/47, x/63 ]
+    grit : land_noise[ x/17, y/15 ]
+    spread : 0.31+0.23*ridge+0.14*vein+0.049*grit
+    width : clamp[ span*spread, 24, 174 ]
+    return ease_in[ (height+5)/width ]
+
+func arch_width [ lane: RaceLine, d: f32 ] -> f32
+    if [ lane.cave_relief == 0 ] return LAND_WIDTH
+    p : lane.point[ d ]
+    return LAND_WIDTH+lane.cave_relief*cave_lift[ p.y, p.x ]
+
+func land_top [ lane: RaceLine, d: f32 ] -> f32
+    top : max[ LAND_ROOF, roll_clearance[ lane, d ]+14 ]
+    if [ lane.gap_at[ d ] ] top += 68
+    return top
+
+func arch_height [ lane: RaceLine, d: f32, x: f32 ] -> f32
+    radius : land_top[ lane, d ] - LAND_WALL
+    if [ lane.cave_relief > 0 ]
+        p : across[ lane.point[ d ], lane.floor_direction[ d ], x, 0 ]
+        radius += lane.cave_relief*cave_lift[ p.x, p.y ]
+    u : clamp[ x/arch_width[ lane, d ], -1, 1 ]
+    return LAND_WALL+radius*sqrt[ 1 - u*u ]
+
+func land_floor [ lane: RaceLine, d: f32 ] -> f32
+    return max[ 5.0, roll_clearance[ lane, d ]+4 ]
+
+func arch_room [ lane: RaceLine, d: f32, z: f32 ] -> f32
+    rise : z - lane.floor_z[ d ] - LAND_WALL
+    r : max[ 0.0, rise ]/(land_top[ lane, d ] - LAND_WALL)
+    return arch_width[ lane, d ]*sqrt[ max[ 0.0, 1 - r*r ] ]
+
+func trace_land [ lane: RaceLine, start: f32, end: f32,
+    rows: vec vec4f ]
+    n : i32 [ ceil[ (end - start)/2 ] ]
+    lane.cover_z = vec f32 [ n+1 ]
+    lane.cover_start = start
+    for [ i: i32 0, i <= n, i += 1 ]
+        d : min[ end, start+2*i ]
+        p : lane.point[ d ]
+        p.z = lane.floor_z[ d ]
+        axis : lane.floor_direction[ d ]
+        width : arch_width[ lane, d ]
+        top : land_top[ lane, d ]
+        depth : land_floor[ lane, d ]
+        if [ lane.mars && mars_roof[ lane, d ] >= 0 ]
+            top = 0 - max[ top, 46 ]
+            width = 45
+        if [ lane.pluto && pluto_inside[ lane, d ] ]
+            width = 55
+            depth = 46
+            top = -62
+        rows += vec4f [ p.x, p.y, p.z, width ]
+        rows += vec4f [ axis.x, axis.y, top, depth ]
+
+class Terrain
+    public items : vec Landform []
+    public base : vec vec2f []
+    public saved : vec vec2f []
+    public moved : bool
+    public pins : vec vec3f []
+    public ranges : vec vec2f []
+    mutable anchors : vec vec3f []
+    mutable rest : vec vec2f []
+    mutable first_vertex : i32
+
+    public raw : IceMesh
+    public pending : vec i32 []
+    public covered : i32
+
+    func carve [ mesh: IceMesh, start: i32, lane: RaceLine,
+        other: RaceLine, material: f32 ]
+        raw = IceMesh [ stride: mesh.stride ]
+        raw.vertices = mesh.vertices
+        raw.indices = mesh.indices
+        covered = 0
+        lane.cover_z = null
+        if [ other ] other.cover_z = null
+        if [ !moved && !lane.route_data.moved
+            && !lane.pluto && !lane.tharsis ]
+            return
+        rows : vec vec4f []
+        trace_land[ lane, 0, lane.metres, rows ]
+        if [ other ]
+            rows += vec4f []
+            rows += vec4f []
+            trace_land[ other, other.fork, other.merge, rows ]
+        count : rows.count/2
+        cover : vec f32 [ count ]
+        size : local i32 [ 3 ]
+        points : raw.vertices.count
+        cut : land_cut[ raw.vertices.origin, points/raw.stride,
+            raw.stride, raw.indices.origin, start, raw.indices.count,
+            rows.origin, count, material, lane.cave_relief,
+            cover.origin, @size[ 0 ] ]
+        covered = size[ 2 ]
+        low : lane.cover_z
+        memcpy[ low.origin, cover.origin, low.count*4 ]
+        if [ other ]
+            high : other.cover_z
+            memcpy[ high.origin, @cover[ low.count+1 ], high.count*4 ]
+        data : vec f32 [ size[ 0 ] ]
+        mesh.indices = vec u32 [ size[ 1 ] ]
+        mesh.vertices = data
+        land_result[ cut, data.origin, mesh.indices.origin ]
+        if [ lane.cave_relief ] moon_normals[ mesh ]
+
+    func begin []
+        raw = null
+        pins.clear[]
+        ranges.clear[]
+        anchors.clear[]
+        rest.clear[]
+        pending.clear[]
+
+    func translate [ mesh: IceMesh, index: i32, delta: vec2f ]
+        span : ranges[ index ]
+        v : mesh.vertices
+        for [ i: i32 span.x, i < span.y, i += 1 ]
+            p : rest[ i - first_vertex ]
+            k : i*mesh.stride
+            v[ k ] = p.x+delta.x
+            v[ k+1 ] = p.y+delta.y
+        pins[ index ] = shifted[ anchors[ index ], delta ]
+
+    func place [ mesh: IceMesh, start: i32 ]
+        item : items[ pins.count ]
+        first : start/mesh.stride
+        end : mesh.vertices.count/mesh.stride
+        peak : mesh.position[ first ]
+        stop : end
+        if [ item.kind == LandKind.ridge ]
+            stop = first+(end - first)/6
+        if [ !pins.count ] first_vertex = first
+        for [ k: first, k < end, k += 1 ]
+            p : mesh.position[ k ]
+            rest += vec2f [ p.x, p.y ]
+            if [ k < stop && p.z > peak.z ] peak = p
+        anchors += peak
+        pins += peak
+        ranges += vec2f [ first, end ]
+        translate[ mesh, pins.count - 1, item.shift ]
+
+    func read [ file: path ] -> bool
+        if [ !file.exists[] ] return true
+        data : string file.load[ typeid[string], null ]
+        if [ !data || !data.count ] return false
+        for [ row: string ] in data.split[ '\n' ]
+            cols : vec string row.trim[].split[ ' ' ]
+            if [ cols.count != 9 && cols.count != 4 ]
+                return false
+            part : Landform []
+            if [ cols[ 0 ] == 'ridge' ]
+                anchor : (items.count) ? 'last_landing'
+                    : 'first_landing'
+                if [ cols.count != 4 || cols[ 1 ] != anchor ]
+                    return false
+                part.kind = LandKind.ridge
+            el
+                if [ cols.count != 9 ] return false
+                if [ cols[ 0 ] == 'volcano' ]
+                    part.kind = LandKind.volcano
+                el [ cols[ 0 ] == 'mesa' ]
+                    part.kind = LandKind.mesa
+                el [ cols[ 0 ] == 'shield' ]
+                    part.kind = LandKind.shield
+                el [ cols[ 0 ] != 'mountain' ] return false
+                n : local i32 [ 6 ]
+                for [ i: i32 0, i < 6, i += 1 ]
+                    word : cols[ i+1 ]
+                    n[ i ] = word.integer_value[]
+                    if [ word != '{n[ i ]}' || abs[ n[ i ] ] > 50000 ]
+                        return false
+                part.site = vec2f [ n[ 0 ], n[ 1 ] ]
+                part.height = n[ 2 ]
+                part.wide = n[ 3 ]
+                part.deep = n[ 4 ]
+                if [ min[ n[ 2 ], min[ n[ 3 ], n[ 4 ] ] ] <= 0 ]
+                    return false
+                if [ n[ 5 ] < 0 || n[ 5 ] > 1 ] return false
+                part.rust = n[ 5 ] == 1
+            x : cols[ cols.count - 2 ]
+            y : cols[ cols.count - 1 ]
+            delta : vec2f [ x.integer_value[], y.integer_value[] ]
+            if [ land_coords[ delta ] != '{x},{y}' ] return false
+            part.shift = delta
+            if [ !same_shift[ land_delta[ part, delta ], delta ] ]
+                return false
+            if [ part.kind == LandKind.volcano && part.wide > 160 ]
+                return false
+            items += part
+            base += delta
+            if [ !same_shift[ delta, vec2f [] ] ] moved = true
+        return true
+
+    func put [ index: i32, delta: vec2f ]
+        item : items[ index ]
+        if [ raw ]
+            translate[ raw, index, delta ]
+            pending += index
+        item.shift = delta
+        items[ index ] = item
+        moved = false
+        for [ part: Landform ] in items
+            if [ !same_shift[ part.shift, vec2f [] ] ] moved = true
+
+    func patch [ n: i32, old: string, word: string ] -> bool
+        if [ n < 1 || n > items.count ] return false
+        xy : vec string word.split[ ',' ]
+        if [ xy.count != 2 ] return false
+        delta : vec2f [ xy[ 0 ].integer_value[],
+            xy[ 1 ].integer_value[] ]
+        if [ land_coords[ delta ] != word || abs[ delta.x ] > 50000
+            || abs[ delta.y ] > 50000 ] return false
+        part : items[ n - 1 ]
+        if [ !same_shift[ land_delta[ part, delta ], delta ] ]
+            return false
+        before : land_coords[ base[ n - 1 ] ]
+        if [ before != old && before != word ] return false
+        put[ n - 1, delta ]
+        return true
+
+    func upload [ gpu: Gpu, mesh: IceMesh, plumes: bool ]
+        data : @f32 [ gpu.vertex_data ]
+        stride : gpu.vertex_size/4
+        for [ index: i32 ] in pending
+            span : ranges[ index ]
+            if [ plumes ] span = vec2f [ index*8, index*8+8 ]
+            for [ i: i32 span.x, i < span.y, i += 1 ]
+                k : i*stride
+                p : i*mesh.stride
+                data[ k ] = mesh.vertices[ p ]
+                data[ k+1 ] = mesh.vertices[ p+1 ]
+                if [ plumes ]
+                    # Normals hold the ash origin.
+                    data[ k+3 ] = mesh.vertices[ p+5 ]
+                    data[ k+4 ] = mesh.vertices[ p+6 ]
+            gpu.upload_vert_range[ span.x, span.y - span.x ]
+
+    func matches [ lane: RaceLine ] -> bool
+        if [ lane.mars && !lane.tharsis && items.count != 2 ]
+            return false
+        if [ (lane.pluto || lane.io || lane.mars) && !items.count ]
+            return false
+        for [ part: Landform ] in items
+            if [ lane.tharsis ]
+                if [ part.kind == LandKind.mountain
+                    || part.kind == LandKind.shield
+                    || part.kind == LandKind.mesa ] continue
+            el [ lane.mars && part.kind == LandKind.ridge ] continue
+            el [ lane.pluto && part.kind == LandKind.mountain ] continue
+            el [ lane.io && part.kind == LandKind.volcano ] continue
+            return false
+        return true
+
+    func layout [ file: path ] -> bool
+        data : string file.load[ typeid[string], null ]
+        if [ !data || !data.count ] return false
+        seen : vec bool [ items.count ]
+        for [ row: string ] in data.split[ '\n' ]
+            cols : vec string row.trim[].split[ ' ' ]
+            if [ cols.count != 3 ] return false
+            n : cols[ 0 ].integer_value[]
+            if [ n < 1 || n > items.count || seen[ n - 1 ]
+                || cols[ 0 ] != '{n}' ] return false
+            seen[ n - 1 ] = true
+            word : '{cols[ 1 ]},{cols[ 2 ]}'
+            old : land_coords[ base[ n - 1 ] ]
+            if [ !patch[ n, old, word ] ] return false
+            base[ n - 1 ] = items[ n - 1 ].shift
+        return true
+
+    func snapshot []
+        saved = vec vec2f []
+        for [ part: Landform ] in items
+            saved += part.shift
+
+    func changed [] -> bool
+        for [ i: i32 0, i < items.count, i += 1 ]
+            if [ !same_shift[ items[ i ].shift, saved[ i ] ] ]
+                return true
+        return false
+
+    func write [ fp: @FILE ]
+        for [ i: i32 0, i < items.count, i += 1 ]
+            pair : items[ i ].shift
+            if [ same_shift[ base[ i ], pair ] ] continue
+            old : land_coords[ base[ i ] ]
+            value : land_coords[ pair ]
+            fprintf[ fp, "%d terrain %s %s\n", i+1,
+                old.chars, value.chars ]
+
+func drive_terrain [ road: Course, target: f32 ] -> bool
+    game : europaplay [ road: road ]
+    game.reset_run[]
+    inside : false
+    left : false
+    entry : f32 0
+    for [ i: i32 0, i < 7200, i += 1 ]
+        if [ !(i % 8) ]
+            d : game.distance + 5 + game.speed*0.39
+            p : road.point[ d ]
+            yaw : atan2[ p.x - game.world_x, p.y - game.world_y ]
+            error : wrap_angle[ yaw - game.heading ]
+            error -= game.yaw_rate*0.066
+            game.turn_left = error < -0.016
+            game.turn_right = error > 0.016
+            pace : min[ 42, test_pace[ road, game.distance ] ]
+            game.throttle = game.speed < pace
+            game.braking = game.speed > pace+2
+        game.advance[ 1.0/120 ]
+        if [ game.impact_s > 0 ] break
+        if [ road.track.rock_cover[ game.distance ] > 0 ]
+            if [ !inside ] entry = game.distance
+            inside = true
+        el [ inside ] left = true
+        if [ left && game.distance >= target ]
+            roof : road.track.floor_z[ entry ]
+            roof += arch_height[ road.track, entry, 0 ]
+            game.distance = entry
+            game.offset = 0
+            game.height_m = roof+6
+            game.climb = 15
+            game.tunnel_contact[]
+            return game.height_m < roof && game.climb <= 0
+    log 'Test car reached {game.distance} m along the road. Entered rock {inside}, exited {left}.'
+    return false
+
+func check_terrain [ road: Course, target: f32 ] -> bool
+    lane : road.layout[]
+    editor : lane.segments
+    log 'Loading the terrain test for {editor.name}'
+    editor.use_test[ true ]
+    if [ !editor.refresh[ lane ] || editor.error ] return false
+    road.update_route[]
+    land : editor.terrain
+    if [ !land.moved || editor.unsaved || !editor.custom ] return false
+    if [ lane.io ]
+        field : IceField [ net: road.canyon, mesh: IceMesh [
+            stride: 8 ] ]
+        field.carve[]
+        road.ice = field.ice
+    el [ lane.mars ] mars_scenery[ lane ]
+    el pluto_mesh[ road ]
+    n : land.pins.count
+    log '{editor.name} test has {n} movable objects and {land.covered*2} m of newly covered road.'
+    if [ n != land.items.count || land.covered < 3 ] return false
+    if [ !drive_terrain[ road, target ] ] return false
+    log 'Drove through the tunnel and reached {target} m along the track.'
+    start : land.pins[ 0 ]
+    delta : land.items[ 0 ].shift
+    delta.x += 20
+    delta.y -= 10
+    editor.move_land[ lane, 0, delta ]
+    peak : land.pins[ 0 ]
+    if [ !editor.unsaved || peak.x != start.x+20
+        || peak.y != start.y - 10 || peak.z != start.z ] return false
+    if [ !editor.undo[ lane ] || editor.unsaved ] return false
+    if [ !same_xyz[ start, land.pins[ 0 ] ] ]
+        log 'Undo changed world X by {land.pins[ 0 ].x - start.x} m and Y by {land.pins[ 0 ].y - start.y} m.'
+        return false
+    editor.use_test[ false ]
+    if [ !editor.refresh[ lane ] || editor.error ] return false
+    return !editor.trial && !editor.unsaved
+
+expect func t_terrain_layouts [] -> bool
+    if [ !coil_track[] ] return true
+    if [ !check_terrain[ Course [ pluto: true ], 340 ] ] return false
+    if [ !check_terrain[ Course [ io: true ], 300 ] ] return false
+    if [ !check_terrain[ Course [ tharsis: true ], 1380 ] ]
+        return false
+    return check_terrain[ Course [ mars: true ], 1380 ]
+
+func check_ground [ road: Course ] -> bool
+    lane : road.layout[]
+    editor : lane.segments
+    route : lane.route_data
+    stop : (lane.mars) ? 11 : 2
+    key : lane.legs[ 0 ].stops[ stop ].key
+    p : route.points[ key ]
+    ground : (lane.pluto) ? pluto_bed[ p.x, p.y ] : 0
+    if [ lane.tharsis ] ground = tharsis_bed[ p.x, p.y ]
+    el [ lane.mars ]
+        basin : mars_map[ 'basin' ]
+        levels : @f32 [ basin.vdata[] ]
+        ground = mars_bed[ levels, p.x, p.y ].x
+    p.z = ground - 64
+    editor.change_point[ lane, key, p ]
+    road.update_route[]
+    d : route.station[ key ]
+    if [ !route.moved || !close_join[ lane.point[ d ], p ] ]
+        return false
+    if [ lane.io ]
+        field : IceField [ net: road.canyon, mesh: IceMesh [
+            stride: 8 ] ]
+        field.carve[]
+    el [ lane.mars ] mars_scenery[ lane ]
+    el pluto_mesh[ road ]
+    cover : lane.rock_cover[ d ]
+    log '{editor.name} at {d} m along the road has ground at Z {ground} m and road at Z {p.z} m. Cover is {cover}.'
+    if [ cover <= 0 || lane.rock_cover[ 0 ] > 0 ] return false
+    if [ !editor.undo[ lane ] ] return false
+    road.update_route[]
+    return !route.moved && !editor.unsaved
+
+expect func t_terrain_ground [] -> bool
+    if [ !coil_track[] ] return true
+    return check_ground[ Course [ pluto: true ] ]
+        && check_ground[ Course [ io: true ] ]
+        && check_ground[ Course [ tharsis: true ] ]
+        && check_ground[ Course [ mars: true ] ]
