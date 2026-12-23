@@ -195,8 +195,10 @@ func extension_part [ lane: RaceLine, row: i32, side: f32 ] -> Part
     return (side < 0) ? pair.left_deck : pair.right_deck
 
 func panel_x [ lane: RaceLine, d: f32, side: f32 ] -> f32
-    return steel_x[ lane, d, side, PANEL_EDGE ]
-        - slide_x[ lane, d, side ]
+    edge : steel_x[ lane, d, side, PANEL_EDGE ]
+    edge -= slide_x[ lane, d, side ]
+    room : rail_x[ lane, d, side ] - edge
+    return edge + 0.5*max[ 0, room ]
 
 # Use the same segment centre as the visible deck.
 func curb_at [ lane: RaceLine, d: f32, side: f32 ] -> bool
@@ -705,16 +707,18 @@ RaceLight MarinerPaint
         float boundary=ubo.panel_edge+(ubo.panel_edge-inner)*stretch;
         float room=max(0.,curve.x+(curve.x-inner)*stretch
             +slide-boundary);
-        float spare=tip ? 0. : room>0. ? slide : 0.;
-        if (control.y<0.) reachX*=spare>0. ? 0. : 1.;
-        x+=(x-hand*inner)*stretch+hand*slide*reachX;
+        float spare=tip ? 0. : max(0.,slide-.5*room);
+        float move=control.y<0. ? slide-spare : slide;
+        if (a_uv.x>=18.) reachX=a_pos.x/3.4;
+        x+=(x-hand*inner)*stretch+hand*move*reachX;
         float z=fit.z+a_pos.z*fit.w;
         if (control.y>0.) {
             float t=a_pos.x/ubo.curb_width;
             x=hand*(boundary+slide-spare*(1.-t));
-            if (spare==0.) z=.0825;
+            if (spare==0. || room==0.) z=.0825;
         }
-        pos=vec4(base.xyz+x*side+z*up,x-hand*slide);
+        float across=a_uv.x>=18. || control.y>0. ? x : x-hand*slide;
+        pos=vec4(base.xyz+x*side+z*up,across);
         float u=x/curve.x, rim=clamp(u,-1.,1.);
         float rise=(axis.w-arc)*rim*rim*rim;
         pos.z+=rise*rim+arc*u*u;
@@ -747,7 +751,7 @@ RaceLight MarinerPaint
             a_pos.y*control.w);
         finish=vec4(a_uv.x,control.z,z,a_uv.y);
         curb=vec4(0.,control.x,ubo.model_y*abs(control.w)/3.,0.);
-        curb.w=boundary-slide;
+        curb.w=boundary+slide-spare;
         if (control.y!=0.) {
             float centre=hand<0. ? .25 : .75;
             curb.x=abs(control.y)+3.*y-centre;
@@ -1257,8 +1261,12 @@ expect func t_pluto_rumbles [] -> bool
         axis : road.tangent[ d ]
         yaw : atan2[ axis.x, axis.y ]
         curb : panel_x[ lane, d, side ]
-        x : side*(curb + 1.25)*cos[ road_bank[ lane, d ] ]
-        if [ road.shoulder_share[ d, x, yaw, true ] < 0.86 ]
+        rail : rail_x[ lane, d, side ]
+        if [ abs[ curb - (PANEL_EDGE+rail)*0.5 ] > 0.001 ]
+            return false
+        x : side*(curb+rail)*0.5*cos[ road_bank[ lane, d ] ]
+        share : road.shoulder_share[ d, x, yaw, true ]
+        if [ abs[ share - (rail - curb)/(2*HULL_X) ] > 0.001 ]
             return false
         if [ road.shoulder_share[ d, side*PLASMA_X, yaw, true ] ]
             return false

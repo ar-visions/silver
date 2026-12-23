@@ -377,9 +377,10 @@ Zero and negative width adjustments leave the strip off. On ice
 courses this also applies to a selected `rumble_strip` wall.
 
 On Mariner courses the rail must move past the full panel's outer
-edge. The panel keeps its normal width and the texture keeps its
-scale in metres along track X. Open edges and launch and landing
-panels have no automatic strip.
+edge. The panel grows into half the gap along track X. The strip
+fills the other half up to the rail. The texture keeps its scale
+in metres. Open edges and launch and landing panels have no
+automatic strip.
 
 ### Mariner walls
 
