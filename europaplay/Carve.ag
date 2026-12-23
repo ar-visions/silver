@@ -287,8 +287,16 @@ class IceField
                 h : 22.0 + 7*fold + 5*thrust + 5*spine
                 crest[ i ] = h + (17 + 11*spine)*spur
                 crest[ i ] += 1.23*seam[ i ] + 1.05*grain
+                if [ net.io ] continue
+                u : a + 0.38*b + 1.4*rib[ i ]
+                v : b - 0.38*a
+                lift : 0.5 + land_noise[ u/112, v/86 ]
+                bench : land_noise[ v/32, u/49 ]
+                crest[ i ] = 3 + 0.68*crest[ i ] + 34*lift*lift
+                crest[ i ] += 14*bench
+                seam[ i ] *= 0.62
 
-        # Carry a broken shoulder beyond the highest block.
+        # Snow bridges narrow cuts between adjacent slabs.
         shoulder : new f32 [ nx*ny ]
         memcpy[ shoulder, crest, nx*ny*4 ]
         for [ y: i32 1, y < ny - 1, y += 1 ]
@@ -298,6 +306,10 @@ class IceField
                 ay : max[ shoulder[ i - nx ], shoulder[ i + nx ] ]
                 near : max[ ax, ay ] - 2.1 + 0.78*seam[ i ]
                 crest[ i ] += 0.65*max[ 0.0, near - crest[ i ] ]
+                if [ net.io ] continue
+                east : shoulder[ i - 1 ] + shoulder[ i + 1 ]
+                north : shoulder[ i - nx ] + shoulder[ i + nx ]
+                crest[ i ] = 0.44*crest[ i ] + 0.14*(east + north)
 
     # The two paths share one shallow basin on the return.
     func basin [ crest: @f32, seam: @f32, rib: @f32 ]
@@ -503,20 +515,34 @@ class IceField
         u : b*0.047 + a*0.038
         v : a*0.093 - b*0.116
         wave : sin[ u + 0.56*cos[ v ] ]
-        joints : sin[ v + wave*0.97 ]
-        cap : 0.89 + 0.19*joints + 0.12*wave
-        spur : clamp[ 1.26 - 1.6*abs[ joints ], 0.0, cap ]
-        split : sin[ b*0.43 + a*0.56 + spur*2 ]
-        cleft : min[ 1.0, 1.73*abs[ split ] ]
-        seed : chip[ b*0.37 + a*0.23 ] - 0.5
+        spur : f32 0
+        split : f32 0
+        cleft : f32 0
+        seed : f32 0
+        ledge : f32 0
+        if [ net.io ]
+            joints : sin[ v + wave*0.97 ]
+            cap : 0.89 + 0.19*joints + 0.12*wave
+            spur = clamp[ 1.26 - 1.6*abs[ joints ], 0.0, cap ]
+            split = sin[ b*0.43 + a*0.56 + spur*2 ]
+            cleft = min[ 1.0, 1.73*abs[ split ] ]
+            seed = chip[ b*0.37 + a*0.23 ] - 0.5
+        el
+            drift : land_noise[ a/33, b/41 ]
+            ridge : land_noise[ (a + 8*drift)/17, (b + 6*wave)/19 ]
+            spur = ease_in[ 0.49 + 1.46*ridge + 0.73*drift ]
+            split = sin[ b*0.24 + a*0.31 + 2*drift ]
+            cleft = 0.62 + 0.32*split
+            seed = drift + 0.58*land_noise[ a/6, b/5 ]
+            ledge = 1.6 + 1.4*spur
         h : 4.6 + 4.8*wave + 10*spur + 3.4*cleft + 2.36*seed
         h = max[ 2.2, h ]
         face : canyon_width[ p ] - 5.7 + 3.4*cos[ u ] - 5.1*spur
         face += 2.8*(1 - cleft) + 0.68*seed
         reach : 6.2 + 4.3*(1.0 - spur) + 1.4*split
-        step : dist - face + 0.65*sin[ a*0.73 - b*0.83 ]
+        step : dist - face + ledge + 0.65*sin[ a*0.73 - b*0.83 ]
         rise : 0.24*ease_in[ (step + reach + 4)/reach ]
-        rise += 0.46*ease_in[ (step + 4.5)/6 ]
+        rise += 0.46*ease_in[ (step + 4.5)/(6 - ledge) ]
         rise += 0.30*ease_in[ (step + 0.5)/(2.4 + h*0.22) ]
         back : 1 - ease_in[ (step - 2 - h*0.24)/10 ]
         rock : h*rise*back*ease_in[ (dist - RAIL_X - 3)/7 ]
@@ -708,6 +734,23 @@ class IceField
         ice.sample[ mesh, cap ]
         if [ vault ] ice.sample[ coil_walls[ vault ], cap ]
 
+func check_summits [ top: @f32, w: i32, n: i32, span: i32 ] -> bool
+    rows : span*w
+    summits : i32 0
+    spires : i32 0
+    for [ i: rows, i < n - rows, i += 1 ]
+        if [ top[ i ] < 45 || i % w < span || i % w >= w - span ]
+            continue
+        x : max[ top[ i - 1 ], top[ i + 1 ] ]
+        y : max[ top[ i - w ], top[ i + w ] ]
+        if [ top[ i ] <= max[ x, y ] ] continue
+        summits += 1
+        x = max[ top[ i - span ], top[ i + span ] ]
+        y = max[ top[ i - rows ], top[ i + rows ] ]
+        if [ top[ i ] - min[ x, y ] > 5*span ] spires += 1
+    log 'Of {summits} summits above 45 m on world Z, {spires} drop over {5*span} m on both sides at {CELL*span} m along world X or Y'
+    return summits > 50 && spires*20 < summits
+
 expect func t_summits [] -> bool
     field : IceField [ net: Canyon [] ]
     field.bounds[]
@@ -717,18 +760,8 @@ expect func t_summits [] -> bool
     seam : new f32 [ n ]
     rib : new f32 [ n ]
     field.mass[ top, seam, rib ]
-    summits : i32 0
-    spires : i32 0
-    for [ i: i32 w, i < n - w, i += 1 ]
-        if [ top[ i ] < 45 || i % w == 0 || i % w == w - 1 ]
-            continue
-        x : max[ top[ i - 1 ], top[ i + 1 ] ]
-        y : max[ top[ i - w ], top[ i + w ] ]
-        if [ top[ i ] <= max[ x, y ] ] continue
-        summits += 1
-        if [ top[ i ] - min[ x, y ] > 5 ] spires += 1
-    log 'Of {summits} summits above 45 m along Z, {spires} fall over 5 m on both sides within {CELL} m along X or Y'
-    return summits > 50 && spires*20 < summits
+    return check_summits[ top, w, n, 1 ]
+        && check_summits[ top, w, n, 3 ]
 
 func check_coil_cave [ field: IceField ] -> bool
     mesh : field.vault

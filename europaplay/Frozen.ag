@@ -141,13 +141,20 @@ IceLight CanyonWall
         detail+=vec3(e.xy-.5,0.)*w.z;
         float chip=dot(vec3(u.b,t.b,e.b),w);
         float ridge=.78*tile.b+.22*chip;
+        vec2 r=vec2(dot(p.xy,vec2(.67,-.74))+.13*p.z,
+            p.z+.14*p.y);
+        float strata=noise(r*vec2(.079,.36)+.86*fold);
+        float cover=.36*fold+.32*strata+.32*chip;
         float shelf=smoothstep(.5,.92,n.z);
         float drift=smoothstep(.18,.79,chip+.6*(ridge-.46));
         float foot=1.-smoothstep(.07,.58+2.7*drift,abs(level.y));
         foot*=smoothstep(0.,5.,level.z);
-        vec3 tilt=cut*3.05+detail*.94;
+        float load=n.z+.78*(cover-.5)+.32*(tile.b-.5);
+        float bank=smoothstep(.47,.76,load);
+        bank*=1.-cave;
+        vec3 tilt=cut*mix(2.42,3.05,cave)+detail*mix(1.16,.94,cave);
         tilt-=n*dot(n,tilt);
-        vec3 m=normalize(n+tilt*(1.-.66*shelf));
+        vec3 m=normalize(n+tilt*(1.-.66*max(shelf,bank)));
         float lit=dot(m,sun);
         float cavity=tile.a*smoothstep(.02,.54,ridge);
         float high=smoothstep(3.,22.,level.y);
@@ -168,13 +175,15 @@ IceLight CanyonWall
         vec3 c=mix(shade,mix(shale,chalk,frost),key);
         float edge=max(0.,dot(tilt,sun));
         c+=vec3(.24,.204,.141)*light*edge*(.2+.8*frost);
-        vec2 r=vec2(dot(p.xy,vec2(.67,-.74))+.13*p.z,
-            p.z+.14*p.y);
-        c*=.885+.21*chip+.134*(noise(r*8.)-.5);
+        c*=.82+.22*chip+.16*strata+.11*(filtered_noise(r*8.)-.5);
         float exposed=(1.-shelf)*(1.-high);
         c*=1.-.41*exposed*(1.-smoothstep(.15,.5,chip));
         vec3 powder=snowpack(p,light);
-        c=mix(c,powder,shelf*shelf*.68);
+        vec3 blue=vec3(.43,.64,.81)*(.65+.35*n.z);
+        vec3 crust=mix(blue,vec3(1.,.96,.89),sunlit);
+        crust*=.71+.34*cover+.17*chip+.13*lit;
+        c=mix(c,crust,bank*.78);
+        c=mix(c,powder,shelf*shelf*mix(.31,.68,cave));
         float split=0.;
         if (cave>0.) {
             float shaft=clouds(p.xy*.45+.05*p.z+.28*fold);

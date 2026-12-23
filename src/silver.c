@@ -3491,7 +3491,7 @@ static void silver_run_tests(silver a) {
 // the ABI of what silver emits: bump it when object layouts, method
 // slots, calls or the runtime calls change. a fix that leaves the
 // emitted code as it was keeps it, and nothing rebuilds for it
-#define SILVER_ABI 7
+#define SILVER_ABI 8
 
 // the stamp a product is built under: the number above, and a hash
 // of Au's own headers (its object layout), so that never goes unseen

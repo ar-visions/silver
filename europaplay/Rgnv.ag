@@ -3,7 +3,7 @@ extend europaplay
 func rgnv_open [ owner: handle, dir: cstr, cache: cstr, name: cstr,
     road: @f32 ] -> handle
 func rgnv_mesh [ scene: handle, points: @f32, n: u32, stride: u32,
-    ids: @u32, count: u32 ] -> none
+    ids: @u32, count: u32, full: u32 ] -> none
 func rgnv_bytes [] -> u32
 func rgnv_prepare [ scene: handle, output: handle, cmd: handle ] -> i32
 func rgnv_uploaded [ scene: handle ] -> none
@@ -41,7 +41,7 @@ class Rgnv
         data : mesh.vertices
         ids : mesh.indices
         rgnv_mesh[ scene, @data[ 0 ], data.count/stride,
-            stride, @ids[ 0 ], ids.count ]
+            stride, @ids[ 0 ], ids.count, group.full ]
 
     func close []
         if [ scene ] rgnv_close[ scene ]

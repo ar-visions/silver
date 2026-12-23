@@ -194,6 +194,7 @@ ModelViewProject RaceLight
     func filtered_noise [ p: vec2f ] -> FragGLSL float {
         vec2 width=fwidth(p);
         float fade=smoothstep(.24,1.,max(width.x,width.y));
+        if (fade>=1.) return .5;
         return mix(noise(p),.5,fade);
     }
 
@@ -231,6 +232,7 @@ ModelViewProject RaceLight
         -> FragGLSL vec3f {
         vec2 size=width*rate;
         float fade=1.-smoothstep(.23,.96,max(size.x,size.y));
+        if (fade<=0.) return vec3(0.);
         vec2 cell=floor(p*rate);
         vec2 f=fract(p*rate);
         vec2 t=f*f*(3.-2.*f);

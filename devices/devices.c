@@ -3053,7 +3053,10 @@ const uint8_t* platform_get_clipboard_png(platform_window* w, int* n) {
 
 void platform_show_keyboard(platform_window* w, bool show) {}
 
-// /dev/input/jsN: raw driver order for buttons and axes, hat from axes 6/7
+// Raw indices stay stable for saved emulator bindings.
+static bool    g_js_gamepad[16];
+static int     g_js_control[16][32];
+static int     g_js_hat_x[16], g_js_hat_y[16];
 static int     g_js_fd[16];
 static bool    g_js_open[16];
 static uint8_t g_js_buttons[16][32];
@@ -3062,6 +3065,65 @@ static uint8_t g_js_hats[16][1];
 static int     g_js_nb[16], g_js_na[16];
 
 static double  g_js_try[16];
+
+// Match the button order of XInput and GameController.
+static int pad_control(unsigned code) {
+    switch (code) {
+    case BTN_SOUTH: return 0;
+    case BTN_EAST: return 1;
+    case BTN_NORTH: return 2;
+    case BTN_WEST: return 3;
+    case BTN_TL: return 4;
+    case BTN_TR: return 5;
+    case BTN_SELECT: return 6;
+    case BTN_START: return 7;
+    case BTN_MODE: return 8;
+    case BTN_THUMBL: return 9;
+    case BTN_THUMBR: return 10;
+    case BTN_DPAD_UP: return 2000;
+    case BTN_DPAD_RIGHT: return 2001;
+    case BTN_DPAD_DOWN: return 2002;
+    case BTN_DPAD_LEFT: return 2003;
+    default: return -1;
+    }
+}
+
+static void js_layout(int j, int fd) {
+    char name[128] = {0};
+    uint16_t keys[KEY_MAX - BTN_MISC + 1] = {0};
+    uint8_t axes[ABS_CNT] = {0};
+    ioctl(fd, JSIOCGNAME(sizeof name - 1), name);
+    ioctl(fd, JSIOCGBTNMAP, keys);
+    ioctl(fd, JSIOCGAXMAP, axes);
+    g_js_hat_x[j] = g_js_hat_y[j] = -1;
+    for (int i = 0; i < g_js_na[j]; i++) {
+        if (axes[i] == ABS_HAT0X) g_js_hat_x[j] = i;
+        if (axes[i] == ABS_HAT0Y) g_js_hat_y[j] = i;
+    }
+    bool mapped = false;
+    for (int i = 0; i < g_js_nb[j]; i++)
+        if (keys[i] >= BTN_GAMEPAD && keys[i] < BTN_DIGI)
+            mapped = true;
+    // Some USB pads report only joystick buttons.
+    g_js_gamepad[j] = mapped || strcasestr(name, "gamepad")
+        || strcasestr(name, "game pad") || strcasestr(name, "joypad");
+    bool snes = strcasestr(name, "SWITCH CO.,LTD. USB Gamepad")
+        && g_js_na[j] == 2 && g_js_nb[j] == 10;
+    static const int layout[] = {2, 0, 1, 3, -1, -1, 4, 5, 6, 7};
+    for (int i = 0; i < g_js_nb[j]; i++)
+        g_js_control[j][i] = snes ? layout[i]
+            : mapped ? pad_control(keys[i]) : i;
+}
+
+bool platform_joystick_gamepad(int j) {
+    return j >= 0 && j < 16 && g_js_gamepad[j];
+}
+
+int platform_joystick_control(int j, int button) {
+    if (j < 0 || j >= 16 || button < 0 || button >= g_js_nb[j])
+        return button;
+    return g_js_control[j][button];
+}
 
 static bool js_open(int j) {
     if (j < 0 || j >= 16) return false;
@@ -3077,26 +3139,60 @@ static bool js_open(int j) {
     uint8_t n = 0;
     ioctl(fd, JSIOCGBUTTONS, &n); g_js_nb[j] = n > 32 ? 32 : n;
     ioctl(fd, JSIOCGAXES, &n);    g_js_na[j] = n > 16 ? 16 : n;
+    js_layout(j, fd);
     g_js_fd[j] = fd; g_js_open[j] = true;
     return true;
 }
 
-static void js_pump(int j) {
+static bool js_pump(int j) {
+    if (!js_open(j)) return false;
     struct js_event e;
-    while (read(g_js_fd[j], &e, sizeof e) == sizeof e) {
+    for (;;) {
+        ssize_t size = read(g_js_fd[j], &e, sizeof e);
+        if (size < 0 && errno == EINTR) continue;
+        if (size < 0 && errno == EAGAIN) break;
+        if (size != sizeof e) {
+            close(g_js_fd[j]);
+            g_js_open[j] = false;
+            memset(g_js_buttons[j], 0, sizeof g_js_buttons[j]);
+            memset(g_js_axes[j], 0, sizeof g_js_axes[j]);
+            g_js_hats[j][0] = 0;
+            return false;
+        }
         int t = e.type & ~JS_EVENT_INIT;
-        if (t == JS_EVENT_BUTTON && e.number < 32) g_js_buttons[j][e.number] = e.value != 0;
-        if (t == JS_EVENT_AXIS && e.number < 16) g_js_axes[j][e.number] = e.value / 32767.f;
+        if (t == JS_EVENT_BUTTON && e.number < 32)
+            g_js_buttons[j][e.number] = e.value != 0;
+        if (t == JS_EVENT_AXIS && e.number < 16)
+            g_js_axes[j][e.number] = e.value / 32767.f;
     }
-    if (errno != EAGAIN) { close(g_js_fd[j]); g_js_open[j] = false; }
-    float hx = g_js_na[j] > 6 ? g_js_axes[j][6] : 0, hy = g_js_na[j] > 7 ? g_js_axes[j][7] : 0;
-    g_js_hats[j][0] = (hy < -0.5 ? 1 : 0) | (hx > 0.5 ? 2 : 0) | (hy > 0.5 ? 4 : 0) | (hx < -0.5 ? 8 : 0);
+    int x = g_js_hat_x[j], y = g_js_hat_y[j];
+    float hx = x >= 0 ? g_js_axes[j][x] : 0;
+    float hy = y >= 0 ? g_js_axes[j][y] : 0;
+    g_js_hats[j][0] = (hy < -0.5 ? 1 : 0) | (hx > 0.5 ? 2 : 0)
+        | (hy > 0.5 ? 4 : 0) | (hx < -0.5 ? 8 : 0);
+    return true;
 }
 
-bool platform_joystick_present(int j) { return js_open(j); }
-const uint8_t* platform_joystick_buttons(int j, int* n) { if (!js_open(j)) { *n = 0; return NULL; } js_pump(j); *n = g_js_nb[j]; return g_js_buttons[j]; }
-const float*   platform_joystick_axes   (int j, int* n) { if (!js_open(j)) { *n = 0; return NULL; } js_pump(j); *n = g_js_na[j]; return g_js_axes[j]; }
-const uint8_t* platform_joystick_hats   (int j, int* n) { if (!js_open(j)) { *n = 0; return NULL; } js_pump(j); *n = 1; return g_js_hats[j]; }
+bool platform_joystick_present(int j) { return js_pump(j); }
+// All three reads use the same poll of the device.
+static bool js_ready(int j) {
+    return j >= 0 && j < 16 && g_js_open[j];
+}
+
+const uint8_t* platform_joystick_buttons(int j, int* n) {
+    *n = js_ready(j) ? g_js_nb[j] : 0;
+    return *n ? g_js_buttons[j] : NULL;
+}
+
+const float* platform_joystick_axes(int j, int* n) {
+    *n = js_ready(j) ? g_js_na[j] : 0;
+    return *n ? g_js_axes[j] : NULL;
+}
+
+const uint8_t* platform_joystick_hats(int j, int* n) {
+    *n = js_ready(j) && g_js_hat_x[j] >= 0 && g_js_hat_y[j] >= 0;
+    return *n ? g_js_hats[j] : NULL;
+}
 // the phone's vibration motor: an input device that only rumbles
 // (a game pad, which has keys and axes too, is never taken for it)
 static int    g_ff_fd = -1;

@@ -31,29 +31,6 @@ faults = []
 meshes = 0
 
 
-def slices(triangle):
-    # Share all 48 bend stations with the race shader.
-    front = triangle
-    low, high = min(p[1] for p in front),max(p[1] for p in front)
-    for i in range(math.floor(low*4)+1, math.ceil(high*4)):
-        plane = i*.25
-        lower, upper = [], []
-        for a,b in zip(front, front[1:]+front[:1]):
-            if a[1] <= plane:
-                lower.append(a)
-            if a[1] >= plane:
-                upper.append(a)
-            if (a[1]-plane)*(b[1]-plane) < 0:
-                left,right = (a,b) if a[1]<b[1] else (b,a)
-                f = (plane-left[1])/(right[1]-left[1])
-                p = tuple(x+f*(y-x) for x,y in zip(left,right))
-                lower.append(p)
-                upper.append(p)
-        yield lower
-        front = upper
-    yield front
-
-
 def fit_hardware(ob, part, local):
     # Keep the hardware round when extending the housings.
     name = ob.name.split('.')[0]
@@ -113,7 +90,6 @@ def occlusion(points,ids):
 
 for scene in bpy.data.scenes:
     bpy.context.window.scene = scene
-    deps = bpy.context.evaluated_depsgraph_get()
     for piece in scene.objects:
         if 'part' not in piece:
             continue
@@ -132,8 +108,8 @@ for scene in bpy.data.scenes:
                 part = 'dust_glass'
             batch = assets[part]
             indices, points = batch['faces'], batch['points']
-            result = ob.evaluated_get(deps)
-            data = result.to_mesh()
+            # Export only faces stored in the Blender mesh.
+            data = ob.data
             meshes += 1
             bm = bmesh.new()
             bm.from_mesh(data)
@@ -144,9 +120,9 @@ for scene in bpy.data.scenes:
                 faults.append((piece.name,ob.name,bad,area,volume))
             bm.free()
             if name == 'rail_transition' and part == 'deck_number':
-                result.to_mesh_clear()
                 continue
-            local = fit_hardware(ob, part, result.matrix_local.copy())
+            local = ob.matrix_parent_inverse @ ob.matrix_basis
+            local = fit_hardware(ob, part, local)
             norms = local.to_3x3().inverted().transposed()
             data.calc_loop_triangles()
             corners = data.corner_normals
@@ -157,24 +133,20 @@ for scene in bpy.data.scenes:
                 if not all(math.isfinite(a) for a in (*v,*n)):
                     raise ValueError(ob.name)
                 lookup.append((-v.x, v.y, v.z, -n.x, n.y, n.z))
+            first = len(indices)
             for tri in data.loop_triangles:
                 paint = data.materials[tri.material_index]['slot']
-                face = [lookup[i] for i in tri.loops]
-                for poly in slices(face):
-                    corners = []
-                    for x,y,z,a,b,c in poly:
-                        row = struct.pack('<8f',x,y,z,paint,0,a,b,c)
-                        corners.append(points.setdefault(row,len(points)))
-                    for i in range(1,len(corners)-1):
-                        t = corners[0],corners[i],corners[i+1]
-                        if len(set(t))==3:
-                            indices.extend(t)
-            result.to_mesh_clear()
+                for i in tri.loops:
+                    x,y,z,a,b,c = lookup[i]
+                    row = struct.pack('<8f',x,y,z,paint,0,a,b,c)
+                    indices.append(points.setdefault(row,len(points)))
+            if len(indices) - first != 3*len(data.loop_triangles):
+                raise ValueError(f'Triangle count changed in {ob.name}')
 
 missing = set(barriers + shoulders) - parts
 if missing:
     raise ValueError(f'Missing models {sorted(missing)}')
-print('Collections',len(parts),'evaluated meshes',meshes)
+print('Collections',len(parts),'source meshes',meshes)
 if faults:
     for row in faults[:15]:
         print('Part, object, open edges, smallest face area, volume',row)

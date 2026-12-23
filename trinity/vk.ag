@@ -127,6 +127,12 @@ class Render
     # and skip the depth texture entirely — halving texture churn on
     # resize.
     public  use_depth                      : bool
+    # One draw per submission can share its fence slot.
+    public  single_draw                    : bool
+    # Each screen range follows its last submitted fence.
+    public  frame_banks                    : bool
+    intern  paint_limit                    : i32
+    intern  paint_fences                   : vec i32
     # cap this render to N draws per second (0 = every frame). a frame
     # COUNT cannot express a rate: 1-in-4 is 15fps on a 60hz panel and
     # 40 on a 160hz one. wall clock is the only display-independent
@@ -457,6 +463,7 @@ class Render
             ts_read[ s ]
             ring_primed[s] = 0
             ring_has[s]    = 0
+        if [ single_draw ] draw_slot = s
         ts_first[]
         vk_command_buffer = vk_command_buffers[s]
         if [ ring_has[s] == 0 ]
@@ -575,12 +582,26 @@ class Render
             pass_open = false
         # past half the ring: wait now, at the batch's end; a wrap
         # mid-batch reopens the pass, whose clear wipes the batch
-        if [ draw_slot * 2 >= paint_n ]
+        if [ !paint_limit && draw_slot * 2 >= paint_n ]
             sync_fence[]
             return
         color.transition_in[ vk_command_buffer,
                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ]
         flush_submit[]
+        if [ frame_banks ]
+            if [ !paint_fences ] paint_fences = vec i32 [ 4 ]
+            size : paint_n/paint_fences.count
+            if [ !paint_limit ]
+                sync_fence[]
+                paint_limit = size
+                return
+            bank : paint_limit/size
+            paint_fences[ bank - 1 ] = ring_last+1
+            if [ bank == paint_fences.count ] bank = 0
+            wait_slot[ paint_fences[ bank ] - 1 ]
+            # Canvas resets path storage at slot zero.
+            draw_slot = max[ 1, bank*size ]
+            paint_limit = (bank+1)*size
 
     # close + submit the open batch (once). NO semaphores — batched
     # canvases are never the swapchain blit (that path stays on
@@ -678,6 +699,8 @@ class Render
         # buffer. each paint uses the next descriptor/UBO slot; the
         # submit waits until sync_fence.
         begin_record[]
+        expect !single_draw || draw_slot == ring_i,
+            'Seal a single-draw render before drawing again'
         vk.cur_ring = draw_slot
         frame: VkCommandBuffer [ vk_command_buffer ]
         # compute dispatches (image-layout barriers) are illegal inside
@@ -755,7 +778,8 @@ class Render
         # in paint[]): if this batch filled the paint ring, submit+wait
         # so sync_fence resets draw_slot to 0. otherwise the next rebind
         # would index descriptor_sets past 2*paint_n.
-        if [ draw_slot >= paint_n ]
+        if [ draw_slot >= paint_n
+            || (paint_limit > 0 && draw_slot >= paint_limit) ]
             sync_fence[]
 
     func draw_immediate [ mods: vec Model ]
@@ -1060,6 +1084,7 @@ class Render
         # slot is free now, rewind the ring to 0 (an immediate
         # render's next draw takes ring_i)
         draw_slot = 0
+        paint_limit = 0
         if [ reduce > 0 || bool[ vk_swap_image ] ] draw_slot = ring_i
         for [ ri: i32 0, ri < ring_n, ri += 1 ]
             if [ ring_has[ri] != 0 && ring_primed[ri] != 0 ]
@@ -1131,6 +1156,7 @@ class Render
     func init []
         vk.render_allocs += 1
         backbuffer : !vk_swap_image
+        if [ single_draw ] ring_n = 2
 
         # allocate the command-buffer ring (one per ring slot)
         ring_pool = vk.own_pool[]

@@ -43,6 +43,8 @@ struct Scene {
     Word faces() const { return indices.size() / 3; }
     vector<Point> vertices;
     vector<Word> indices, seeds;
+    vector<Word> detail;
+    Word original[4] = {}, extra[4] = {};
     vector<Span> slots, groups;
     Word starts[4] = {};
     Camera camera = {};
@@ -87,17 +89,24 @@ struct Scene {
             throw runtime_error("Sampled depth is unavailable");
     }
 
-    void mesh(const float *p, Word n, Word stride, const Word *ids, Word count) {
+    void mesh(const float *p, Word n, Word stride, const Word *ids,
+              Word count, Word full) {
         require(meshes < 4 && stride >= 3 && count % 3 == 0);
+        if (!full) full = count;
+        require(full <= count && full % 3 == 0);
         Word base = vertices.size();
         camera.bases[meshes] = base;
+        original[meshes] = full / 3;
+        extra[meshes] = detail.size() / 3;
         starts[meshes++] = faces();
         vertices.reserve(vertices.size() + n);
         indices.reserve(indices.size() + count);
         for (Word i = 0; i < n; ++i, p += stride)
             vertices.push_back({p[0], p[1], p[2], 1});
-        for (Word i = 0; i < count; ++i)
+        for (Word i = 0; i < full; ++i)
             indices.push_back(base + ids[i]);
+        for (Word i = full; i < count; ++i)
+            detail.push_back(base + ids[i]);
     }
 
     void load() {
@@ -146,6 +155,10 @@ struct Scene {
 
     void prepare(VkBuffer output) {
         load();
+        // Cached face numbers refer to the original models.
+        for (Word i = 0; i < meshes; ++i) extra[i] += faces();
+        indices.insert(indices.end(), detail.begin(), detail.end());
+        vector<Word>().swap(detail);
         allocate(buffers[0], vertices.size() * sizeof(Point));
         allocate(buffers[1], indices.size() * sizeof(Word));
         allocate(buffers[2], seeds.size() * sizeof(Word));
@@ -419,7 +432,9 @@ struct Scene {
         if (part == 0)
             groups.clear();
         for (Word k = 0; k < n; k += 3) {
-            Word first = starts[part] + runs[k + 1] / 3;
+            Word local = runs[k + 1] / 3;
+            Word first = local < original[part] ? starts[part] + local
+                : extra[part] + local - original[part];
             Word end = first + runs[k + 2] / 3;
             for (Word i = first; i < end; i += batchSize)
                 groups.push_back({i, min(end - i, batchSize)});
@@ -508,9 +523,9 @@ RACE_API Scene *rgnv_open(VmaAllocator allocator, const char *dir, const char *c
     return nullptr;
 }
 RACE_API void rgnv_mesh(Scene *s, const float *data, Word n, Word stride, const Word *ids,
-                        Word count) try {
+                        Word count, Word full) try {
     if (!s->failed)
-        s->mesh(data, n, stride, ids, count);
+        s->mesh(data, n, stride, ids, count, full);
 } catch (const std::exception &e) {
     s->failed = true;
     fallback(e);
@@ -1126,4 +1141,247 @@ RACE_API void land_result(tunnel::Cut *cut, float *v, Word *faces) {
                   v+cut->size*cut->stride);
     std::copy(cut->faces.begin(),cut->faces.end(),faces);
     delete cut;
+}
+
+namespace {
+enum class RoadProfile {
+    block, sign, pipe, brace, pane, deck, lip, collar, rumble
+};
+struct ProfileSpan {
+    int first, rows, width;
+    RoadProfile shape;
+};
+
+constexpr Word omitted = ~1u;
+
+// Keep the lens edges and the joins between tiles.
+void track_profiles(const ProfileSpan *profiles, int n, bool far,
+                    const std::vector<int>& owner, std::vector<Word>& map) {
+    std::vector<int> columns;
+    for (int i = 0; i < n; ++i) {
+        auto [first, rows, width, shape] = profiles[i];
+        int step = far ? 4 : 2;
+        columns.resize(width);
+        auto keep = [&](std::initializer_list<int> corners) {
+            auto next = corners.begin();
+            int last = 0;
+            for (int j = 0; j < width; ++j) {
+                if (next != corners.end() && *next == j) last = *next++;
+                columns[j] = last;
+            }
+        };
+        switch (shape) {
+        case RoadProfile::block:
+            if (far) keep({0,3,4,7});
+            else keep({0,3,4,5,6,7});
+            break;
+        case RoadProfile::rumble:
+            keep({0,3,4,7});
+            if (far) step = rows;
+            break;
+        case RoadProfile::sign:
+            // Drop bottom and back, then ends and top.
+            for (int row = 0; row < rows; ++row) {
+                int base = first + row*width;
+                for (int j = 0; j < width; ++j) {
+                    bool hide = j == 1 || (far && j != 0 && j != 3);
+                    map[base+j] = hide ? omitted : Word(base+j);
+                }
+            }
+            continue;
+        case RoadProfile::pipe:
+            if (far) keep({0,3,5,8});
+            else keep({0,2,3,5,7,8});
+            break;
+        case RoadProfile::brace:
+            keep({0,1,2,3});
+            break;
+        case RoadProfile::pane:
+            if (far) keep({0,4,8});
+            else keep({0,2,4,6,8});
+            break;
+        case RoadProfile::deck:
+            if (far) keep({0,5,6,12,16,25,36,40,41,42,46});
+            else keep({0,1,5,6,7,12,14,16,18,21,24,27,29,35,
+                       36,40,41,42,44,46});
+            break;
+        case RoadProfile::lip:
+            if (far) keep({0,5,6,12,14,15,16,17,18,22});
+            else keep({0,1,5,6,7,12,13,14,15,16,17,18,20,22});
+            break;
+        case RoadProfile::collar:
+            for (int j = 0; j < width; ++j)
+                columns[j] = j+1 == width ? j : j - j%step;
+            break;
+        }
+        for (int row = 0; row < rows; ++row) {
+            int src = first + row*width;
+            int dst = row+1 == rows ? src : src - row%step*width;
+            if (shape == RoadProfile::collar) {
+                int ring = row;
+                if (row > 0 && row < 10)
+                    ring = far ? (row < 5 ? 1 : 9) : row - (row-1)%2;
+                dst = first + ring*width;
+            }
+            for (int j = 0; j < width; ++j) {
+                int v = src+j, to = dst+columns[j];
+                if (shape == RoadProfile::rumble) {
+                    // Only the ends need the bottom bevel.
+                    if (far && row && row+1 < rows &&
+                        (j == 1 || j == 2)) {
+                        map[v] = omitted;
+                        continue;
+                    }
+                    if (!columns[j]) to = src;
+                }
+                if (owner[v] == -2 || owner[v] != owner[to]) to = v;
+                map[v] = Word(to);
+            }
+        }
+    }
+}
+}
+
+// The two lower levels reuse the original vertex buffer.
+RACE_API std::vector<Word> *track_levels(const float *data, int points,
+    int stride, const Word *ids, int *ranges, int tiles, int *count,
+    const ProfileSpan *profiles, int nprofiles) {
+    std::vector<int> owner(points, -1);
+    for (int tile = 0; tile < tiles; ++tile) {
+        int *r = ranges + 6*tile;
+        for (int i = r[0]; i < r[0]+r[1]; ++i) {
+            auto &at = owner[ids[i]];
+            if (at == -1) at = tile;
+            if (at != tile) at = -2;
+        }
+    }
+    auto levels = new std::vector<Word>;
+    std::vector<Word> map(points);
+    for (int level = 1; level <= 2; ++level) {
+        float step = level == 1 ? .16f : .52f;
+        for (int i = 0; i < points; ++i)
+            map[i] = owner[i] == -2 ? i : ~0u;
+        track_profiles(profiles, nprofiles, level == 2, owner, map);
+        for (int tile = 0; tile < tiles; ++tile) {
+            int *r = ranges + 6*tile;
+            int start = levels->size();
+            bool removed = false;
+            for (int i = r[0]; i < r[0]+r[1]; i += 3) {
+                if (map[ids[i]] == omitted || map[ids[i+1]] == omitted ||
+                    map[ids[i+2]] == omitted) {
+                    removed = true;
+                    continue;
+                }
+                for (int j = 0; j < 3; ++j) {
+                    Word a = ids[i+j], b = ids[i+(j+1)%3];
+                    if (map[a] != ~0u && map[b] != ~0u) continue;
+                    if (map[b] != ~0u) std::swap(a, b);
+                    Word root = map[a] == ~0u ? a : map[a];
+                    const float *p = data + stride*root, *q = data + stride*b;
+                    float x = p[0]-q[0], y = p[1]-q[1], z = p[2]-q[2];
+                    if (x*x+y*y+z*z <= step*step) map[b] = map[a] = root;
+                }
+                for (int j = 0; j < 3; ++j) {
+                    Word v = ids[i+j];
+                    if (map[v] == ~0u) map[v] = v;
+                }
+                Word a = map[ids[i]], b = map[ids[i+1]], c = map[ids[i+2]];
+                if (a == b || a == c || b == c) continue;
+                levels->insert(levels->end(), {a, b, c});
+            }
+            int n = int(levels->size()) - start;
+            if ((!n && !removed) || n == r[1]) {
+                levels->resize(start);
+                r[level*2] = r[0];
+                r[level*2+1] = r[1];
+            } else {
+                r[level*2] = *count + start;
+                r[level*2+1] = n;
+            }
+        }
+    }
+    if (levels->empty()) {
+        delete levels;
+        return nullptr;
+    }
+    *count += levels->size();
+    return levels;
+}
+
+RACE_API void track_copy(std::vector<Word> *levels, Word *dst) {
+    std::copy(levels->begin(), levels->end(), dst);
+    delete levels;
+}
+
+// Project the saved panels from above once at track load.
+RACE_API void deck_surface(unsigned char *sheet, int index, float left,
+                           float width, const float *points,
+                           const Word *ids, int count) {
+    constexpr int w = 512, h = 1536, pad = 8;
+    const float sx = (w-2*pad) / width, sy = (h-2*pad) / 12.f;
+    std::vector<float> height(w*h, .81f);
+    unsigned char *tile = sheet + 4*(index/3*h*3*w + index%3*w);
+    for (int y = 0; y < h; ++y)
+        std::fill_n(tile + y*12*w, 4*w, 0);
+    for (int i = 0; i < count; i += 3) {
+        const auto *a = points + ids[i]*8;
+        const auto *b = points + ids[i+1]*8;
+        const auto *c = points + ids[i+2]*8;
+        if (std::max({a[2], b[2], c[2]}) <= .81f) continue;
+        float x = pad + (a[0]-left)*sx - .5f;
+        float y = pad + a[1]*sy - .5f;
+        float u = (b[0]-a[0])*sx, v = (b[1]-a[1])*sy;
+        float s = (c[0]-a[0])*sx, t = (c[1]-a[1])*sy;
+        float det = u*t - v*s;
+        if (std::abs(det) < 1.e-6f) continue;
+        int lo = std::max(0, int(std::ceil(x+std::min({0.f,u,s}))));
+        int hi = std::min(w-1, int(x+std::max({0.f,u,s})));
+        int top = std::max(0, int(std::ceil(y+std::min({0.f,v,t}))));
+        int end = std::min(h-1, int(y+std::max({0.f,v,t})));
+        int mat = int(a[3]);
+        constexpr int metal[] = {225, 0, 73, 202, 15, 242, 104};
+        int value = mat >= 0 && mat <= 6 ? metal[mat] : 0;
+        bool warm = mat == 5 || mat == 6;
+        bool lens = mat == 1 || mat == 8 || mat == 10 ||
+                    mat == 12 || mat == 14;
+        bool lamp = mat == 7 || mat == 9 || mat == 11;
+        for (int j = top; j <= end; ++j) {
+            for (int k = lo; k <= hi; ++k) {
+                float p = ((k-x)*t - (j-y)*s) / det;
+                float q = ((j-y)*u - (k-x)*v) / det;
+                if (p < 0 || q < 0 || p+q > 1) continue;
+                float z = a[2] + p*(b[2]-a[2]) + q*(c[2]-a[2]);
+                float &surface = height[j*w+k];
+                if (z < surface) continue;
+                surface = z;
+                float ao = a[4] + p*(b[4]-a[4]) + q*(c[4]-a[4]);
+                auto *pixel = tile + 4*(j*3*w+k);
+                pixel[0] = value * (1.f - .65f*ao);
+                // Green minus red is negative for copper.
+                pixel[1] = lens ? 255 : warm ? 0 : pixel[0];
+                pixel[2] = lamp ? 255 : 0;
+                pixel[3] = std::clamp(int((z-.81f)*720), 0, 255);
+            }
+        }
+    }
+}
+
+RACE_API void palette_visible(VkCommandBuffer cmd, VkBuffer buffer,
+                             const Word *visible, int count) {
+    VkBufferMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = buffer;
+    barrier.size = VkDeviceSize(count)*sizeof(Word);
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+    for (int i = 0; i < count; i += 16384) {
+        int n = std::min(16384, count - i);
+        vkCmdUpdateBuffer(cmd, buffer, i*sizeof(Word), n*sizeof(Word), visible+i);
+    }
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
 }

@@ -758,6 +758,8 @@ struct PadState
     pad       : i32
     button    : i32
     state     : i32
+    gamepad   : bool
+    control   : i32
 
 
 enum Blend

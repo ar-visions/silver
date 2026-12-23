@@ -313,7 +313,8 @@ class Course
             if [ pads && track.mariner[] ]
                 hand : (x < 0) ? -1.0 : 1.0
                 if [ !curb_at[ track, d, hand ] ] return 0
-                inner = steel_x[ track, d, hand, MARS_CURB ]
+                inner = panel_x[ track, d, hand ]
+                outer = rail_x[ track, d, hand ]
             # The inside shoulder narrows at the fork.
             if [ d > track.fork && d < track.merge
                 && (x < 0) == (track == canyon.cave) ]

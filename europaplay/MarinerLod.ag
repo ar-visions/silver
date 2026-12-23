@@ -1,0 +1,267 @@
+extend europaplay
+
+func deck_surface [ sheet: @u8, index: i32, left: f32, width: f32,
+    points: @f32, ids: @u32, count: i32 ] -> none
+
+func deck_texture [ parts: vec MarinerPart ] -> Image
+    sheet : Image [ width: 3*512, height: 3*1536,
+        format: Pixel.rgba8, linear: true ]
+    for [ i: i32 [ Part.basalt_deck ], i <= Part.mirrored_pair,
+        i += 1 ]
+        mesh : parts[ i ].mesh
+        left : (i == Part.mirrored_pair) ? 0.067 : 0.0
+        width : (i == Part.plasma_channel) ? 1.574 : 3.4
+        deck_surface[ sheet.vdata[], i - Part.basalt_deck,
+            left, width, mesh.vertices.origin, mesh.indices.origin,
+            mesh.indices.count ]
+    return sheet
+
+# Local metres match mars.bin before the track bends.
+class PaletteShape
+    public mesh : IceMesh [ stride: 8 ]
+    public full : bool
+    public distant : bool
+
+    func quad [ mat: i32, lo: vec3f, hi: vec3f, c: vec3f, d: vec3f ]
+        mesh.face[ lo, hi, c, d, mat, mat, 0 ]
+
+    func panel [ mat: i32, x: f32, lo: f32, hi: f32,
+        z: f32, top: f32, rake: f32 ]
+        quad[ mat, vec3f [ x, lo, z ], vec3f [ x, lo+rake, top ],
+            vec3f [ x, hi+rake, top ], vec3f [ x, hi, z ] ]
+
+    func beam [ mat: i32, x: f32, back: f32, lo: f32, hi: f32,
+        z: f32, top: f32, rake: f32 ]
+        panel[ mat, x, lo, hi, z, top, rake ]
+        if [ distant && mat >= 15 ] return
+        rim : (mat >= 15 || mat == 10) ? 2 : mat
+        left : lo+rake
+        right : hi+rake
+        quad[ rim, vec3f [ x, left, top ], vec3f [ back, left, top ],
+            vec3f [ back, right, top ], vec3f [ x, right, top ] ]
+        for [ y: f32 ] in vec f32 [] [ lo, hi ]
+            quad[ rim, vec3f [ x, y, z ], vec3f [ back, y, z ],
+                vec3f [ back, y+rake, top ], vec3f [ x, y+rake, top ] ]
+        if [ distant || (mat >= 15 && !full) ] return
+        panel[ rim, back, lo, hi, z, top, rake ]
+        quad[ rim, vec3f [ x, lo, z ], vec3f [ x, hi, z ],
+            vec3f [ back, hi, z ], vec3f [ back, lo, z ] ]
+
+    func prow []
+        beam[ 2, 0.05, 1.44, 0.23, 6.01, 0.09, 2.65, 0.79 ]
+        beam[ 0, -0.27, 1.45, 1.47, 6.03, 1.54, 3.86, 1.57 ]
+        if [ distant ] return
+        panel[ 7, -0.03, 0.89, 2.68, 1.55, 1.77, 0.14 ]
+        panel[ 7, -0.03, 1.07, 2.99, 2.04, 2.3, 0.15 ]
+        panel[ 3, -0.28, 2.8, 5.9, 1.54, 1.75, 0.18 ]
+
+    func arch [ lo: f32, hi: f32 ]
+        beam[ 2, 0.19, 1.32, lo, hi - 1.93, 0.08, 0.64, 0 ]
+        beam[ 2, 0.06, 1.41, lo+1.93, hi, 3.06, 3.82, 0 ]
+        for [ y: f32 ] in vec f32 [] [ lo, hi - 2.57 ]
+            beam[ 0, 0.07, 1.34, y, y+0.64, 0.35, 3.41, 1.93 ]
+            if [ !distant ]
+                panel[ 1, 0.06, y+0.39, y+0.59, 0.54, 3.12, 1.63 ]
+                panel[ 7, 0.03, y+1.62, y+2.48, 3.47, 3.69, 0.1 ]
+
+    func divider []
+        for [ side: f32 ] in vec f32 [] [ -1, 1 ]
+            start : 6+side*0.38
+            end : 6+side*4.98
+            lo : vec3f [ 0.18, start, 0.17 ]
+            hi : vec3f [ 3.52, end, 0.17 ]
+            c : vec3f [ 3.52, end, 3.76 ]
+            d : vec3f [ 0.18, start, 3.76 ]
+            quad[ 17, lo, d, c, hi ]
+            if [ distant ] continue
+            e : vec3f [ 4.73, end - side*0.81, 3.76 ]
+            f : vec3f [ 1.37, 6, 3.76 ]
+            quad[ 0, d, f, e, c ]
+            quad[ 2, hi, c, e, vec3f [ e.x, e.y, lo.z ] ]
+            quad[ 2, f, e, vec3f [ e.x, e.y, lo.z ],
+                vec3f [ f.x, f.y, lo.z ] ]
+        beam[ 3, -0.79, 0.39, 5.41, 6.59, 0.13, 3.63, 0 ]
+
+    func wall [ kind: Part ]
+        if [ kind == Part.strata_wall ]
+            prow[]
+            beam[ 1, -0.13, 1.41, 6, 11.89, 0.22, 3.21, 0 ]
+            beam[ 0, -0.17, 1.48, 6.25, 11.9, 3.14, 3.87, 0.08 ]
+            if [ !distant ]
+                panel[ 2, -0.15, 6, 11.89, 0.22, 1.41, 0 ]
+                panel[ 0, -0.16, 6, 11.89, 1.41, 1.94, 0 ]
+                panel[ 7, -0.16, 9.86, 11.42, 0.49, 0.74, 0.11 ]
+        el [ kind == Part.arch_rail ]
+            arch[ 0.19, 6.83 ]
+            arch[ 5.27, 11.94 ]
+        el [ kind == Part.landing_curb ]
+            for [ i: i32 0, i < 3, i += 1 ]
+                lo : 3.76*i
+                beam[ 2, 0.15, 1.42, lo+0.1, lo+3.81, 0.1, 1.9, 0.6 ]
+                panel[ 10, 0.1, lo+1.07, lo+3.62, 0.65, 1.49, 0.42 ]
+                if [ !distant ]
+                    beam[ 0, -0.05, 1.53, lo+0.08, lo+0.59,
+                        0.25, 1.95, 1.55 ]
+        el [ kind == Part.turn_marker ]
+            beam[ 15, 0.04, 1.47, 0.1, 10.36, 0.14, 4.17, 1.56 ]
+        el [ kind == Part.cave_wall ]
+            beam[ 16, 0.01, 1.46, 0.07, 11.51, 0.13, 4.23, 0.46 ]
+        el [ kind == Part.dust_screen ]
+            beam[ 3, 0.09, 1.31, 0.34, 11.82, 0.14, 0.79, 0 ]
+            beam[ 2, 0.31, 0.74, 1.59, 11.45, 3.7, 3.88, 0 ]
+            for [ lo: f32 ] in vec f32 [] [ 0.31, 10.14 ]
+                beam[ 0, -0.14, 1.46, lo, lo+0.81, 0.2, 3.99, 1.02 ]
+            if [ !distant ]
+                panel[ 1, -0.08, 6.1, 9.74, 0.25, 0.82, 0.51 ]
+        el [ kind == Part.rail_transition ]
+            prow[]
+            arch[ 5.97, 11.92 ]
+            if [ !distant ]
+                beam[ 1, -0.32, 1.32, 5.49, 6.73, 1.47, 3.52, 1.86 ]
+        el [ kind == Part.fork_divider ] divider[]
+        el [ kind == Part.dust_glass ]
+            if [ distant ]
+                panel[ 13, 0.42, 1.11, 10.68, 0.78, 3.76, 0.77 ]
+            el
+                panel[ 13, 0.42, 1.11, 5.89, 0.78, 3.76, 0.77 ]
+                panel[ 13, 0.42, 5.89, 10.68, 0.78, 3.76, 0.77 ]
+
+    func strip [ mat: i32, lo: f32, hi: f32, x: f32, z: f32,
+        right: f32, high: f32 ]
+        quad[ mat, vec3f [ x, lo, z ], vec3f [ right, lo, high ],
+            vec3f [ right, hi, high ], vec3f [ x, hi, z ] ]
+
+    func rumble [ lo: f32, hi: f32 ]
+        rail : RAIL_X - MARS_CURB
+        strip[ 1, lo, hi, 0, PANEL_TOP, 0.8, 0.6354 ]
+        strip[ 1, lo, hi, 0.8, 0.6354, rail, 0.6354 ]
+        strip[ 2, lo, hi, rail, 0.6354, CURB_WIDTH, PANEL_TOP ]
+
+    func sill [ lo: f32, hi: f32 ]
+        join : 0 - SILL_INSET
+        strip[ 0, lo, hi, join, PANEL_TOP, 0.24, 0.18 ]
+        strip[ 3, lo, hi, 0.24, 0.18, 0.24, -2.44 ]
+        strip[ 2, lo, hi, 0.24, -2.44, -1.14, -2.84 ]
+        if [ !distant ]
+            strip[ 2, lo, hi, -1.14, -2.84, join, PANEL_TOP ]
+
+    func deck [ kind: Part, lo: f32, hi: f32 ]
+        if [ kind == Part.rumble_strip ]
+            rumble[ lo, hi ]
+            return
+        if [ kind == Part.open_edge ]
+            sill[ lo, hi ]
+            return
+        # Every panel meets the same points across track X.
+        paint : 18 + kind - Part.basalt_deck
+        panel[ 3, 0, lo, hi, -1.13, PANEL_TOP, 0 ]
+        strip[ paint, lo, hi, 0, PANEL_TOP, 1.7, PANEL_TOP ]
+        strip[ paint, lo, hi, 1.7, PANEL_TOP, 3.4, PANEL_TOP ]
+
+    func digit [ wall: bool, x: f32, y: f32, w: f32, h: f32 ]
+        if [ wall ]
+            panel[ 4, -0.3, 5.22+x*0.29, 5.22+(x+w)*0.29,
+                1.96+y*1.335, 1.96+(y+h)*1.335, 0.08*h ]
+        el
+            strip[ 4, 1.38+x*1.62, 1.38+(x+w)*1.62,
+                0.94+y*1.63, 1.04, 0.94+(y+h)*1.63, 1.04 ]
+
+    func number [ wall: bool ]
+        digit[ wall, 0, 0, 0.18, 1 ]
+        digit[ wall, 0.43, 0, 0.18, 1 ]
+        digit[ wall, 0.18, 0.82, 0.25, 0.18 ]
+        digit[ wall, 0.18, 0, 0.25, 0.18 ]
+        digit[ wall, 0.72, 0.82, 0.56, 0.18 ]
+        if [ distant ]
+            digit[ wall, 0.98, 0, 0.21, 0.82 ]
+        el
+            digit[ wall, 0.89, 0, 0.21, 0.41 ]
+            digit[ wall, 1.04, 0.41, 0.21, 0.41 ]
+
+    func build [ kind: Part ] -> IceMesh
+        if [ kind == Part.wall_number || kind == Part.deck_number ]
+            number[ kind == Part.wall_number ]
+        el [ kind == Part.rumble_strip
+            || (kind >= Part.open_edge && kind <= Part.mirrored_pair) ]
+            run : (full) ? 2 : ((distant) ? 6 : 4)
+            for [ i: i32 0, i < PALETTE_Y, i += run ]
+                deck[ kind, i, i+run ]
+        el wall[ kind ]
+        return mesh
+
+expect func t_detail_distance [] -> bool
+    for [ radius: f32 ] in vec f32 [] [ 0, 60, 116 ]
+        near : 200+radius
+        far : 420+radius
+        if [ track_detail[ near*near, radius, 1 ] != 0
+            || track_detail[ far*far, radius, 2 ] != 1 ] return false
+        for [ i: i32 1, i <= 32, i += 1 ]
+            a : near+i
+            b : far+i
+            if [ track_detail[ a*a, radius, 0 ] != 0
+                || track_detail[ a*a, radius, 1 ] != 1
+                || track_detail[ b*b, radius, 1 ] != 1
+                || track_detail[ b*b, radius, 2 ] != 2 ] return false
+        near += 33
+        far += 33
+        if [ track_detail[ near*near, radius, 0 ] != 1
+            || track_detail[ far*far, radius, 1 ] != 2 ] return false
+    return true
+
+expect func t_palette_levels [] -> bool
+    road : Course [ pluto: true ]
+    kit : MarinerKit [ lane: road.track, lamps: TrackLamps [] ]
+    for [ i: i32 0, i < kit.parts.count, i += 1 ]
+        part : kit.parts[ i ]
+        part.prepare[ Part [ i ] ]
+        levels : part.levels
+        if [ levels.count != 3 ] return false
+        full : levels[ 0 ].source.accessors[ 2 ].count/3
+        mid : levels[ 1 ].source.accessors[ 2 ].count/3
+        far : levels[ 2 ].source.accessors[ 2 ].count/3
+        name : part_name[ i ]
+        log '{name} triangles at normal, middle and far distances are {full}, {mid} and {far}'
+        if [ full <= mid || mid <= far || far < 2 ] return false
+        if [ full*3 > part.mesh.indices.count ] return false
+        if [ i == Part.rumble_strip ]
+            if [ full != 36 || mid != 18 || far != 12 ] return false
+            for [ level: PaletteLevel ] in levels
+                src : level.source
+                data : cast @f32 [ road_data[ src, 0 ] ]
+                rows : src.accessors[ 0 ].count/12
+                for [ j: i32 0, j < rows, j += 1 ]
+                    for [ end: i32 0, end < 2, end += 1 ]
+                        a : (12*j+3*end)*8
+                        b : (12*j+9+end)*8
+                        y : (j+end)*PALETTE_Y/rows
+                        if [ data[ a ] || data[ b ] != CURB_WIDTH
+                            || data[ a+1 ] != y || data[ b+1 ] != y
+                            || data[ a+2 ] != PANEL_TOP
+                            || data[ b+2 ] != PANEL_TOP ]
+                            return false
+        if [ i >= Part.basalt_deck && i <= Part.mirrored_pair ]
+            if [ full != 36 || mid != 18 || far != 12 ] return false
+            paint : 18 + i - Part.basalt_deck
+            for [ level: PaletteLevel ] in levels
+                src : level.source
+                data : cast @f32 [ road_data[ src, 0 ] ]
+                last : src.accessors[ 0 ].count - 1
+                for [ j: i32 0, j < 8, j += 1 ]
+                    head : (4+j)*8
+                    tail : (last - 7+j)*8
+                    if [ data[ head+3 ] != paint ] return false
+                    if [ data[ tail+3 ] != paint ] return false
+                    if [ j % 4 >= 2 ] continue
+                    end : tail+(3 - 2*(j % 4))*8
+                    x : 1.7*(j/4 + j % 4)
+                    if [ data[ head ] != x || data[ end ] != x
+                        || data[ head+1 ] || data[ end+1 ] != PALETTE_Y
+                        || data[ head+2 ] != data[ end+2 ] ]
+                        return false
+        if [ i == Part.turn_marker || i == Part.cave_wall ]
+            if [ full != 12 || mid != 8 || far != 2 ] return false
+            front : road_data[ levels[ 0 ].source, 0 ]
+            for [ tier: i32 1, tier < 3, tier += 1 ]
+                next : road_data[ levels[ tier ].source, 0 ]
+                if [ memcmp[ front, next, 4*8*4 ] ] return false
+    return kit.parts.count == Part.dust_glass+1

@@ -370,6 +370,17 @@ If the same field has changed to a different value in the module,
 the script stops before writing. Resolve that line in the saved
 edits and preview again.
 
+### Rumble strips
+
+Rumble strips use only extra width along track X on their own side.
+Zero and negative width adjustments leave the strip off. On ice
+courses this also applies to a selected `rumble_strip` wall.
+
+On Mariner courses the rail must move past the full panel's outer
+edge. The panel keeps its normal width and the texture keeps its
+scale in metres along track X. Open edges and launch and landing
+panels have no automatic strip.
+
 ### Mariner walls
 
 Every Mariner wall uses the unlit **Open edge** in **01 Barriers**.
@@ -405,16 +416,39 @@ group can be shorter or overlap. For example, the three low rails
 in the landing curb overlap by 126 mm along local Y. Local X runs
 across the track and Z points up. Keep the group title, parent,
 material slots and sector names intact. The exporter reads mesh
-children relative to the parent and evaluates their bevels. Keep
-paint, glass, fasteners and lenses separate. The game places the
-07 once on the left on the first approach. The fork divider stays
-in the library because the route has no split.
+children relative to the parent and uses the saved faces. Bevel
+modifiers stay in Blender. Keep paint, glass, fasteners and lenses
+separate. The game places the 07 once on the left on the first
+approach. The fork divider stays in the library because the route
+has no split.
 
 Walls, shoulders and grooved curb groups share the same spacing
 along track Y. Keep the grooves parallel on the Blender sheet.
-The game reverses the left curb along track Y so both sides slope
-the same way. The exporter cuts the meshes every 0.25 metres on
-local Y to follow the bends.
+Both strips follow the panel in the same direction along track Y.
+The left and right stripes start with opposite colours. All three
+detail levels bend the strip and panel at the same positions along
+track Y. Collision heights are sampled every 0.25 m along local Y.
+
+The game draws one of three versions of each part. Signs, curbs
+and shoulders use simplified shapes even up close. The turn marker
+uses 12, 8 or 2 triangles. All three versions share the same metal
+frame and reflective lens on the front face.
+
+When a course loads, the game reads the nine road extension
+models in **02 Shoulders** from `mars.bin`. It records their
+materials and heights along local Z in a shared texture. That
+keeps the fasteners, seams, lights and grates on the surface
+at all three distances. The two tapered halves and the plasma
+channel with its adjoining plate each use one continuous surface.
+The complete panel and inner lip take 36, 18 or 12 triangles.
+Every version meets the next panel at the same three positions
+across local X, at 0 m, 1.7 m and 3.4 m before fitting the width.
+
+The camera measures distance from the nearest edge of each part's
+bounds. It switches to medium detail as it approaches within 420 m
+and full detail within 200 m. When moving away, the camera travels
+another 32 m past each boundary before dropping detail.
+Edit the shapes in `MarinerLod.ag` and the materials in `Mariner.ag`.
 
 Save the Blender file. To export only the Mars sides, run
 

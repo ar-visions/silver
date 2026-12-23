@@ -34,10 +34,9 @@ Fittings TubeGlass
         id:Surface.color, count:1, format:typeid[ rgba8 ] ]
 
     # Each scratch can cross into the adjoining cells.
-    func abrasion [ p: vec2f, corner: vec2f, k: float ]
+    func abrasion [ p: vec2f, corner: vec2f, pixel: vec2f, k: float ]
         -> FragGLSL float {
         vec2 local=fract(p);
-        vec2 pixel=fwidth(p);
         vec4 r=fract(k*vec4(31.73,97.23,11.7,54.13));
         vec2 q=local-corner-(r.xy-.5)*vec2(.7,.98);
         float span=.07+.57*r.z*r.z;
@@ -84,18 +83,24 @@ Fittings TubeGlass
         float joint=min(abs(seam-.72),rim);
         float seal=detail*exp(-joint/(aa+.025));
         float twin=detail*exp(-min(abs(outer-.79),lip)/(.016+aa));
-        float coat=clouds(p*vec2(.48,1.24));
         vec2 rub=p*vec2(.47,4.8);
         vec2 hair=vec2(p.x,p.y+.31*p.x)*vec2(1.22,8.9);
+        vec2 coarse=fwidth(rub), fine=fwidth(hair);
+        if (facing<=0.) discard;
+        float coat=clouds(p*vec2(.48,1.24));
+        float near=1.-smoothstep(20.,76.,length(v));
         float scuff=0.;
-        for (int i=0;i<4;i++) {
-            vec2 c=vec2(i&1,i>>1);
-            scuff+=abrasion(rub,c,seed(floor(rub)+c));
-            scuff+=abrasion(hair,c,seed(floor(hair)+c));
+        if (near>0. && coat>.14) {
+            for (int i=0;i<4;i++) {
+                vec2 c=vec2(i&1,i>>1);
+                if (coarse.y<.72)
+                    scuff+=abrasion(rub,c,coarse,seed(floor(rub)+c));
+                if (fine.y<.72)
+                    scuff+=abrasion(hair,c,fine,seed(floor(hair)+c));
+            }
         }
         scuff*=smoothstep(.14,.55,coat);
         float frost=smoothstep(.54,.84,coat)*(.42+.58*seal);
-        float near=1.-smoothstep(20.,76.,length(v));
         scuff*=(.28+coat)*near;
         float wear=.12*scuff+.54*frost*near;
         float glint=.04+.96*pow(1.-cosine,5.);
@@ -145,7 +150,6 @@ Fittings TubeGlass
         c*=1.-under*(.63-.42*pool);
         c+=under*tint*pool*scatter*(.18+.21*glint);
         shade+=under*(1.-shade)*(.61-.46*pool);
-        if (facing<=0.) discard;
         shade=min(shade,.9);
         if (ubo.enclosed!=0) {
             vec4 clip=ubo.proj*ubo.view*vec4(pos,1.);

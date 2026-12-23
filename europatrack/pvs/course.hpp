@@ -72,6 +72,7 @@ struct Line {
 };
 struct Canyon {
     Base base;
+    void *design;
     bool io, breach, orbit;
     Line *rim, *cave;
     bool rift, coil;
@@ -79,6 +80,7 @@ struct Canyon {
 struct Course {
     Base base;
     bool io, orbit, rift, breach, classic;
+    void *design;
     Canyon *net;
     Line *line;
     float length;
@@ -178,6 +180,7 @@ void checkLayout() {
                                              {"rift", offsetof(Course, rift)},
                                              {"breach", offsetof(Course, breach)},
                                              {"classic", offsetof(Course, classic)},
+                                             {"design", offsetof(Course, design)},
                                              {"canyon", offsetof(Course, net)},
                                              {"track", offsetof(Course, line)},
                                              {"metres", offsetof(Course, length)},
@@ -195,7 +198,8 @@ void checkLayout() {
                                                {"fork", offsetof(Line, fork)},
                                                {"merge", offsetof(Line, join)}});
     checkFields(silver_europaplay_Canyon_i,
-                {{"breach", offsetof(Canyon, breach)},
+                {{"design", offsetof(Canyon, design)},
+                 {"breach", offsetof(Canyon, breach)},
                  {"rim", offsetof(Canyon, rim)}, {"cave", offsetof(Canyon, cave)},
                  {"coil", offsetof(Canyon, coil)}});
     checkFields(silver_europaplay_IceMesh_i, {{"vertices", offsetof(Mesh, vertex)},

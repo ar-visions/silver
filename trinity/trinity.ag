@@ -2134,10 +2134,14 @@ abstract live_app media_app
                 el [ (cmd == 'pad' || cmd == 'padtap')
                      && parts.count >= 2 ]
                     btn : i32 [ parts[1].integer_value[] ]
-                    st  : i32 [ (cmd == 'pad'
-                        && parts.count >= 3) ? i32[ parts[2].integer_value[] ] : 1 ]
+                    st : i32 [ 1 ]
+                    arg : (cmd == 'pad') ? 3 : 2
+                    if [ arg == 3 && parts.count >= 3 ]
+                        st = parts[2].integer_value[]
                     wn.ev.clear[]
-                    wn.ev.pad.pad    = 0
+                    wn.ev.pad.pad = 0
+                    if [ parts.count > arg ]
+                        wn.ev.pad.pad = parts[arg].integer_value[]
                     wn.ev.pad.button = btn
                     wn.ev.pad.state  = st
                     wn.pad_event[ wn.ev ]
@@ -2866,7 +2870,10 @@ Display Window
     manual app_object           : element*
     # per joystick: 32 buttons, 16 axes x 2 signs, 4 hats x 4 directions
     mutable pad_state           : new u8 [ 16 * 96 ]
-    mutable pad_said            : bool
+    mutable pad_said            : new u8 [ 16 ]
+    mutable pad_present         : new u8 [ 16 ]
+    public gamepad_index        : i32 [ -1 ]
+    public joystick_index       : i32 [ -1 ]
     mutable ide_active          : bool
     mutable dict_on             : bool
     mutable dict_live           : bool
@@ -5534,7 +5541,7 @@ Display Window
     func pad_emit [ j: i32, slot: i32, code: i32, on: u8 ]
         if [ on == pad_state[ j * 96 + slot ] ] return
         pad_state[ j * 96 + slot ] = on
-        if [ !pad_said ] return
+        if [ !pad_said[j] ] return
         ev.clear[]
         ev.pad.pad    = j
         ev.pad.button = code
@@ -5588,11 +5595,35 @@ Display Window
         if [ !cs ] return ''
         return string[ cs ]
 
-    # joysticks are polled, not called back. a d-pad is an axis pair on
-    # most gamepads and a hat on others, so all three are read here
+    func is_gamepad [ j: i32 ] -> bool
+        ifdef [ linux ]
+            return platform_joystick_gamepad[ j ]
+        ifndef [ linux ]
+            return true
+
+    func pad_unplug [ j: i32 ]
+        for [ i: i32 0, i < 80, i += 1 ]
+            if [ !pad_state[ j * 96 + i ] ] continue
+            code : i
+            if [ i >= 64 ] code = 2000 + i - 64
+            el [ i >= 32 ] code = 1000 + i - 32
+            pad_emit[ j, i, code, 0 ]
+        pad_said[j] = 0
+
     public func pad_pump [ ]
+        gamepad_index = -1
+        joystick_index = -1
+        # Choose from all devices before delivering events.
         for [ j: i32 0, j < 16, j += 1 ]
-            if [ !platform_joystick_present[ j ] ] continue
+            pad_present[j] = platform_joystick_present[ j ]
+            if [ !pad_present[j] ] continue
+            if [ is_gamepad[ j ] ]
+                if [ gamepad_index < 0 ] gamepad_index = j
+            el [ joystick_index < 0 ] joystick_index = j
+        for [ j: i32 0, j < 16, j += 1 ]
+            if [ !pad_present[j] ]
+                if [ pad_said[j] ] pad_unplug[ j ]
+                continue
             nb : i32 [ 0 ]
             b  : @u8 [ platform_joystick_buttons[ j, @nb ] ]
             na : i32 [ 0 ]
@@ -5618,9 +5649,14 @@ Display Window
                     for [ d: i32 0, d < 4, d += 1 ]
                         pad_emit[ j, 64 + i * 4 + d, 2000 + i * 4 + d,
                                   ((hv >> d) & 1) ? u8[1] : u8[0] ]
-        pad_said = true
+            pad_said[j] = 1
 
     public func pad_event [ ev: Event ]
+        ev.pad.gamepad = is_gamepad[ ev.pad.pad ]
+        ev.pad.control = ev.pad.button
+        ifdef [ linux ]
+            ev.pad.control = platform_joystick_control[
+                ev.pad.pad, ev.pad.button ]
         ev.target = focus
         if [ focus && focus.on_pad*[ ev ] ] return
         if [ app_object ] app_object.on_pad*[ ev ]

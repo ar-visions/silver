@@ -12,14 +12,42 @@ struct DeckRow
     scale : f32
     approach : f32
 
+# The order matches the cross sections in track_profiles.
+enum RoadProfile : i32
+    block
+    sign
+    pipe
+    brace
+    pane
+    deck
+    lip
+    collar
+    rumble
+
+struct ShoulderRow
+    d : f32
+    first : i32
+    next : i32
+
+struct ProfileSpan
+    first : i32
+    rows : i32
+    width : i32
+    shape : RoadProfile
+
 class IceMesh
     public vertices : vec f32
     public indices : vec u32
     public stride : i32 [ 5 ]
+    public profiles : vec ProfileSpan []
 
     func init []
         vertices = vec f32 []
         indices = vec u32 []
+
+    func profile [ rows: i32, width: i32, kind: RoadProfile ]
+        first : vertices.count/stride
+        profiles += ProfileSpan [ first, rows, width, kind ]
 
     func vertex [ p: vec3f, u: f32, v: f32 ] -> i32
         return mapped[ p, u, v, vec2f [] ]
@@ -488,6 +516,9 @@ class Glacier
         profile: vec4f, rise_m: f32, d: f32, kind: i32,
         cuts: vec vec2f, prev: i32, gain: f32, slide: f32 ] -> i32
         if [ kind == 0 ] return -1
+        shape : (cuts.count == CHANNEL_RIM+5) ? RoadProfile.lip
+            : RoadProfile.deck
+        mounts.profile[ 1, cuts.count+6, shape ]
         pull : side_pull[ side, rise_m, profile ]
         cue : vec2f [ 0, gain ]
         c : cos[ profile.x ]
@@ -623,6 +654,48 @@ class Glacier
                 glow ]
         return first
 
+    func join_strip [ first: i32, width: i32, point: vec3f ]
+        if [ first < 0 ] return
+        tip : first + width - 1
+        step : mounts.stride
+        data : mounts.vertices
+        a : (tip - 1)*step
+        b : tip*step
+        foot : (tip+2)*step
+        q : blend_point[ mounts.position[ tip - 2 ], point, 0.5 ]
+        data[ foot ] += q.x - data[ a ]
+        data[ foot+1 ] += q.y - data[ a+1 ]
+        data[ foot+2 ] += q.z - data[ a+2 ]
+        memcpy[ @data[ a ], @q, 12 ]
+        memcpy[ @data[ b ], @point, 12 ]
+        memcpy[ @data[ b+step ], @point, 12 ]
+
+    # Match both copies at a panel material change.
+    func fit_strips [ rows: vec ShoulderRow, hand: f32, width: i32 ]
+        at : i32 0
+        for [ strip: StripSpan ] in parts.strips
+            if [ hand != strip.side ] continue
+            for [ i: i32 0, i <= strip.steps, i += 1 ]
+                d : between[ strip.start, strip.end, 1.0*i/strip.steps ]
+                prev : at
+                while [ at+1 < rows.count
+                    && rows[ at ].d+rows[ at+1 ].d < 2*d ]
+                    at += 1
+                if [ !i ] continue
+                last : strip.first+8*i
+                a : parts.metal.position[ last - 8 ]
+                b : parts.metal.position[ last ]
+                start : rows[ prev ].d
+                length : rows[ at ].d - start
+                for [ j: i32 prev, j <= at, j += 1 ]
+                    row : rows[ j ]
+                    p : b
+                    if [ j < at ]
+                        p = blend_point[ a, b, (row.d - start)/length ]
+                    join_strip[ row.first, width, p ]
+                    if [ row.next != row.first ]
+                        join_strip[ row.next, width, p ]
+
     func sheet [ lane: RaceLine, start: f32, end: f32,
         split: bool, upper_lip: bool ]
         count : i32 [ ceil[ (end - start) * 2 ] ]
@@ -641,6 +714,9 @@ class Glacier
         panel_r : i32 -1
         prev_l : i32 0
         prev_r : i32 0
+        rows_l : vec ShoulderRow []
+        rows_r : vec ShoulderRow []
+        parts.strips.clear[]
         if [ !lane.mariner[] ]
             parts.bays[ lane, start, end, -1, split ]
             parts.bays[ lane, start, end, 1, split ]
@@ -716,6 +792,8 @@ class Glacier
             panel_r = shoulder[ p, v, 1, right, profile, pull,
                 run, prev_r, cuts, panel_r, row.approach,
                 row.right_x ]
+            first_l : panel_l
+            first_r : panel_r
             if [ kind_l != prev_l ]
                 panel_l = shoulder[ p, v, -1, left, profile,
                     pull, run, kind_l, cuts, -1, row.approach,
@@ -724,6 +802,9 @@ class Glacier
                 panel_r = shoulder[ p, v, 1, right, profile,
                     pull, run, kind_r, cuts, -1, row.approach,
                     row.right_x ]
+            if [ parts.strips.count ]
+                rows_l += ShoulderRow [ d, first_l, panel_l ]
+                rows_r += ShoulderRow [ d, first_r, panel_r ]
             prev_l = kind_l
             prev_r = kind_r
             if [ rolled ] moon_fold[ mounts, lane, d, first ]
@@ -760,6 +841,8 @@ class Glacier
             if [ rolled ]
                 moon_fold[ rails, lane, d, glow ]
                 moon_fold[ mounts, lane, d, mount ]
+        fit_strips[ rows_l, -1, cuts.count ]
+        fit_strips[ rows_r, 1, cuts.count ]
         seal[ last_l ]
         seal[ last_r ]
 
@@ -859,6 +942,52 @@ expect func t_preview_branches [] -> bool
         count : ice.mounts.vertices.count
         ice.preview[ net.rim, net.alongside[ net.cave, d ] ]
         if [ count != ice.mounts.vertices.count ] return false
+    return true
+
+expect func t_strip_edges [] -> bool
+    road : Course []
+    lane : road.track
+    if [ !lane.coil ] return true
+    pair : lane.segments.walls[ 0 ]
+    pair.left = Part.rumble_strip
+    pair.right = Part.rumble_strip
+    pair.left_x = 0
+    pair.right_x = 5
+    lane.segments.walls[ 0 ] = pair
+    ice : Glacier [ net: road.canyon ]
+    ice.begin_surface[]
+    ice.sheet[ lane, 0, BAY_Y, false, false ]
+    if [ ice.parts.strips.count != 1
+        || ice.parts.strips[ 0 ].side != 1 ] return false
+    sight : Sight []
+    sight.along[ ice.parts.metal ]
+    mesh : sight.detail[ ice.parts.metal ]
+    table : sight.ranges
+    if [ !table || table.count != 6*sight.tiles.count ] return false
+    for [ strip: StripSpan ] in ice.parts.strips
+        for [ i: i32 0, i <= strip.steps, i += 1 ]
+            id : strip.first + 8*i
+            p : mesh.position[ id ]
+            found : false
+            for [ row: ProfileSpan ] in ice.mounts.profiles
+                if [ row.shape != RoadProfile.deck ] continue
+                tip : row.first + row.width - 7
+                q : ice.mounts.position[ tip ]
+                if [ p.x != q.x || p.y != q.y || p.z != q.z ] continue
+                if [ ice.mounts.span[ tip, tip+1 ] ] return false
+                found = true
+                break
+            if [ !found ] return false
+            for [ level: i32 0, level < 6, level += 2 ]
+                found = false
+                for [ at: level, at < table.count, at += 6 ]
+                    end : table[ at ] + table[ at+1 ]
+                    for [ j: table[ at ], j < end, j += 1 ]
+                        if [ mesh.indices[ j ] != id ] continue
+                        found = true
+                        break
+                    if [ found ] break
+                if [ !found ] return false
     return true
 
 expect func t_sliding_deck [] -> bool

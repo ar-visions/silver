@@ -1,9 +1,23 @@
 extend europaplay
 
-# Each tile covers 64 metres on world X and Y.
+# Terrain tiles start at 64 metres on world X and Y.
 TILE_M : f32 [ 64 ]
 FAR_M : f32 [ 520 ]
 SPAN_INDICES : i32 [ 1024*6 ]
+
+func track_levels [ data: @f32, points: i32, stride: i32,
+    ids: @u32, ranges: @i32, tiles: i32, count: @i32,
+    profiles: @ProfileSpan, n: i32 ] -> handle
+func track_copy [ levels: handle, dst: @u32 ] -> none
+
+# Hold detail for 32 m on the way out of each range.
+func track_detail [ squared: f32, radius: f32, last: i32 ] -> i32
+    near : 200 + radius
+    far : 420 + radius
+    if [ last == 0 ] near += 32
+    if [ last == 0 || last == 1 ] far += 32
+    if [ squared > far*far ] return 2
+    return (squared > near*near) ? 1 : 0
 
 struct IceTile
     centre : vec4f
@@ -17,7 +31,36 @@ class Sight
     public normal : Model
     public mirror : Model
     public far_m : f32 [ FAR_M ]
+    mutable tile_m : f32 [ TILE_M ]
     mutable gridded : bool
+    public full : i32
+    mutable ranges : vec i32
+    mutable tiers : vec i32
+
+    # Each tile has three pairs of first index and count.
+    func detail [ mesh: IceMesh ] -> IceMesh
+        ids : mesh.indices
+        full = ids.count
+        if [ !full ] return mesh
+        table : vec i32 [ 6*tiles.count ]
+        for [ i: i32 0, i < tiles.count, i += 1 ]
+            table[ i*6 ] = tiles[ i ].first
+            table[ i*6+1 ] = tiles[ i ].count
+        data : mesh.vertices
+        total : full
+        levels : track_levels[ data.origin, data.count/mesh.stride,
+            mesh.stride, ids.origin, table.origin, tiles.count, @total,
+            mesh.profiles.origin, mesh.profiles.count ]
+        if [ !levels ] return mesh
+        ranges = table
+        tiers = vec i32 [ tiles.count ]
+        for [ i: i32 0, i < tiers.count, i += 1 ] tiers[ i ] = -1
+        copy : IceMesh [ stride: mesh.stride ]
+        copy.vertices = data
+        copy.indices = vec u32 [ total ]
+        memcpy[ copy.indices.origin, ids.origin, full*4 ]
+        track_copy[ levels, @copy.indices[ full ] ]
+        return copy
 
     # Moved hills may extend past the plain on X or Y.
     func terrain [ mesh: IceMesh ]
@@ -31,16 +74,18 @@ class Sight
             east = max[ east, data[ i ] ]
             south = min[ south, data[ i+1 ] ]
             north = max[ north, data[ i+1 ] ]
-        group[ mesh, vec4f [ west, south, 1/(east - west+TILE_M),
-            1/(north - south+TILE_M) ] ]
+        span : max[ east - west, north - south ]
+        tile_m = max[ TILE_M, span/128 ]
+        group[ mesh, vec4f [ west, south, 1/(east - west+tile_m),
+            1/(north - south+tile_m) ] ]
 
     # Opaque quads can be reordered before the upload.
     func group [ mesh: IceMesh, grid: vec4f ]
         gridded = true
         tiles = vec IceTile []
         spans = vec i32 []
-        cols : i32 [ ceil[ 1/(grid.z*TILE_M) ] ]
-        rows : i32 [ ceil[ 1/(grid.w*TILE_M) ] ]
+        cols : i32 [ ceil[ 1/(grid.z*tile_m) ] ]
+        rows : i32 [ ceil[ 1/(grid.w*tile_m) ] ]
         cells : cols*rows
         sizes : vec i32 [ cells ]
         data : mesh.vertices
@@ -48,8 +93,8 @@ class Sight
         bins : vec i32 [ ids.count/6 ]
         for [ i: i32 0, i < ids.count, i += 6 ]
             k : ids[ i ]*mesh.stride
-            x : i32 [ (data[ k ] - grid.x)/TILE_M ]
-            y : i32 [ (data[ k+1 ] - grid.y)/TILE_M ]
+            x : i32 [ (data[ k ] - grid.x)/tile_m ]
+            y : i32 [ (data[ k+1 ] - grid.y)/tile_m ]
             cell : cols*y+x
             bins[ i/6 ] = cell
             sizes[ cell ] += 6
@@ -57,8 +102,8 @@ class Sight
         for [ i: i32 0, i < cells, i += 1 ]
             n : sizes[ i ]
             if [ !n ] continue
-            x : grid.x + (i % cols + 0.5)*TILE_M
-            y : grid.y + (i/cols + 0.5)*TILE_M
+            x : grid.x + (i % cols + 0.5)*tile_m
+            y : grid.y + (i/cols + 0.5)*tile_m
             tiles.push[ IceTile [ centre: vec4f [ x, y, 24, 1 ],
                 first: first, count: n ] ]
             sizes[ i ] = first
@@ -92,6 +137,14 @@ class Sight
             tile : tiles[ i ]
             high : f32 0
             end : tile.first + tile.count
+            if [ gridded ]
+                bottom : data[ ids[ tile.first ]*mesh.stride+2 ]
+                top : bottom
+                for [ j: i32 tile.first, j < end, j += 1 ]
+                    z : data[ ids[ j ]*mesh.stride+2 ]
+                    bottom = min[ bottom, z ]
+                    top = max[ top, z ]
+                tile.centre.z = (bottom+top)*0.5
             for [ j: i32 tile.first, j < end, j += 1 ]
                 k : ids[ j ]*mesh.stride
                 x : data[ k ] - tile.centre.x
@@ -102,8 +155,9 @@ class Sight
             tiles[ i ] = tile
 
     func inside [ tile: IceTile, view: mat4f, lens: mat4f ] -> bool
-        p : view.mul_v4[ tile.centre ]
-        r : tile.radius
+        return contains[ view.mul_v4[ tile.centre ], tile.radius, lens ]
+
+    func contains [ p: vec4f, r: f32, lens: mat4f ] -> bool
         if [ p.z > r || p.z < 0 - far_m - r ] return false
         if [ (abs[ p.x ] - r)*lens.m[ 0 ] > r - p.z ] return false
         return (abs[ p.y ] - r)*abs[ lens.m[ 5 ] ] <= r - p.z
@@ -113,17 +167,36 @@ class Sight
         last : i32 -1
         # Grid rows follow world Y. Camera Z points back.
         reverse : gridded && view.m[ 6 ] > 0
+        row : f32 0
         for [ i: i32 0, i < tiles.count, i += 1 ]
-            tile : tiles[ (reverse) ? tiles.count - 1 - i : i ]
-            if [ !inside[ tile, view, lens ]
+            index : (reverse) ? tiles.count - 1 - i : i
+            tile : tiles[ index ]
+            p : view.mul_v4[ tile.centre ]
+            if [ !contains[ p, tile.radius, lens ]
                 && (!mirror || !inside[ tile, below, lens ]) ] continue
-            if [ last == tile.first ]
-                spans[ spans.count - 1 ] += tile.count
+            first : tile.first
+            count : tile.count
+            if [ ranges ]
+                dist : p.x*p.x+p.y*p.y+p.z*p.z
+                tier : track_detail[ dist, tile.radius, tiers[ index ] ]
+                tiers[ index ] = tier
+                k : 6*index + 2*tier
+                first = ranges[ k ]
+                count = ranges[ k+1 ]
+                if [ !count ] continue
+            if [ last == first && first != full ]
+                spans[ spans.count - 1 ] += count
+            el [ reverse && spans.count && row == tile.centre.y
+                && first+count != full
+                && first+count == spans[ spans.count - 2 ] ]
+                spans[ spans.count - 2 ] = first
+                spans[ spans.count - 1 ] += count
             el
                 spans += 0
-                spans += tile.first
-                spans += tile.count
-            last = tile.first + tile.count
+                spans += first
+                spans += count
+            last = first + count
+            row = tile.centre.y
         if [ !normal ] return
         # Zero runs tells Trinity to draw the entire mesh.
         active : (spans.count > 0) ? State.none : State.disable

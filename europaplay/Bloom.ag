@@ -63,11 +63,15 @@ SeaPass SpeedBlur
         if (image.a>0. && span>.0001) {
             vec2 sweep=ray*(.28*span);
             vec2 size=vec2(textureSize(color,0));
-            float taps=clamp(ceil(.75*length(sweep*size)),1.,96.);
+            float spanPx=length(sweep*size);
+            float taps=clamp(ceil(.56*spanPx),1.,48.);
             vec2 stepUV=sweep/taps;
+            vec2 cell=gl_FragCoord.xy;
+            float d=fract(52.982*fract(dot(cell,vec2(.06711,.00584))));
+            float shift=mix(.5,d,smoothstep(90.,180.,spanPx));
             vec4 sum=vec4(0.);
             for (int i=0; i<int(taps); ++i) {
-                float t=float(i)+.5;
+                float t=float(i)+shift;
                 vec4 tap=textureLod(color,uv-stepUV*t,0.);
                 if (tap.a<.999) break;
                 sum+=tap*(1.-.8*t/taps);
@@ -81,11 +85,12 @@ class TrackGlow
     mutable lamps : LampGlow
     mutable lens : SpeedBlur
     mutable layers : vec Render
+    public output : Texture
 
     func layer [ w: Window, host: element, image: Model,
         scale: f32, hdr: bool ] -> Texture
         target : Render [ vk: w.vk, w: w, wscale: scale, hdr: hdr,
-            models: [ image ], tag: 'lamps' ]
+            models: [ image ], tag: 'lamps', single_draw: true ]
         target.skip = true
         target.owner = host
         w.element_targets[ 'lamps_{host.id}_{layers.count}' ] = target
@@ -121,8 +126,12 @@ class TrackGlow
 
     func paint [ streak: f32 ] -> Texture
         lens.streak = streak
-        for [ target: Render ] in layers
+        last : layers.count - 1
+        if [ streak <= 0.0001 && lamps.hood == 0 ] last -= 1
+        for [ i: i32 0, i <= last, i += 1 ]
+            target : layers[ i ]
             target.update[]
             target.draw[]
             target.seal[]
-        return layers[ layers.count - 1 ].color
+        output = layers[ last ].color
+        return output

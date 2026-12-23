@@ -14,6 +14,43 @@ func pack_track [ mesh: IceMesh, name: string, grid: IceField,
     part.model = mesh.model[ name ]
     return part
 
+func pack_road [ mesh: IceMesh, name: string, grid: IceField ]
+    -> TrackMesh
+    sight : Sight []
+    if [ grid ] sight.group[ mesh, grid.grid ]
+    el sight.along[ mesh ]
+    source : sight.detail[ mesh ]
+    return TrackMesh [ source: source, sight: sight,
+        model: source.model[ name ] ]
+
+func road_data [ model: GltfModel, index: i64 ] -> @u8
+    item : model.accessors[ index ]
+    view : model.bufferViews[ item.bufferView ]
+    bytes : model.buffers[ view.buffer ].data
+    return @bytes[ view.byteOffset + item.byteOffset ]
+
+func classic_road [ model: GltfModel ] -> TrackMesh
+    face : model.meshes[ 0 ].primitives[ 0 ]
+    road : IceMesh [ stride: 8 ]
+    for [ id: @i64, key: string ] in face.attributes
+        item : model.accessors[ id[ 0 ] ]
+        if [ !road.vertices.count ]
+            road.vertices = vec f32 [ item.count*road.stride ]
+        at : i32 0
+        if [ key == 'NORMAL' ] at = 5
+        el [ key == 'TEXCOORD_0' ] at = 3
+        el [ key != 'POSITION' ] continue
+        width : (at == 3) ? 2 : 3
+        src : cast @f32 [ road_data[ model, id[ 0 ] ] ]
+        for [ i: i32 0, i < item.count, i += 1 ]
+            k : i*road.stride + at
+            memcpy[ @road.vertices[ k ], @src[ i*width ], width*4 ]
+    count : model.accessors[ face.indices ].count
+    road.indices = vec u32 [ count ]
+    memcpy[ road.indices.origin, road_data[ model, face.indices ],
+        count*4 ]
+    return pack_road[ road, 'road', null ]
+
 class TrackLoad
     public slot : i32
     public road : Course
@@ -33,12 +70,12 @@ class TrackLoad
     public beams : TrackMesh
     public window : Sight
     public tubes : GltfModel
-    public panes : GltfModel
+    public panes : TrackMesh
     public terrain : GltfModel
     public hills : Sight
     public mariner : MarinerKit
-    public parts : vec GltfModel
-    public street : GltfModel
+    public panels : Image
+    public street : TrackMesh
     public cliff : Image
     public stone : Image
     public walls : Image
@@ -117,12 +154,11 @@ class TrackLoad
             terrain = rock.model[ 'chasma' ]
             mariner = MarinerKit [ lane: lane, lamps: kit.bulbs ]
             mariner.build[]
-            parts = vec GltfModel []
+            panels = deck_texture[ mariner.parts ]
             for [ i: i32 0, i < mariner.parts.count, i += 1 ]
                 if [ stale[] ] return
-                name : part_name[ i ]
                 part : mariner.parts[ i ]
-                parts += part.mesh.model[ 'mariner-{name}' ]
+                part.prepare[ Part [ i ] ]
             if [ road.pluto ]
                 pluto_windows[ kit, lane ]
                 vault = pluto_vault[ lane ].model[ 'ice-vault' ]
@@ -158,7 +194,7 @@ class TrackLoad
 
     func pack []
         kit : glacier.parts
-        along : !road.moon && !road.mariner[]
+        along : !road.moon
         grid : IceField null
         if [ field ]
             if [ road.canyon.coil ] grid = field
@@ -168,20 +204,29 @@ class TrackLoad
                 cave = pack_track[ field.vault, 'coil-cave', field,
                     false ]
         if [ stale[] ] return
-        banks = pack_track[ glacier.mounts, 'banks', grid,
-            along && !field ]
+        banks = pack_road[ glacier.mounts, 'banks', grid ]
         beams = pack_track[ glacier.rails, 'plasma', null, along ]
         if [ !kit ] return
         lamps = kit.bulbs
-        metal = pack_track[ kit.metal, 'frames', field, along ]
-        if [ road.ocean[] ]
+        metal = pack_road[ kit.metal, 'frames', field ]
+        if [ road.moon ]
+            banks.sight.far_m = MOON_FAR
+            metal.sight.far_m = MOON_FAR
+        if [ road.ocean[] || road.pluto ]
             window = Sight []
             window.along[ kit.tubes ]
+        if [ road.mariner[] ]
+            far : (road.pluto) ? PLUTO_FAR : MARS_FAR
+            banks.sight.far_m = far
+            metal.sight.far_m = far
+            beams.sight.far_m = far
+            if [ window ] window.far_m = far
         if [ road.ocean[] || road.pluto
             || (field && kit.tubes.indices.count) ]
             tubes = kit.tubes.model[ 'glass' ]
         if [ road.moon || (field && kit.panes.indices.count) ]
-            panes = kit.panes.model[ 'glass' ]
+            panes = pack_road[ kit.panes, 'glass', null ]
+            if [ road.moon ] panes.sight.far_m = MOON_FAR
 
     func prepare []
         net : road.canyon
@@ -209,8 +254,9 @@ class TrackLoad
                 signs = item_mesh[ road.items ]
             blast = blast_mesh[ road.io ]
         el
-            street = GltfModel.open[ race_file[ 'road.glb' ] ]
-            if [ !street ] throw 'Run europatrack/play first'
+            source : GltfModel.open[ race_file[ 'road.glb' ] ]
+            if [ !source ] throw 'Run europatrack/play first'
+            street = classic_road[ source ]
         if [ stale[] ] return
         if [ road.moon && need_earth ]
             earth = moon_image[ path 'textures/earth.png' ]

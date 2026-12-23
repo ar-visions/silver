@@ -9371,12 +9371,9 @@ AU_EXPORT none etype_init(etype t) {
             // name it AFTER ll_global: enode_init resolves symbol_name eagerly,
             // and the global does not exist until ll_global creates it
             fn->published_type = enode(mod, a, autype, typeid(Au_t));
+            // Hidden symbols keep LLVM's dso_local flag.
             ll_global(a, fn->published_type, u(etype, typeid(Au_t)->ptr),
-                llvm_id(a, member_symbol->chars), false, false, true);
-            for (int ci = 0; ci < ll_n(a); ci++) {
-                LLVMValueRef g = (LLVMValueRef)fn->published_type->values[ci];
-                if (g) LLVMSetVisibility(g, LLVMDefaultVisibility);
-            }
+                llvm_id(a, member_symbol->chars), true, false, true);
             fn->published_type->symbol_name = hold(member_symbol);
             fn->published_type->loaded = false;
             arg_types[0] = (etype)fn->context_node;

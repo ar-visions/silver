@@ -303,10 +303,10 @@ func screen_pixels [ w: Window ] -> f32
     scale : (w.scale > 0) ? w.scale : 1.0
     return w.width*w.height*scale*scale
 
-# Keep the 1080p sample budget or the full screen size.
+# Render at least one sample per output pixel.
 func scene_scale [ pixels: f32, classic: bool ] -> f32
     if [ classic ] return 2.0
-    return clamp[ sqrt[ 3072.0*1728/pixels ], 1.0, 1.6 ]
+    return clamp[ sqrt[ 2560.0*1440/pixels ], 1.0, 1.6 ]
 
 func wake_scale [ pixels: f32 ] -> f32
     return clamp[ sqrt[ 1280.0*720/pixels ], 0.5, 1.0 ]
@@ -318,7 +318,7 @@ expect func t_race_samples [] -> bool
         scene : scene_scale[ pixels, false ]
         wake : wake_scale[ pixels ]
         if [ scene < 1 || wake < 0.5 || wake > 1 ] return false
-        if [ abs[ scene*width - clamp[ 3072, width,
+        if [ abs[ scene*width - clamp[ 2560, width,
             width*1.6 ] ] > 0.01 ] return false
         target : max[ 720, height*0.5 ]
         if [ abs[ wake*height - target ] > 0.01 ] return false
@@ -371,7 +371,6 @@ element RaceView
     mutable trim_mirror : Roadside
     mutable signs : ItemLight
     mutable domes : PickupLight
-    mutable panes : GltfModel
     mutable tubes : GltfModel
     mutable water : SeaRenderer
     mutable jupiter : JovianClouds
@@ -402,10 +401,22 @@ element RaceView
         if [ road.mariner[] ] build_mariner[ w, job, meshes ]
         if [ road.pluto ]
             lane : road.track
-            vault : PlutoVault [ vk: w.vk, name: 'pluto-vault' ]
+            tube : pluto_tunnel[ lane ]
+            span : vec2f [ tube.x - 8, tube.y - tube.x + 16 ]
+            grain : PlutoGrain [ vk: w.vk, name: 'pluto-grain',
+                span: span ]
+            quad : Model [ w: w, vk: w.vk, s: grain,
+                cull_none: true, blend: BlendState [] ]
+            layers : Render [ vk: w.vk, w: w, width: 8192,
+                height: 2048, tag: 'pluto-grain', models: [ quad ] ]
+            layers.draw[]
+            layers.seal[]
+            vault : PlutoVault [ vk: w.vk, name: 'pluto-vault',
+                span: span ]
             lights += vault
             meshes += Model [ vk: w.vk, w: w, s: vault,
                 id: job.vault, cull_none: true,
+                samplers: map Au[string] [ 'color': layers.color ],
                 blend: BlendState [] ]
             jelly = JellySchool []
             course_buffers += jelly.build[ w, lane, job.jelly,
@@ -444,9 +455,8 @@ element RaceView
         frames : Model [ vk: cv.vk, w: w, s: trim,
             id: job.metal.model, cull_none: true,
             blend: BlendState [] ]
-        if [ !road.moon && !road.mariner[] ]
-            watch[ job.banks, mounts, true ]
-            watch[ job.metal, frames, true ]
+        watch[ job.banks, mounts, true ]
+        watch[ job.metal, frames, true ]
         meshes.push[ mounts ]
         meshes.push[ frames ]
 
@@ -460,8 +470,8 @@ element RaceView
         floor : job.floor.sight
         if [ net.coil ]
             sections.push[ cliffs ]
-            sections.push[ decks ]
             sections.push[ floor ]
+        sections.push[ decks ]
         walls : job.land.model
         supports : job.banks.model
         sky : canyon_sky[ w, road ]
@@ -528,7 +538,7 @@ element RaceView
         reflections[ vehicle.asset ] = bounce
         images.push[ bounce ]
         mirror = RoadMirror [ vk: cv.vk, w: w,
-            width: 832, height: 468,
+            width: 832, height: 468, single_draw: true,
             use_depth: true, tag: 'lake', models: vec Model [] ]
         mirror.models = images
         mirror.filtered = Texture [ vk: cv.vk, w: w,
@@ -623,11 +633,17 @@ element RaceView
             blend: BlendState [], samplers: map Au[string] [
                 'color': strata, 'height': debris,
                 'normal': rock_map[ w, job.cliff ] ] ]
-        meshes += terrain
         if [ hills ]
             hills.normal = terrain
             sections += hills
         mariner = job.mariner
+        panels : Texture [ w: w, vk: w.vk, sampler: job.panels,
+            mip_levels: 5, anisotropy: 8, linear: true ]
+        # Six parts per side per slot, plus one number.
+        mariner.visible = Buffer [ vk: w.vk, u_storage: true,
+            size: (12*lane.slots+1)*4, u_dst: true,
+            m_device_local: true ]
+        course_buffers += mariner.visible
         for [ i: i32 0, i < mariner.parts.count, i += 1 ]
             part : mariner.parts[ i ]
             size : part.frames.count
@@ -636,31 +652,34 @@ element RaceView
                 size = lane.slots*2*MARS_FRAME
             if [ i == Part.wall_number ] size = MARS_FRAME
             if [ i >= Part.basalt_deck && i <= Part.mirrored_pair ]
-                copies : (i == Part.taper) ? 4 : 2
-                size = copies*lane.slots*MARS_FRAME
+                size = 2*lane.slots*MARS_FRAME
             if [ !size ] continue
             mounts : Buffer [ vk: w.vk, size: size*16,
                 u_storage: true, m_host_visible: true,
                 m_host_coherent: true ]
             glass : i == Part.dust_glass
-            finish : MarinerPaint [ vk: w.vk, name: 'mariner',
-                transparent: glass ]
-            lights += finish
-            part.paint = finish
             course_buffers += mounts
             part.mounts = mounts
-            part.upload[]
             blend : BlendState []
             if [ glass ]
                 blend = BlendState [ src: VK_BLEND_FACTOR_ONE,
                     dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
                     src_a: VK_BLEND_FACTOR_ZERO,
                     dst_a: VK_BLEND_FACTOR_ONE ]
-            part.model = Model [ vk: w.vk, w: w, s: finish,
-                id: job.parts[ i ], cull_none: true,
-                blend: blend, samplers: map Au[string] [
-                    'mounts': mounts ] ]
-            if [ !glass ] meshes += part.model
+            for [ level: PaletteLevel ] in part.levels
+                finish : MarinerPaint [ vk: w.vk, name: 'mariner',
+                    transparent: glass ]
+                lights += finish
+                level.paint = finish
+                level.model = Model [ vk: w.vk, w: w, s: finish,
+                    id: level.source, cull_none: true, blend: blend,
+                    samplers: map Au[string] [ 'mounts': mounts,
+                        'visible': mariner.visible, 'height': panels ] ]
+                if [ !glass ] meshes += level.model
+            part.paint = part.levels[ 0 ].paint
+            part.model = part.levels[ 0 ].model
+            part.upload[]
+        meshes += terrain
 
     func build [ cv: Canvas, w: Window, job: TrackLoad ]
         road : job.road
@@ -678,7 +697,7 @@ element RaceView
         reflections = map Model[string] []
         water = null
         lamps = job.lamps
-        panes = job.panes
+        panes : job.panes
         tubes = job.tubes
         jelly = null
         signs = null
@@ -740,10 +759,12 @@ element RaceView
         el
             track : EuropaRoad [ vk: cv.vk, name: 'europa-road' ]
             lights.push[ track ]
-            meshes.push[ Model [ vk: cv.vk, w: w, s: track,
-                id: job.street, cull_none: true ] ]
+            street : Model [ vk: cv.vk, w: w, s: track,
+                id: job.street.model, cull_none: true ]
+            watch[ job.street, street, false ]
+            meshes += street
         if [ visibility ] visibility.upload[ cv.vk ]
-        if [ window ] meshes.insert[ backdrop, 1 ]
+        if [ window && !road.pluto ] meshes.insert[ backdrop, 1 ]
         el meshes.push[ backdrop ]
         ship.store_depth = 1
         car : vehicle.model[ w, ship, vehicle.mesh ]
@@ -751,7 +772,8 @@ element RaceView
         car.blend = BlendState []
         racers[ vehicle.asset ] = car
         hull = Render [ vk: cv.vk, w: w, wscale: 1.0, use_depth: true,
-            hdr: true, tag: 'rosewing', models: [ car ] ]
+            hdr: true, tag: 'rosewing', models: [ car ],
+            single_draw: true ]
         hull.owner = a
         hull.skip = true
         w.element_targets[ 'rosewing_{id}' ] = hull
@@ -808,11 +830,14 @@ element RaceView
             meshes.push[ Model [ vk: cv.vk, w: w, s: vault,
                 id: job.vault, cull_none: true,
                 blend: add ] ]
-            glass : IoGlass [ vk: cv.vk, name: 'io-glass',
-                transparent: true ]
-            lights.push[ glass ]
-            meshes.push[ Model [ vk: cv.vk, w: w, s: glass,
-                id: panes, cull_none: true, blend: field ] ]
+            if [ panes ]
+                glass : IoGlass [ vk: cv.vk, name: 'io-glass',
+                    transparent: true ]
+                lights.push[ glass ]
+                pane : Model [ vk: cv.vk, w: w, s: glass,
+                    id: panes.model, cull_none: true, blend: field ]
+                watch[ panes, pane, false ]
+                meshes += pane
         el [ tubes ]
             glass : TubeGlass [ vk: cv.vk, name: 'tube-glass',
                 transparent: true ]
@@ -820,7 +845,9 @@ element RaceView
             lights.push[ glass ]
             screen : Model [ vk: cv.vk, w: w, s: glass,
                 id: tubes, cull_none: true, blend: field ]
-            if [ window ] window.normal = screen
+            if [ window ]
+                window.normal = screen
+                if [ road.pluto ] sections += window
             el [ !road.pluto ]
                 shoal : RiftSea []
                 shoal.populate[ w, a, net, job.animal ]
@@ -844,8 +871,9 @@ element RaceView
                 transparent: true ]
             lights.push[ glass ]
             screen : Model [ vk: cv.vk, w: w, s: glass,
-                id: panes, cull_none: true, blend: field,
+                id: panes.model, cull_none: true, blend: field,
                 samplers: map Au[string] [ 'color': view ] ]
+            watch[ panes, screen, false ]
             meshes.push[ screen ]
         meshes.push[ Model [ vk: cv.vk, w: w, s: surface,
             samplers: map Au[string] [ 'color': hull.color ],
@@ -855,7 +883,7 @@ element RaceView
                 id: beams.model, cull_none: true,
                 blend: field,
                 samplers: map Au[string] [ 'color': hull.color ] ]
-            if [ !road.moon && !road.mariner[] ]
+            if [ !road.moon ]
                 watch[ beams, sheet, false ]
             meshes.push[ sheet ]
             if [ road.items ]
@@ -881,14 +909,17 @@ element RaceView
                 id: job.spray, cull_none: true, blend: add ] ]
         if [ road.mariner[]
             && mariner.parts[ Part.dust_glass ].model ]
-            meshes += mariner.parts[ Part.dust_glass ].model
+            glass : mariner.parts[ Part.dust_glass ]
+            for [ level: PaletteLevel ] in glass.levels
+                meshes += level.model
         vapour : Model [ vk: cv.vk, w: w, s: jets,
             cull_none: true, blend: BlendState [],
             samplers: map Au[string] [ 'color': hull.color,
                 'normal': eddies ] ]
         pixels : screen_pixels[ w ]
         wake = Render [ vk: cv.vk, w: w, wscale: wake_scale[ pixels ],
-            hdr: true, tag: 'wake', models: [ vapour ] ]
+            hdr: true, tag: 'wake', models: [ vapour ],
+            single_draw: true ]
         wake.owner = a
         wake.skip = true
         w.element_targets[ 'wake_{id}' ] = wake
@@ -906,11 +937,12 @@ element RaceView
                 blend: field ] ]
         scale : scene_scale[ pixels, road.classic ]
         scene = Render [ vk: cv.vk, w: w, wscale: scale,
+            single_draw: true,
             use_depth: true, tag: 'europa', models: vec Model [] ]
         scene.models = meshes
         scene.owner = a
         scene.skip = true
-        pane = window
+        pane = (road.pluto) ? null : window
         upload_slot = job.slot
         upload_at = 0
 
@@ -933,6 +965,11 @@ element RaceView
             # The nearest pane hides only track and fittings.
             pane.mirror = pane_depth[ pane.normal ]
             scene.models.insert[ pane.mirror, 2 ]
+        if [ built.pluto ]
+            for [ model: Model ] in scene.models
+                if [ model.s inherits PlutoVault ]
+                    scene.models.insert[ pane_depth[ model ], 0 ]
+                    break
         panorama_models = vec Model []
         for [ model: Model ] in scene.models
             if [ model.s == surface || model.s inherits WakeLight
@@ -1059,11 +1096,6 @@ element RaceView
         if [ game.impact_s > 0 ] jets.band.z = 0
         return gain
 
-    func light_time [ game: europaplay, lit: RaceLight ] -> f32
-        if [ lit inherits EuropaSky ]
-            return game.time_s + game.show_time
-        return (game.racing) ? game.time_s : game.show_time
-
     func follow [ game: europaplay ]
         ship.finish = finish_for[ vehicle, game.choice, 0.0 ]
         ship.sheen = sheen_for[ vehicle, game.choice ]
@@ -1078,9 +1110,8 @@ element RaceView
         d : game.distance
         p : road.point[ d ]
         nose : road.direction[ d, game.offset ]
-        if [ mariner ]
-            if [ road.track.segments.changed ] mariner.update[ scene ]
-            mariner.show[ d ]
+        if [ mariner && road.track.segments.changed ]
+            mariner.update[ scene ]
         if [ road.orbit ]
             start : floor[ d/RING_GAP ] + ORBIT_RINGS - RING_REACH
             for [ band: OrbitRings ] in rings
@@ -1443,7 +1474,7 @@ element RaceView
                 light : cast ImpactLight [ lit ]
                 light.impact = vec4f [ site.x, site.y, site.z,
                     game.impact_s ]
-            lit.time = light_time[ game, lit ]
+            lit.time = game.time_s
             lit.eye = observer
             lit.flight = vec4f [ game.thrust, game.contact,
                 brake, game.landed ]
@@ -1523,13 +1554,20 @@ element RaceView
                 lit.exhaust = ship.exhaust
                 lit.jet_yaw = nozzle
                 lit.jet_count = ship.jet_count
-                lit.time = light_time[ game, lit ]
+                lit.time = game.time_s
                 lit.flight = ship.flight
                 lit.strike = effect
             mirror.update[]
+        # Ice surrounds the deep glass section.
+        deep : road.pluto && observer.z < -350
+            && pluto_sleeve[ road.track, d ] > 0
         for [ group: Sight ] in sections
+            if [ deep && group.normal.s inherits PlutoIce ]
+                group.normal.s.states = State.disable
+                continue
             group.aim[ view, below, lens ]
         scene.update[]
+        if [ mariner ] mariner.show[ d, scene, view, lens ]
         if [ visibility ]
             game.rgnv_region = visibility.apply[ scene, 0, view,
                 lens, game ]
@@ -1592,7 +1630,8 @@ element RaceView
 
     func palette [ cv: Canvas, game: europaplay, u: f32, hue: rgba ]
         y : 43*u
-        words[ cv, 'COLOR', 90*u, y, 19*u, 0.5, hue ]
+        paint : (game.active_pad < 0) ? 'COLOR' : '< COLOR >'
+        words[ cv, paint, 90*u, y, 19*u, 0.5, hue ]
         shine : linear_gradient[ 0, y - 16*u, 0, y + 16*u ]
         shine.add_stop[ 0.0, 0x90ffffff ]
         shine.add_stop[ 0.3, 0x15ffffff ]
@@ -1624,10 +1663,16 @@ element RaceView
             tile[ cv, x, y, 21*u, 17*u ]
             cv.clear_fill_gradient[]
 
+    func confirm_key [ game: europaplay ] -> string
+        if [ game.active_pad < 0 ] return 'ENTER'
+        return (game.using_gamepad) ? "A" : 'TRIGGER'
+
     func garage [ cv: Canvas, game: europaplay, u: f32, hue: rgba ]
         mid : bounds.w*0.5
         y : bounds.h - RACE_Y*u
-        words[ cv, 'CAR', mid - 550*u, y, 19*u, 0.5, hue ]
+        car : (game.active_pad < 0) ? 'CAR' : 'UP / DOWN   CAR'
+        size : (game.active_pad < 0) ? 19 : 16
+        words[ cv, car, mid - 550*u, y, size*u, 0.5, hue ]
         for [ i: i32 0, i < CAR_COUNT, i += 1 ]
             name : 'ROSEWING'
             if [ i == REDEMPTOR ] name = 'REDEMPTOR'
@@ -1645,7 +1690,7 @@ element RaceView
         tile[ cv, x, y, 101*u, 31*u ]
         words[ cv, 'START', x - 32*u, y, 34*u, 0.5, '#ffffff' ]
         bar[ cv, x + 15*u, y - 14*u, 1.5*u, 28*u, hue ]
-        words[ cv, 'ENTER', x + 54*u, y, 18*u, 0.5, hue ]
+        words[ cv, confirm_key[ game ], x + 54*u, y, 18*u, 0.5, hue ]
 
     func world_actions [ cv: Canvas, game: europaplay, u: f32,
         hue: rgba ]
@@ -1695,7 +1740,7 @@ element RaceView
             if [ !active ] ink = rgba [ '#93a3b6' ]
             words[ cv, label, x - 22*u, y, 31*u, 0.5, ink ]
             if [ active ]
-                hot : (i) ? "E" : 'ENTER'
+                hot : (i) ? "E" : confirm_key[ game ]
                 words[ cv, hot, x+82*u, y, 18*u, 0.5, ink ]
 
         if [ game.has_copies && !game.terrain_test ]
@@ -1730,15 +1775,19 @@ element RaceView
         if [ game.garage ]
             palette[ cv, game, u, accent ]
             garage[ cv, game, u, accent ]
-            words[ cv, 'WORLDS   ESC', bounds.w - 40*u, 44*u, 24*u,
-                1, accent ]
+            back : 'ESC'
+            if [ game.active_pad >= 0 ]
+                back = (game.using_gamepad) ? "B" : "2"
+            words[ cv, 'WORLDS   {back}', bounds.w - 40*u, 44*u,
+                24*u, 1, accent ]
             cv.restore[]
             return
         world_actions[ cv, game, u, accent ]
         if [ !game.can_choose[] ]
             cv.restore[]
             return
-        words[ cv, 'M    WORLD', x - 22*u, 44*u, 19*u, 1, accent ]
+        world : (game.active_pad < 0) ? 'M    WORLD' : '< WORLD >'
+        words[ cv, world, x - 22*u, 44*u, 19*u, 1, accent ]
         tab : WORLD_WIDTH*u
         option[ cv, 'EUROPA', x, 42*u, tab, game.world[] == EUROPA,
             accent ]
@@ -1748,7 +1797,8 @@ element RaceView
         option[ cv, 'MOON', x + 3*tab, 42*u, tab, game.moon, accent ]
         option[ cv, 'MARS', x + 4*tab, 42*u, tab, game.mars, accent ]
         option[ cv, 'PLUTO', x + 5*tab, 42*u, tab, game.pluto, accent ]
-        words[ cv, 'TRACK', x - 22*u, 106*u, 19*u, 1, accent ]
+        track : (game.active_pad < 0) ? 'TRACK' : 'UP / DOWN   TRACK'
+        words[ cv, track, x - 22*u, 106*u, 19*u, 1, accent ]
         if [ game.pluto ]
             option[ cv, 'SPUTNIK PLANITIA', x, 104*u, 3*width, true,
                 accent ]
@@ -1848,6 +1898,16 @@ element RaceView
             cv.set_opacity[ opacity ]
         words[ cv, title, x, 40*u, 21*u, 0, '#f8f9ff' ]
         menu : 'Q  CAMERA    C  WORLDS'
+        pause : "P"
+        restart : "R"
+        if [ game.using_gamepad ]
+            menu = 'L  CAMERA    SELECT  WORLDS'
+            pause = 'START'
+            restart = "X"
+        el [ game.active_pad >= 0 ]
+            menu = '5  CAMERA    7  WORLDS'
+            pause = "6"
+            restart = "3"
         if [ game.finished[] ]
             words[ cv, 'FINISH', x, 83*u, 46*u, 0, '#ffffff' ]
             bar[ cv, x, 115*u, 110*u, 4*u, '#ff933e' ]
@@ -1856,8 +1916,8 @@ element RaceView
                 false ]
             timer[ cv, game.race_best, end, 129*u, 24*u, '#80eeff',
                 true ]
-            words[ cv, '{menu}     R  RESTART', end, y, 20*u, 1,
-                '#ffffff' ]
+            words[ cv, '{menu}     {restart}  RESTART', end, y,
+                20*u, 1, '#ffffff' ]
             cv.set_font[ null ]
             cv.restore[]
             return
@@ -2008,12 +2068,20 @@ element RaceView
                 '#06091dd5' ]
             keys : 'W  DRIVE   A D  TURN   S  BRAKE / REVERSE'
             hint : '{keys}   RELEASE W TO DRIFT   SPACE  JUMP'
-            if [ game.paused ] hint = 'PAUSED   P  RESUME   R  RESTART'
+            if [ game.using_gamepad ]
+                keys = 'D-PAD  TURN   A  DRIVE   B  BRAKE'
+                hint = '{keys}   X  JUMP   Y  TURBO   START  PAUSE'
+            el [ game.active_pad >= 0 ]
+                keys = 'STICK  TURN   TRIGGER  DRIVE   2  BRAKE'
+                hint = '{keys}   3  JUMP   4  TURBO   6  PAUSE'
+            if [ game.paused ]
+                hint = 'PAUSED   {pause}  RESUME   {restart}  RESTART'
             words[ cv, '{hint}   {menu}', mid, y+2*u, 19*u,
                 0.5, '#f8f8ff' ]
         el
-            words[ cv, '{menu}     P  PAUSE     R  RESTART',
-                end - 210*u, y, 17*u, 1, '#e6ebff' ]
+            hint : '{menu}     {pause}  PAUSE'
+            if [ game.active_pad < 0 ] hint = '{hint}     R  RESTART'
+            words[ cv, hint, end - 210*u, y, 17*u, 1, '#e6ebff' ]
         tag_controls[ cv, game, u ]
         cv.set_font[ null ]
         cv.restore[]
@@ -2089,7 +2157,7 @@ element RaceView
             lit.proj = lens
             lit.model = mat4f.identity[].translate[ eye ]
             lit.plasma_rgb = colour
-            lit.time = light_time[ game, lit ]
+            lit.time = game.show_time
             lit.eye = here
             lit.strike = vec4f [ 0, 0, world_light[ road ], 0 ]
             if [ road.breach ] lit.strike.y = 1
@@ -2107,7 +2175,7 @@ element RaceView
                 lit.proj = lens
                 lit.model = ship.model
                 lit.eye = plane.mul_v4[ here ]
-                lit.time = light_time[ game, lit ]
+                lit.time = game.show_time
                 lit.plasma_rgb = colour
                 lit.strike = ship.strike
                 lit.jet_count = 0
@@ -3154,9 +3222,8 @@ element RaceView
             ev.no_default = true
 
     func loading_view [ cv: Canvas, game: europaplay ]
-        if [ glow ]
-            last : glow.layers[ glow.layers.count - 1 ].color
-            cv.draw_image[ last, rect [ x: 0, y: 0,
+        if [ glow && glow.output ]
+            cv.draw_image[ glow.output, rect [ x: 0, y: 0,
                 w: bounds.w, h: bounds.h ] ]
         bar[ cv, 0, 0, bounds.w, bounds.h, '#060b1b99' ]
         tracks[ cv, game ]
@@ -3166,6 +3233,7 @@ element RaceView
         game : cast europaplay [ w.app_object ]
         if [ bounds.h < 1 || bounds.w < 1 ] return
         cv : Canvas [ w.screen ]
+        cv.frame_banks = true
         job : TrackLoad null
         if [ game.loading ]
             if [ upload_slot == game.track_slot[] ]

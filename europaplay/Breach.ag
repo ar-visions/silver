@@ -238,6 +238,7 @@ expect func t_breach_extensions [] -> bool
         if [ game.speed > 80*SPEED_SCALE || game.pad_time > 0 ]
             return false
         game.offset = hand*(PLASMA_X - 0.1)
+        game.height_m = game.support[]
         game.place[]
         game.advance[ dt ]
         if [ game.arrow_pending != PURPLE_ARROWS ] return false
@@ -251,6 +252,7 @@ expect func t_breach_extensions [] -> bool
         if [ !game.super_lane[] || game.jet_boost[] != 1
             || game.arrow_pending ] return false
         game.offset = hand*16
+        game.height_m = game.support[]
         game.place[]
         game.turbo = true
         game.use_turbo[]

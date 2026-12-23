@@ -85,7 +85,10 @@ func fence [ lane: RaceLine, d: f32, side: f32 ] -> i32
     if [ kind == Part.glass_screen ]
         if [ lane.windows && gallery[ lane, d ] ] return NO_WALL
         return SCREEN
-    if [ kind == Part.rumble_strip ] return RUMBLE
+    if [ kind == Part.rumble_strip ]
+        extra : (side < 0) ? pair.left_x : pair.right_x
+        if [ extra > 0 && slide_x[ lane, d, side ] > 0 ]
+            return RUMBLE
     if [ kind == Part.fork_divider ] return DIVIDER
     return NO_WALL
 
@@ -198,6 +201,13 @@ func wall_top [ lane: RaceLine, d: f32, hand: f32 ] -> f32
     kind : fence[ lane, d, hand ]
     return panel_height[ lane, d, kind ]*sign_scale[ kind ]
 
+struct StripSpan
+    start : f32
+    end : f32
+    side : f32
+    first : i32
+    steps : i32
+
 class Barrier
     public metal : IceMesh
     public panes : IceMesh
@@ -211,6 +221,7 @@ class Barrier
     mutable right : vec3f
     mutable up : vec3f
     mutable tag : vec3f
+    public strips : vec StripSpan []
 
     func init []
         metal = IceMesh [ stride: 8 ]
@@ -277,40 +288,70 @@ class Barrier
         metal.quad[ k+7, k+2, k+3, k+6 ]
         metal.quad[ k+6, k+3, k+4, k+5 ]
 
+    func sign_box [ start: f32, end: f32, x: f32, width: f32,
+        base: f32, high: f32, finish: f32, rake: f32, part: i32 ]
+        metal.profile[ 2, 5, RoadProfile.sign ]
+        for [ i: i32 0, i < 2, i += 1 ]
+            d : (i) ? end : start
+            h : (i) ? finish : high
+            top : base + (h - base)*sign_scale[ part ]
+            frame[ d ]
+            if [ part == CAVE_WALL ] tilt_sign[ d ]
+            k : row[ x, base, i, 0 ]
+            row[ x+width, base, i, -0.13 ]
+            if [ rake != 0 ] frame[ d+rake ]
+            row[ x+width, top, i, 1.13 ]
+            row[ x, top, i, 1 ]
+            # The end keeps its corner when the back drops.
+            metal.ice[ metal.position[ k+1 ], i, 0, tag ]
+            metal.quad[ k, k+4, k+2, k+3 ]
+            if [ !i ] continue
+            for [ j: i32 0, j < 4, j += 1 ]
+                next : k + (j+1) % 4
+                metal.quad[ k+j - 5, next - 5, next, k+j ]
+
     # A rounded section with a swept top and raked ends.
     func block [ start: f32, end: f32, x: f32, width: f32,
         base: f32, high: f32, finish: f32, rake: f32, part: i32 ]
         tag.x = part
+        if [ part == RIM_FIN || part == CAVE_WALL || part == DIVIDER ]
+            sign_box[ start, end, x, width, base, high, finish,
+                rake, part ]
+            return
         length : end - start
         count : block_steps[ length ]
-        scale : sign_scale[ part ]
+        shape : RoadProfile.block
+        if [ part == RUMBLE ]
+            first : metal.vertices.count/metal.stride
+            strips += StripSpan [ start, end, side, first, count ]
+            shape = RoadProfile.rumble
+        metal.profile[ count+1, 8, shape ]
         bevel : min[ width*0.19, min[ 0.078,
             0.22*(min[ high, finish ] - base) ] ]
-        bevel_z : bevel*scale
         for [ i: i32 0, i <= count, i += 1 ]
             f : 1.0*i/count
-            h : base + (between[ high, finish, f ] - base)*scale
+            h : between[ high, finish, f ]
             d : between[ start, end, f ]
             frame[ d ]
-            if [ part == CAVE_WALL ] tilt_sign[ d ]
-            k : row[ x, base+bevel_z, f, 0 ]
+            k : row[ x, base+bevel, f, 0 ]
             row[ x+bevel, base, f, -0.13 ]
             row[ x+width - bevel, base, f, -0.25 ]
-            row[ x+width, base+bevel_z, f, 0 ]
+            row[ x+width, base+bevel, f, 0 ]
             shift : (part == 11) ? 0.11 : 0.0
             slope : (part == RUNWAY || part == RUMBLE) ? 0.34 : 0.0
             if [ rake != 0 || shift != 0 ]
                 frame[ d+rake+shift*(1.0 - 2.0*f) ]
-            row[ x+width - shift, h - bevel_z, f, 1 ]
+            row[ x+width - shift, h - bevel, f, 1 ]
             row[ x+width - shift - bevel, h, f, 1.25 ]
             row[ x+shift+slope+bevel, h, f, 1.13 ]
-            row[ x+shift+slope, h - bevel_z, f, 1 ]
+            row[ x+shift+slope, h - bevel, f, 1 ]
             if [ i > 0 ] connect[ k, 8, true ]
             if [ i == 0 || i == count ] end_plate[ k ]
 
     func tube [ start: f32, end: f32, z: f32, radius: f32 ]
         tag.x = (radius > 0.1) ? 12 : OPEN_RAIL
         count : i32 [ ceil[ (end - start)/4.0 ] ]
+        metal.profile[ count+1, 10, RoadProfile.pipe ]
         for [ i: i32 0, i <= count, i += 1 ]
             f : 1.0*i/count
             frame[ between[ start, end, f ] ]
@@ -381,6 +422,7 @@ class Barrier
             vec2f [ 0, 0.42 ], vec2f [ 0.17, 0.42 ],
             vec2f [ 0.23, RIB_DEPTH ], vec2f [ 0.42, RIB_DEPTH ],
             vec2f [ 0.55, 0.41 ], vec2f [ 0.55, -0.22 ] ]
+        metal.profile[ 11, TUBE_SLICES+1, RoadProfile.collar ]
         for [ j: i32 -5, j <= 5, j += 1 ]
             cut : shape[ (j < 0) ? 0 - j : j ]
             y : (j < 0) ? 0.0 - cut.x : cut.x
@@ -433,6 +475,7 @@ class Barrier
         tag.x = SCREEN
         if [ h > 7 ] tag.y = 2
         steps : i32 [ ceil[ (end - start)/3.5 ] ]
+        panes.profile[ steps+1, 9, RoadProfile.pane ]
         for [ j: i32 0, j <= steps, j += 1 ]
             f : 1.0*j/steps
             frame[ between[ start, end, f ] ]
@@ -451,6 +494,7 @@ class Barrier
 
     func brace [ start: f32, h: f32 ]
         tag.x = SCREEN
+        metal.profile[ 9, 4, RoadProfile.brace ]
         for [ i: i32 0, i <= 8, i += 1 ]
             u : i*0.125
             x : 0.16 - h*u*u*0.215
@@ -619,6 +663,26 @@ class Barrier
         if [ lane.breach && to < lane.metres ]
             collar[ to, count, true ]
 
+expect func t_sign_levels [] -> bool
+    net : Canyon []
+    for [ kind: i32 ] in vec i32 [] [ RIM_FIN, CAVE_WALL, DIVIDER ]
+        wall : Barrier [ net: net, lane: net.cave, side: 1 ]
+        wall.block[ 4, 16, 0, 0.62, 0, 2, 2, 0.94, kind ]
+        sight : Sight []
+        sight.along[ wall.metal ]
+        copy : sight.detail[ wall.metal ]
+        table : sight.ranges
+        if [ !table || table.count != 6 ] return false
+        if [ table[ 1 ] != 36 || table[ 3 ] != 24 || table[ 5 ] != 6 ]
+            return false
+        for [ i: i32 0, i < 6, i += 1 ]
+            id : copy.indices[ table[ 4 ]+i ]
+            if [ id != copy.indices[ table[ 2 ]+18+i ]
+                || id != copy.indices[ 30+i ] ] return false
+        for [ id: u32 ] in copy.indices
+            if [ id*copy.stride >= copy.vertices.count ] return false
+    return true
+
 expect func t_wall_clearance [] -> bool
     road : Course [ pluto: true ]
     game : europaplay [ road: road ]
@@ -646,6 +710,10 @@ expect func t_barriers [] -> bool
     if [ !net.coil ] return true
     kit : Barrier [ net: net, lane: net.cave ]
     count : vec i32 [ 16 ]
+    pair : net.cave.segments.walls[ 0 ]
+    pair.right = Part.rumble_strip
+    pair.right_x = SLIDE_OUT
+    net.cave.segments.walls[ 0 ] = pair
     for [ side: i32 -1, side <= 1, side += 2 ]
         kit.bays[ net.cave, 0, net.cave.fork, side, false ]
         kit.bays[ net.cave, net.cave.merge,

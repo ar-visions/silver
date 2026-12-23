@@ -109,7 +109,32 @@ func pluto_vault [ lane: RaceLine ] -> IceMesh
             shell.ice_quad[ k - sides, next - sides, next, k ]
     return shell
 
+RaceLight PlutoGrain
+    mutable span : vec2f
+    attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
+    attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
+
+    func vertex [] -> GLSL none {
+        uv=.5+.5*a_pos.xy;
+        gl_Position=vec4(a_pos.xy,0.,1.);
+    }
+
+    func fragment [] -> GLSL none {
+        vec2 wall=vec2(ubo.span.x+uv.x*ubo.span.y,
+            (uv.y-.5)*238.76104);
+        vec2 slab=wall*vec2(.013,.089);
+        float silk=clouds(wall*vec2(.035,.072));
+        float layer=clouds(slab+.46*silk);
+        float phase=clouds(slab*.53);
+        float water=clouds((uv-.5)*vec2(384.,96.));
+        fragColor=vec4(silk,layer,phase,water);
+    }
+
 Fittings PlutoVault
+    mutable span : vec2f
+    attrib layers : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
     attrib a_pad : VertexInput [ type:typeid[ vec2f ] ]
     attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
 
@@ -121,6 +146,12 @@ Fittings PlutoVault
         gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
     }
 
+    func current [ point: vec2f ] -> FragGLSL float {
+        vec2 uv=point/vec2(384.,96.)+.5;
+        uv=1.-abs(2.*fract(.5*uv)-1.);
+        return textureLod(layers,uv,0.).a;
+    }
+
     func fragment [] -> GLSL none {
         vec3 v=pos-ubo.eye.xyz;
         float dist=length(v);
@@ -130,21 +161,25 @@ Fittings PlutoVault
         float sea=max(0.,part.y), outside=max(0.,-part.y);
         float top=cos(t);
         vec2 wall=vec2(d,38.*t);
-        vec3 grain=cave_grain(wall);
-        vec4 ice=cave_ice(t,d,n,ray,grain);
+        vec2 at=vec2((d-ubo.span.x)/ubo.span.y,t/6.2831853+.5);
+        vec3 rock=textureLod(layers,at,0.).rgb;
+        float grit=grain(wall,vec2(17.),fwidth(wall)).x;
+        float flecks=current(wall*vec2(.54,1.26));
+        vec3 detail=vec3(rock.x,flecks,grit);
+        vec4 ice=cave_ice(t,d,n,ray,detail);
         vec3 c=ice.rgb*vec3(.38,.49,.71);
         float mask=0.;
         float age=ubo.time;
         if (sea>0.) {
             vec2 st=pos.xy+pos.z*vec2(.43,-.18);
-            float wave=clouds(st*.023+vec2(.04,-.02)*age);
+            float wave=current(st*.023+vec2(.04,-.02)*age);
             float shaft=pow(smoothstep(.19,.91,wave),3.);
             float ridge=fracture(.042*st+wave*.31);
             float glow=.37+.63*smoothstep(-.54,.62,top);
             vec3 water=mix(vec3(.001,.018,.066),vec3(.013,.31,.53),
                 glow*(.48+.62*wave));
             vec2 run=(pos.xy+vec2(.39,.18)*pos.z)*vec2(.033,.041);
-            float ripple=clouds(run+vec2(age*.056,.04*wave));
+            float ripple=current(run+vec2(age*.056,.04*wave));
             float beam=pow(smoothstep(.36,.81,ripple),2.);
             water+=vec3(.03,.46,.57)*(.52*shaft+.9*beam)*glow;
             vec2 speck=wall*vec2(.43,.16)+vec2(-.09,.12)*age;
@@ -157,16 +192,16 @@ Fittings PlutoVault
         float depth=-pos.z+top*mix(23.,69.,sea);
         float core=smoothstep(4.,1522.,depth)*(1.-outside);
         vec2 slab=wall*vec2(.013,.089);
-        float layer=clouds(slab+.46*grain.x);
+        float layer=rock.y;
         float cut=fracture(slab*1.54+layer*.58);
         float vein=exp(-24.*cut)+.31*exp(-6.*cut);
-        float thin=smoothstep(.29,.79,layer+.27*(grain.x-.5));
+        float thin=smoothstep(.29,.79,layer+.27*(rock.x-.5));
         float scatter=.15+.49*thin+.36*ice.a;
-        float phase=clouds(slab*.53)*10.+1.13*slab.x;
+        float phase=rock.z*10.+1.13*slab.x;
         float drift=cos(.57*age+slab.y-3.7*layer);
         float tide=.5+.5*cos(age*1.36+phase+1.6*layer+.67*drift);
         float heat=core*(.37+.63*core)*(.42+1.73*tide*tide);
-        float pool=heat*scatter*(.57+thin+.43*grain.y);
+        float pool=heat*scatter*(.57+thin+.43*flecks);
         vec3 teal=vec3(.014,.57,.8);
         vec3 light=mix(teal,vec3(.12,1.2,.83),thin*core);
         c+=light*pool;
@@ -189,13 +224,13 @@ Fittings PlutoVault
             vec3 sun=normalize(vec3(1.,-.07,.39));
             float lit=max(0.,dot(n,sun));
             vec2 st=vec2(pos.y+.47*pos.x,pos.z-.33*pos.x);
-            float seam=clouds(st*vec2(.17,.08)+.42*grain.y);
+            float seam=clouds(st*vec2(.17,.08)+.42*flecks);
             float dusting=noise(st*.51+seam);
-            float frost=.47*seam+.35*grain.x+.27*dusting;
+            float frost=.47*seam+.35*rock.x+.27*dusting;
             lit+=.28*frost+.21*max(0.,n.z);
             vec3 face=mix(vec3(.048,.106,.219),vec3(1.,.94,.87),lit);
             face*=.36+.42*frost+.57*seam;
-            face*=.43+.86*grain.x+.25*grain.y;
+            face*=.43+.86*rock.x+.25*flecks;
             c=mix(c,dust(face,pos,0.),outside);
         }
         fragColor=vec4(c+.24*paper(),1.-mask);

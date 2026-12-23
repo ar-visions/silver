@@ -224,6 +224,10 @@ PLATFORM_API void  platform_show_keyboard    (platform_window* w, bool show);
 
 /* joystick: polled. buttons/hats 0/1 per index, axes -1..1 */
 PLATFORM_API bool  platform_joystick_present (int j);
+#if defined(__linux__) && !defined(__ANDROID__)
+PLATFORM_API bool  platform_joystick_gamepad (int j);
+PLATFORM_API int   platform_joystick_control (int j, int button);
+#endif
 PLATFORM_API const uint8_t* platform_joystick_buttons (int j, int* count);
 PLATFORM_API const float*   platform_joystick_axes    (int j, int* count);
 PLATFORM_API const uint8_t* platform_joystick_hats    (int j, int* count);

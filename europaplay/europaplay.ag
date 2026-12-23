@@ -57,6 +57,7 @@ import PlutoView
 import PlutoSea
 import Jelly
 import Mariner
+import MarinerLod
 import Segments
 import Designer
 import Bezier
@@ -126,10 +127,28 @@ func pad_force [ pull: f32, drive: f32, load: f32, limit: f32,
     used : abs[ side ]/across
     return vec3f [ clamp[ side, 0 - across, across ], push, used ]
 
+enum RaceController : i32
+    auto
+    gamepad
+    joystick
+
+LETTER_KEYS : i32 [ 1 ]
+ARROW_KEYS : i32 [ 2 ]
+PAD_BUTTONS : i32 [ 4 ]
+PAD_AXES : i32 [ 8 ]
+PAD_HAT : i32 [ 16 ]
+
+func held_input [ keys: i32, source: i32, down: bool ] -> i32
+    if [ down ] return keys | source
+    return keys & (~source)
+
 element europaplay : trinity
     width : i32 [ 1280 ]
     height : i32 [ 720 ]
     public title : string [ 'Orion Europa' ]
+    public controller : RaceController [ RaceController.auto ]
+    persist active_pad : i32 [ -1 ]
+    persist using_gamepad : bool
     public [ Live, VolumeRange ] music_level : f32 [ 0.0 ]
     mutable road : Course
     mutable visibility : Rgnv
@@ -316,6 +335,9 @@ element europaplay : trinity
     persist ready : bool
     persist throttle : bool
     persist throttle_keys : i32
+    persist brake_keys : i32
+    persist left_keys : i32
+    persist right_keys : i32
     persist braking : bool
     persist turn_left : bool
     persist turn_right : bool
@@ -324,8 +346,13 @@ element europaplay : trinity
     mutable tick : i64
     persist debt : f64
 
+    func reset_race_clock []
+        time_s = 0
+        debt = 0
+        tick = 0
+
     func reset_run []
-        if [ paused ] tick = 0
+        reset_race_clock[]
         tag_time = 0
         release_keys[]
         end_slide[]
@@ -389,14 +416,33 @@ element europaplay : trinity
         touching = false
         shocks = 0
         ready = true
-        debt = 0
+
+    func keep_keys [ mask: i32 ]
+        throttle_keys = throttle_keys & mask
+        brake_keys = brake_keys & mask
+        left_keys = left_keys & mask
+        right_keys = right_keys & mask
+        throttle = throttle_keys != 0
+        braking = brake_keys != 0
+        turn_left = left_keys != 0
+        turn_right = right_keys != 0
 
     func release_keys []
-        throttle_keys = 0
-        throttle = false
-        braking = false
-        turn_left = false
-        turn_right = false
+        keep_keys[ 0 ]
+
+    func pick_controller [ pad: i32, stick: i32 ]
+        device : pad
+        if [ controller == RaceController.joystick
+            || (controller == RaceController.auto && pad < 0) ]
+            device = stick
+        gamepad : device >= 0 && device == pad
+        if [ active_pad == device && using_gamepad == gamepad ] return
+        if [ active_pad >= 0 ] keep_keys[ LETTER_KEYS | ARROW_KEYS ]
+        active_pad = device
+        using_gamepad = gamepad
+        if [ device < 0 ] log 'Controller disconnected'
+        el [ gamepad ] log 'Using gamepad at input {device}'
+        el log 'Using joystick at input {device}'
 
     func can_choose [] -> bool
         if [ loading ] return true
@@ -652,6 +698,7 @@ element europaplay : trinity
 
     func start_race []
         if [ loading || !ready ] return
+        reset_race_clock[]
         garage = false
         dragging = false
         race_pressed = false
@@ -1683,6 +1730,52 @@ element europaplay : trinity
         if [ paused ] tick = 0
         if [ spin_from == 0 ] finish_angle = 0
 
+    func pad_key [ button: i32 ] -> i32
+        if [ button == 1000 || button == 2003 ] return 263
+        if [ button == 1001 || button == 2001 ] return 262
+        if [ button == 1002 || button == 2000 ] return 265
+        if [ button == 1003 || button == 2002 ] return 264
+        start : button == 7 || (!using_gamepad && button == 5)
+        if [ !racing ]
+            if [ button == 0 || start ] return 257
+            if [ button == 1 || button == 6 ] return 256
+            return 0
+        if [ button == 6 ] return 256
+        if [ button == 4 ] return 81
+        if [ finished[] || paused ]
+            if [ button == 2 ] return 82
+            if [ button == 1 ] return 256
+            if [ button == 0 ] start = true
+        if [ start ] return (finished[]) ? 82 : 80
+        if [ button == 0 ] return 87
+        if [ button == 1 ] return 83
+        if [ button == 2 ] return 32
+        if [ button == 3 || (using_gamepad && button == 5) ] return 69
+        return 0
+
+    public func on_pad [ ev: Event ]
+        if [ editing ] return
+        if [ ux ] pick_controller[ ux.gamepad_index, ux.joystick_index ]
+        if [ active_pad < 0 || ev.pad.pad != active_pad ] return
+        if [ ev.pad.gamepad != using_gamepad ] return
+        button : ev.pad.control
+        k : pad_key[ button ]
+        if [ !k ] return
+        if [ ux ] ux.will_animate = true
+        if [ !racing && ev.pad.state ]
+            if [ !garage && (k == 263 || k == 262) ]
+                step : (k == 263) ? WORLDS - 1 : 1
+                select_world[ (world[] + step) % WORLDS ]
+                return
+            if [ garage && (k == 265 || k == 264) ]
+                step : (k == 265) ? CAR_COUNT - 1 : 1
+                select_car[ (car_slot + step) % CAR_COUNT ]
+                return
+        source : PAD_BUTTONS
+        if [ button >= 2000 ] source = PAD_HAT
+        el [ button >= 1000 ] source = PAD_AXES
+        play_key[ ev, k, ev.pad.state, source ]
+
     public func on_key [ ev: Event ]
         k : i32 [ ev.key.unicode ]
         down : ev.key.state != 0
@@ -1764,8 +1857,12 @@ element europaplay : trinity
             el [ k == 263 || k == 264 ] editor_step[ -1 ]
             el [ k == 262 || k == 265 ] editor_step[ 1 ]
             return
+        source : (k >= 262 && k <= 265) ? ARROW_KEYS : LETTER_KEYS
+        play_key[ ev, k, ev.key.state, source ]
+
+    func play_key [ ev: Event, k: i32, state: i32, source: i32 ]
         if [ !racing ]
-            if [ ev.key.state != 1 ] return
+            if [ state != 1 ] return
             if [ garage ]
                 if [ k == 256 ] garage = false
                 if [ k == 86 ] select_car[ (car_slot+1) % CAR_COUNT ]
@@ -1793,7 +1890,7 @@ element europaplay : trinity
             if [ k >= 49 && k < 49+EUROPA_TRACKS ]
                 select_track[ k - 49 ]
             return
-        if [ ev.key.state == 1 && ready ]
+        if [ state == 1 && ready ]
             if [ paused && k == 258 ]
                 open_editor[]
                 return
@@ -1814,15 +1911,20 @@ element europaplay : trinity
                 change_view[ (view_mode + 1) % views ]
                 return
         if [ finished[] ] return
+        down : state != 0
         if [ k == 87 || k == 265 ]
-            bit : (k == 87) ? 1 : 2
-            if [ down ] throttle_keys = throttle_keys | bit
-            el throttle_keys = throttle_keys & (~bit)
+            throttle_keys = held_input[ throttle_keys, source, down ]
             throttle = throttle_keys != 0
-        if [ k == 83 || k == 264 ] braking = down
-        if [ k == 65 || k == 263 ] turn_left = down
-        if [ k == 68 || k == 262 ] turn_right = down
-        if [ ev.key.state != 1 || !ready ] return
+        if [ k == 83 || k == 264 ]
+            brake_keys = held_input[ brake_keys, source, down ]
+            braking = brake_keys != 0
+        if [ k == 65 || k == 263 ]
+            left_keys = held_input[ left_keys, source, down ]
+            turn_left = left_keys != 0
+        if [ k == 68 || k == 262 ]
+            right_keys = held_input[ right_keys, source, down ]
+            turn_right = right_keys != 0
+        if [ state != 1 || !ready ] return
         if [ k == 80 ]
             paused = !paused
             tick = 0
@@ -2081,7 +2183,7 @@ element europaplay : trinity
         pace : speed/CRUISE_SPEED
         edge : 0.25 + 0.75*clamp[ pace - 1, 0, 0.5 ]
         power : (super_lane[]) ? 1.0 : ease_in[ boost/0.24 ]
-        return ease_in[ pace ]*between[ edge, 3.0, power ]
+        return ease_in[ pace ]*between[ edge, 0.75, power ]
 
     func end_slide []
         pad_time = 0
@@ -3305,6 +3407,7 @@ element europaplay : trinity
         engine = null
 
     public func on_frame [ w: Window ]
+        pick_controller[ w.gamepad_index, w.joystick_index ]
         # A live race can still have the old fifth slot.
         if [ car_slot == SAVED_REDEMPTOR ] car_slot = REDEMPTOR
         if [ moving[] ] w.will_animate = true
@@ -3348,7 +3451,8 @@ element europaplay : trinity
             gate = floor[ 4*lap_fraction[] ]
             place[]
         if [ !aimed ] reset_view[]
-        if [ !racing || paused ] follow_edit[ lane.segments ]
+        if [ lane && lane.segments && (!racing || paused) ]
+            follow_edit[ lane.segments ]
         el parked_revision = 0
         now : epoch_micros[]
         dt : (now - tick) / 1000000.0
@@ -3849,6 +3953,66 @@ expect func t_car_lift_turn [] -> bool
     game.select_car[ saved ]
     game.reset_run[]
     return ok
+
+expect func t_controller [] -> bool
+    game : europaplay [ road: Course [] ]
+    racing : game.racing
+    controller : game.controller
+    pad : game.active_pad
+    buttons : game.using_gamepad
+    ok : check_controller[ game ]
+    game.release_keys[]
+    game.racing = racing
+    game.controller = controller
+    game.active_pad = pad
+    game.using_gamepad = buttons
+    return ok
+
+func check_controller [ game: europaplay ] -> bool
+    game.reset_run[]
+    game.racing = true
+    game.pick_controller[ -1, 0 ]
+    if [ game.active_pad != 0 || game.using_gamepad ] return false
+    ev : Event []
+    ev.pad.state = 1
+    ev.pad.control = 0
+    game.on_pad[ ev ]
+    if [ !game.throttle ] return false
+    game.pick_controller[ 1, 0 ]
+    if [ game.active_pad != 1 || !game.using_gamepad ] return false
+    game.on_pad[ ev ]
+    if [ game.throttle ] return false
+    ev.pad.pad = 1
+    ev.pad.gamepad = true
+    game.on_pad[ ev ]
+    if [ !game.throttle ] return false
+    ev.key.unicode = 87
+    ev.key.state = 1
+    game.on_key[ ev ]
+    ev.pad.state = 0
+    game.on_pad[ ev ]
+    if [ !game.throttle ] return false
+    ev.pad.control = 1000
+    ev.pad.state = 1
+    game.on_pad[ ev ]
+    if [ !game.turn_left ] return false
+    game.pick_controller[ -1, 0 ]
+    if [ game.turn_left || !game.throttle ] return false
+    ev.key.state = 0
+    game.on_key[ ev ]
+    if [ game.throttle ] return false
+    game.pick_controller[ 0, 1 ]
+    if [ game.active_pad != 0 || !game.using_gamepad ] return false
+    game.controller = RaceController.joystick
+    game.pick_controller[ 0, 1 ]
+    if [ game.active_pad != 1 || game.using_gamepad ] return false
+    game.pick_controller[ 0, -1 ]
+    if [ game.active_pad >= 0 ] return false
+    game.controller = RaceController.gamepad
+    game.pick_controller[ -1, 0 ]
+    if [ game.active_pad >= 0 ] return false
+    game.pick_controller[ 1, 0 ]
+    return game.active_pad == 1 && game.using_gamepad
 
 expect func t_lift_keys [] -> bool
     game : europaplay [ road: Course [] ]
@@ -5093,9 +5257,9 @@ expect func t_speed_blur [] -> bool
     game.speed = CRUISE_SPEED
     if [ game.speed_blur[] != 0.25 ] return false
     game.boost = 0.12
-    if [ abs[ game.speed_blur[] - 1.625 ] > 0.0001 ] return false
+    if [ abs[ game.speed_blur[] - 0.5 ] > 0.0001 ] return false
     game.boost = PAD_DURATION
-    if [ game.speed_blur[] != 3 ] return false
+    if [ game.speed_blur[] != 0.75 ] return false
     game.speed = 0
     return game.speed_blur[] == 0
 
@@ -5140,7 +5304,7 @@ expect func t_arrow_boost [] -> bool
         log 'Arrow at track Y {pad.y} m, from {pace} to {game.speed} m/s for {game.boost} s'
         boosted : 1.55*pace
         if [ abs[ game.speed - boosted ] > 0.001 ] return false
-        blur : 3*ease_in[ boosted/CRUISE_SPEED ]
+        blur : 0.75*ease_in[ boosted/CRUISE_SPEED ]
         if [ abs[ game.speed_blur[] - blur ] > 0.001 ] return false
         if [ game.boost != PAD_DURATION ] return false
         if [ game.pad_time != game.boost ] return false
@@ -5154,7 +5318,7 @@ expect func t_arrow_boost [] -> bool
         game.aim_view[ 1.0/120, flat ]
         if [ abs[ game.zoom - before ]*0.135 > 0.002 ] return false
         game.slide_power[ 1.0/120, game.speed, 0 ]
-        if [ i == 330 && game.speed_blur[] != 3 ] return false
+        if [ i == 330 && game.speed_blur[] != 0.75 ] return false
     if [ abs[ game.speed_blur[] - 0.625 ] > 0.0001 ] return false
     game.spent = 0
     game.use_items[ axis ]
