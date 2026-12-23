@@ -608,18 +608,19 @@ RaceLight EuropaSky
         float lon=atan(globe.x,globe.z);
         float lat=atan(globe.y,length(globe.xz));
         vec2 uv=vec2(.927+.159155*lon,.5-.31831*lat);
-        vec3 albedo;
-        if (ubo.strike.z==.5) {
-            // Jupiter's slow wind cycle lasts 170.67 s.
-            float y=uv.y-.5;
-            float jet=.55*exp(-y*y/.01);
-            float wind=jet+.25*cos(y*56.55)*exp(-1.6*abs(y));
-            vec2 phase=fract(ubo.time*(3.75/640.)+vec2(0.,.5));
-            vec2 shift=.16*wind*(phase-.5);
-            vec3 a=cloud_bands(uv+vec2(shift.x,0.));
-            vec3 b=cloud_bands(uv+vec2(shift.y,0.));
-            albedo=mix(a,b,abs(2.*phase.x-1.));
-        } else albedo=cloud_bands(uv);
+        // Centre a belt on the storm at map Y 1282 px.
+        float band=16.*abs(uv.y-.5);
+        vec2 row=2.*floor(.5*band+vec2(.5,0.))+vec2(0.,1.);
+        vec2 y=row/16.;
+        vec2 jet=.55*exp(-y*y/.01);
+        vec2 wind=jet+vec2(.25,-.25)*exp(-1.6*y);
+        // Orbiter's medium spin and wind in turns/s.
+        vec2 rate=.16*(30./640.)*wind-.1875/360.;
+        vec2 u=fract(uv.x+ubo.time*rate);
+        vec3 a=cloud_bands(vec2(u.x,uv.y));
+        vec3 b=cloud_bands(vec2(u.y,uv.y));
+        float edge=smoothstep(.34,.66,abs(band-row.x));
+        vec3 albedo=mix(a,b,edge);
         float light=dot(n,vec3(-.95,.31,-.08));
         float day=smoothstep(-.5,1.12,light);
         vec3 shade=vec3(.043,.063,.099);

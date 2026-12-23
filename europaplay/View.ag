@@ -1059,6 +1059,11 @@ element RaceView
         if [ game.impact_s > 0 ] jets.band.z = 0
         return gain
 
+    func light_time [ game: europaplay, lit: RaceLight ] -> f32
+        if [ lit inherits EuropaSky ]
+            return game.time_s + game.show_time
+        return (game.racing) ? game.time_s : game.show_time
+
     func follow [ game: europaplay ]
         ship.finish = finish_for[ vehicle, game.choice, 0.0 ]
         ship.sheen = sheen_for[ vehicle, game.choice ]
@@ -1438,7 +1443,7 @@ element RaceView
                 light : cast ImpactLight [ lit ]
                 light.impact = vec4f [ site.x, site.y, site.z,
                     game.impact_s ]
-            lit.time = game.time_s
+            lit.time = light_time[ game, lit ]
             lit.eye = observer
             lit.flight = vec4f [ game.thrust, game.contact,
                 brake, game.landed ]
@@ -1518,7 +1523,7 @@ element RaceView
                 lit.exhaust = ship.exhaust
                 lit.jet_yaw = nozzle
                 lit.jet_count = ship.jet_count
-                lit.time = game.time_s
+                lit.time = light_time[ game, lit ]
                 lit.flight = ship.flight
                 lit.strike = effect
             mirror.update[]
@@ -2084,7 +2089,7 @@ element RaceView
             lit.proj = lens
             lit.model = mat4f.identity[].translate[ eye ]
             lit.plasma_rgb = colour
-            lit.time = game.show_time
+            lit.time = light_time[ game, lit ]
             lit.eye = here
             lit.strike = vec4f [ 0, 0, world_light[ road ], 0 ]
             if [ road.breach ] lit.strike.y = 1
@@ -2102,7 +2107,7 @@ element RaceView
                 lit.proj = lens
                 lit.model = ship.model
                 lit.eye = plane.mul_v4[ here ]
-                lit.time = game.show_time
+                lit.time = light_time[ game, lit ]
                 lit.plasma_rgb = colour
                 lit.strike = ship.strike
                 lit.jet_count = 0
