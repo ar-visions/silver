@@ -856,6 +856,8 @@ RaceLight MarinerPaint
         vec4 sheet=vec4(0.);
         if (deck>=0) {
             float u=1.-abs(mod(finish.w,2.)-1.);
+            // Keep the red lamp inside the narrowest panel.
+            if (deck==2) u=1.-u;
             vec2 p=vec2(u,abs(normal.w)/(3.*curb.z));
             sheet=panel_map(deck,p,finish.z);
             if (deck==7 && p.x*finish.z>=2.62) deck=0;
