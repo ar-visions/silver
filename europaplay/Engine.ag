@@ -143,9 +143,10 @@ class JetAudio
         bend : clamp[ abs[ yaw ], 0.0, 1.35 ]
         hand : clamp[ yaw, -1.0, 1.0 ]*0.23
         rolling : game.on_deck[] && game.speed*3.6 >= 0.5
-        amount : (rolling) ? bend : 0.0
+        amount : (rolling) ? max[ bend, game.grip_use ] : 0.0
         turn += (amount - turn)*(1.0 - exp[ -dt/0.074 ])
         slip : (rolling && !game.throttle) ? abs[ game.slide ] : 0.0
+        if [ rolling ] slip = max[ slip, game.grip_use*0.55 ]
         skid = filter_n[ skid, slip, 0.20, dt*60 ]
         metal : f32 0
         if [ rolling && turn > 0.001 ] metal = game.shoulder[]
@@ -366,6 +367,11 @@ expect func t_plasma_pitch [] -> bool
         jet.surfaces[ game, 1, 1 ]
         if [ abs[ jet.plasma_pitch[] - normal ] > 0.002 ]
             return false
+        game.grip_use = 1
+        jet.surfaces[ game, 1, 1 ]
+        if [ jet.plasma_pitch[] <= normal ] return false
+        game.grip_use = 0
+        jet.surfaces[ game, 1, 1 ]
         game.throttle = false
         game.slide = 0
     game.speed = 0

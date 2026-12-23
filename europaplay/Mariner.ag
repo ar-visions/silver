@@ -327,12 +327,30 @@ class MarinerPart
                 count += 1
                 inside = true
             el inside = false
+        display[ first, count ]
+
+    func display [ first: i32, count: i32 ]
         paint.first = first
         paint.selected = 0
         paint.omit = vec2f []
         paint.states = (count > 0) ? State.none : State.disable
         for [ pipe: Pipeline ] in model.pipelines
             pipe.instances = count
+
+    func panorama [ sight: Sight, view: mat4f, lens: mat4f ]
+        if [ !model ] return
+        count : i32 0
+        data : @vec4f [ mounts.data ]
+        for [ i: i32 0, i < frames.count, i += MARS_FRAME ]
+            pivot : frames[ i+2+MARS_STEPS ]
+            pivot.w = 1
+            half : abs[ frames[ i+1 ].w ]*PALETTE_Y*0.5
+            tile : IceTile [ centre: pivot, radius: half+MARS_EDGE+10 ]
+            if [ !sight.inside[ tile, view, lens ] ] continue
+            memcpy[ @data[ count*MARS_FRAME ], @frames[ i ],
+                MARS_FRAME*16 ]
+            count += 1
+        display[ 0, count ]
 
 func wall_fit [ kind: i32 ] -> vec4f
     height : (kind == Part.turn_marker) ? 1.5 : 1.67
@@ -382,6 +400,7 @@ func mariner_top [ lane: RaceLine, d: f32, hand: f32 ] -> f32
     return lane.wall_tops[ kind*MARS_STEPS+strip ]
 
 class MarinerKit
+    mutable menu_width : f32
     public parts : vec MarinerPart []
     public lane : RaceLine
     public lamps : TrackLamps
@@ -524,6 +543,22 @@ class MarinerKit
             part.stations.clear[]
             part.frames.clear[]
         build[]
+        target.sync_fence[]
+        for [ part: MarinerPart ] in parts
+            if [ part.model ] part.upload[]
+
+    # The fixed menu view changes only on a resize.
+    func panorama [ target: Render, view: mat4f, lens: mat4f ]
+        if [ menu_width == lens.m[ 0 ] ] return
+        menu_width = lens.m[ 0 ]
+        target.sync_fence[]
+        sight : Sight [ far_m: (lane.pluto) ? 2400 : 1200 ]
+        for [ part: MarinerPart ] in parts
+            part.panorama[ sight, view, lens ]
+
+    func restore [ target: Render ]
+        if [ !menu_width ] return
+        menu_width = 0
         target.sync_fence[]
         for [ part: MarinerPart ] in parts
             if [ part.model ] part.upload[]

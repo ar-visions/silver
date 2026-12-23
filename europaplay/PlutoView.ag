@@ -70,8 +70,8 @@ func pluto_peak [ land: IceMesh, x: f32, y: f32, height: f32,
             blend *= 1 - ease_in[ (edge - toe)/(1 - toe) ]
             z : base + rise*blend - 4*(1 - blend)
             p : vec3f [ east, north, z ]
-            kind : (rust) ? 2.0 : 1.0
-            k : land.ice[ p, kind+0.4*blend, deep/size, vec3f [] ]
+            slope : (rust) ? 0 - blend : blend
+            k : land.ice[ p, slope, deep/size, vec3f [] ]
             if [ col && row ]
                 land.ice_quad[ k - span - 1, k - span, k, k - 1 ]
 
@@ -112,7 +112,15 @@ func pluto_shadows [ mesh: IceMesh, base: i32 ]
             last = data[ i ]
             z : data[ i+2 ]
             data[ i+4 ] = 1 - ease_in[ (level - z)/17 ]
-            level = max[ level, max[ z, top[ k ] ] ]
+            crest : max[ z, top[ k ] ]
+            top[ k ] = level
+            level = max[ level, crest ]
+    # The same shadow crosses the plain and the slope.
+    for [ i: i32 0, i < base, i += mesh.stride ]
+        x : pluto_cell[ data[ i ] - 1320 ]
+        y : pluto_cell[ data[ i+1 ] ]
+        height : top[ y*PLAIN_SIDE+x ] - data[ i+2 ]
+        data[ i+4 ] = 1 - ease_in[ height/17 ]
 
 func pluto_mesh [ road: Course ] -> IceMesh
     land : IceMesh [ stride: 8 ]
@@ -235,8 +243,10 @@ RaceLight PlutoIce
         float broad=clouds(st*.011);
         float thin=filtered_noise(st*.073);
         vec4 sand=texture(debris,st/138.+.047*broad);
-        vec3 c;
-        if (uv.x<0.) {
+        vec3 c=vec3(0.);
+        float shade=smoothstep(.08,.84,uv.y+.24*(thin-.5));
+        float talus=smoothstep(.03,.94,abs(uv.x)+.16*(thin-.5));
+        if (uv.y<0.) {
             vec3 q=pos/vec3(96.,96.,-78.);
             vec3 w=n*n;
             vec3 ice=texture(strata,q.xy).rgb*w.z;
@@ -248,7 +258,7 @@ RaceLight PlutoIce
             c=vec3(.04,.12,.21)*(.45+broad+.42*thin);
             c+=ice*vec3(.32,.57,.81)*light;
             c+=vec3(.03,.15,.22)*vein*(.4+.8*thin);
-        } else if (uv.x<.5) {
+        } else if (talus<1.) {
             vec2 grid=pos.xy/248.+.11*vec2(broad,thin);
             float d=fracture(grid);
             float edge=exp(-74.*d)+.28*exp(-19.*d);
@@ -259,14 +269,14 @@ RaceLight PlutoIce
                 smoothstep(.1,.72,broad));
             plain-=vec3(.21,.35,.45)*(edge+pit);
             vec3 blue=vec3(.242,.339,.545);
-            float shade=smoothstep(.08,.84,uv.y+.24*(thin-.5));
             c=mix(blue,plain,shade)*grain;
             c+=vec3(.083,.051,.025)*shade*max(.0,n.x);
             float rift=smoothstep(.0,31.,-pos.z);
             vec3 ice=vec3(.108,.227,.396)*(.7+.56*thin+.32*sand.b);
             ice*=1.-.8*smoothstep(0.,196.,-pos.z);
             c=mix(c,ice,rift);
-        } else {
+        }
+        if (talus>0. && uv.y>=0.) {
             vec3 p=pos/vec3(286.,286.,-145.);
             p.z+=.14*p.x-.08*p.y+.034*broad;
             float w=n.x*n.x/max(.00001,dot(n.xy,n.xy));
@@ -283,7 +293,7 @@ RaceLight PlutoIce
             cut.xy+=.38*(fleck.rg-.5);
             cut.xy+=.39*(texture(relief,st*.012).rg-.5);
             vec3 face=normalize(n+2.08*(cut-n*dot(n,cut)));
-            float light=max(0.,dot(face,sun));
+            float light=shade*max(0.,dot(face,sun));
             float cavity=.94+.67*(wall.a-.63)+.36*(trim.a-.6);
             cavity+=.39*(wall.b-.5)+.25*(fleck.a-.62);
             cavity=clamp(cavity,.28,1.25);
@@ -294,8 +304,8 @@ RaceLight PlutoIce
                 smoothstep(-.4,1.2,face.z));
             vec3 sunlit=vec3(1.09,.942,.774);
             vec3 ice=mix(blue,sunlit,smoothstep(.0,.72,light));
-            c=ice*(.84+.25*cap);
-            if (uv.x>1.5) {
+            vec3 crag=ice*(.84+.25*cap);
+            if (uv.x<0.) {
                 float seam=clouds((pos.yz+vec2(.37,.13)*pos.x)
                     *vec2(.11,.18)+.45*wall.b);
                 vec2 bed=vec2(pos.y+.36*pos.x,pos.z+.19*pos.y);
@@ -307,14 +317,11 @@ RaceLight PlutoIce
                     .1*broad+.68*light);
                 ore+=vec3(.026,.027,.056)*(.3+.9*n.z);
                 ore*=.024+1.01*seam+.61*trim.b+.41*band;
-                c=mix(ore,ice,glaze);
+                crag=mix(ore,ice,glaze);
             }
-            c*=cavity*(.62+.48*thin+.22*wall.b);
-            float foot=uv.x>1.5 ? uv.x-2. : uv.x-1.;
-            float talus=smoothstep(.0,.34,foot+.06*(thin-.5));
-            vec3 drift=mix(vec3(.37,.48,.63),vec3(.96,.88,.83),
-                smoothstep(-.13,.6,face.x+.4*face.z));
-            c=mix(drift*(.8+.28*broad),c,talus);
+            crag*=cavity*(.62+.48*thin+.22*wall.b);
+            crag*=mix(vec3(.62,.74,.94),vec3(1.),shade);
+            c=talus<1. ? mix(c,crag,talus) : crag;
         }
         vec3 litRock=dust(c,pos,0.)+.32*paper()+land_grid(pos);
         fragColor=vec4(litRock,1.);
@@ -328,12 +335,24 @@ expect func t_pluto_clearance [] -> bool
     gap : f32 1000
     here : f32 0
     offset : f32 0
+    sea : road.track.aquarium
+    deep : road.point[ (sea.x+sea.y)/2 ]
+    shaded : i32 0
+    exposed : i32 0
     used : vec bool [ count ]
     for [ index: u32 ] in land.indices
         used[ index ] = true
     for [ i: i32 0, i < count, i += 1 ]
         if [ !used[ i ] ] continue
+        k : i*land.stride
+        blend : abs[ land.vertices[ k+3 ] ]
+        if [ blend > 0.1 && blend < 0.9 ]
+            sun : land.vertices[ k+4 ]
+            if [ sun >= 0 && sun < 0.1 ] shaded += 1
+            if [ sun > 0.9 ] exposed += 1
         q : land.position[ i ]
+        if [ abs[ q.z - deep.z ] < 90
+            && horizontal[ q, deep ] < 90 ] return false
         if [ q.x < -630 || q.x > 3810 || abs[ q.y ] > 2290 ] continue
         if [ q.z < -10 ] continue
         at : road.locate[ q.x, q.y ]
@@ -346,7 +365,8 @@ expect func t_pluto_clearance [] -> bool
             here = at.x
             offset = at.y
     log 'Pluto terrain has {count} vertices. Minimum clearance under the track is {gap} m on Z at track X {offset} m and Y {here} m'
-    if [ gap < 3 ] return false
+    log 'Pluto foothills have {shaded} points in shadow and {exposed} points in sunlight'
+    if [ gap < 3 || !shaded || !exposed ] return false
     for [ cut: vec2f ] in road.track.hops
         p : road.point[ (cut.x + cut.y)/2 ]
         if [ road.pluto_floor[ p.x, p.y ] > -150 ] return false

@@ -99,6 +99,7 @@ class TrackPath
     func design []
         designed = true
         raw : string file.load[ typeid[string], null ]
+        expect raw && raw.count, 'Could not read track points from {file}'
         lines : vec string raw.trim[].split[ '\n' ]
         split : vec string lines[ 0 ].split[ ' ' ]
         expect split.count == 6 && split[ 0 ] == 'split',

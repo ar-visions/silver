@@ -38,7 +38,10 @@ class SeaRenderer
         passes.push[ layer ]
 
     public func setup [ w: Window, host: element, size: f32 ]
-        mesh : creature[]
+        setup_mesh[ w, host, size, creature[] ]
+
+    public func setup_mesh [ w: Window, host: element, size: f32,
+        mesh: GltfModel ]
         expect mesh, 'Could not load models/leviathan.glb'
         passes = vec Render []
         skin = Photophore [ vk: w.vk, name: 'leviathan' ]

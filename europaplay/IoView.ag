@@ -209,9 +209,9 @@ IceLight IoRock
             float stain=cover*(1.-.32*rise);
             c=mix(c,salt,stain);
         }
-        vec3 air=vec3(.23,.15,.126)+sunset(-view,0.);
-        vec3 haze=mix(air,vec3(.052,.009,.068),cave);
-        float fog=1.-exp(-mix(.00071,.00125,cave)*max(0.,dist-27.));
+        vec4 air=surface_fog(p);
+        vec3 haze=mix(air.rgb,vec3(.052,.009,.068),cave);
+        float fog=mix(air.a,1.-exp(-.00125*max(0.,dist-27.)),cave);
         float mask=.84*sqrt(heat)*(1.-fog);
         vec3 litRock=mix(c,haze,fog)+.46*paper()+land_grid(pos);
         fragColor=vec4(litRock,1.-mask);
@@ -266,8 +266,9 @@ IceLight IoGround
         float under=1.-smoothstep(ubo.edge.x,ubo.edge.y,uv.x);
         c*=1.-under*(.53-.21*cave);
         c=car_light(pos,c);
-        vec3 haze=mix(vec3(.63,.34,.183),vec3(.06,.01,.057),cave);
-        float fog=1.-exp(-.0018*max(0.,dist-27.));
+        vec4 air=surface_fog(pos);
+        vec3 haze=mix(air.rgb,vec3(.06,.01,.057),cave);
+        float fog=mix(air.a,1.-exp(-.0018*max(0.,dist-27.)),cave);
         float mask=.42*heat*heat*(1.-fog);
         vec3 ground=mix(c,haze,fog)+.6*paper();
         fragColor=vec4(ground+land_grid(pos),1.-mask);
@@ -422,7 +423,8 @@ Fittings IoPlume
 
     func fragment [] -> GLSL none {
         vec3 eye=(ubo.eye.xyz-part)/uv.x;
-        vec3 ray=normalize(pos-ubo.eye.xyz);
+        vec3 view=normalize(pos-ubo.eye.xyz);
+        vec3 ray=view;
         float reach=1.-smoothstep(420.,515.,length(eye)*uv.x);
         reach*=1.-smoothstep(.54,.98,ubo.strike.y);
         if (reach<=.001) discard;
@@ -516,6 +518,8 @@ Fittings IoPlume
             vec3 haze=vec3(.16,.25,.49)*bolt.w*glow.y;
             color+=(core+haze)*cool;
         }
+        vec4 air=surface_fog(ubo.eye.xyz+view*(start*uv.x));
+        color=mix(color,air.rgb*(1.-through),air.a);
         fragColor=vec4(color,1.-through)*reach;
     }
 

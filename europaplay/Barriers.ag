@@ -777,6 +777,35 @@ expect func t_tube_ceiling [] -> bool
                 return false
     return true
 
+expect func t_painted_glass [] -> bool
+    road : test_route[ DESIGN_SLOT ]
+    lane : road.track
+    net : road.canyon
+    sites : swim_sites[ net ]
+    if [ !sites.count ] return false
+    for [ site: SwimSite ] in sites
+        if [ !gallery[ site.lane, site.along ] ] return false
+    for [ span: vec2f ] in lane.windows
+        d : span.x+BAY_Y
+        kit : Barrier [ net: net, lane: lane, side: 1 ]
+        kit.glazing[ d, d+BAY_Y ]
+        glass : kit.tubes
+        if [ kit.panes.indices.count || !glass.indices.count ]
+            return false
+        kit.tube_frame[ d ]
+        centre : kit.point[ 0 - RAIL_X, TUBE_Z ]
+        for [ i: i32 0, i <= TUBE_SLICES, i += 1 ]
+            p : glass.position[ i ]
+            k : i*glass.stride
+            x : p.x - centre.x - glass.vertices[ k+5 ]
+            y : p.y - centre.y - glass.vertices[ k+6 ]
+            z : p.z - centre.z - glass.vertices[ k+7 ]
+            if [ x*x+y*y+z*z > 0.000001 ] return false
+            angle : glass.vertices[ k+4 ]
+            if [ i && angle <= glass.vertices[ k+4 - glass.stride ] ]
+                return false
+    return lane.windows.count > 0
+
 expect func t_rift_tube [] -> bool
     net : Canyon [ rift: true ]
     lane : net.cave

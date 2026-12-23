@@ -97,8 +97,8 @@ expect result == VK_SUCCESS, 'swapchain creation failed'
 
 `silver --test myapp` runs the tests of the module and of everything it
 imports, prints each result and the count passed, and exits 1 if any
-failed. A release build runs the tests first and stops if one fails;
-release binaries contain no test code.
+failed. A release build runs these tests before packaging and stops
+if one fails.
 
 ## build and run
 
@@ -109,16 +109,16 @@ silver myapp              # build myapp and run it
 silver --build myapp      # build only
 silver --test myapp       # run its tests
 silver --release myapp    # test, then package (.deb, .rpm, .app, ...)
+silver --publish myapp    # test, then tag the module's version locally
 ```
 
 silver's own flags go before the module name. Everything after the
 module name is passed to the program.
 
-Use `silver --no-tag --build myapp` to build without Git. Silver
-keeps local product names and writes export registries. It skips
-remote lookups, version tags and submodule updates. Dependencies
-that require Git must already be available locally. Imports and
-live rebuilds inherit the option through `SILVER_NO_TAG=1`.
+Only `--publish` creates a version tag. The named module must export
+a version and have at least one runnable test. When the tests pass,
+Silver creates a local tag such as `myapp-1.2.3` on the current commit.
+It leaves existing tags and imported modules' versions alone.
 
 ## in this repository
 

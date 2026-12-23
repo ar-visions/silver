@@ -40,14 +40,13 @@ class JellySchool
     public skin : PlutoJelly
     public water : vec2f
 
-    func build [ w: Window, lane: RaceLine ]
+    func build [ w: Window, lane: RaceLine, mesh: GltfModel,
+        data: vec vec4f ] -> Buffer
         water = lane.aquarium
-        data : jelly_paths[ lane ]
         paths : Buffer [ vk: w.vk, size: data.count*16,
             u_storage: true, m_host_visible: true,
             m_host_coherent: true ]
         memcpy[ paths.data, data.origin, paths.size ]
-        mesh : jellyfish[]
         expect mesh, 'Could not load models/jellyfish.glb'
         skin = PlutoJelly [ vk: w.vk, name: 'pluto-jelly' ]
         gel : BlendState [ src: VK_BLEND_FACTOR_ONE,
@@ -57,6 +56,7 @@ class JellySchool
         body = Model [ vk: w.vk, w: w, id: mesh, s: skin,
             cull_none: true, blend: gel,
             samplers: map Au[string] [ 'paths': paths ] ]
+        return paths
 
     func swim [ d: f32, seconds: f32, eye: vec4f, view: mat4f,
         lens: mat4f ]

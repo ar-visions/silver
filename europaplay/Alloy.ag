@@ -695,7 +695,7 @@ Fittings Roadside
             }
             fog=0.;
         }
-        c=mix(c,mix(vec3(.29,.35,.36),vec3(.036,.13,.17),
-            ubo.strike.y),fog);
-        fragColor=vec4(c,1.-mask*face*(1.-fog));
+        vec3 haze=mix(vec3(.29,.35,.36),vec3(.036,.13,.17),
+            ubo.strike.y);
+        fragColor=rail_finish(c,pos,mask*face,vec4(haze,fog));
     }

@@ -102,6 +102,52 @@ func tharsis_peak [ rock: IceMesh, part: Landform ]
             if [ i > 0 - deep && j > 0 - wide ]
                 rock.ice_quad[ k - width - 1, k - width, k, k - 1 ]
 
+# Choose the nearest inward face on the upper left wall.
+func mount_lamps [ rock: IceMesh, lane: RaceLine ]
+    lamps : vec vec3f []
+    wall : vec i32 []
+    data : rock.vertices
+    for [ i: i32 0, i < data.count, i += rock.stride ]
+        if [ data[ i+3 ] > 0.99 && data[ i+7 ] < 0 ]
+            wall += i/rock.stride
+    for [ d: f32 15, d < lane.metres, d += 30 ]
+        if [ !lane.rock_cover[ d ] ] continue
+        v : lane.floor_direction[ d ]
+        x : -0.74*arch_width[ lane, d ]
+        z : arch_height[ lane, d, x ]
+        target : across[ lane.point[ d ], v, x, 0 ]
+        target.z = lane.floor_z[ d ]+z
+        pin : i32 -1
+        best : f32 100
+        for [ k: i32 ] in wall
+            i : k*rock.stride
+            dx : data[ i ] - target.x
+            dy : data[ i+1 ] - target.y
+            dz : data[ i+2 ] - target.z
+            dist : dx*dx+dy*dy+dz*dz
+            if [ dist >= best ] continue
+            a : data[ i+5 ]
+            b : data[ i+6 ]
+            c : data[ i+7 ]
+            facing : 0.76*(a*v.y - b*v.x) - 0.65*c
+            if [ facing < 0.84*sqrt[ a*a+b*b+c*c ] ] continue
+            best = dist
+            pin = k
+        if [ pin < 0 ] continue
+        p : rock.position[ pin ]
+        lamps += p
+        lamps += v
+        beam : across[ p, v, 5, 4 ]
+        for [ k: i32 ] in wall
+            i : k*rock.stride
+            dx : data[ i ] - beam.x
+            dy : data[ i+1 ] - beam.y
+            dz : data[ i+2 ] - beam.z
+            dist : dx*dx+dy*dy+dz*dz
+            if [ dist >= 34*34 ] continue
+            mars_cast[ rock, k, sqrt[ dist ], ease_in[ (dz+13)/12 ] ]
+    mars_lamps[ rock, lamps ]
+
 func tharsis_land [ lane: RaceLine ] -> IceMesh
     land : lane.segments.terrain
     rock : IceMesh [ stride: SMOOTH_STRIDE ]
@@ -113,6 +159,7 @@ func tharsis_land [ lane: RaceLine ] -> IceMesh
         land.place[ rock, start ]
     land.carve[ rock, 0, lane, null, 2 ]
     mars_sun[ rock ]
+    mount_lamps[ rock, lane ]
     return rock
 
 expect func t_tharsis [] -> bool

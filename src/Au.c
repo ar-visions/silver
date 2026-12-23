@@ -1568,7 +1568,7 @@ AU_EXPORT lambda lambda_static(Au_t au, callback fn) {
         __FILE__, __LINE__, 0);
     a->au_t = au;
     a->vfn  = fn;
-    header(a)->managed = 0;
+    head(a)->managed = 0;
     // static memory: not a live object for the census
     #ifndef NDEBUG
     __atomic_fetch_sub(&typeid(lambda)->global_count, 1, __ATOMIC_RELAXED);
@@ -6560,7 +6560,7 @@ AU_EXPORT none map_reserve(map m, i32 n) {
                 i         = next;
             }
     free(ol);
-    m->hlist = (struct _item*)nl;
+    m->hlist = nl;
     m->hsize = n;
 }
 

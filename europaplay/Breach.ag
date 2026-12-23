@@ -397,10 +397,14 @@ expect func t_breach_race [] -> bool
                 pace = 160*SPEED_SCALE
             game.braking = game.speed > pace + 2 && !game.airborne
             game.throttle = game.airborne || game.speed < pace
-        flying : game.airborne
+        # A mine can lift the car between ramp jumps.
+        flying : game.launched
         game.advance[ 1.0/120 ]
-        if [ game.airborne && !flying ] jumps += 1
-        if [ !game.airborne && flying ] landings += 1
+        if [ game.launched && !game.airborne ] return false
+        if [ game.launched && !flying ] jumps += 1
+        if [ !game.launched && flying ]
+            if [ game.airborne ] return false
+            landings += 1
         if [ game.airborne ] air += 1
         if [ game.height_m < -300 ] wet += 1
         far = max[ far, abs[ game.offset ] ]
@@ -416,4 +420,7 @@ expect func t_breach_race [] -> bool
     game.select_track[ 2 ]
     game.select_world[ IO ]
     game.select_world[ EUROPA ]
-    return game.road.breach && game.best == record
+    kept : game.road.breach && game.best == record
+    game.select_track[ 0 ]
+    game.breach_best = 0
+    return kept

@@ -1,8 +1,11 @@
 extend europaplay
 
-func moon_map [ w: Window, file: path ] -> Texture
+func moon_image [ file: path ] -> Image
     src : Image [ uri: file ]
-    return Texture [ w: w, vk: w.vk, sampler: src.resize[ 4096, 2048 ],
+    return src.resize[ 4096, 2048 ]
+
+func moon_map [ w: Window, src: Image ] -> Texture
+    return Texture [ w: w, vk: w.vk, sampler: src,
         linear: true, wrap_u: true, mip_levels: 13 ]
 
 RaceLight EarthSky

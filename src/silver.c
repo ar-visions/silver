@@ -1494,6 +1494,17 @@ static void progress_done(silver a) {
     progress_sub_active = false;
 }
 
+static bool runnable_expect(Au_t mem) {
+    if (mem->member_type != AU_MEMBER_FUNC ||
+        mem->access_type != interface_expect ||
+        mem->rtype != typeid(bool)) return false;
+    arg_list(mem, arg) {
+        Au_t type = au_arg_type((Au)arg);
+        if (!type || !type->is_class) return false;
+    }
+    return true;
+}
+
 void silver_parse(silver a) {
     // aim codegen at the device BEFORE any IR exists: PE import/export
     // storage classes are decided as each global is created, not at emit
@@ -1651,23 +1662,18 @@ void silver_parse(silver a) {
             parse_extension(a, ep);
     }
 
-    // --test on a module that declares no tests proves nothing; say so
-    // rather than exiting 0 and reading as a pass
-    if (a->test && !a->is_external) {
+    if ((a->test || a->publish) && !a->is_external) {
         bool any = false;
         members(a->autype, mem) {
-            // a class's own tests count as the module's
-            Au_t scope = (mem->member_type == AU_MEMBER_TYPE && mem->is_class) ? mem : null;
-            if (mem->member_type == AU_MEMBER_FUNC &&
-                mem->access_type == interface_expect &&
-                mem->rtype == typeid(bool)) { any = true; break; }
-            if (scope) members(scope, cm)
-                if (cm->member_type == AU_MEMBER_FUNC &&
-                    cm->access_type == interface_expect &&
-                    cm->rtype == typeid(bool)) any = true;
+            if (runnable_expect(mem)) { any = true; break; }
+            if (mem->member_type == AU_MEMBER_TYPE && mem->is_class)
+                members(mem, cm)
+                    if (runnable_expect(cm)) { any = true; break; }
             if (any) break;
         }
-        validate(any, "--test: module %o declares no expect tests", a->name);
+        validate(any && !a->build_none,
+            "--%s: module %o has no runnable expect tests",
+            a->publish ? "publish" : "test", a->name);
     }
 
 
@@ -1926,16 +1932,17 @@ static path git_project_of(path module_dir) {
 }
 
 static path local_project(path dir) {
-    if (starts_with((string)dir, SILVER "/") &&
-        !starts_with((string)dir, SILVER "/checkout/"))
-        return path(SILVER);
-    return parent_dir(dir);
+    if (!dir || !starts_with((string)dir, SILVER "/")) return null;
+    if (starts_with((string)dir, SILVER "/checkout/"))
+        return parent_dir(dir);
+    return path(SILVER);
 }
 
 // a module's project: its repository, else the folder its own sits in
-static path project_of(silver a, path module_file) {
+static path project_of(path module_file) {
     path md = parent_dir(module_file);
-    if (a->no_tag && md) return local_project(md);
+    path local = local_project(md);
+    if (local) return local;
     path gp = md ? git_project_of(md) : null;
     return gp ? gp : (md ? parent_dir(md) : null);
 }
@@ -1944,7 +1951,6 @@ static void exporter(silver a) {
     if (a->is_external || !len(a->exports))
         return;
 
-    // Write registries before optional Git tags.
     pairs(a->exports, i) {
         exports exp = (exports)i->value;
         if (!exp->version && !exp->areas)
@@ -1982,34 +1988,7 @@ static void exporter(silver a) {
             }
         save(efile, (Au)body, null);
     }
-
-    // Tag exports after registries are installed.
-    if (a->no_tag) return;
-    pairs(a->exports, i) {
-        exports exp         = (exports)i->value;
-
-        if (!exp->module_file || !exp->project_path || !exp->version)
-            continue;
-        if (!dir_exists("%o/.git", exp->project_path))
-            continue;
-        // a repository with no commit yet has nothing to tag
-        string head = command_run((command)f(string,
-            "git -C %o rev-parse --verify -q HEAD", exp->project_path), false);
-        if (!head || !head->count)
-            continue;
-        string mod_file = cast(string, exp->module_file);
-        string rel_mod = mid(mod_file, exp->project_path->count + 1, len(exp->project_path) - exp->project_path->count);
-        string  tag         = f(string, "%o-%o", i->key, exp->version);
-        string  cmd         = f(string, "git rev-parse %o:%o 2>/dev/null", tag, rel_mod);
-        string  rev_parse   = command_run((command)cmd, false);
-        string  hash_cmd    = f(string, "git hash-object %o", exp->module_file);
-        string  hash        = command_run((command)hash_cmd, false);
-
-        if (compare(hash, rev_parse) != 0)
-            vexec(false, "git-tag", "git -C %o tag -f %o", exp->project_path, tag);
-    }
 }
-
 
 void llvm_reinit(silver);
 aether aether_clone(aether, int);
@@ -2649,7 +2628,7 @@ static int silver_spawn_product(silver a, path bin, bool lib, path cwd,
         int   sp  = posix_spawn(&pid, argv[0], &fa, NULL, argv, environ);
         posix_spawn_file_actions_destroy(&fa);
         verify(sp == 0, "%s: cannot spawn %o: %s", env, bin, strerror(sp));
-        waitpid(pid, &st, 0);
+        verify(waitpid(pid, &st, 0) == pid, "%s: wait failed", env);
     }
     unsetenv(env);
     if (env_force) unsetenv(env_force);
@@ -2658,6 +2637,7 @@ static int silver_spawn_product(silver a, path bin, bool lib, path cwd,
     unsetenv("SILVER_LATE_DEFER");
 #else
     pid_t pid = fork();
+    verify(pid >= 0, "%s: cannot start %o", env, bin);
     if (pid == 0) {
         auto_forget();
         setenv(env, "1", 1);
@@ -2702,14 +2682,14 @@ static int silver_spawn_product(silver a, path bin, bool lib, path cwd,
             void (*late)(void) = h ? (void(*)(void))dlsym(h, entry->chars) : null;
             if (late) late();
             if (pre) unlink(load->chars);
-            _exit(h ? 0 : 1);
+            _exit(late ? 0 : 1);
         }
         char* argv[2] = { bin->chars, NULL };
         execvp(argv[0], argv);
         _exit(1);
     }
     int st = 0;
-    waitpid(pid, &st, 0);
+    verify(waitpid(pid, &st, 0) == pid, "%s: wait failed", env);
 #endif
     return st;
 }
@@ -3403,9 +3383,9 @@ static void silver_package(silver a) {
     silver_icon_set(a, icons);
     silver_desktop_entry(a, apps, f(path, "/usr/bin/%o", name));
 
-    string who_n = a->no_tag ? string("") :
+    string who_n =
         trim(command_run((command)string("git config user.name"), false));
-    string who_e = a->no_tag ? string("") :
+    string who_e =
         trim(command_run((command)string("git config user.email"), false));
     string who   = f(string, "%o <%o>", len(who_n) ? who_n : string("silver"),
                                         len(who_e) ? who_e : string("silver@localhost"));
@@ -3480,23 +3460,32 @@ static void silver_run_exports(silver a) {
         "export funcs failed for %o", a->name);
 }
 
-// --release gate: every expect test in the product and its silver imports
-// must pass before it ships. imports run theirs from their global ctors,
-// so one launch under SILVER_EXPECT covers the whole tree
+// One test run covers the product and its imports.
 static void silver_run_tests(silver a) {
-    if (a->error || a->is_external || !a->release || a->test) return;
+    if (a->error || a->is_external) return;
+    if (!a->publish && (!a->release || a->test)) return;
+    symbol action = a->publish ? "publish" : "release";
     path bin = a->live_binary ? a->live_binary : a->product;
-    if (!bin || !file_exists("%o", bin)) return;
+    if (!bin || !file_exists("%o", bin))
+        fault("%s: no test product for %o", action, a->name);
     // a cached build never learns is_library: the product's ext says it
     string ex  = ext(bin);
     bool   lib = eq(ex, "dylib") || eq(ex, "so") || eq(ex, "dll");
     path share = f(path, "%o/share/%o", a->install,
         silver_install_name(a));
     make_dir(share);
-    print("[%o] release: running expect tests in %o", a->name, bin);
+    print("[%o] %s: running expect tests in %o", a->name, action, bin);
     int st = silver_spawn_product(a, bin, lib, share, "SILVER_EXPECT", null);
-    verify(WIFEXITED(st) && WEXITSTATUS(st) == 0,
-        "release: expect tests failed for %o", a->name);
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0)
+        fault("%s: expect tests failed for %o", action, a->name);
+    if (!a->publish) return;
+    if (!a->exported_version || !len(a->exported_version))
+        fault("--publish: module %o must export a version", a->name);
+    string tag = f(string, "%o-%o", a->name, a->exported_version);
+    command cmd = f(command, "git -C %o tag %o", a->project_path, tag);
+    if (command_exec(cmd, false) != 0)
+        fault("--publish: could not create tag %o", tag);
+    print("[%o] created tag %o", a->name, tag);
 }
 
 // the ABI of what silver emits: bump it when object layouts, method
@@ -3706,9 +3695,7 @@ static void abi_write(path install, path product) {
 }
 
 AU_EXPORT void silver_init(silver a) {
-    // Imports and live rebuilds inherit the launch option.
-    if (a->no_tag) setenv("SILVER_NO_TAG", "1", 1);
-    else a->no_tag = getenv("SILVER_NO_TAG") != NULL;
+    if (a->publish) a->build = true;
     au_print_prelude     = progress_clear_line;
     au_print_after       = progress_render;
     aether_error_prelude = progress_clear_line;   // an error never prints on the tail of the progress line
@@ -4106,8 +4093,7 @@ AU_EXPORT void silver_init(silver a) {
         }
     }
 
-    if (a->no_tag) {
-        a->project_path = local_project(a->module_path);
+    if ((a->project_path = local_project(a->module_path))) {
         if (eq(a->project_path, SILVER)) {
             a->git_owner = hold(string("ar-visions"));
             a->git_project = hold(string("silver"));
@@ -4364,9 +4350,10 @@ AU_EXPORT void silver_init(silver a) {
             update_product = true;
         }
     }
-    // --release --test builds are measurement artifacts: always rebuilt,
-    // never cached — the shipping release product must stay expect-free
-    if (a->release && a->test) {
+    if (a->publish) {
+        if (!update_product) why = string("--publish reads the version and tests");
+        update_product = true;
+    } else if (a->release && a->test) {
         if (!update_product) why = string("--release --test is never cached");
         update_product = true;
     }
@@ -10504,9 +10491,6 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
                      winc, a->install, winc, cenv);
 #endif
 
-    if (!a->no_tag)
-        validate(command_exists("git"), "git required for import feature");
-
     // serialize this dependency across concurrent silver builds. two processes both
     // entering checkout() for the same dep race on remove_dir(build_f)+cmake — one
     // wipes the build folder the other is mid-build in (missing .o.d, the spurious
@@ -10553,8 +10537,8 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
             project_f = src_path;
         } else {
             path diff_f = f(path, "%o/%o.diff", a->module_path, name);
-            validate(!a->no_tag || (is_archive && !file_exists("%o", diff_f)),
-                "--no-tag requires the prepared dependency at %o", project_f);
+            if (!is_archive || file_exists("%o", diff_f))
+                validate(command_exists("git"), "git required for %o", name);
             if (is_archive) {
                 cstr   sl   = strrchr(us, '/');
                 path   idir = f(path, "%o/imports", install);
@@ -10611,14 +10595,14 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
 
             // submodules before the diff and overlay: an overlay file
             // inside one (tls's tf-psa-crypto) blocks its clone
-            if (!a->no_tag && dir_exists("%o/.git", project_f))
+            if (dir_exists("%o/.git", project_f))
                 checkout_verify(a, label, "submodule", "submodule",
                     f(command,
                       "git -C %o submodule update --init --recursive --depth 1 --progress",
                       project_f));
 
             // apply module-path diff if one exists (e.g. vulkan/MoltenVK.diff)
-            if (!a->no_tag && file_exists("%o", diff_f))
+            if (file_exists("%o", diff_f))
                 checkout_verify(a, label, "patch", "patch",
                     f(command, "git -C %o apply %o", project_f, diff_f));
         }
@@ -10787,8 +10771,7 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
     // a clone stops at the top repo, so a dep that builds from its submodules
     // (mbedtls -> framework) configures against empty dirs. done here, not at
     // clone, so a checkout left incomplete by an earlier run repairs itself
-    if (!a->no_tag && (dir_exists("%o/.git", project_f) ||
-                       file_exists("%o/.git", project_f)))
+    if (dir_exists("%o/.git", project_f) || file_exists("%o/.git", project_f))
         checkout_verify(a, label, "submodule", "submodule",
             f(command,
               "git -C %o submodule update --init --recursive --depth 1 --progress",
@@ -11604,7 +11587,9 @@ none silver_build_product(silver a) {
             concat(fw_flags, f(string, "-framework %o", (string)fw_i->key));
         }
     }
+#ifndef __linux__
     if (a->is_library) unlink(a->product->chars);
+#endif
 
     // windows: no rpath — a dll resolves by exe dir + PATH. link.rsp is the
     // system-lib set bootstrap wrote; mingw needs no crt named by hand
@@ -11637,6 +11622,9 @@ none silver_build_product(silver a) {
         (i32)getpid(), stem(a->product));
     make_dir(link_dir);
     path link_out = f(path, "%o/%o", link_dir, path_filename(a->product));
+#elif defined(__linux__)
+    // Live hosts must see a complete product while linking.
+    path link_out = f(path, "%o.new%i", a->product, (i32)getpid());
 #else
     path link_out = a->product;
 #endif
@@ -11669,7 +11657,7 @@ none silver_build_product(silver a) {
 #endif
     string late_o = late_object(a, a->base_install ? a->base_install : install);
     if (len(late_o)) libs = f(string, "%o %o", libs, late_o);
-    build_status(a, "[%o] linking %o", a->name, path_filename(link_out));
+    build_status(a, "[%o] linking %o", a->name, path_filename(a->product));
     // obj_path carries the build tag: a debug link takes its own main object
     verify(exec(a->verbose, "%o/bin/%s %s %s %s %o %s %o%o %o -o %o -L%o/lib -L%o %o %o %o %o %s",
         a->base_install ? a->base_install : install, linker, shared_n->chars, a->debug ? "-g" : "",
@@ -11711,12 +11699,21 @@ none silver_build_product(silver a) {
         if (file_exists("%o", ex_tmp)) unlink(ex_tmp->chars);
     }
     rmdir(link_dir->chars);
+#elif defined(__linux__)
+    verify(rename(link_out->chars, a->product->chars) == 0,
+        "could not replace %o: %s", a->product, strerror(errno));
 #endif
-    
-    unlink(a->product_link->chars);
 
+#ifdef __linux__
+    path next = f(path, "%o.new%i", a->product_link, (i32)getpid());
+    verify(create_symlink(a->product, next) &&
+        rename(next->chars, a->product_link->chars) == 0,
+        "could not replace %o: %s", a->product_link, strerror(errno));
+#else
+    unlink(a->product_link->chars);
     verify(create_symlink(a->product, a->product_link),
         "could not create product symlink from %o -> %o", a->product_link, a->product);
+#endif
     abi_write(a->install, a->product_link);
     deps_write(a);
     link_import_lib(a);
@@ -12828,8 +12825,7 @@ enode parse_export(silver a) {
     a->exported_version = hold(read_compacted(a));
     verify(len(a->exported_version), "expected version");
 
-    // register with the main silver instance (og) so tags are collected in one place
-    // find-or-create: an earlier area export must not be clobbered here
+    // Keep any areas the module already exported.
     silver og = a->is_external ? a->is_external : a;
     exports exp = (exports)get(og->exports, (Au)string(a->name->chars));
     if (!exp) {
@@ -12839,10 +12835,6 @@ enode parse_export(silver a) {
         set(og->exports, (Au)string(a->name->chars), (Au)exp);
     }
     exp->version = hold(a->exported_version);
-
-    // a hash can be made of the entire module-dir,
-    // not so efficient to compute back from git data
-    // encompassing all resources in folder is not what we want, though -- nor would we track artifacts
 
     verify(a->project_path, "expected silver invocation into main project module");
     return e_noop(a, null);
@@ -13643,7 +13635,7 @@ enode parse_import(silver a) {
     if (!is_codegen && (import_Au || mod || lib_path)) {
         // its tests run as it loads: from its own project's folder
         path   own = (module_source && eq(ext(module_source), "ag")) ?
-            project_of(a, absolute(module_source)) : null;
+            project_of(absolute(module_source)) : null;
         string was = getenv("SILVER_STARTUP") ?
             string(getenv("SILVER_STARTUP")) : null;
         if (own) setenv("SILVER_STARTUP", own->chars, 1);
@@ -16600,18 +16592,13 @@ int main(int argc, cstrs argv) {
         if (!h) fprintf(stderr, "cannot load %s: %s\n", argv[2], dlerror());
         void (*late)(void) = h ? (void(*)(void))dlsym(h, argv[3]) : null;
         if (late) late();
-        _exit(h ? 0 : 1);
+        _exit(late ? 0 : 1);
     }
 #endif
     // silver [flags] module [app-args]: the app's flags are its own
     au_argv_launcher(true);
-    // Keep the app's arguments in their original spelling.
     au_main_args(argc, argv);
-    cstrs flags = calloc(argc + 1, sizeof(*flags));
-    for (int i = 0; i < argc; i++)
-        flags[i] = !strcmp(argv[i], "--no-tag") ? "--no_tag" : argv[i];
-    silver a = silver(flags);
-    free(flags);
+    silver a = silver(argv);
     if (a && !a->error) silver_trust_mark(a);
     silver_build_end((a && a->error) ? 1 : 0);
     // a successful live build execvp's the host and never returns here; if we DID

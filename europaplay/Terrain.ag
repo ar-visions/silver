@@ -57,8 +57,8 @@ func foothill [ x: f32, y: f32, height: f32, span: f32 ] -> f32
     ridge : land_noise[ x/141, y/117 ]
     vein : land_noise[ y/47, x/63 ]
     grit : land_noise[ x/17, y/15 ]
-    spread : 0.31+0.23*ridge+0.14*vein+0.049*grit
-    width : clamp[ span*spread, 24, 174 ]
+    spread : 0.43+0.46*ridge+0.25*vein+0.088*grit
+    width : clamp[ span*spread, 32, 254 ]
     return ease_in[ (height+5)/width ]
 
 func arch_width [ lane: RaceLine, d: f32 ] -> f32
@@ -397,7 +397,17 @@ func check_terrain [ road: Course, target: f32 ] -> bool
             stride: 8 ] ]
         field.carve[]
         road.ice = field.ice
-    el [ lane.mars ] mars_scenery[ lane ]
+    el [ lane.mars ]
+        rock : mars_scenery[ lane ]
+        if [ lane.tharsis ]
+            lenses : i32 0
+            lit : i32 0
+            data : rock.vertices
+            for [ i: i32 0, i < data.count, i += rock.stride ]
+                if [ data[ i+3 ] < 0 && data[ i+4 ] == 1 ]
+                    lenses += 1
+                if [ data[ i+3 ] > 1 ] lit += 1
+            if [ !lenses || !lit ] return false
     el pluto_mesh[ road ]
     n : land.pins.count
     log '{editor.name} test has {n} movable objects and {land.covered*2} m of newly covered road.'

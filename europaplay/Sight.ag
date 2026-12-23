@@ -16,7 +16,23 @@ class Sight
     public spans : vec i32
     public normal : Model
     public mirror : Model
+    public far_m : f32 [ FAR_M ]
     mutable gridded : bool
+
+    # Moved hills may extend past the plain on X or Y.
+    func terrain [ mesh: IceMesh ]
+        data : mesh.vertices
+        west : data[ 0 ]
+        east : west
+        south : data[ 1 ]
+        north : south
+        for [ i: i32 0, i < data.count, i += mesh.stride ]
+            west = min[ west, data[ i ] ]
+            east = max[ east, data[ i ] ]
+            south = min[ south, data[ i+1 ] ]
+            north = max[ north, data[ i+1 ] ]
+        group[ mesh, vec4f [ west, south, 1/(east - west+TILE_M),
+            1/(north - south+TILE_M) ] ]
 
     # Opaque quads can be reordered before the upload.
     func group [ mesh: IceMesh, grid: vec4f ]
@@ -88,7 +104,7 @@ class Sight
     func inside [ tile: IceTile, view: mat4f, lens: mat4f ] -> bool
         p : view.mul_v4[ tile.centre ]
         r : tile.radius
-        if [ p.z > r || p.z < -FAR_M - r ] return false
+        if [ p.z > r || p.z < 0 - far_m - r ] return false
         if [ (abs[ p.x ] - r)*lens.m[ 0 ] > r - p.z ] return false
         return (abs[ p.y ] - r)*abs[ lens.m[ 5 ] ] <= r - p.z
 

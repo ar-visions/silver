@@ -1,0 +1,237 @@
+extend europaplay
+
+class TrackMesh
+    public source : IceMesh
+    public sight : Sight []
+    public model : GltfModel
+
+func pack_track [ mesh: IceMesh, name: string, grid: IceField,
+    along: bool ] -> TrackMesh
+    part : TrackMesh [ source: mesh ]
+    # Grouping reorders indices before the model copy.
+    if [ grid ] part.sight.group[ mesh, grid.grid ]
+    el [ along ] part.sight.along[ mesh ]
+    part.model = mesh.model[ name ]
+    return part
+
+class TrackLoad
+    public slot : i32
+    public road : Course
+    public title : string
+    public trial : bool
+    public copies : bool
+    public need_earth : bool
+    public need_belts : bool
+    intern glacier : Glacier
+    public field : IceField
+    public lamps : TrackLamps
+    public banks : TrackMesh
+    public metal : TrackMesh
+    public land : TrackMesh
+    public floor : TrackMesh
+    public cave : TrackMesh
+    public beams : TrackMesh
+    public window : Sight
+    public tubes : GltfModel
+    public panes : GltfModel
+    public terrain : GltfModel
+    public hills : Sight
+    public mariner : MarinerKit
+    public parts : vec GltfModel
+    public street : GltfModel
+    public cliff : Image
+    public stone : Image
+    public walls : Image
+    public talus : Image
+    public earth : Image
+    public clouds : Image
+    public cities : Image
+    public belts : Image
+    public dust : Image
+    public vault : GltfModel
+    public mouth : GltfModel
+    public jelly : GltfModel
+    public animal : GltfModel
+    public paths : vec vec4f
+    public frames : vec vec4f
+    public ring : GltfModel
+    public hops : GltfModel
+    public vents : GltfModel
+    public signs : GltfModel
+    public domes : GltfModel
+    public spray : GltfModel
+    public blast : GltfModel
+    public error : string
+    intern gate : mutex []
+    intern cancelled : bool
+    intern done : bool
+
+    func cancel []
+        gate.lock[]
+        cancelled = true
+        gate.unlock[]
+
+    func stale [] -> bool
+        gate.lock[]
+        value : cancelled
+        gate.unlock[]
+        return value
+
+    func finished [] -> bool
+        gate.lock[]
+        value : done
+        gate.unlock[]
+        return value
+
+    func open [ lower: bool ]
+        if [ !road ]
+            road = Course [ classic: getenv[ "EUROPA_CLASSIC" ] != null,
+                rift: slot == 1, breach: slot == 2, io: slot == 3,
+                orbit: slot == 4, moon: slot == 5, hopper: slot == 6,
+                mars: slot == 7, pluto: slot == 8, tharsis: slot == 9,
+                design: (slot == DESIGN_SLOT) ? DESIGN_TITLE : null ]
+        road.choose[ lower ]
+        lane : road.layout[]
+        if [ !lane || !lane.segments ] return
+        editor : lane.segments
+        editor.use_test[ trial ]
+        if [ !valid_title[ title ] ] title = null
+        editor.select_copy[ title ]
+        editor.open[ lane ]
+        copies = title || editor.next_copy[]
+
+    func prepare_land []
+        lane : road.track
+        kit : glacier.parts
+        if [ road.mariner[] ]
+            walls = mars_map[ 'walls' ]
+            talus = mars_map[ 'talus' ]
+            rock : IceMesh null
+            if [ road.pluto ] rock = pluto_mesh[ road ]
+            el rock = mars_mesh[ lane, walls ]
+            if [ stale[] ] return
+            if [ lane.cave_relief ]
+                far : (road.pluto) ? PLUTO_FAR : MARS_FAR
+                hills = Sight [ far_m: far ]
+                hills.terrain[ rock ]
+            terrain = rock.model[ 'chasma' ]
+            mariner = MarinerKit [ lane: lane, lamps: kit.bulbs ]
+            mariner.build[]
+            parts = vec GltfModel []
+            for [ i: i32 0, i < mariner.parts.count, i += 1 ]
+                if [ stale[] ] return
+                name : part_name[ i ]
+                part : mariner.parts[ i ]
+                parts += part.mesh.model[ 'mariner-{name}' ]
+            if [ road.pluto ]
+                pluto_windows[ kit, lane ]
+                vault = pluto_vault[ lane ].model[ 'ice-vault' ]
+                mouth = pluto_mouth[ lane ]
+                jelly = jellyfish[]
+                paths = jelly_paths[ lane ]
+        el [ road.ocean[] ]
+            ice : rift_ice[ lane, glacier.mounts ]
+            land = pack_track[ ice, 'rift', null, true ]
+            if [ road.rift ]
+                rift_fold[ glacier.mounts ]
+                rift_fold[ glacier.rails ]
+                rift_fold[ kit.metal ]
+                rift_fold[ kit.tubes ]
+        el [ road.moon ]
+            terrain = moon_terrain[ lane ].model[ 'highlands' ]
+            dust = Image [ uri: path 'textures/regolith.png' ]
+        el [ road.orbit ]
+            frames = ring_frames[ lane, kit.bulbs ]
+            ring = orbit_ring[].model[ 'orbit-ring' ]
+        el
+            field = IceField [ net: road.canyon,
+                mesh: IceMesh [ stride: 8 ] ]
+            field.carve[]
+            road.ice = field.ice
+            if [ stale[] ] return
+            stone = ice_relief[ false ]
+            spray = crystals[]
+            if [ road.io ]
+                vents = io_boxes[ lane.segments.terrain ]
+                vault = io_vault[ lane ]
+        if [ !road.orbit && !stale[] ] cliff = ice_relief[ true ]
+
+    func pack []
+        kit : glacier.parts
+        along : !road.moon && !road.mariner[]
+        grid : IceField null
+        if [ field ]
+            if [ road.canyon.coil ] grid = field
+            land = pack_track[ field.mesh, 'cliffs', grid, false ]
+            floor = pack_track[ field.floor_ice, 'floor', grid, false ]
+            if [ field.vault ]
+                cave = pack_track[ field.vault, 'coil-cave', field,
+                    false ]
+        if [ stale[] ] return
+        banks = pack_track[ glacier.mounts, 'banks', grid,
+            along && !field ]
+        beams = pack_track[ glacier.rails, 'plasma', null, along ]
+        if [ !kit ] return
+        lamps = kit.bulbs
+        metal = pack_track[ kit.metal, 'frames', field, along ]
+        if [ road.ocean[] ]
+            window = Sight []
+            window.along[ kit.tubes ]
+        if [ road.ocean[] || road.pluto
+            || (field && kit.tubes.indices.count) ]
+            tubes = kit.tubes.model[ 'glass' ]
+        if [ road.moon || (field && kit.panes.indices.count) ]
+            panes = kit.panes.model[ 'glass' ]
+
+    func prepare []
+        net : road.canyon
+        if [ net ]
+            glacier = Glacier [ net: net, items: road.items ]
+            glacier.surface[]
+            if [ stale[] ] return
+            prepare_land[]
+            if [ stale[] ] return
+            pack[]
+            if [ stale[] ] return
+            if [ road.ocean[]
+                || (field && !road.io && (tubes || panes)) ]
+                animal = creature[]
+                if [ !animal ]
+                    throw 'Could not load models/leviathan.glb'
+            if [ road.pluto && !jelly ]
+                throw 'Could not load models/jellyfish.glb'
+            if [ (road.io || road.hopper || road.mariner[])
+                && (net.cave.hops || net.cave.shortcuts) ]
+                hops = hop_mesh[ net.cave ]
+            if [ road.items ]
+                if [ !road.orbit && !road.moon && !road.mariner[] ]
+                    domes = pickup_mesh[ road.items ]
+                signs = item_mesh[ road.items ]
+            blast = blast_mesh[ road.io ]
+        el
+            street = GltfModel.open[ race_file[ 'road.glb' ] ]
+            if [ !street ] throw 'Run europatrack/play first'
+        if [ stale[] ] return
+        if [ road.moon && need_earth ]
+            earth = moon_image[ path 'textures/earth.png' ]
+            clouds = moon_image[ path 'textures/clouds.png' ]
+            cities = moon_image[ path 'textures/cities.png' ]
+        el [ need_belts && !road.moon && !road.mariner[]
+            && !road.orbit ]
+            file : path 'textures/jupiter.png'
+            expect file.exists[], 'Run silver --export scenes for Jupiter'
+            belts = Image [ uri: file ]
+
+    func run []
+        try
+            open[ true ]
+            road.update_route[]
+            if [ !stale[] ] prepare[]
+        catch [ message: string ]
+            error = message
+        gate.lock[]
+        done = true
+        gate.unlock[]
+
+func prepare_track [ arg: object :: job: TrackLoad ]
+    job.run[]

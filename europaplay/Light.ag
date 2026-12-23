@@ -411,8 +411,15 @@ ModelViewProject RaceLight
         return haze+vec3(1.,.65,.41)*glow;
     }
 
-    func ice_air [ v: vec3f ] -> FragGLSL vec3f {
-        return vec3(.285,.38,.525)+sunset(v,0.);
+    func sky_haze [ v: vec3f ] -> FragGLSL vec4f {
+        float h=.5*(v.z+sqrt(v.z*v.z+.00036));
+        if (ubo.strike.z==.5) {
+            vec3 c=vec3(.69,.134,.029)+vec3(.39,.15,.02)*exp(-h*9.);
+            c+=vec3(.27,.32,.091)*exp(-h*46.);
+            return vec4(c,exp(-h*6.2));
+        }
+        vec3 c=vec3(.23,.15,.49)+vec3(.34,.16,.398)*exp(-h*19.);
+        return vec4(c,exp(-h*10.));
     }
 
     func paper [] -> FragGLSL float {
@@ -459,6 +466,38 @@ ModelViewProject RaceLight
         return n*1.4;
     }
 
+    func surface_fog [ p: vec3f ] -> FragGLSL vec4f {
+        vec3 ray=p-ubo.eye.xyz;
+        float d=length(ray);
+        if (d<=24.) return vec4(0.);
+        vec3 v=ray/d;
+        vec4 sky=sky_haze(v);
+        bool io=ubo.strike.z==.5;
+        vec3 air=sky.rgb*(io ? sky.a : .6+.4*sky.a);
+        air+=.46*sunset(v,0.);
+        float depth=d-24.;
+        float fade=smoothstep(422.,520.,d);
+        if (io) {
+            air*=.71+.29*fade;
+            depth*=.0013+.00145*exp(-.065*max(0.,p.z));
+        } else {
+            vec3 mid=mix(ubo.eye.xyz,p,.73);
+            float bank=0.;
+            if (mid.z<27.) {
+                vec3 q=mid/vec3(46.,32.,12.);
+                q.x+=ubo.time*.034;
+                float roll=dust_noise(vec4(q,ubo.time*.047));
+                float curl=noise(q.xy*3.1+q.z*.49)-.5;
+                float top=min(18.,8.+11.*roll+5.*curl);
+                bank=1.-smoothstep(top-9.,top+9.,mid.z);
+                bank*=smoothstep(-.53,.32,roll+.36*curl);
+            }
+            depth*=.0024+.0058*bank;
+            air+=vec3(.14,.057,.138)*bank*(1.-fade);
+        }
+        return vec4(air,mix(1.-exp(-depth),1.,fade));
+    }
+
     func mars_fog [ p: vec3f, roof: float ] -> FragGLSL vec4f {
         vec3 ray=p-ubo.eye.xyz;
         float d=length(ray);
@@ -501,6 +540,16 @@ ModelViewProject RaceLight
     }
 
     # The track stores the inverse glow mask in alpha.
+    func rail_finish [ c: vec3f, p: vec3f, mask: float, fog: vec4f ]
+        -> FragGLSL vec4f {
+        vec4 air=fog;
+        float world=ubo.strike.z;
+        if (ubo.land_drag.w==0. && ubo.strike.y<1. &&
+            (world==.5 || world==1. || world==2.))
+            air=mix(surface_fog(p),fog,ubo.strike.y);
+        return vec4(mix(c,air.rgb,air.a),1.-mask*(1.-air.a));
+    }
+
     func track_finish [ c: vec3f, p: vec3f, mask: float, fog: float ]
         -> FragGLSL vec4f {
         vec3 haze=mix(vec3(.29,.35,.36),vec3(.035,.12,.15),
@@ -508,7 +557,7 @@ ModelViewProject RaceLight
         vec4 air=vec4(haze,ubo.land_drag.w>0. ? 0. : fog);
         if (ubo.strike.z==1.5 || ubo.strike.z==1.375)
             air=mars_fog(p,ubo.strike.y);
-        return vec4(mix(c,air.rgb,air.a),1.-mask*(1.-air.a));
+        return rail_finish(c,p,mask,air);
     }
 
     # Each transparent sheet adds only its share of fog.
@@ -536,15 +585,7 @@ RaceLight EuropaSky
     }
 
     # The map's storm centre is at X 3486 px, Y 1282 px.
-    func planet [ disk: vec2f ] -> FragGLSL vec3f {
-        vec3 n=vec3(disk,sqrt(max(0.,1.-dot(disk,disk))));
-        vec3 globe=n;
-        globe.xy=mat2(.985,-.174,.174,.985)*globe.xy;
-        globe.y*=1.35;
-        globe.yz=mat2(.755,.656,-.656,.755)*globe.yz;
-        float lon=atan(globe.x,globe.z);
-        float lat=atan(globe.y,length(globe.xz));
-        vec2 uv=vec2(.927+.159155*lon,.5-.31831*lat);
+    func cloud_bands [ uv: vec2f ] -> FragGLSL vec3f {
         vec2 dx=dFdx(uv),dy=dFdy(uv);
         vec3 gas=textureGrad(belts,uv,dx-round(dx),dy-round(dy)).rgb;
         float local=gas.g-textureLod(belts,uv,3.).g;
@@ -555,7 +596,30 @@ RaceLight EuropaSky
         vec3 albedo=mix(milk,clay,ochre);
         float storm=length((uv-vec2(.851,.626))*vec2(42.,32.));
         vec3 red=mix(vec3(.62,.15,.094),vec3(1.,.54,.26),pearl);
-        albedo=mix(albedo,red,1.-smoothstep(.23,1.1,storm));
+        return mix(albedo,red,1.-smoothstep(.23,1.1,storm));
+    }
+
+    func planet [ disk: vec2f ] -> FragGLSL vec3f {
+        vec3 n=vec3(disk,sqrt(max(0.,1.-dot(disk,disk))));
+        vec3 globe=n;
+        globe.xy=mat2(.985,-.174,.174,.985)*globe.xy;
+        globe.y*=1.35;
+        globe.yz=mat2(.755,.656,-.656,.755)*globe.yz;
+        float lon=atan(globe.x,globe.z);
+        float lat=atan(globe.y,length(globe.xz));
+        vec2 uv=vec2(.927+.159155*lon,.5-.31831*lat);
+        vec3 albedo;
+        if (ubo.strike.z==.5) {
+            // Jupiter's slow wind cycle lasts 170.67 s.
+            float y=uv.y-.5;
+            float jet=.55*exp(-y*y/.01);
+            float wind=jet+.25*cos(y*56.55)*exp(-1.6*abs(y));
+            vec2 phase=fract(ubo.time*(3.75/640.)+vec2(0.,.5));
+            vec2 shift=.16*wind*(phase-.5);
+            vec3 a=cloud_bands(uv+vec2(shift.x,0.));
+            vec3 b=cloud_bands(uv+vec2(shift.y,0.));
+            albedo=mix(a,b,abs(2.*phase.x-1.));
+        } else albedo=cloud_bands(uv);
         float light=dot(n,vec3(-.95,.31,-.08));
         float day=smoothstep(-.5,1.12,light);
         vec3 shade=vec3(.043,.063,.099);
@@ -584,8 +648,7 @@ RaceLight EuropaSky
                 c=mix(c,planet(disk),1.-smoothstep(1.-width,
                     1.+width,r));
         }
-        vec3 fog=io ? vec3(.63,.31,.14) : vec3(.36,.38,.49);
-        return mix(c,fog,.66*low);
+        return c;
     }
 
     func fragment [] -> GLSL none {
@@ -601,6 +664,8 @@ RaceLight EuropaSky
         if (sea) axis=vec3(1.,.174,.245);
         if (ubo.strike.z>2.1) axis=vec3(.032,1.,1.03);
         vec3 c=evening(v,normalize(axis),sunset(v,1.));
+        vec4 haze=sky_haze(v);
+        c=mix(c,haze.rgb,haze.a);
         if (!sea) {
             fragColor=vec4(c+.3*paper(),1.);
             return;

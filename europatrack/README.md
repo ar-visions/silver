@@ -62,7 +62,7 @@ To regenerate the three maps in `europaplay/textures`, run
 
 ```sh
 python3 europatrack/mars_relief.py
-silver --no-tag --build europaplay
+silver --build europaplay
 ```
 
 | Map | Metres per pixel | Surface |

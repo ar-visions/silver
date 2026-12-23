@@ -598,21 +598,13 @@ struct Cut {
     const float *data;
     const Word *ids;
     int size, stride;
-    float relief;
     unordered_map<uint64_t, Cell> cells;
     vector<Station> road;
     vector<float> extra;
     vector<Word> faces;
 
-    Cut(const float *v, const Word *ix, int n, int width, float lift)
-        : data(v), ids(ix), size(n), stride(width), relief(lift) {}
-
-    float lift(float x, float y) const {
-        return relief ? relief*cave_lift(x,y) : 0.f;
-    }
-
-    // Overlap the rough roof by one more two-metre row.
-    float overlap() const { return min(2.f, relief*.2f); }
+    Cut(const float *v, const Word *ix, int n, int width)
+        : data(v), ids(ix), size(n), stride(width) {}
 
     const float *point(Word i) const { return &data[i * stride]; }
 
@@ -631,13 +623,12 @@ struct Cut {
         auto it = cells.find(key(block(p[0]), block(p[1])));
         float result = 1000;
         if (it == cells.end()) return result;
-        float extraZ = lift(p[0],p[1]);
         for (int i : it->second.rows) {
             auto &s = road[i];
             float x = p[0]-s.x, y = p[1]-s.y, z = p[2]-s.z;
             float along = x*s.dx+y*s.dy;
             if (abs(along) > 5) continue;
-            float rise = max(0.f, z-5)/(abs(s.top)+extraZ-5+1.25f);
+            float rise = max(0.f, z-5)/(abs(s.top)-5+1.25f);
             float radius = s.width+1.1f;
             float side = (x*x+y*y)/(radius*radius);
             float wall = (side+rise*rise-1)*radius*.5f;
@@ -716,7 +707,7 @@ struct Cut {
         if (!s || s->top < 0) return p;
         float side = (p[0]-s->x)*s->dy-(p[1]-s->y)*s->dx;
         float rise = max(0.f, p[2]-s->z-5);
-        float scale = (1.25f+.5f*overlap()) / max(1.f,hypotf(side,rise));
+        float scale = 1.25f / max(1.f,hypotf(side,rise));
         if (p[2] < s->z-s->depth+1 && abs(side) < s->width-2) {
             p[2] += .55f;
         } else {
@@ -724,7 +715,6 @@ struct Cut {
             p[1] += scale*side*s->dx;
             p[2] -= scale*rise;
         }
-        if (relief) p[3] = 1.f;
         return p;
     }
 
@@ -760,15 +750,10 @@ struct Cut {
     // Match the spacing of the lining at uneven edges.
     void slice(Corner a, Corner b, Corner c, int level = 0) {
         if (level < 9) {
-            auto span = [this](const Vertex &u, const Vertex &v) {
-                float z = abs(u[2]-v[2]);
-                if (!relief) return z;
-                return max({z,abs(u[0]-v[0]),abs(u[1]-v[1])});
-            };
-            auto ab = span(a.v,b.v);
-            auto bc = span(b.v,c.v);
-            auto ca = span(c.v,a.v);
-            if (max({ab,bc,ca}) > (relief ? 2.5f : 5.f)) {
+            float ab = abs(a.v[2]-b.v[2]);
+            float bc = abs(b.v[2]-c.v[2]);
+            float ca = abs(c.v[2]-a.v[2]);
+            if (max({ab,bc,ca}) > 5.f) {
                 if (ab > ca && ab >= bc) {
                     swap(a,b);
                     swap(b,c);
@@ -836,22 +821,17 @@ struct Cut {
                 if (floor) sn = 1.f-2.f*(j-base)/steps;
                 float side = s.width*sn;
                 float x = s.x+side*s.dy, y = s.y-side*s.dx;
-                float extraZ = lift(x,y);
-                float z = s.z+5+(s.top+extraZ-5)*cs;
+                float z = s.z+5+(s.top-5)*cs;
                 if (!j || j >= sides+2) z = s.z-s.depth;
                 float height = surface(x,y);
                 if (j == sides/2+1 && height > z) {
                     cover[i] = height-s.z;
                     total++;
                 }
-                float depth = clamp(height-z+2.f+overlap(),-15.f,15.f);
+                float depth = clamp(height-z+2.f,-15.f,15.f);
                 float nx = floor ? 0 : -sn*s.dy;
                 float ny = floor ? 0 : sn*s.dx;
                 float nz = floor ? 1.f : -cs;
-                if (relief && !floor && height >= z-4) {
-                    nx += cs*cs*(lift(x+1,y)-lift(x-1,y))*.5f;
-                    ny += cs*cs*(lift(x,y+1)-lift(x,y-1))*.5f;
-                }
                 next[j] = {{x,y,z,material,1,nx,ny,nz,.6f,.5f},
                             depth,~0u};
             }
@@ -885,9 +865,10 @@ struct Relief {
     };
     struct Value { float d, cave; };
     Cut &mesh;
+    float relief;
     vector<float> xs, ys;
     vector<Bed> beds;
-    static constexpr float step = 3.5f;
+    static constexpr float step = 4.f;
 
     vector<float> axis(int dim) {
         float low = 1e9f, high = -low;
@@ -902,7 +883,7 @@ struct Relief {
             start = min(start, at-170);
             end = max(end, at+170);
         }
-        float pitch = max(4.f, (end-start)/1230);
+        float pitch = max(5.f, (end-start)/1080);
         vector<float> a;
         for (float p = max(low,start); p > low;) {
             p -= pitch + .035f*(start-p);
@@ -974,10 +955,13 @@ struct Relief {
             float dx = p.x-s.x, dy = p.y-s.y;
             float side = abs(dx*s.dy-dy*s.dx);
             if (side > s.width+10) return;
-            float crown = abs(s.top)+mesh.lift(p.x,p.y)-5;
+            float crown = abs(s.top)+relief*cave_lift(p.x,p.y)-5;
             float lip = 6+4*land_noise(p.x/23,p.y/32);
             p.cuts.push_back({side,s.width,base,s.z+5,crown,lip});
-            p.low = min(p.low,int(floor((base-10)/step)));
+            // A negative top means the vault owns the interior.
+            float low = base-10;
+            if (s.top < 0) low = max(low,p.bed.z-2*lip);
+            p.low = min(p.low,int(floor(low/step)));
         };
         for (int i : tile->second.rows) {
             auto &s = mesh.road[i];
@@ -1043,7 +1027,8 @@ struct Relief {
             kind = mix;
             tint = max(2.f,tint);
         } else {
-            kind = kind*(1-mix)-mix;
+            kind *= 1-mix;
+            tint = clamp(tint,0.f,1.f)*(1-mix)-mix;
         }
         Vertex v{x,y,z,kind,tint,0,0,0,1,rust};
         Word q[4];
@@ -1064,11 +1049,18 @@ struct Relief {
         for (int i = 0; i < int(mesh.road.size()); i++) {
             auto &s = mesh.road[i];
             if (s.top <= 0) continue;
-            auto x = lower_bound(xs.begin(),xs.end(),s.x) - xs.begin();
-            auto y = lower_bound(ys.begin(),ys.end(),s.y) - ys.begin();
-            if (x >= int(xs.size()) || y >= int(ys.size())) continue;
-            float depth = beds[y*xs.size()+x].z-s.z;
-            if (depth <= s.top+mesh.lift(s.x,s.y)) continue;
+            auto x = lower_bound(xs.begin(),xs.end(),s.x);
+            auto y = lower_bound(ys.begin(),ys.end(),s.y);
+            if (x == xs.begin() || x == xs.end() ||
+                y == ys.begin() || y == ys.end()) continue;
+            float u = (s.x-x[-1])/(*x-x[-1]);
+            float v = (s.y-y[-1])/(*y-y[-1]);
+            auto k = (y-ys.begin())*xs.size()+(x-xs.begin());
+            auto height = [&](size_t at) {
+                return (1-u)*beds[at-1].z+u*beds[at].z;
+            };
+            float depth = (1-v)*height(k-xs.size())+v*height(k)-s.z;
+            if (depth <= s.top+relief*cave_lift(s.x,s.y)) continue;
             cover[i] = depth;
             ++covered;
         }
@@ -1113,10 +1105,10 @@ struct Relief {
 RACE_API tunnel::Cut *land_cut(const float *v, int n, int stride,
     const Word *ids, int first, int count, const float *road, int rows,
     float material, float relief, float *cover, int *sizes) {
-    auto cut = new tunnel::Cut(v, ids, n, stride, relief);
+    auto cut = new tunnel::Cut(v, ids, n, stride);
     for (int i = 0; i < rows; i++) cut->station(road+8*i);
     if (relief) {
-        tunnel::Relief field{*cut};
+        tunnel::Relief field{*cut,relief};
         sizes[2] = field.build(count,cover);
     } else {
         cut->carve(first,count);

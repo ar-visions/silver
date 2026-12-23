@@ -3477,6 +3477,11 @@ class Gpu
         if [ index_size && !ext_index ]
             index_data  = vec i8 [ index_size * index_count ]
 
+    # External buffers are released by their owner.
+    func dealloc []
+        if [ vertex && !ext_vertex ] vk.defer_buffer[ vertex ]
+        if [ index && !ext_index ] vk.defer_buffer[ index ]
+
 
 class uniforms
     context vk       : vk_context
