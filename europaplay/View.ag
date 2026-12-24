@@ -303,10 +303,13 @@ func screen_pixels [ w: Window ] -> f32
     scale : (w.scale > 0) ? w.scale : 1.0
     return w.width*w.height*scale*scale
 
-# Render at least one sample per output pixel.
 func scene_scale [ pixels: f32, classic: bool ] -> f32
-    if [ classic ] return 2.0
-    return clamp[ sqrt[ 2560.0*1440/pixels ], 1.0, 1.6 ]
+    ifdef [ apple ]
+        # The HUD stays at the window's pixel size.
+        return clamp[ sqrt[ 1920.0*1080/pixels ], 0.5, 1.0 ]
+    el
+        if [ classic ] return 2.0
+        return clamp[ sqrt[ 2560.0*1440/pixels ], 1.0, 1.6 ]
 
 func wake_scale [ pixels: f32 ] -> f32
     return clamp[ sqrt[ 1280.0*720/pixels ], 0.5, 1.0 ]
@@ -317,12 +320,20 @@ expect func t_race_samples [] -> bool
         pixels : width*height
         scene : scene_scale[ pixels, false ]
         wake : wake_scale[ pixels ]
-        if [ scene < 1 || wake < 0.5 || wake > 1 ] return false
-        if [ abs[ scene*width - clamp[ 2560, width,
-            width*1.6 ] ] > 0.01 ] return false
+        if [ wake < 0.5 || wake > 1 ] return false
+        ifdef [ apple ]
+            if [ abs[ scene*height - min[ 1080, height ] ]
+                > 0.01 ] return false
+        el
+            if [ scene < 1 ] return false
+            if [ abs[ scene*width - clamp[ 2560, width,
+                width*1.6 ] ] > 0.01 ] return false
         target : max[ 720, height*0.5 ]
         if [ abs[ wake*height - target ] > 0.01 ] return false
-    return scene_scale[ 1280*720, true ] == 2
+    ifdef [ apple ]
+        return scene_scale[ 1280*720, true ] == 1
+    el
+        return scene_scale[ 1280*720, true ] == 2
 
 func car_uv [ target: Render, crop: vec4f ] -> vec4f
     return vec4f [ (1 + crop.x)*0.5*target.width,
@@ -414,10 +425,12 @@ element RaceView
             vault : PlutoVault [ vk: w.vk, name: 'pluto-vault',
                 span: span ]
             lights += vault
-            meshes += Model [ vk: w.vk, w: w, s: vault,
-                id: job.vault, cull_none: true,
+            shell : Model [ vk: w.vk, w: w, s: vault,
+                id: job.cave.model, cull_none: true,
                 samplers: map Au[string] [ 'color': layers.color ],
                 blend: BlendState [] ]
+            watch[ job.cave, shell, false ]
+            meshes += shell
             jelly = JellySchool []
             course_buffers += jelly.build[ w, lane, job.jelly,
                 job.paths ]
@@ -942,7 +955,7 @@ element RaceView
         scene.models = meshes
         scene.owner = a
         scene.skip = true
-        pane = (road.pluto) ? null : window
+        pane = (road.pluto) ? job.cave.sight : window
         upload_slot = job.slot
         upload_at = 0
 
@@ -964,12 +977,7 @@ element RaceView
         if [ pane ]
             # The nearest pane hides only track and fittings.
             pane.mirror = pane_depth[ pane.normal ]
-            scene.models.insert[ pane.mirror, 2 ]
-        if [ built.pluto ]
-            for [ model: Model ] in scene.models
-                if [ model.s inherits PlutoVault ]
-                    scene.models.insert[ pane_depth[ model ], 0 ]
-                    break
+            scene.models.insert[ pane.mirror, (built.pluto) ? 0 : 2 ]
         panorama_models = vec Model []
         for [ model: Model ] in scene.models
             if [ model.s == surface || model.s inherits WakeLight
@@ -1620,13 +1628,14 @@ element RaceView
         if [ active ] bar[ cv, x, y + 23*u, width, 4*u, colour ]
 
     func tile [ cv: Canvas, x: f32, y: f32, w: f32, h: f32 ]
-        lean : h*0.25
-        cv.move_to[ x - w + lean, y - h ]
-        cv.line_to[ x + w + lean, y - h ]
-        cv.line_to[ x + w - lean, y + h ]
-        cv.line_to[ x - w - lean, y + h ]
-        cv.close_path[]
+        cv.save[]
+        scale : cv.transform_scale[]
+        lean : scale*0.25
+        cv.set_transform[ scale, 0.0 - lean, 0, scale,
+            cv.transform_tx[] + y*lean, cv.transform_ty[] ]
+        cv.rect_to[ x - w, y - h, 2*w, 2*h ]
         cv.paint[]
+        cv.restore[]
 
     func palette [ cv: Canvas, game: europaplay, u: f32, hue: rgba ]
         y : 43*u
@@ -3291,16 +3300,24 @@ element RaceView
             edit_track[ cv, game ]
             return
         if [ !game.racing ]
-            world : panorama[ game ]
+            world : glow.output
+            warm : game.garage || world != null
+            if [ !game.garage || !world
+                || world.width != i32[ w.width*w.scale ]
+                || world.height != i32[ w.height*w.scale ] ]
+                world = panorama[ game ]
+            # Show the track before preparing the first car.
+            if [ !room && warm ]
+                room = Showroom []
+                room.setup[ cv, w, a, vehicle, world, fleet ]
+                room.hide[]
+                showing = world
             if [ !game.garage ]
                 cv.draw_image[ world, rect [ x: 0, y: 0,
                     w: bounds.w, h: bounds.h ] ]
                 tracks[ cv, game ]
                 return
-            if [ !room ]
-                room = Showroom []
-                room.setup[ cv, w, a, vehicle, world, fleet ]
-            el [ showing != world ] room.backdrop[ world ]
+            if [ showing != world ] room.backdrop[ world ]
             room.select_car[ w, vehicle ]
             showing = world
             room.draw[ cv, game, bounds.w, bounds.h ]

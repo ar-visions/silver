@@ -1,6 +1,7 @@
 extend europaplay
 
 PLUTO_FAR : f32 [ 16500 ]
+PLUTO_ROAD : f32 [ 2400 ]
 PLUTO_APPROACH : f32 [ 2600 ]
 PLUTO_STEP : f32 [ 240 ]
 

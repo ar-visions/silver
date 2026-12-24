@@ -135,6 +135,7 @@ class TrackLoad
         if [ !valid_title[ title ] ] title = null
         editor.select_copy[ title ]
         editor.open[ lane ]
+        if [ !editor.revision && editor.error ] throw editor.error
         copies = title || editor.next_copy[]
 
     func prepare_land []
@@ -161,7 +162,9 @@ class TrackLoad
                 part.prepare[ Part [ i ] ]
             if [ road.pluto ]
                 pluto_windows[ kit, lane ]
-                vault = pluto_vault[ lane ].model[ 'ice-vault' ]
+                cave = pack_track[ pluto_vault[ lane ], 'ice-vault',
+                    null, true ]
+                cave.sight.far_m = PLUTO_FAR
                 mouth = pluto_mouth[ lane ]
                 jelly = jellyfish[]
                 paths = jelly_paths[ lane ]
@@ -216,7 +219,7 @@ class TrackLoad
             window = Sight []
             window.along[ kit.tubes ]
         if [ road.mariner[] ]
-            far : (road.pluto) ? PLUTO_FAR : MARS_FAR
+            far : (road.pluto) ? PLUTO_ROAD : MARS_FAR
             banks.sight.far_m = far
             metal.sight.far_m = far
             beams.sight.far_m = far

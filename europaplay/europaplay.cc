@@ -109,10 +109,22 @@ struct Scene {
             detail.push_back(base + ids[i]);
     }
 
+    Packed visibility(const Format &header) const {
+        const auto file = name + ".rgnv";
+        try {
+            return Packed(header, readFile(dir + "/" + file));
+        } catch (const runtime_error &) {
+            // Vertex positions can differ across platforms.
+            const auto local = cache + "/" + file;
+            if (!ifstream(local)) throw;
+            return Packed(header, readFile(local));
+        }
+    }
+
     void load() {
         require(meshes == (passes == 2 ? 4 : 3));
         Format header(*this, *this, 3072, 5, 3);
-        Packed packed(header, readFile(dir + "/" + name + ".rgnv"));
+        auto packed = visibility(header);
         size_t total = 0;
         for (Word i = 0; i < 64 * passes; ++i)
             total += packed.count(i);
@@ -275,23 +287,14 @@ struct Scene {
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        attachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
         VkSubpassDescription subpass{};
         subpass.pDepthStencilAttachment = &ref;
-        VkSubpassDependency dep{};
-        dep.srcSubpass = 0;
-        dep.dstSubpass = VK_SUBPASS_EXTERNAL;
-        dep.srcStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                           VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        dep.dstStageMask = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-        dep.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        dep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        rp.attachmentCount = rp.subpassCount = rp.dependencyCount = 1;
+        rp.attachmentCount = rp.subpassCount = 1;
         rp.pAttachments = &attachment;
         rp.pSubpasses = &subpass;
-        rp.pDependencies = &dep;
         check(vkCreateRenderPass(dev, &rp, nullptr, &pass));
 
         VkPipelineVertexInputStateCreateInfo vertex{
@@ -482,6 +485,21 @@ struct Scene {
                                 1, &set, 0, nullptr);
         vkCmdDraw(cmd, seed[1] * 3, 1, 0, 0);
         vkCmdEndRenderPass(cmd);
+
+        // The depth test must read this camera's image.
+        VkImageMemoryBarrier depth{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        depth.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        depth.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        depth.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        depth.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        depth.srcQueueFamilyIndex = depth.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        depth.image = image;
+        depth.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                 VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                             0, nullptr, 0, nullptr, 1, &depth);
 
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, 1,
                                 &set, 0, nullptr);

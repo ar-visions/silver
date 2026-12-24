@@ -134,6 +134,7 @@ extern "C" {
 void au_main_args(int, char **);
 void silver_europaplay_initializer();
 void *game_new(void *);
+void *game_string(const char *);
 int game_offset(void *, const char *);
 void Au_AF_set_name(void *, const char *);
 extern char silver_europaplay_Canyon_i[];
@@ -261,13 +262,14 @@ struct Track {
     }
     explicit Track(string which, bool geometry = false) : name(which) {
         bool extra = which == "Classic" || which == "Canyon" ||
-                     which == "Breach" || which == "Earthrise" ||
+                     which == "Breach" || which == "Undertow" ||
+                     which == "Earthrise" ||
                      which == "Moon Hopper" || which == "Mars" ||
                      which == "Tharsis" || which == "Pluto";
         if (which != "Coil" && which != "Caldera" && which != "Rift" &&
             which != "Orbit" && !(geometry && extra))
             throw runtime_error(geometry
-                ? "Choose Classic, Canyon, Coil, Rift, Breach, Caldera, "
+                ? "Choose Classic, Canyon, Coil, Rift, Breach, Undertow, Caldera, "
                   "Orbit, Earthrise, Moon Hopper, Mars, Tharsis or Pluto"
                 : "Choose Coil, Rift, Caldera or Orbit");
         auto t = Clock::now();
@@ -284,6 +286,10 @@ struct Track {
         r->mars = name == "Mars" || r->tharsis;
         r->pluto = name == "Pluto";
         r->moon = name == "Earthrise" || r->hopper;
+        if (name == "Undertow") {
+            r->design = game_string(name.c_str());
+            Au_AF_set_name(r, "design");
+        }
         Course_init(r);
         Au_hold_members(r);
         road = r;

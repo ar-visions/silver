@@ -18,6 +18,9 @@ build = root / "install/build"
 stage = build / "europa-tracks"
 pvs = here / "pvs"
 baked = ("Coil", "Caldera", "Rift")
+visibility = game / "rgnv"
+if sys.platform == "darwin":
+    visibility = Path.home() / "Library/Caches/silver-europaplay"
 generator = Path(os.getenv("EUROPA_GENERATOR", build / "europatrack"))
 
 
@@ -94,11 +97,11 @@ def generate():
     env = dict(os.environ, EUROPA_ASSETS=str(stage))
     for key in ("EUROPA_CLASSIC", "EUROPA_CANYON"):
         env.pop(key, None)
-    for course in ("Classic", "Canyon", "Breach", "Orbit", "Earthrise",
+    for course in ("Classic", "Canyon", "Breach", "Undertow", "Orbit", "Earthrise",
                    "Moon Hopper", "Mars", "Tharsis", "Pluto"):
         run(tool, "--geometry", course, env=env)
     for course in baked:
-        target = game / "rgnv" / f"{course}.rgnv"
+        target = visibility / f"{course}.rgnv"
         (stage / target.name).unlink(missing_ok=True)
         for mode in ("check", "reload"):
             print(f"{course} visibility {mode}", flush=True)
@@ -112,6 +115,8 @@ def install(paths):
         if not source.is_file() or not source.stat().st_size:
             sys.exit(f"Missing or empty output {source}. No track files installed.")
     assets.mkdir(parents=True, exist_ok=True)
+    if any(path.parent == visibility for path in paths):
+        visibility.mkdir(parents=True, exist_ok=True)
     replaced = {}
     try:
         for path in paths:
@@ -153,7 +158,7 @@ def update(guides, mars):
     if inputs(guides, mars) != saved:
         sys.exit("A track input changed during the update. No track files installed.")
     install(paths)
-    result = "All eleven courses checked" if full else "Blender track export"
+    result = "All courses checked" if full else "Blender track export"
     unit = "file" if len(paths) == 1 else "files"
     elapsed = monotonic() - started
     print(f"{result}. Installed {len(paths)} {unit}. Elapsed {elapsed:.2f} s.")
@@ -164,9 +169,16 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--guides", action="store_true",
                        help="only refresh missing or outdated Blender track files")
+    modes.add_argument("--prepare", action="store_true",
+                       help="refresh guides and prepare missing Mac visibility files")
     modes.add_argument("--mars", action="store_true",
                        help="export only the saved Mars-parts.blend")
     options = parser.parse_args()
+    if options.prepare:
+        options.guides = sys.platform != "darwin" or all(
+            (visibility / f"{name}.rgnv").is_file() and
+            (visibility / f"{name}.rgnv").stat().st_size for name in baked
+        )
     os.chdir(root)
     with open(__file__) as lock:
         try:

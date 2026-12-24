@@ -586,7 +586,7 @@ class MarinerKit
         if [ menu_width == lens.m[ 0 ] ] return
         menu_width = lens.m[ 0 ]
         target.sync_fence[]
-        sight : Sight [ far_m: (lane.pluto) ? 2400 : 1200 ]
+        sight : Sight [ far_m: (lane.pluto) ? PLUTO_ROAD : 1200 ]
         for [ part: MarinerPart ] in parts
             part.panorama[ sight, view, lens ]
 
@@ -602,7 +602,7 @@ class MarinerKit
         end : start
         if [ lane.hops && lane.hops.count ] end = lane.hops[ 0 ].x
         if [ lane.pluto ] end = start + lane.legs[ 1 ].metres
-        reach : (lane.pluto) ? 2400 : 1200
+        reach : (lane.pluto) ? PLUTO_ROAD : 1200
         sight.far_m = reach
         left : d - reach
         right : d + reach

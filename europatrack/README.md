@@ -2,10 +2,10 @@
 
 ## Update the track assets
 
-The world menu has ten courses. Each uses its own `.path`, `.guide`
-and `.seg` files in [tracks](../europaplay/tracks). The in-game
-editor and the merge tool use these files. The update command
-also checks older assets that are outside the world menu.
+The world menu has eleven courses. Each uses its own `.path` and
+`.seg` files in [tracks](../europaplay/tracks). Undertow builds
+its guide from the path. The other courses use a saved `.guide`.
+The update command also checks Canyon and Classic.
 
 Save the guides and the section sheet. From the Silver root run
 
@@ -23,6 +23,7 @@ building if EuropaPlay or the track generator is running.
 | Coil | Coil.blend | coil.bin and Coil.rgnv |
 | Rift | Rift.ag and RiftView.ag | Rift.rgnv |
 | Breach | Breach.ag and RiftView.ag | Generated in game |
+| Undertow | Undertow.path and Undertow.seg | Generated in game |
 | Caldera | Io.ag and IoView.ag | Caldera.rgnv |
 | Orbit | Orbit.ag and Jovian.ag | Generated in game |
 | Earthrise | Moon.ag and MoonView.ag | Generated in game |
@@ -33,8 +34,8 @@ building if EuropaPlay or the track generator is running.
 
 The Blender inputs live in `europatrack/outputs/europa`. The Silver
 course sources live in `europaplay`. The updater uses the same course
-builders as the game. It checks Breach, Orbit, both Moon courses
-and both courses that use the Mariner palette in memory.
+builders as the game. It checks the geometry of every course,
+including the two separate launches for Classic and Canyon.
 
 The [visibility tool](pvs/README.md) runs on a hardware GPU using
 Vulkan 1.2 or newer. On macOS it uses Silver's MoltenVK installation.
@@ -44,11 +45,17 @@ more views. If any check fails or an input changes during generation,
 the installed track files stay in place. Correct the error or finish
 saving, then run the same command again.
 
-The road, guides and Mars parts go in `install/share/europa`. The three
-visibility files go in `europaplay/rgnv`. Run the full command after
-changing the scenery, route, camera sweep or triangle order.
-The usual launcher runs `./europatrack/update-tracks --guides`
-to refresh only missing or older Blender outputs. It skips the GPU bake.
+The road, guides and Mars parts go in `install/share/europa`.
+On macOS, the updater writes the three visibility files to
+`~/Library/Caches/silver-europaplay` so the shared files in
+`europaplay/rgnv` remain usable on Linux. The game checks the
+geometry and camera regions before using either copy.
+Run the full command after changing the scenery, route, camera
+sweep or triangle order.
+
+`./europatrack/play --prepare` also runs the full update on a Mac
+if a local visibility file is missing or empty. An ordinary launch
+refreshes changed Blender outputs and skips the GPU bake.
 
 ## Rebuild the Mars relief
 
@@ -464,13 +471,21 @@ builds the Mars or Pluto scene. The plasma surface comes from the game.
 
 ## Choose a course
 
-Run `./europatrack/play` from the Silver project root. On the car
-screen, click **Jupiter** at the top right and press Enter to race
-on **Orbit**. Press C during a race to return to the car screen.
+Run `./europatrack/play` from the Silver project root. Select a
+track, press Enter to choose a car, then press Enter to race.
+Press C during a race to return to the track menu.
+
+On a Retina Mac, `DEVICE_SCALE=1 ./europatrack/play` uses one
+pixel per window point. The launcher also accepts `DEVICES_SCALE`,
+which takes precedence if both variables are set. Omit both for
+Retina text and controls. The Mac draws the 3D race at the window's
+pixel size up to about 2.1 million pixels (1920 × 1080 at 16:9).
+For larger windows, it scales the 3D view down to that target,
+keeping at least half the window's width and height in pixels.
 
 M cycles through Europa, Io, Jupiter, the Moon, Mars and Pluto.
-On Europa, click **Coil**,
-**Rift** or **Breach**, press 1, 2 or 3, or use Up and Down.
+On Europa, choose **Coil**, **Rift**, **Breach** or **Undertow**
+with keys 1 through 4 or the Up and Down arrows.
 Your paint stays selected. Each track keeps its own best lap
 during the session. Canyon and Classic start separately.
 
@@ -479,6 +494,7 @@ during the session. Canyon and Classic start separately.
 | Coil | `./europatrack/play`, then 1 | 6.81 km by cavern, 6.82 km by rim |
 | Rift | `./europatrack/play`, then 2 | 4.19 km |
 | Breach | `./europatrack/play`, then 3 | 10.59 km |
+| Undertow | `./europatrack/play`, then 4 | 6.773 km by cavern, 6.775 km by rim |
 | Caldera | `./europatrack/play`, then M | 8.45 km by lava tube |
 | Orbit | `./europatrack/play`, then M twice | 10.60 km |
 | Earthrise | `./europatrack/play`, then M three times and 1 | 6.87 km |

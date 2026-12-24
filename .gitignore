@@ -67,6 +67,7 @@ flightsim/sounds/
 # source data, not output (*.txt is ignored above)
 !terrain/ground/forest-crowns.txt
 !flightsim/tools/hidden_meshes.txt
+!europaplay/tracks/Palettes.txt
 mozart.mp3
 athlete
 n64/reference

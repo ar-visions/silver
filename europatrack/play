@@ -2,7 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-europatrack/update-tracks --guides
+if [[ -n ${DEVICE_SCALE:-} && -z ${DEVICES_SCALE:-} ]]; then
+    export DEVICES_SCALE="$DEVICE_SCALE"
+fi
+
+if [[ ${1:-} == --prepare ]]; then
+    europatrack/update-tracks --prepare
+else
+    europatrack/update-tracks --guides
+fi
 europatrack/export-cars --changed
 
 if [[ ! -s europaplay/textures/jupiter.png ]]; then

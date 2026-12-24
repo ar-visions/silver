@@ -12,3 +12,7 @@ int game_offset(void *base, const char *field) {
 void *game_new(void *base) {
     return alloc_new(game_type(base), 0, NULL, NULL, NULL, __FILE__, __LINE__, 0);
 }
+
+void *game_string(const char *text) {
+    return string(text);
+}

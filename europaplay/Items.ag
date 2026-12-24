@@ -93,6 +93,7 @@ class TrackItem
         return (kind == MINE) ? 1.86 : 3.1
 
     func warning [ game: europaplay, dy: f32, forward: f32 ] -> f32
+        if [ game.under_deck ] return 0
         if [ kind == TURBO && game.turbo ] return 0
         if [ kind == SHIELD && game.shield ] return 0
         if [ abs[ forward ] < 0.1 || dy*forward >= 0 ] return 0
@@ -111,8 +112,7 @@ class TrackItem
         lane_now : game.road.track
         along : abs[ gap[ game ] ]
         if [ along > half_run[] ] return false
-        if [ !game.road.field[ game.distance, game.offset ] ]
-            return false
+        if [ !game.over_deck[] ] return false
         angle : road_bank[ lane_now, game.distance ]
         side : abs[ game.offset/cos[ angle ] - x ]
         if [ arrows[] ]

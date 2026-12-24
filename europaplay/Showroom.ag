@@ -132,6 +132,11 @@ class DockCar
         coat.model = turn_car[ 0.4*lift, -0.19*lift, 0.0 ]
         preview.update[]
 
+ifdef [ apple ]
+    SHOWROOM_SCALE : f32 [ 1 ]
+el
+    SHOWROOM_SCALE : f32 [ 2 ]
+
 func showroom_mesh [ asset: string ] -> GltfModel
     mesh : GltfModel.open[ race_file[ '{asset}-showroom.glb' ] ]
     expect mesh, 'Run europatrack/play first'
@@ -149,26 +154,14 @@ class Showroom
     mutable active : RaceCar
     mutable sources : map Model[string] [ ]
 
-    # The large car and its reflection share the same mesh.
-    func share_car [ target: Render, paint: RosePaint ]
-        source : mirror.models[ 0 ]
-        shared : source.pipelines[ 0 ]
-        pipe : Pipeline [ w: target.w, vk: target.vk, r: target,
-            name: 'vehicle', s: paint, vbo: shared.vbo,
-            default_model: shared.default_model, cull_none: true,
-            samplers: source.samplers ]
-        model : Model [ w: target.w, vk: target.vk, s: paint,
-            id: source.id, samplers: source.samplers, cull_none: true ]
-        model.r = target
-        model.pipelines = vec Pipeline [] [ pipe ]
-        target.models.push[ model ]
+    mutable reflections : map Model[string] [ ]
 
     func setup [ cv: Canvas, w: Window, host: element,
         body: RaceCar, world: Texture, fleet: vec RaceCar ]
         active = body
         reflected = RosePaint [ vk: cv.vk, name: 'europa-car' ]
-        copy : body.model[ w, reflected, showroom_mesh[ body.asset ] ]
-        sources[ body.asset ] = copy
+        copy : body.model[ w, reflected, body.mirror ]
+        reflections[ body.asset ] = copy
         mirror = Render [ vk: cv.vk, w: w, width: 1152,
             height: 648, use_depth: true, tag: 'reflection',
             models: [ copy ] ]
@@ -179,9 +172,11 @@ class Showroom
         base : Model [ vk: cv.vk, w: w, s: ice, cull_none: true,
             samplers: map Au[string] [ 'color': mirror.color,
                 'normal': world ] ]
-        stage = Render [ vk: cv.vk, w: w, wscale: 2.0,
-            use_depth: true, tag: 'showroom', models: [ base ] ]
-        share_car[ stage, hero ]
+        display : body.model[ w, hero, showroom_mesh[ body.asset ] ]
+        sources[ body.asset ] = display
+        stage = Render [ vk: cv.vk, w: w,
+            wscale: SHOWROOM_SCALE, use_depth: true,
+            tag: 'showroom', models: [ base, display ] ]
         stage.owner = host
         w.element_targets[ 'showroom_{host.id}' ] = stage
         cars = vec DockCar []
@@ -215,21 +210,19 @@ class Showroom
         paint.proj = studio_lens[ field, 1.777778 ]
         paint.eye = vec4f [ eye.x, eye.y, eye.z, 1.0 ]
 
-    func use_mesh [ target: Model ]
-        source : mirror.models[ 0 ]
-        target.id = source.id
-        target.pipelines[ 0 ].vbo = source.pipelines[ 0 ].vbo
-
     func select_car [ w: Window, body: RaceCar ]
         if [ active == body ] return
         if [ !sources[ body.asset ] ]
             mesh : showroom_mesh[ body.asset ]
-            source : body.model[ w, reflected, mesh ]
-            source.finish[ mirror, 0 ]
+            source : body.model[ w, hero, mesh ]
+            source.finish[ stage, 0 ]
             sources[ body.asset ] = source
-        mirror.models[ 0 ] = sources[ body.asset ]
+            copy : body.model[ w, reflected, body.mirror ]
+            copy.finish[ mirror, 0 ]
+            reflections[ body.asset ] = copy
+        stage.models[ 1 ] = sources[ body.asset ]
+        mirror.models[ 0 ] = reflections[ body.asset ]
         active = body
-        use_mesh[ stage.models[ 1 ] ]
 
     func backdrop [ world: Texture ]
         base : stage.models[ 0 ]

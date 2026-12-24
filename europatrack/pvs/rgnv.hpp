@@ -44,9 +44,14 @@ struct Routes {
         for (int j = 0; j < int(bins.size()); ++j) {
             Region s = spans[j];
             float step = (s.last - s.first) / bins[j];
+            auto boundary = [&](int i) {
+                if (i == bins[j]) return s.last;
+                // File offsets round before adding the origin.
+                volatile float offset = i * step;
+                return s.first + offset;
+            };
             for (int i = 0; i < bins[j]; ++i)
-                result.push_back({s.lower, s.first + i * step,
-                                  i + 1 == bins[j] ? s.last : s.first + (i + 1) * step});
+                result.push_back({s.lower, boundary(i), boundary(i + 1)});
         }
         return result;
     }

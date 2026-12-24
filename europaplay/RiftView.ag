@@ -645,7 +645,7 @@ RaceLight RiftIce
             fog=mix(vec3(.56,.8,.94),vec3(.008,.089,.131),vault);
         }
         float fade=1.-exp(-max(0.,dist-25.)*mix(.003,.009,deep));
-        if (uv.x<150. && deep<1.) {
+        if (deep<1.) {
             vec4 air=surface_fog(pos);
             fog=mix(air.rgb,fog,deep);
             fade=mix(air.a,fade,deep);

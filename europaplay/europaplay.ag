@@ -274,6 +274,7 @@ element europaplay : trinity
     persist started : bool
     persist paused : bool
     persist airborne : bool
+    persist under_deck : bool
     persist health : f32 [ FULL_HEALTH ]
     persist free_drive : bool
     persist world_x : f32
@@ -389,6 +390,7 @@ element europaplay : trinity
         started = false
         paused = false
         airborne = false
+        under_deck = false
         launched = false
         retry_at = 0
         impact_s = 0
@@ -605,6 +607,11 @@ element europaplay : trinity
         loading = true
         ux.dirty_tree[ ux.root ]
 
+    func course_failed [ reason: string ]
+        loading = true
+        load_error = reason
+        log 'Track loading failed. {reason}'
+
     func poll_course [ need_earth: bool, need_belts: bool ] -> TrackLoad
         if [ load_error ] return null
         if [ pending ]
@@ -615,8 +622,7 @@ element europaplay : trinity
             pending = null
             if [ !result.stale[] ]
                 if [ result.error ]
-                    load_error = result.error
-                    log 'Track loading failed. {load_error}'
+                    course_failed[ result.error ]
                     return null
                 accept_course[ result ]
                 reset_run[]
@@ -2024,6 +2030,7 @@ element europaplay : trinity
 
     func recover_lane []
         offset = 0
+        under_deck = false
         height_m = support[]
         speed = (road.mariner[]) ? CRUISE_SPEED : 32
         sideways = 0
@@ -2084,7 +2091,7 @@ element europaplay : trinity
             # Match the half step at 120 Hz for twice the rise.
             climb -= MOON_GRAVITY/(2*120)
             return
-        if [ !road.track ] return
+        if [ !road.track || under_deck ] return
         lane : road.track
         axis : road.tangent[ distance ]
         if [ road.io && road.field[ distance, offset ] && speed > 1 ]
@@ -2112,9 +2119,11 @@ element europaplay : trinity
             more : extra_dip[ frame, field_pull[ lane, distance ] ]
             climb += more*rim*rim/0.4
 
+    func over_deck [] -> bool
+        return !under_deck && road.field[ distance, offset ]
+
     func on_deck [] -> bool
-        if [ airborne ] return false
-        return road.classic || road.field[ distance, offset ]
+        return !airborne && (road.classic || over_deck[])
 
     func item_used [ i: i32 ] -> bool
         bits : (i < 64) ? spent : spent_high
@@ -2150,12 +2159,12 @@ element europaplay : trinity
         return 0
 
     func shoulder [] -> f32
-        if [ airborne ] return 0
+        if [ airborne || under_deck ] return 0
         return road.shoulder_share[ distance, offset, heading, false ]
 
     # Roll in radians, body and tail lift in metres.
     func rumble [ nose: vec3f ] -> vec3f
-        if [ airborne || speed == 0 ] return vec3f []
+        if [ airborne || under_deck || speed == 0 ] return vec3f []
         share : road.shoulder_share[ distance, offset, heading, true ]
         if [ share <= 0 ] return vec3f []
         face : nose.x*sin[ heading ] + nose.y*cos[ heading ]
@@ -2419,7 +2428,7 @@ element europaplay : trinity
             if [ kmh < FULL_STEER_KMH ]
                 yaw_rate = clamp[ yaw_rate, 0 - rate, rate ]
             heading = wrap_angle[ heading + yaw_rate*dt ]
-        el [ road.track && !road.field[ distance, offset ] ]
+        el [ road.track && !over_deck[] ]
             side = AIR_THRUST*steer_input
         vx += (x*drive + y*side)*dt
         vy += (y*drive - x*side)*dt
@@ -2457,7 +2466,7 @@ element europaplay : trinity
             frame : road.track.profile[ distance ]
             bank = frame.x
             edge : deck_edge[ road.track, distance, offset ]
-            if [ abs[ offset ] <= edge*cos[ bank ] ]
+            if [ !under_deck && abs[ offset ] <= edge*cos[ bank ] ]
                 v : road.direction[ distance, offset ]
                 rise : field_pull[ road.track, distance ]
                 across : cross_slope[ offset, frame, rise ]
@@ -2586,19 +2595,20 @@ element europaplay : trinity
             z -= profile.y + side_rise[ lane, distance, side ]
             facing : cos[ yaw ]
             tilt : lean*facing + pitch*sin[ yaw ]
+            up : z*c - offset*sin[ bank ]
+            half : HULL_Z + reach*abs[ sin[ tilt - bank ] ]
+            clear : up + half < SHOULDER_BASE*c
             if [ road.ocean[] || road.orbit
                 || road.moon || road.mariner[] ]
                 top : wall_top[ lane, distance, side ]
-                up : z*c - offset*sin[ bank ]
-                half : HULL_Z + reach*abs[ sin[ tilt - bank ] ]
-                hit = top > 0 && up - half <= top
+                hit = !clear && top > 0 && up - half <= top
                     && (!airborne || up + half >= 0)
             el
                 shift : slide_x[ lane, distance, side ]
                 local_x : abs[ offset ] - shift*c
                 local_z : z - shift*side*sin[ bank ]
                 hit = hit_beam[ local_x, local_z, yaw, tilt*side,
-                    bank*side ] || z < offset*tan[ bank ]
+                    bank*side ] || (!clear && up < 0)
             if [ hit ]
                 if [ rebound[ axis.y*normal, 0.0 - axis.x*normal,
                     depth, true ] ]
@@ -2704,7 +2714,7 @@ element europaplay : trinity
         return road.ice.at[ world_x, world_y, base ]
 
     func support [] -> f32
-        if [ road.track && !road.field[ distance, offset ] ]
+        if [ road.track && !over_deck[] ]
             if [ (road.mariner[] || road.moon)
                 && !road.track.gap_at[ distance ] ]
                 return road.deck_z[ distance, offset ] + HOVER
@@ -2748,6 +2758,7 @@ element europaplay : trinity
         base += slide_lift[ side*width, slide_x[ lane, d, side ] ].x
         top : base + side*width*sin[ frame.x ] + BEAM_Z
         over : height_m - top
+        if [ over + CHASE_LIFT < SHOULDER_BASE - BEAM_Z ] return reach
         pull *= 1.0 - ease_in[ (over + 0.35)/1.4 ]
         if [ d > lane.fork && d < lane.merge ]
             if [ (side > 0) != lower ]
@@ -2862,7 +2873,7 @@ element europaplay : trinity
 
     func suspension [ dt: f32, before: f32, slope: vec2f, drive: f32,
         lateral: f32 ]
-        field : road.field[ distance, offset ]
+        field : over_deck[]
         below : airborne && height_m < before - HOVER
         open : road.open_below[ distance, offset ]
         if [ (!field || below) && open ]
@@ -3133,6 +3144,7 @@ element europaplay : trinity
         if [ old.z < road.deck_z[ last.x, last.y ] ] return false
         distance = at.x
         offset = at.y
+        under_deck = false
         height_m = top
         axis : road.tangent[ distance ]
         sideways = vx*axis.y - vy*axis.x
@@ -3221,7 +3233,8 @@ element europaplay : trinity
         from : distance
         old_x : offset
         before : support[]
-        if [ on_deck[] ] retry_at = from
+        above : over_deck[]
+        if [ !airborne && (road.classic || above) ] retry_at = from
         incoming : road.tangent[ distance ]
         slope : slope_at[ incoming ]
         pads = measure_pads[ incoming ]
@@ -3257,8 +3270,8 @@ element europaplay : trinity
         if [ road.track ] lower = road.track == road.canyon.cave
         if [ !road.breach ] lip_contact[ from, old_x, dt ]
         axis : road.tangent[ distance ]
-        if [ road.track && !road.field[ distance, offset ]
-            && road.field[ from, old_x ] && height_m >= before - HOVER ]
+        if [ above && !road.field[ distance, offset ]
+            && height_m >= before - HOVER ]
             retry_at = road.run_in[ from, distance, retry_at ]
         flying : launched || (road.breach
             && road.track.gap_at[ distance ])
@@ -3266,8 +3279,7 @@ element europaplay : trinity
             && road.track.gap_at[ distance ] ]
             cut : road.track.next_hop[ from ]
             flying = !mars_step[ cut ] && from <= cut.x
-                && road.field[ from, old_x ]
-                && height_m >= before - HOVER
+                && above && height_m >= before - HOVER
         if [ !flying ]
             if [ road.breach && !airborne ]
                 next : breach_scale[ road.track.hops[ 0 ], distance ]
@@ -3275,6 +3287,13 @@ element europaplay : trinity
                 metric = next
             barrier[ axis, old_x ]
             obstacles[ axis ]
+            if [ road.track && !above ]
+                under_deck = false
+                if [ road.field[ distance, offset ] ]
+                    deck : road.height[ distance, offset ]
+                    under_deck = height_m + HULL_Z < deck + SHOULDER_BASE
+                    # A change of surface is not a ramp.
+                    if [ !under_deck && !airborne ] before = deck + HOVER
             use_items[ axis ]
             speed = sqrt[ vx*vx + vy*vy*metric*metric ]
         el [ road.mariner[] ] mars_flight[ axis, before, dt ]
@@ -3417,8 +3436,13 @@ element europaplay : trinity
             tick = 0
             return
         if [ !road ]
-            load_course[]
             read_tags[]
+            if [ !ready ] restore_paints[]
+            try
+                load_course[]
+            catch [ reason: string ]
+                course_failed[ reason ]
+            if [ loading ] return
         lane : road.layout[]
         if [ editing && (!lane || !lane.segments) ] editing = false
         if [ (editing || paused) && lane && lane.segments ]
@@ -3445,7 +3469,6 @@ element europaplay : trinity
                 w.dirty_tree[ w.root ]
             road.update_route[]
         if [ !ready ]
-            restore_paints[]
             reset_run[]
         el [ !free_drive ]
             gate = floor[ 4*lap_fraction[] ]
@@ -4991,6 +5014,49 @@ func check_mars_crash [ game: europaplay ] -> bool
         && game.on_deck[] && game.health == FULL_HEALTH
         && !game.offset && game.laps == lap && !game.impact_s
         && !game.impact_pending
+
+expect func t_under_road [] -> bool
+    road : Course [ rift: true ]
+    game : europaplay [ road: road ]
+    lane : road.track
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        for [ fall: i32 0, fall <= 1, fall += 1 ]
+            game.reset_run[]
+            game.distance = 100
+            bank : road_bank[ lane, game.distance ]
+            edge : rail_x[ lane, game.distance, hand ]*cos[ bank ]
+            game.offset = hand*(edge + HULL_X)
+            game.sideways = -16*hand
+            game.place[]
+            game.started = true
+            game.height_m = game.support[] + 8*fall
+            game.airborne = fall != 0
+            for [ i: i32 0, i < 36, i += 1 ]
+                game.advance[ 1.0/120 ]
+                d : game.distance
+                x : game.offset
+                below : road.deck_z[ d, x ] - game.height_m
+                if [ game.touching || game.shocks || game.on_deck[]
+                    || below < 15 || abs[ game.climb ] > 30 ]
+                    log 'Under Rift at track X {x} m, Y {d} m, road {below} m above car on Z, climb {game.climb} m/s, shocks {game.shocks}'
+                    return false
+            if [ !road.field[ game.distance, game.offset ] ]
+                return false
+            if [ !fall && game.health == FULL_HEALTH ] return false
+            d : game.distance
+            x : game.offset/cos[ road_bank[ lane, d ] ]
+            road.items = vec TrackItem [] [ mark[ lane, d, x, MINE ],
+                mark[ lane, d, x, ARROWS ] ]
+            axis : road.tangent[ d ]
+            game.vx = axis.x
+            game.vy = axis.y
+            game.use_items[ axis ]
+            if [ game.spent || game.mine_pending ] return false
+            road.items = null
+            game.recover_lane[]
+            if [ !game.on_deck[] || game.height_m != game.support[] ]
+                return false
+    return true
 
 expect func t_surface_health [] -> bool
     game : europaplay [ road: Course [ io: true ] ]

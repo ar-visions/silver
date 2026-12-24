@@ -2252,9 +2252,7 @@ Render Canvas
     intern  text_spread      : f32
     intern  text_vbo_ring    : vec Gpu
     intern  text_vbo_idx     : i32 [ 0 ]
-    # a wrap fences the GPU: 8 slots fenced every few text runs on a
-    # busy frame; 64 wraps every few frames
-    intern  text_ring_n      : i32 [ 64 ]
+    intern  text_ring_n      : i32
     intern  blur_count       : i32 [ 8 ]
     intern  blur_stages      : vec Render
     intern  blur_v_arr       : vec Render
@@ -2342,10 +2340,9 @@ Render Canvas
             ui_pipe.routine_frags.push[ cast u64 [ ls.vk_frag ] ]
 
         text_shader = CanvasText [ vk: vk ]
-        text_vbo_ring = vec Gpu []
-        # one slot now; the rest of the ring is made as text is drawn
-        text_ring_add[]
-        text_vbo = text_vbo_ring[ 0 ]
+        text_vbo_ring = vec Gpu [ text_ring_n ]
+        text_vbo = text_buffer[]
+        text_vbo_ring[ 0 ] = text_vbo
         text_pipeline = Pipeline [ vk: vk, w: w, name: string 'text',
             r: a, s: text_shader, vbo: text_vbo,
             samplers: map Au[string] [ 'atlas': sdf_tex,
@@ -3131,7 +3128,7 @@ Render Canvas
         path.add_arc [ cx, cy, radius, start_angle, end_angle ]
 
     # one ring slot: text_max_verts of pos, uv and the atlas box
-    func text_ring_add []
+    func text_buffer [] -> Gpu
         tm : vec vertex_member_t [ 3 ]
         tm[0].src    = typeid[ vec2f ]
         tm[0].size   = 8
@@ -3145,22 +3142,25 @@ Render Canvas
         g : Gpu [ vk: vk, name: 'text', members: tm, member_count: 3,
             vertex_size: 32, vertex_count: text_max_verts ]
         g.sync[ w ]
-        text_vbo_ring.push[ g ]
+        return g
 
     # a text vertex batch for fnt: ring slot, atlas, crop
     func text_begin [ fnt: CanvasFont ] -> @f32
         if [ !fnt.atlas ]
             fnt.atlas = GlyphAtlas [ vk: vk, w: w, size: 1024 ]
         glyph_atlas = fnt.atlas
-        if [ text_vbo_idx % text_ring_n == 0 && text_vbo_idx > 0 ]
-            sync_fence[]
-        # a canvas that draws no text keeps one slot, never all 64
-        while [
-            text_vbo_ring.count <= text_vbo_idx % text_ring_n ]
-            text_ring_add[]
-        text_vbo = text_vbo_ring[ text_vbo_idx % text_ring_n ]
+        # A frame bank already waits before reusing its slots.
+        slot : draw_slot
+        if [ !frame_banks ]
+            if [ text_vbo_idx == text_ring_n ]
+                sync_fence[]
+                text_vbo_idx = 0
+            slot = text_vbo_idx
+            text_vbo_idx += 1
+        if [ !text_vbo_ring[ slot ] ]
+            text_vbo_ring[ slot ] = text_buffer[]
+        text_vbo = text_vbo_ring[ slot ]
         text_pipeline.vbo = text_vbo
-        text_vbo_idx += 1
         return text_vbo.vertex_data
 
     # six vertices (pos, uv, atlas box) for slot, pen at x, y;
