@@ -69,15 +69,6 @@ func moon_pose [ lane: RaceLine, d: f32 ] -> mat4f
     z : (lane.moon) ? 0.0 : 0 - p.z
     return pose.translate[ vec3f [ 0 - p.x, 0 - p.y, z ] ]
 
-# The car and chase camera already follow the grade.
-func vehicle_pose [ lane: RaceLine, d: f32, p: vec3f ] -> mat4f
-    pose : moon_pose[ lane, d ]
-    if [ lane.moon ] return pose
-    v : lane.floor_direction[ d ]
-    undo : vec4f [ v.y, 0 - v.x, 0, 0 - atan[ v.z ] ]
-    pose = pose.translate[ p ].rotate[ quatf [ undo ] ]
-    return pose.translate[ vec3f [ 0 - p.x, 0 - p.y, 0 - p.z ] ]
-
 func lunar_position [ lane: RaceLine, d: f32, p: vec3f ] -> vec3f
     at : moon_pose[ lane, d ].mul_v4[ vec4f [ p.x, p.y, p.z, 1 ] ]
     return vec3f [ at.x, at.y, at.z ]

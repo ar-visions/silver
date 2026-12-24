@@ -58,7 +58,7 @@ def casting(name, centre, outline, rings):
 
 def plate():
     # Only the gap between the two bevels is dark.
-    gap, radius = .009, .063
+    gap, radius = .009, .0945
     floor = -radius - .008
     corner = gap + radius + .027
     rings = [(-pad * pitch, floor, 16, 0), (gap, floor, 16, 0)]
@@ -106,16 +106,12 @@ def tread():
                    lambda d: rounded(.044 - d, .4 - d, .04 - d), rings)
 
 
-def bake(*items):
-    vertices, faces, values = [], [], []
-    for points, polygons, finish in items:
-        base = len(vertices)
-        vertices.extend(points)
-        faces.extend(tuple(i + base for i in face) for face in polygons)
-        values.extend(finish)
+def bake(item, pixels=None):
+    vertices, faces, values = item
     cast = BVHTree.FromPolygons(vertices, faces).ray_cast
-    pixels = np.empty((size, size, 4), np.uint8)
-    pixels[:] = (128, 128, 153, 0)
+    if pixels is None:
+        pixels = np.empty((size, size, 4), np.uint8)
+        pixels[:] = (128, 128, 153, 0)
     for j in range(size):
         y = (j + .5 - pad) * pitch
         for i in range(size):
@@ -143,7 +139,9 @@ def write(path, pixels):
     print(path, w, 'by', h, 'pixels')
 
 
-edge = plate()
-sheet = np.vstack((np.hstack((bake(edge), bake(edge, screw()))),
+edge = bake(plate())
+# The screw sits above the bevel at every sample.
+fastened = bake(screw(), edge.copy())
+sheet = np.vstack((np.hstack((edge, fastened)),
                    np.hstack((bake(lamp()), bake(tread())))))
 write(target / 'palette-normal.png', sheet)

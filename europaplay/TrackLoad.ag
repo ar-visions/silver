@@ -1,8 +1,74 @@
 extend europaplay
 
 func track_design [ slot: i32 ] -> string
-    if [ slot == AURORA_SLOT ] return 'Aurora'
     return (slot == DESIGN_SLOT) ? DESIGN_TITLE : null
+
+class TrackChoice
+    public place : i32
+    public slot : i32
+    public label : string
+    public title : string
+
+func track_sources [ place: i32 ] -> vec string
+    if [ place == IO ] return vec string [] [ 'Caldera' ]
+    if [ place == JUPITER ] return vec string [] [ 'Orbit' ]
+    if [ place == MOON ] return vec string [] [ 'Earthrise', 'Hopper' ]
+    if [ place == MARS ] return vec string [] [ 'Mars', 'Tharsis' ]
+    if [ place == PLUTO ] return vec string [] [ 'Pluto' ]
+    return vec string [] [ 'Coil', 'Rift', 'Breach', DESIGN_TITLE ]
+
+func track_label [ name: string ] -> string
+    if [ name == 'Mars' ] return 'VALLES MARINERIS'
+    if [ name == 'Pluto' ] return 'SPUTNIK PLANITIA'
+    if [ name == 'Hopper' ] return 'MOON HOPPER'
+    return name.ucase[]
+
+func saved_track [ file: path ] -> TrackChoice
+    base : file.filename[]
+    if [ !base.ends_with[ '.seg' ] || file.is_dir[] ] return null
+    parts : vec string base.split[ '--' ]
+    if [ parts.count < 2 ] return null
+    for [ place: i32 0, place < WORLDS, place += 1 ]
+        names : track_sources[ place ]
+        for [ i: i32 0, i < names.count, i += 1 ]
+            if [ names[ i ] != parts[ 0 ] ] continue
+            start : names[ i ].count+2
+            n : base.count - start - 4
+            if [ n < 1 ] return null
+            title : base.mid[ start, n ]
+            if [ !valid_title[ title ] ] return null
+            return TrackChoice [ place: place, slot: i,
+                title: title, label: track_label[ names[ i ] ] ]
+    return null
+
+func track_world [ file: path, place: i32 ] -> i32
+    if [ !file.exists[] ] return place
+    data : string file.load[ typeid[string], null ]
+    if [ !data || !data.starts_with[ '1 world ' ] ] return place
+    rows : vec string data.split[ '\n' ]
+    header : vec string rows[ 0 ].split[ ' ' ]
+    if [ header.count != 4 ] return place
+    id : header[ 3 ].integer_value[]
+    return (id >= 0 && id < WORLDS) ? id : place
+
+func track_choices [ place: i32, files: vec path ] -> vec TrackChoice
+    names : track_sources[ place ]
+    rows : vec TrackChoice []
+    for [ i: i32 0, i < names.count, i += 1 ]
+        name : track_label[ names[ i ] ]
+        rows += TrackChoice [ slot: i, label: name, place: place ]
+    # Keep number keys stable when a design is saved.
+    for [ file: path ] in files
+        row : saved_track[ file ]
+        if [ !row || track_world[ file, row.place ] != place ] continue
+        at : rows.count
+        while [ at > names.count ]
+            prior : rows[ at - 1 ]
+            order : prior.title.compare[ row.title ]
+            if [ order < 0 || (!order && prior.slot < row.slot) ] break
+            at -= 1
+        rows.insert[ row, at ]
+    return rows
 
 class TrackMesh
     public source : IceMesh
@@ -60,7 +126,6 @@ class TrackLoad
     public road : Course
     public title : string
     public trial : bool
-    public copies : bool
     public need_earth : bool
     public need_belts : bool
     intern glacier : Glacier
@@ -139,8 +204,8 @@ class TrackLoad
         if [ !valid_title[ title ] ] title = null
         editor.select_copy[ title ]
         editor.open[ lane ]
-        if [ !editor.revision && editor.error ] throw editor.error
-        copies = title || editor.next_copy[]
+        if [ editor.error && (title || !editor.revision) ]
+            throw editor.error
 
     func prepare_land []
         lane : road.track

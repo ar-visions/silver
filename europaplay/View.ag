@@ -340,6 +340,32 @@ func car_uv [ target: Render, crop: vec4f ] -> vec4f
         (1 + crop.y)*0.5*target.height, crop.z/target.width,
         crop.w/target.height ]
 
+func view_range [ road: Course ] -> f32
+    if [ road.moon ] return MOON_FAR
+    if [ road.mars ] return MARS_FAR
+    if [ road.pluto ] return PLUTO_FAR
+    # Keep the far side of a loop visible on approach.
+    if [ road.track && road.track.route_data
+        && road.track.route_data.oriented ] return 2*FAR_M
+    return FAR_M
+
+# A facing deck lets drivers see traffic across the gap.
+func facing_decks [ lane: RaceLine ] -> bool
+    if [ !lane || !lane.route_data || !lane.route_data.oriented ]
+        return false
+    for [ d: f32 0, d < lane.metres, d += 40 ]
+        if [ cos[ lunar_bank[ lane, d ] ] > -0.98 ] continue
+        top : moon_frame[ lane, d ]
+        for [ s: f32 0, s < lane.metres, s += 12 ]
+            p : lane.point[ s ]
+            gap : top.centre.z - p.z
+            if [ gap < 8 || gap > 40
+                || horizontal[ p, top.centre ] > PLASMA_X ] continue
+            low : moon_frame[ lane, s ]
+            dot : top.ahead.x*low.ahead.x + top.ahead.y*low.ahead.y
+            if [ low.up.z > 0.98 && dot < -0.95 ] return true
+    return false
+
 element RaceView
     public cockpit : bool
     style : CSS {
@@ -373,6 +399,7 @@ element RaceView
     mutable hull : Render
     mutable surface : RoseBody
     mutable room : Showroom
+    mutable pace : vec RosePaint
     mutable vehicle : RaceCar
     mutable fleet : vec RaceCar [ CAR_COUNT ]
     mutable racers : map Model[string]
@@ -395,6 +422,7 @@ element RaceView
     mutable cities : Texture
     mutable eddies : Texture
     mutable hardware : Texture
+    mutable deck_art : Texture
     mutable rings : vec OrbitRings
     mutable wet : bool
     mutable sections : vec Sight
@@ -467,7 +495,7 @@ element RaceView
         lights.push[ bank ]
         lights.push[ trim ]
         lights.push[ plasma ]
-        maps : map Au[string] [ 'rough': hardware ]
+        maps : map Au[string] [ 'rough': hardware, 'color': deck_art ]
         mounts : Model [ vk: cv.vk, w: w, s: bank, samplers: maps,
             id: job.banks.model, cull_none: true,
             blend: BlendState [] ]
@@ -507,7 +535,8 @@ element RaceView
         images : vec Model []
         cliffs.mirror = Model [ vk: cv.vk, w: w, s: ice, id: walls,
             samplers: maps, cull_none: true ]
-        plates : map Au[string] [ 'rough': hardware ]
+        plates : map Au[string] [ 'rough': hardware,
+            'color': deck_art ]
         decks.mirror = Model [ vk: cv.vk, w: w, s: metal,
             samplers: plates,
             id: supports, cull_none: true, blend: BlendState [] ]
@@ -738,6 +767,14 @@ element RaceView
             sheet : palette_map[]
             hardware = Texture [ vk: w.vk, w: w, sampler: sheet,
                 mip_levels: 6, anisotropy: 4, linear: true ]
+        if [ net && !deck_art ]
+            file : path 'textures/nacre-decks.png'
+            if [ !file.exists[] ]
+                root : path.path_share_path[]
+                file = path [ '{root}/textures/nacre-decks.png' ]
+            art : Image [ uri: file, linear: true ]
+            deck_art = Texture [ vk: w.vk, w: w, sampler: art,
+                mip_levels: 6, anisotropy: 4, linear: true ]
         if [ built && built != road && built.track ]
             built.track.segments.terrain.raw = null
         built = road
@@ -827,7 +864,7 @@ element RaceView
         add : BlendState [ src: VK_BLEND_FACTOR_ONE,
             dst: VK_BLEND_FACTOR_ONE, src_a: VK_BLEND_FACTOR_ZERO,
             dst_a: VK_BLEND_FACTOR_ONE ]
-        # Pads and distant rings put 12% of coverage in glow.
+        # Lit surfaces send 12% of their coverage to bloom.
         lit : BlendState [ src: VK_BLEND_FACTOR_ONE,
             dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             src_a: VK_BLEND_FACTOR_CONSTANT_ALPHA,
@@ -918,19 +955,29 @@ element RaceView
                 samplers: map Au[string] [ 'color': view ] ]
             watch[ panes, screen, false ]
             meshes.push[ screen ]
+        pace = vec RosePaint []
+        if [ facing_decks[ road.track ] ]
+            if [ !fleet[ HORNET ] ]
+                fleet[ HORNET ] = RaceCar [ asset: car_name[ HORNET ] ]
+            car_body : fleet[ HORNET ]
+            for [ i: i32 0, i < 6, i += 1 ]
+                paint : RosePaint [ vk: cv.vk, name: 'europa-car' ]
+                paint.states = State.disable
+                pace += paint
+                meshes += car_body.model[ w, paint, car_body.mirror ]
         meshes.push[ Model [ vk: cv.vk, w: w, s: surface,
             samplers: map Au[string] [ 'color': hull.color ],
             cull_none: true, blend: BlendState [] ] ]
         if [ beams ]
             sheet : Model [ vk: cv.vk, w: w, s: plasma,
                 id: beams.model, cull_none: true,
-                blend: field,
+                blend: lit,
                 samplers: map Au[string] [ 'color': hull.color ] ]
             if [ !road.moon ]
                 watch[ beams, sheet, false ]
             meshes.push[ sheet ]
             if [ road.items ]
-                if [ !road.orbit && !road.moon && !road.mariner[] ]
+                if [ job.domes ]
                     domes = PickupLight [ vk: cv.vk,
                         name: 'europa-pickups' ]
                     lights.push[ domes ]
@@ -985,6 +1032,10 @@ element RaceView
         scene.models = meshes
         scene.owner = a
         scene.skip = true
+        reach : view_range[ road ]
+        if [ !road.moon && !road.mariner[] && reach > FAR_M ]
+            for [ group: Sight ] in sections
+                group.far_m = reach
         pane = (road.pluto) ? job.cave.sight : window
         upload_slot = job.slot
         upload_at = 0
@@ -1010,7 +1061,8 @@ element RaceView
             scene.models.insert[ pane.mirror, (built.pluto) ? 0 : 2 ]
         panorama_models = vec Model []
         for [ model: Model ] in scene.models
-            if [ model.s == surface || model.s inherits WakeLight
+            if [ model.s inherits RosePaint || model.s == surface
+                || model.s inherits WakeLight
                 || model.s == spray || model.s inherits ImpactBurst ]
                 continue
             panorama_models += model
@@ -1108,7 +1160,8 @@ element RaceView
     func wake_frame [ game: europaplay, body: mat4f, nose: vec3f,
         rise: f32, width: f32 ] -> f32
         inv : body.inverse[]
-        slope : game.slope_at[ game.road.tangent[ game.distance ] ]
+        axis : game.road.tangent[ game.distance ]
+        slope : game.local_slope[ axis, game.slope_at[ axis ] ]
         up : inv.mul_v4[ vec4f [ 0 - slope.x, 0 - slope.y, 1, 0 ] ]
         up.w = rise
         jets.sheet = up
@@ -1133,6 +1186,58 @@ element RaceView
             1 - ease_in[ (rise - 0.04)/1.04 ] ]
         if [ game.impact_s > 0 ] jets.band.z = 0
         return gain
+
+    func pace_lap [ game: europaplay ]
+        if [ !pace.count ] return
+        for [ paint: RosePaint ] in pace
+            paint.states = State.disable
+        lane : game.road.canyon.cave
+        body : fleet[ HORNET ]
+        count : i32 [ max[ 1, round[ lane.metres/440 ] ] ]
+        spacing : lane.metres/count
+        seconds : game.race_time
+        if [ !game.finished[] ] seconds += game.elapsed
+        used : i32 0
+        for [ i: i32 0, i < count, i += 1 ]
+            for [ j: i32 0, j < 2, j += 1 ]
+                d : seconds*72 + (i+0.5)*spacing - j*22
+                d -= floor[ d/lane.metres ]*lane.metres
+                p : lane.point[ d ]
+                eye : ship.eye
+                dx : p.x - eye.x
+                dy : p.y - eye.y
+                dz : p.z - eye.z
+                if [ dx*dx+dy*dy+dz*dz > 280*280 ] continue
+                along : ship.view.mul_v4[ vec4f [ p.x, p.y, p.z, 1 ] ]
+                if [ along.z > 5 ] continue
+                if [ used >= pace.count ] return
+                paint : pace[ used ]
+                used += 1
+                x : (j) ? 5.0 : -5.0
+                z : lane_rise[ lane, d, x ]+HOVER
+                frame : moon_frame[ lane, d ]
+                pose : moon_pose[ lane, d ]
+                axis : frame.ahead
+                yaw : atan2[ 0 - axis.x, axis.y ]
+                centre : frame.centre
+                centre.z += z
+                pose = pose.translate[ centre ]
+                pose = pose.rotate[ quatf [ vec4f [ 0, 0, 1, yaw ] ] ]
+                pose = pose.translate[ vec3f [ x, 0, 0 ] ]
+                paint.model = pose.scale[ body.race_scale[] ]
+                paint.view = ship.view
+                paint.proj = ship.proj
+                paint.eye = eye
+                paint.time = game.time_s
+                paint.strike = ship.strike
+                paint.plasma_rgb = ship.plasma_rgb
+                paint.finish = finish_for[ body, (j) ? 3 : 1, 0 ]
+                paint.sheen = sheen_for[ body, (j) ? 3 : 1 ]
+                paint.exhaust = body.exhaust[]
+                paint.jet_count = body.jet_count[]
+                paint.steering = jet_turn[ 0, 72 ]
+                paint.flight = vec4f [ 1, 0, 0, 0 ]
+                paint.states = State.none
 
     func follow [ game: europaplay ]
         ship.finish = finish_for[ vehicle, game.choice, 0.0 ]
@@ -1319,24 +1424,17 @@ element RaceView
                 anchor = vec4f [ 0, 0.07*factor, 1.22*factor, 1 ]
                 behind = 0.79*factor
                 above = 0.56*factor
-            glass : body.mul_v4[ anchor ]
-            mount : vec3f [ glass.x - behind*axis.x,
-                glass.y - behind*axis.y,
-                glass.z + above + 0.09*game.zoom - behind*axis.z ]
-            target : vec3f [ mount.x + 14*axis.x,
-                mount.y + 14*axis.y, mount.z + 14*axis.z - 1.32 ]
-            if [ road.breach || tunnel > 0 ]
-                sight : game.view_pitch - 0.49*crest
-                c : cos[ sight ]
-                s : sin[ sight ]
-                h : above + 0.09*game.zoom + 0.54*crest
-                length : behind*c + h*s
-                mount.x = glass.x - length*axis.x
-                mount.y = glass.y - length*axis.y
-                mount.z = glass.z + h*c - behind*s
-                target.x = mount.x + 14*c*axis.x
-                target.y = mount.y + 14*c*axis.y
-                target.z = mount.z + 14*s - 1.32
+            # Keep the mount fixed to the pitching hull.
+            anchor.y -= behind
+            anchor.z += above + 0.09*game.zoom + 0.54*crest
+            seat : body.mul_v4[ anchor ]
+            mount : vec3f [ seat.x, seat.y, seat.z ]
+            lag : game.view_pitch - game.pitch
+            sight : game.pitch + 0.12*atan[ lag/0.12 ] - 0.49*crest
+            reach : 14*cos[ sight ]
+            target : vec3f [ mount.x + reach*axis.x,
+                mount.y + reach*axis.y,
+                mount.z + 14*sin[ sight ] - 1.32 ]
             eye = blend_point[ eye, mount, front ]
             # Arc above the tail and canopy.
             eye.z += 4.8*front*(1 - front)
@@ -1395,7 +1493,7 @@ element RaceView
                 ship.lenses = lens_lights[ road, d, nose, jets.along.w ]
                 ship.lenses.m[ 14 ] = gain
                 car : vec3f [ x, y, game.height_m ]
-                if [ lane.rolls[] ]
+                if [ game.folding[] ]
                     car = lunar_position[ lane, d, car ]
                 if [ lane.rift ] car = rift_world[ car ]
                 ship.rail_left = fixture_lights[
@@ -1444,11 +1542,9 @@ element RaceView
             observer = body.mul_v4[
                 vec4f [ mount.x, mount.y, mount.z, 1 ] ]
         body = body.scale[ size ]
-        if [ road.rift || (road.track && road.track.rolls[]) ]
+        if [ road.rift || game.folding[] ]
             pose : mat4f.identity[]
-            if [ road.track.rolls[] ]
-                pivot : vec3f [ x, y, game.height_m ]
-                pose = vehicle_pose[ road.track, d, pivot ]
+            if [ game.folding[] ] pose = moon_pose[ road.track, d ]
             if [ road.rift ] pose = rift_pose[ x, y ].mul[ pose ]
             body = pose.mul[ body ]
             view = view.mul[ pose.inverse[] ]
@@ -1483,9 +1579,7 @@ element RaceView
         aspect : bounds.w / bounds.h
         angle : (road.track) ? 1.02 : 0.92
         if [ cockpit ] angle = 1.28
-        far : (road.moon) ? MOON_FAR : FAR_M
-        if [ road.mars ] far = MARS_FAR
-        if [ road.pluto ] far = PLUTO_FAR
+        far : view_range[ road ]
         close_m : (road.pluto && !cockpit) ? 0.38 : 0.08
         lens : mat4f.perspective[ angle + game.zoom * 0.135, aspect,
             close_m, far ]
@@ -1526,6 +1620,7 @@ element RaceView
                     ice : cast RiftIce [ lit ]
                     ice.station[ road.track, d ]
             lit.drift = vec2f [ game.slide, jet_boost ]
+        pace_lap[ game ]
         if [ plasma ] plasma.strike.x = game.shock_rail
         if [ water ] swim[ game, view, lens, ship.eye ]
         crop : vehicle.frame[ lens.mul[ view ].mul[ body ],
@@ -1782,7 +1877,7 @@ element RaceView
                 hot : (i) ? "E" : confirm_key[ game ]
                 words[ cv, hot, x+82*u, y, 18*u, 0.5, ink ]
 
-        if [ game.has_copies && !game.terrain_test ]
+        if [ game.next_design[] >= 0 ]
             x : 1030*u
             label : 'NEXT DESIGN'
             cv.fill_color[ hue ]
@@ -1801,15 +1896,54 @@ element RaceView
             words[ cv, label, x - 15*u, y, 28*u, 0.5, '#ffffff' ]
             words[ cv, "T", x+98*u, y, 18*u, 0.5, hue ]
 
+    func track_list [ cv: Canvas, game: europaplay, u: f32,
+        accent: rgba ]
+        rows : game.listed_tracks[]
+        active : game.track_index[]
+        page : track_page[ game.screen_size ]
+        first : game.track_first
+        end : min[ rows.count, first+page ]
+        right : bounds.w - TRACK_RIGHT*u
+        x : right - TRACK_WIDTH*u
+        words[ cv, 'TRACKS', x+6*u, 99*u, 22*u, 0, accent ]
+        if [ rows.count > 1 ]
+            words[ cv, 'UP / DOWN', right, 99*u, 17*u, 1, accent ]
+        for [ i: first, i < end, i += 1 ]
+            row : rows[ i ]
+            y : (TRACK_TOP + (i - first+0.5)*TRACK_STEP)*u
+            ink : rgba [ '#c8dced' ]
+            cv.fill_color[ '#07152cce' ]
+            if [ active == i ]
+                cv.fill_color[ '#143752f4' ]
+                ink = rgba [ '#ffffff' ]
+            tile[ cv, x+TRACK_WIDTH*u/2, y, (TRACK_WIDTH/2 - 5)*u,
+                22*u ]
+            if [ active == i ]
+                cv.fill_color[ accent ]
+                tile[ cv, x+7*u, y, 3*u, 22*u ]
+            words[ cv, '{i+1}', x+31*u, y, 20*u, 0.5, ink ]
+            bar[ cv, x+51*u, y - 11*u, u, 22*u, '#bad2e955' ]
+            left : x+68*u
+            if [ row.title ]
+                words[ cv, row.title, left, y - 7*u, 23*u, 0, ink ]
+                words[ cv, row.label, left, y+11*u, 14*u, 0, accent ]
+            el words[ cv, row.label, left, y, 25*u, 0, ink ]
+        if [ rows.count <= page ] return
+        high : page*TRACK_STEP*u
+        step : high/rows.count
+        bar[ cv, right+8*u, TRACK_TOP*u, 3*u, high, '#bad2e955' ]
+        bar[ cv, right+8*u, TRACK_TOP*u+first*step, 3*u,
+            page*step, accent ]
+
     func tracks [ cv: Canvas, game: europaplay ]
         u : min[ bounds.w/1280.0, bounds.h/720.0 ]
-        x : bounds.w - (38 + WORLDS*WORLD_WIDTH)*u
-        width : TRACK_WIDTH*u
+        x : bounds.w - (TRACK_RIGHT + WORLDS*WORLD_WIDTH)*u
+        place : game.world[]
         accent : rgba [ '#70e9ff' ]
-        if [ game.io ] accent = rgba [ '#ffb144' ]
-        if [ game.pluto ] accent = rgba [ '#a0dfff' ]
-        if [ game.mars ] accent = rgba [ '#ff925c' ]
-        if [ game.orbit ] accent = rgba [ '#66bcff' ]
+        if [ place == IO ] accent = rgba [ '#ffb144' ]
+        if [ place == PLUTO ] accent = rgba [ '#a0dfff' ]
+        if [ place == MARS ] accent = rgba [ '#ff925c' ]
+        if [ place == JUPITER ] accent = rgba [ '#66bcff' ]
         cv.save[]
         if [ game.garage ]
             palette[ cv, game, u, accent ]
@@ -1828,47 +1962,18 @@ element RaceView
         world : (game.active_pad < 0) ? 'M    WORLD' : '< WORLD >'
         words[ cv, world, x - 22*u, 44*u, 19*u, 1, accent ]
         tab : WORLD_WIDTH*u
-        option[ cv, 'EUROPA', x, 42*u, tab, game.world[] == EUROPA,
+        option[ cv, 'EUROPA', x, 42*u, tab, place == EUROPA,
             accent ]
-        option[ cv, 'IO', x + tab, 42*u, tab, game.io, accent ]
-        option[ cv, 'JUPITER', x + 2*tab, 42*u, tab, game.orbit,
+        option[ cv, 'IO', x + tab, 42*u, tab, place == IO, accent ]
+        option[ cv, 'JUPITER', x + 2*tab, 42*u, tab,
+            place == JUPITER, accent ]
+        option[ cv, 'MOON', x + 3*tab, 42*u, tab, place == MOON,
             accent ]
-        option[ cv, 'MOON', x + 3*tab, 42*u, tab, game.moon, accent ]
-        option[ cv, 'MARS', x + 4*tab, 42*u, tab, game.mars, accent ]
-        option[ cv, 'PLUTO', x + 5*tab, 42*u, tab, game.pluto, accent ]
-        track : (game.active_pad < 0) ? 'TRACK' : 'UP / DOWN   TRACK'
-        words[ cv, track, x - 22*u, 106*u, 19*u, 1, accent ]
-        if [ game.pluto ]
-            option[ cv, 'SPUTNIK PLANITIA', x, 104*u, 3*width, true,
-                accent ]
-        el [ game.mars ]
-            half : 1.5*width
-            option[ cv, '1  VALLES MARINERIS', x, 104*u, half,
-                !game.tharsis, accent ]
-            option[ cv, '2  THARSIS', x + half, 104*u, half,
-                game.tharsis, accent ]
-        el [ game.moon ]
-            half : 1.5*width
-            option[ cv, '1  EARTHRISE', x, 104*u, half, !game.hopper,
-                accent ]
-            option[ cv, '2  MOON HOPPER', x + half, 104*u, half,
-                game.hopper, accent ]
-        el [ game.orbit ]
-            option[ cv, 'ORBIT', x, 104*u, 3*width, true, accent ]
-        el [ game.io ]
-            option[ cv, 'CALDERA', x, 104*u, 3*width, true, accent ]
-        el
-            part : 3*width/EUROPA_TRACKS
-            option[ cv, '1  COIL', x, 104*u, part,
-                game.track_slot[] == 0, accent ]
-            option[ cv, '2  RIFT', x + part, 104*u, part,
-                game.rift, accent ]
-            option[ cv, '3  BREACH', x + 2*part, 104*u, part,
-                game.breach, accent ]
-            option[ cv, '4  UNDERTOW', x + 3*part, 104*u, part,
-                game.designed, accent ]
-            option[ cv, '5  AURORA', x + 4*part, 104*u, part,
-                game.aurora, accent ]
+        option[ cv, 'MARS', x + 4*tab, 42*u, tab, place == MARS,
+            accent ]
+        option[ cv, 'PLUTO', x + 5*tab, 42*u, tab, place == PLUTO,
+            accent ]
+        track_list[ cv, game, u, accent ]
         if [ game.loading ]
             cv.restore[]
             return
@@ -1882,9 +1987,12 @@ element RaceView
         if [ game.pluto ] note = 'SUBGLACIAL SEA   /   SPIRAL ASCENT'
         if [ game.mars ] note = 'SPIRAL   /   2 LEAPS   /   4 DROPS'
         if [ game.road.tharsis ] note = 'VOLCANOES   /   LAVA TUBES'
+        if [ game.track_name ]
+            theme : game.road.track.segments.palette.ucase[]
+            note = '{theme}   /   CUSTOM'
         length : i32 [ game.road.metres + 0.5 ]
-        words[ cv, '{length} M     {note}', x + 3*width, 155*u,
-            18*u, 1, '#e3f3ff' ]
+        words[ cv, '{length} M     {note}', 48*u, bounds.h - 151*u,
+            18*u, 0, '#e3f3ff' ]
         cv.restore[]
 
     func tag_controls [ cv: Canvas, game: europaplay, u: f32 ]
@@ -2159,9 +2267,7 @@ element RaceView
         if [ road.breach ] at.z = eye.z + 16
         up : vec3f [ 0, 0, 1 ]
         view : mat4f.look_at[ eye, at, up ]
-        far : (road.moon) ? MOON_FAR : FAR_M
-        if [ road.mars ] far = MARS_FAR
-        if [ road.pluto ] far = PLUTO_FAR
+        far : view_range[ road ]
         lens : mat4f.perspective[ 1.06, bounds.w/bounds.h, 0.08, far ]
         lens.m[ 5 ] = 0.0 - lens.m[ 5 ]
         here : vec4f [ eye.x, eye.y, eye.z, 1 ]

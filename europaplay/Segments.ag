@@ -263,6 +263,10 @@ class Segments
     func part_index [ list: vec Part, label: string ] -> i32
         for [ i: i32 0, i < list.count, i += 1 ]
             if [ label == part_name[ list[ i ] ] ] return i
+        if [ list.count && list[ 0 ] == Part.embossed_steel ]
+            if [ label == 'silver_deck' ] return 1
+            if [ label == 'graphite' ] return 2
+            if [ label == 'grating' ] return 3
         return -1
 
     func index [ label: string ] -> i32
@@ -473,22 +477,6 @@ class Segments
         if [ variant == title ] return
         variant = title
         source_time = -1
-
-    func next_copy [] -> string
-        folder : path.path_storage[ "europaplay" ]
-        prefix : '{source.stem[]}--'
-        next : string null
-        for [ file: path ] in folder.ls[ null, false ]
-            base : file.filename[]
-            if [ !base.starts_with[ prefix ] ] continue
-            if [ !base.ends_with[ '.seg' ] ] continue
-            n : base.count - prefix.count - 4
-            if [ n <= 0 ] continue
-            title : base.mid[ prefix.count, n ]
-            if [ !valid_title[ title ] ] continue
-            if [ variant && title.compare[ variant ] <= 0 ] continue
-            if [ !next || title.compare[ next ] < 0 ] next = title
-        return next
 
     func edit_file [] -> string
         if [ variant ] return '{source.stem[]}--{variant}.seg'
@@ -711,7 +699,7 @@ class Segments
                 return true
         modified : false
         if [ saved ]
-            error = 'Check saved edits in {name}'
+            error = 'Check saved edits in {edit_file[]}'
             data : string edits.load[ typeid[string], null ]
             if [ !apply[ rows, data ] ]
                 return true
@@ -906,6 +894,8 @@ class Segments
             if [ !use_palette[ edit.palette ] ] return null
             world_id = edit.world_id
             walls = edit.rows
+            resolve_banks[]
+            shape += 1
             repaint[]
         el [ edit.points ]
             if [ !route.install_route[ edit.points, edit.links,
@@ -974,6 +964,38 @@ class Segments
         if [ left ] pair.left_deck = next
         el pair.right_deck = next
         commit[ lane, row, before, pair ]
+
+    func paint_rows [ start: i32, end: i32, text: string ] -> bool
+        if [ start < 1 || end < start || end > walls.count ]
+            return false
+        rows : pairs[ text ]
+        if [ !rows || rows.count != 1 ] return false
+        value : rows[ 0 ]
+        if [ value.left == Part.branch_gap
+            || value.right == Part.branch_gap ] return false
+        change : appearance_edit[]
+        for [ i: i32 start - 1, i < end, i += 1 ]
+            old : walls[ i ]
+            pair : value
+            if [ old.left == Part.branch_gap ]
+                pair.left = old.left
+                pair.left_x = old.left_x
+                pair.left_deck = old.left_deck
+            if [ old.right == Part.branch_gap ]
+                pair.right = old.right
+                pair.right_x = old.right_x
+                pair.right_deck = old.right_deck
+            pair.item_x = old.item_x
+            pair.item_y = old.item_y
+            walls[ i ] = pair
+        if [ !valid_items[ walls ] ]
+            walls = change.rows
+            return false
+        remember[ change ]
+        resolve_banks[]
+        shape += 1
+        repaint[]
+        return true
 
     func paint_cover [ lane: RaceLine, start: i32, end: i32,
         value: i32 ]

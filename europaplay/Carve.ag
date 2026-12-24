@@ -64,6 +64,8 @@ class IceMap
     public width : i32
     public height : i32
     public levels : vec f32
+    public bed : bool
+    public bottom : f32
 
     func init []
         levels = vec f32 [ width*height ]
@@ -143,6 +145,9 @@ class IceMap
                 limit = min[ limit, between[ back, close, near ] ]
         return limit
 
+    func surface_z [ x: f32, y: f32 ] -> f32
+        return at[ x, y, bottom ]
+
     func at [ x: f32, y: f32, base: f32 ] -> f32
         u : clamp[ x - west, 0, width - 2 ]
         v : clamp[ y - south, 0, height - 2 ]
@@ -163,6 +168,7 @@ class IceField
     public sun : Image
     public grid : vec4f
     public vault : IceMesh
+    mutable lifted : bool
     mutable nearest : vec f32
     mutable plain : vec f32
     mutable station : vec f32
@@ -467,6 +473,31 @@ class IceField
                     mesh.quad[ k, ids[ i - nx ], prev[ i - nx ],
                         prev[ i ] ]
 
+    # Limit the ice slope between neighbouring cuts.
+    func ground_bed [ bed: @f32 ]
+        for [ y: i32 0, y < ny, y += 1 ]
+            for [ x: i32 0, x < nx, x += 1 ]
+                i : y*nx+x
+                a : west+x*CELL
+                b : south+y*CELL
+                d : station[ i ]
+                lane : net.route[ d >= 0 ]
+                z : bed[ i ]
+                if [ nearest[ i ] < RAIL_X + SLIDE_OUT + 6*CELL ]
+                    z -= ice_drop[ lane, abs[ d ], nearest[ i ] ]
+                bed[ i ] = min[ z, ice_level[ a, b ] - 28 ]
+        step : CELL*0.65
+        for [ i: i32 0, i < nx*ny, i += 1 ]
+            z : bed[ i ]
+            if [ i % nx ] z = min[ z, bed[ i - 1 ]+step ]
+            if [ i >= nx ] z = min[ z, bed[ i - nx ]+step ]
+            bed[ i ] = z
+        for [ i: i32 nx*ny - 1, i >= 0, i -= 1 ]
+            z : bed[ i ]
+            if [ (i+1) % nx ] z = min[ z, bed[ i+1 ]+step ]
+            if [ i+nx < nx*ny ] z = min[ z, bed[ i+nx ]+step ]
+            bed[ i ] = z
+
     func lake [ bed: @f32 ]
         floor_ice = IceMesh []
         lip : net.cave.point[ net.cave.lip ]
@@ -478,7 +509,7 @@ class IceField
             for [ x: i32 0, x < nx, x += 1 ]
                 i : y*nx + x
                 rows[ row+x ] = -1
-                if [ nearest[ i ] > 55 ]
+                if [ nearest[ i ] > ((lifted) ? 78 : 55) ]
                     if [ !net.io ] continue
                     low : io_plain[ west + x*CELL, south + y*CELL ]
                     if [ low <= 0 ] continue
@@ -492,8 +523,7 @@ class IceField
                         p.y -= along*dir.y
                         p.z = (along > 0) ? net.cave.bottom : lip.z
                         bed[ i ] = p.z
-                if [ (nearest[ i ] < RAIL_X && net.coil)
-                    || net.cave.rolls[] ]
+                if [ !lifted && nearest[ i ] < RAIL_X && net.coil ]
                     d : station[ i ]
                     lane : net.route[ d >= 0 ]
                     p.z -= ice_drop[ lane, abs[ d ], nearest[ i ] ]
@@ -699,6 +729,10 @@ class IceField
             cap[ i ] = 1000.0
         cut[ net.cave, 0, net.cave.metres, radius, cap, bed ]
         cut[ net.rim, net.rim.fork, net.rim.merge, radius, cap, bed ]
+        lane : net.cave
+        route : lane.route_data
+        lifted = lane.rolls[] || (route && route.moved)
+        if [ lifted ] ground_bed[ bed ]
         mass[ crest, seam, rib ]
         basin[ crest, seam, rib ]
         if [ coil_cave[ net.cave ] ]
@@ -708,6 +742,12 @@ class IceField
             if [ net.rim.ice_tunnels ] rift_cave[ vault, net.rim ]
             if [ !vault.indices.count ] vault = null
         if [ net.io ] flats[ bed, cap, crest ]
+        if [ lifted ]
+            top : base
+            for [ i: i32 0, i < n, i += 1 ]
+                base = min[ base, bed[ i ] - 3*CELL ]
+                top = max[ top, crest[ i ] ]
+            nz = ceil[ (top - base)/CELL ]+2
         lake[ bed ]
         apron[ bed, cap ]
         size : n*2
@@ -737,7 +777,8 @@ class IceField
                     if [ nearest[ i ] < LAND_WIDTH ]
                         cap[ i ] = min[ cap[ i ], bed[ i ]+10 ]
         ice = IceMap [ west: west, south: south, width: nx*2,
-            height: ny*2 ]
+            height: ny*2, bed: lifted, bottom: base ]
+        if [ lifted ] ice.sample[ floor_ice, cap ]
         ice.sample[ mesh, cap ]
         if [ vault ] ice.sample[ coil_walls[ vault ], cap ]
 

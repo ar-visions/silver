@@ -108,9 +108,15 @@ func bay_span [ net: Canyon, lane: RaceLine, from: f32, to: f32,
     count : max[ 1.0, round[ (end - start)/BAY_Y ] ]
     return vec3f [ start, end, count ]
 
+func model_sides [ lane: RaceLine ] -> bool
+    if [ !lane.segments ] return false
+    theme : lane.segments.palette
+    return theme == 'nacre' || theme == 'mariner'
+
 func low_curb [ net: Canyon, route: RaceLine, at: f32,
     hand: f32 ] -> bool
-    if [ mars_panels[ route ] ] return open_side[ route, at, hand ]
+    if [ model_sides[ route ] ]
+        return wall_top[ route, at, hand ] <= 0
     if [ bay_row[ route, at, hand ] < 0 ] return false
     kind : fence[ route, at, hand ]
     return kind == RUNWAY || kind == NO_WALL
@@ -121,6 +127,15 @@ func decking [ lane: RaceLine, d: f32, side: f32 ] -> i32
     if [ row < 0 ] return (lane.coil) ? TAPER : 0
     kind : extension_part[ lane, palette_row[ lane, row ], side ]
     if [ kind == Part.embossed_steel ] return EMBOSSED
+    if [ lane.segments.palette == 'nacre' ]
+        if [ kind == Part.sector_deck ] return EMBOSSED+1
+        if [ kind == Part.night_deck ] return EMBOSSED+2
+        if [ kind == Part.intake_mesh ] return EMBOSSED+3
+        if [ kind == Part.launch_deck ] return EMBOSSED+4
+        if [ kind == Part.landing_deck ] return EMBOSSED+5
+        if [ kind == Part.taper ] return EMBOSSED+6
+        if [ kind == Part.plasma_channel ] return EMBOSSED+7
+        if [ kind == Part.mirrored_pair ] return EMBOSSED+8
     if [ kind == Part.rim_deck ] return SILVER_DECK
     if [ kind == Part.dust_grate ] return GRATING
     if [ kind == Part.launch_deck ] return LIGHT_TILE
@@ -208,10 +223,14 @@ func wall_top [ lane: RaceLine, d: f32, hand: f32 ] -> f32
         i : run_index[ run, d ]
         row : palette_row[ lane, run.first+i ]
         pair : lane.segments.walls[ row ]
-        id : nacre_mesh[ (hand < 0) ? pair.left : pair.right ]
+        part : (hand < 0) ? pair.left : pair.right
+        count : wall_pieces[ run ]
+        t : (d - run.start)*run.count/(run.end - run.start) - i
+        piece : min[ count - 1, i32[ t*count ] ]
+        id : nacre_mesh[ wall_piece[ part, piece, count ] ]
         if [ !id ] return 0
         if [ !lane.segments.heights ] palette_meshes[ lane ]
-        t : (d - run.start)*run.count/(run.end - run.start) - i
+        t = t*count - piece
         k : i32 [ clamp[ t*MARS_STEPS, 0, MARS_STEPS - 1 ] ]
         return lane.segments.heights[ id*MARS_STEPS+k ]
     if [ lane.segments.palette == 'mariner' ]
@@ -648,6 +667,7 @@ class Barrier
         fit : wall_fit[ id ]
         if [ pearl ]
             id = nacre_mesh[ kind ]
+            if [ side > 0 && kind == Part.wall_start ] id = 10
             fit = nacre_fit[]
         mesh : parts[ id ].mesh
         first : metal.vertices.count/metal.stride
@@ -671,6 +691,23 @@ class Barrier
         for [ index: u32 ] in mesh.indices
             metal.indices += first+index
 
+    func model_bays [ start: f32, end: f32 ]
+        run : side_run[ palette_run[ lane, (start+end)/2 ], side ]
+        if [ !run.count ] return
+        count : wall_pieces[ run ]
+        step : (run.end - run.start)/(run.count*count)
+        for [ i: i32 0, i < run.count, i += 1 ]
+            row : palette_row[ lane, run.first+i ]
+            pair : lane.segments.walls[ row ]
+            part : (side < 0) ? pair.left : pair.right
+            if [ part == Part.branch_gap ] continue
+            for [ j: i32 0, j < count, j += 1 ]
+                a : run.start+(i*count+j)*step
+                b : run.start+(i*count+j+1)*step
+                if [ b <= start+0.001 || a >= end - 0.001 ] continue
+                kind : wall_piece[ part, j, count ]
+                model_wall[ a, b, kind ]
+
     func bays [ route: RaceLine, from: f32, to: f32,
         hand: f32, split: bool ]
         side = hand
@@ -679,6 +716,9 @@ class Barrier
         span : bay_span[ net, lane, from, to, hand, split ]
         start : span.x
         if [ span.y - start < 1.5 ] return
+        if [ model_sides[ lane ] ]
+            model_bays[ start, span.y ]
+            return
         count : i32 [ span.z ]
         length : (span.y - start)/count
         prev : i32 0
@@ -687,14 +727,6 @@ class Barrier
             a : start + length*i
             b : start + length*(i+1)
             d : (a+b)*0.5
-            theme : lane.segments.palette
-            if [ theme == 'nacre' || theme == 'mariner' ]
-                row : bay_row[ lane, d, side ]
-                if [ row < 0 ] continue
-                pair : lane.segments.walls[ palette_row[ lane, row ] ]
-                part : (side < 0) ? pair.left : pair.right
-                if [ part != Part.branch_gap ] model_wall[ a, b, part ]
-                continue
             bend : turn_side[ lane, d ]
             kind : fence[ lane, d, side ]
             if [ lane.windows && gallery[ lane, d ] ]
@@ -728,6 +760,39 @@ class Barrier
             prev = kind
         if [ lane.breach && to < lane.metres ]
             collar[ to, count, true ]
+
+expect func t_palette_contact [] -> bool
+    if [ !coil_track[] ] return true
+    road : test_route[ DESIGN_SLOT ]
+    lane : road.track
+    editor : lane.segments
+    if [ !editor.assign[ lane, 'nacre', EUROPA ] ] return false
+    if [ editor.types.count != 10 || editor.decks.count != 9 ]
+        return false
+    run : lane.runs[ 0 ]
+    d : 1.5*(run.end - run.start)/run.count
+    if [ low_curb[ road.canyon, lane, d, 1 ] ] return false
+    game : europaplay [ road: road ]
+    game.reset_run[]
+    game.distance = d
+    game.offset = RAIL_X - 0.1
+    game.height_m = game.support[]
+    game.place[]
+    axis : road.tangent[ d ]
+    game.vx = 12*axis.y - 10*axis.x
+    game.vy = -12*axis.x - 10*axis.y
+    game.barrier[ axis, RAIL_X - 1 ]
+    blocked : game.shocks == 1 && game.offset < RAIL_X - HULL_X
+    road.ice = IceMap [ width: 2, height: 2, bottom: -40, bed: true ]
+    game.offset = RAIL_X+2
+    game.height_m = 80
+    game.speed = 0
+    game.place[]
+    left : game.leave_ice_road[]
+    for [ i: i32 0, i < 60, i += 1 ] game.fall_step[ 1.0/120 ]
+    dropped : game.falling && game.height_m < 76 && game.climb < 0
+    game.reset_run[]
+    return blocked && left && dropped
 
 expect func t_sign_levels [] -> bool
     net : Canyon []

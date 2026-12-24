@@ -240,12 +240,18 @@ expect func t_mars_steps [] -> bool
                 || abs[ peak - 5.32 ] > 0.04 ] return false
             floor_z : road.height[ game.distance, game.offset ]
             clearance : game.height_m - floor_z
-            for [ j: i32 0, j < 36, j += 1 ]
+            peak_z : clearance
+            for [ j: i32 0, j < 60, j += 1 ]
                 game.advance[ 1.0/120 ]
                 floor_m : road.height[ game.distance, game.offset ]
-                clearance = min[ clearance, game.height_m - floor_m ]
-            log 'Minimum clearance on Z {clearance} m'
-            if [ clearance < HOVER - 0.01 ] return false
+                z_now : game.height_m - floor_m
+                clearance = min[ clearance, z_now ]
+                peak_z = max[ peak_z, z_now ]
+            log 'After the step, car centre above the road on Z ranged from {clearance} to {peak_z} m'
+            if [ !game.plasma_landing ] return false
+            if [ clearance + FIELD_DEPTH/2 < HULL_Z ] return false
+            if [ clearance > HOVER - 0.31 || peak_z < HOVER + 0.22 ]
+                return false
 
     return true
 

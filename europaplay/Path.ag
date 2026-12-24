@@ -422,7 +422,7 @@ class TrackPath
                         if [ dot < 0.004 ] return false
                     leg.points[ k ] = p
                     k += 1
-            leg.first = leg.points[ 0 ]
+            leg.first = values[ first ]
             leg.last = values[ leg.end_key[] ]
             if [ !extend_leg[ leg, values, home, half_width,
                 handles ] ]

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import struct
+import subprocess
 import sys
 
 import bmesh
@@ -12,7 +13,9 @@ from palette_uv import face_coordinates
 
 target = Path(sys.argv[sys.argv.index('--')+1])
 groups = ('open_edge', 'wall_start', 'wall_continuation',
-          'wall_end_cap', 'turn_marker')
+          'wall_end_cap', 'turn_marker', 'tunnel_wall',
+          'glass_screen', 'rumble_strip', 'landing_curb',
+          'fork_divider', 'wall_start_right')
 scene = bpy.data.scenes['01 Barriers']
 parts = {o['id']: o for o in scene.objects if 'id' in o}
 output = bytearray(struct.pack('<II', 0x5243414E, len(groups)))
@@ -45,8 +48,19 @@ def profile_map(mesh):
     return encode
 
 
+def number(child):
+    return child.name.split('.')[0].endswith(
+        ('  Sector zero', '  Sector six', '  Six stem'))
+
+
 for name in groups:
-    root = parts[name]
+    mirror = name == 'wall_start_right'
+    root = parts['wall_start' if mirror else name]
+    if mirror:
+        ys = [(child.matrix_parent_inverse @ child.matrix_basis @ v.co).y
+              for child in root.children if number(child)
+              for v in child.data.vertices]
+        twice_mid = min(ys) + max(ys)
     points = {}
     indices = []
     for child in root.children:
@@ -55,6 +69,10 @@ for name in groups:
         mesh = bmesh.new()
         mesh.from_mesh(child.data)
         mesh.transform(child.matrix_parent_inverse @ child.matrix_basis)
+        if mirror and number(child):
+            for v in mesh.verts:
+                v.co.y = twice_mid - v.co.y
+            bmesh.ops.reverse_faces(mesh, faces=mesh.faces[:])
         profile = profile_map(mesh)
         encode = face_coordinates([v.co for v in mesh.verts])
         # Long faces need cuts to follow the road on Y.
@@ -82,4 +100,20 @@ for name in groups:
     output.extend(b''.join(points))
     output.extend(struct.pack(f'<{len(indices)}I',*indices))
     print(name,len(points),'vertices and',len(indices)//3,'triangles')
+if len(sys.argv) > sys.argv.index('--') + 2:
+    atlas = Path(sys.argv[sys.argv.index('--')+2])
+    tiles = []
+    for code in 'KLMNOPQR':
+        for layer in ('color', 'finish'):
+            image = next(img for img in bpy.data.images
+                         if img.name.startswith(code+'   ')
+                         and img.name.endswith('/   '+layer))
+            tile = subprocess.run(
+                ['convert', 'png:-', '-resize', '1536x435!', 'miff:-'],
+                input=image.packed_file.data, stdout=subprocess.PIPE,
+                check=True)
+            tiles.append(tile.stdout)
+    subprocess.run(['montage', 'miff:-', '-tile', '2x8',
+                    '-geometry', '+0+0', '-strip', 'PNG32:'+str(atlas)],
+                   input=b''.join(tiles), check=True)
 target.write_bytes(output)

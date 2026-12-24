@@ -370,8 +370,12 @@ class Canyon
         bank_revision = editor.shape
 
     func inner_edge [ lane: RaceLine, d: f32, side: f32 ] -> vec3f
-        x : side*divide[ lane, d ]
+        return edge_point[ lane, d, side*divide[ lane, d ] ]
+
+    func edge_point [ lane: RaceLine, d: f32, x: f32 ] -> vec3f
         frame : lane.profile[ d ]
+        if [ lane.rolls[] ]
+            return moon_point[ moon_frame[ lane, d ], x, frame.y ]
         p : lane.point[ d ]
         p.z += frame.y
         return across[ p, lane.floor_direction[ d ],

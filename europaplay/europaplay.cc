@@ -1335,12 +1335,11 @@ RACE_API void track_copy(std::vector<Word> *levels, Word *dst) {
 RACE_API void deck_surface(unsigned char *sheet, int index, float left,
                            float width, const float *points,
                            const Word *ids, int count) {
-    constexpr int w = 512, h = 1536, pad = 8;
+    constexpr int cols = 512, rows = 1536;
+    constexpr int w = 2*cols, h = 2*rows, pad = 16;
     const float sx = (w-2*pad) / width, sy = (h-2*pad) / 12.f;
     std::vector<float> height(w*h, .81f);
-    unsigned char *tile = sheet + 4*(index/3*h*3*w + index%3*w);
-    for (int y = 0; y < h; ++y)
-        std::fill_n(tile + y*12*w, 4*w, 0);
+    std::vector<unsigned char> samples(4*w*h);
     for (int i = 0; i < count; i += 3) {
         const auto *a = points + ids[i]*8;
         const auto *b = points + ids[i+1]*8;
@@ -1373,13 +1372,24 @@ RACE_API void deck_surface(unsigned char *sheet, int index, float left,
                 if (z < surface) continue;
                 surface = z;
                 float ao = a[4] + p*(b[4]-a[4]) + q*(c[4]-a[4]);
-                auto *pixel = tile + 4*(j*3*w+k);
+                auto *pixel = samples.data() + 4*(j*w+k);
                 pixel[0] = value * (1.f - .65f*ao);
                 // Green minus red is negative for copper.
                 pixel[1] = lens ? 255 : warm ? 0 : pixel[0];
                 pixel[2] = lamp ? 255 : 0;
                 pixel[3] = std::clamp(int((z-.81f)*720), 0, 255);
             }
+        }
+    }
+    // Average coverage before the game builds mipmaps.
+    auto *tile = sheet + 4*(index/3*rows*3*cols + index%3*cols);
+    for (int y = 0; y < rows; ++y) {
+        const auto *row = samples.data() + 8*y*w;
+        auto *dst = tile + 12*y*cols;
+        for (int x = 0; x < cols; ++x) {
+            const auto *p = row + 8*x;
+            for (int c = 0; c < 4; ++c, ++p)
+                dst[4*x+c] = (p[0]+p[4]+p[4*w]+p[4*w+4]+2)/4;
         }
     }
 }

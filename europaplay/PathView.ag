@@ -169,7 +169,7 @@ class PathMap
         left : rolls[ i ]
         right : rolls[ i+1 ]
         t : (hit.at - left.x)/(right.x - left.x)
-        bank : saved_roll[ left.y, right.y, t ]
+        bank : saved_roll[ preview_roll[ i+1, t ] ]
         editor.remember[ editor.before_path[ key ] ]
         next : vec PathTip []
         for [ j: i32 0, j < head.tail.count, j += 1 ]
@@ -760,6 +760,11 @@ class PathMap
             connection = link
         return curve
 
+    func preview_roll [ i: i32, t: f32 ] -> f32
+        prev : rolls[ max[ 0, i - 2 ] ]
+        next : rolls[ min[ rolls.count - 1, i+1 ] ]
+        return smooth_roll[ prev, rolls[ i - 1 ], rolls[ i ], next, t ]
+
     func edge_frames [ step: i32, end_roll: f32 ] -> vec MoonFrame
         frames : vec MoonFrame []
         points : preview.points
@@ -770,7 +775,7 @@ class PathMap
             start : rolls[ i - 1 ]
             end : rolls[ i ]
             t : (d - start.x)/(end.x - start.x)
-            roll : roll_between[ start.y, end.y, t ]
+            roll : preview_roll[ i, t ]
             v : path_dir[ points[ max[ 0, k - 1 ] ],
                 points[ min[ points.count - 1, k+1 ] ] ]
             frames += road_axes[ points[ k ], v, radians[ roll ] ]

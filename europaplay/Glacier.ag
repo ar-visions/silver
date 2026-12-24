@@ -566,12 +566,8 @@ class Glacier
         for [ i: i32 0, i < 8, i += 1 ]
             v : low.floor_direction[ d ]
             w : high.floor_direction[ at ]
-            a : low.profile[ d ]
-            b : high.profile[ at ]
-            p = across[ low.point[ d ], v, 0 - x*cos[ a.x ],
-                a.y - x*sin[ a.x ] ]
-            q = across[ high.point[ at ], w, x*cos[ b.x ],
-                b.y + x*sin[ b.x ] ]
+            p = net.edge_point[ low, d, 0 - x ]
+            q = net.edge_point[ high, at, x ]
             gap : v.x*w.y - v.y*w.x
             if [ horizontal[ p, q ] < 0.001 || abs[ gap ] < 0.001 ]
                 break
@@ -899,13 +895,13 @@ class Glacier
                 dock : 1 - ease_in[ (gap_y - 2*half)/1.2 ]
                 waves = field[ p, v, left, right, profile,
                     pull, dock, waves, row ]
+                if [ rolled ] moon_fold[ rails, lane, d, waves ]
                 if [ shared ]
                     deck : row.pad != -1
                     step : (deck) ? 2*half : 4*half
                     corner = along + step > limit
                     join_field[ lane, d, waves, deck, corner,
                         joint.point ]
-                if [ rolled ] moon_fold[ rails, lane, d, waves ]
             if [ pad != -1 || last_pad != -1 ]
                 id : (pad == -1) ? last_pad : pad
                 slab = bridge[ lane, d, way, id, slab, cuts ]
@@ -1100,6 +1096,24 @@ expect func t_preview_branches [] -> bool
         ice.preview[ net.rim, net.alongside[ net.cave, d ], 0 ]
         if [ count != ice.mounts.vertices.count ] return false
     return true
+
+expect func t_folded_branches [] -> bool
+    if [ !coil_track[] ] return true
+    road : test_route[ DESIGN_SLOT ]
+    lane : road.track
+    if [ !lane.segments.assign[ lane, 'nacre', EUROPA ] ] return false
+    lane.segments.set_bank[ lane, 1, 90 ]
+    road.update_route[]
+    ice : Glacier [ net: road.canyon, items: road.items ]
+    for [ d: f32 ] in vec f32 [] [ lane.fork, lane.merge ]
+        ice.preview[ lane, d, 0 ]
+        sheet : ice.rails
+        ids : sheet.indices
+        for [ i: i32 0, i < ids.count, i += 3 ]
+            if [ sheet.span[ ids[ i ], ids[ i+1 ] ] > RAIL_X
+                || sheet.span[ ids[ i ], ids[ i+2 ] ] > RAIL_X ]
+                return false
+    return lane.rolls[]
 
 expect func t_strip_edges [] -> bool
     road : Course []

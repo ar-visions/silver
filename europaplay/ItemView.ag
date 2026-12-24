@@ -54,7 +54,15 @@ func pickup_surface [ mesh: IceMesh, items: vec TrackItem, glass: bool ]
 func pickup_mesh [ items: vec TrackItem ] -> GltfModel
     mesh : IceMesh [ stride: 8 ]
     pickup_surface[ mesh, items, false ]
+    if [ !mesh.indices.count ] return null
     return mesh.model[ 'pickup-bases' ]
+
+expect func t_pickup_mesh [] -> bool
+    lane : test_route[ DESIGN_SLOT ].track
+    pads : vec TrackItem [] [ mark[ lane, 110, 0, ARROWS ] ]
+    if [ pickup_mesh[ pads ] ] return false
+    pads += mark[ lane, 170, 0, SHIELD ]
+    return pickup_mesh[ pads ] != null
 
 RaceLight PickupLight
     mutable used : vec4f
@@ -251,7 +259,7 @@ RaceLight ItemLight
             float side=pow(1.-facing,2.);
             vec3 ref=reflect(-eye,n);
             float t=ubo.time;
-            float wisp=plasma_wisp(world.xy*3.);
+            float wisp=plasma_wisp(world.xy*3.,t);
             float h=rise-.16-.09*(wisp-.5);
             float aa=clamp(fwidth(h)*.55,.015,.18);
             vec3 beam=plasma_beam(abs(h),aa,tint);

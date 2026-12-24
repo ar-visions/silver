@@ -342,6 +342,8 @@ IceLight FrozenLake
     }
 
 RaceLight RailFinish
+    attrib panels : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.color, count:1, format:typeid[ rgba8 ] ]
     attrib fittings : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.rough, count:1, format:typeid[ rgba8 ] ]
     mutable panel : vec4f [ SIDE_SCALE, BAY_SCALE,
@@ -447,6 +449,31 @@ RaceLight RailFinish
             vec2 st=vec2(along/lengthY,(x-strip.x)/extent);
             vec2 span=vec2(lengthY*ubo.panel.y,extent*ubo.panel.x);
             vec4 relief=edging(fittings,st,span,!lip);
+            bool vent=(kind==4 || kind==5) && x>2.02 && x<2.86;
+            float well=0.;
+            vec2 sides=vec2(0.);
+            if (vent) {
+                float slots=13.;
+                float slot=(fract(st.x*slots)-.5)*lengthY/slots;
+                vec2 p=vec2(slot,x-2.42);
+                vec2 size=ubo.panel.yx/vec2(8.*1.75,8.);
+                float radius=.04;
+                vec2 room=vec2(radius,.35*size.y)-abs(p)*size;
+                vec2 q=min(room,vec2(.044,.18));
+                vec4 groove=hardware(fittings,vec2(1.),q,
+                    dFdx(uv.yx)*size,dFdy(uv.yx)*size);
+                groove.xy*=-sign(p);
+                float cut=radius-length(max(radius-room,0.));
+                float aa=max(.001,.5*fwidth(cut));
+                float detail=1.-smoothstep(.035,.13,width.y);
+                float cover=smoothstep(-aa,.006+aa,cut)*detail;
+                sides=groove.xy*cover;
+                relief.xy+=sides;
+                relief.z+=groove.z*cover*.65;
+                float open=smoothstep(.017-aa,.029+aa,cut);
+                float mean=.52*smoothstep(0.,.04,room.y);
+                well=mix(mean,open,detail);
+            }
             n=plate_normal(delta,st,n,relief.xy);
             vec4 finish=brushed(pos,uv*ubo.panel.xy,plate,0.,n);
             vec3 chrome=finish.rgb;
@@ -492,12 +519,10 @@ RaceLight RailFinish
                     float relief=1.-smoothstep(.018,.09,b);
                     c*=.79+relief*ridge*(.35+uvp.x*5.);
                 }
-                if (x>2.02 && x<2.86) {
-                    float slot=abs(mod(y+.135,.27)-.135);
-                    float grate=1.-smoothstep(.056,.088+b,slot);
-                    c=mix(night,.46*chrome,step(2.11,x));
-                    c*=1.-.91*grate*step(x,2.75);
-                    c+=chrome*.27*exp(-39.*abs(slot-.085))*fine;
+                if (vent) {
+                    float base=smoothstep(2.02,2.07,x);
+                    c=mix(night,.46*chrome,base);
+                    c*=1.-.90*well;
                 }
                 if (x>=2.86) c=night+chrome*.082;
                 float dotY=max(abs(local)-.19,gap-.064);
@@ -550,6 +575,11 @@ RaceLight RailFinish
                 c+=wash*(.11+.35*finish.a+.14*exp(-gap));
                 c+=plasma*.11*exp(-1.6*x);
             }
+            if (vent) {
+                float light=max(0.,dot(sides,vec2(.60,-.80)));
+                float shine=max(0.,dot(n,eye));
+                c+=chrome*light*(.32+.68*shine*shine);
+            }
             bool trim=x<.23 || rim<.062 || x>4.;
             if (trim) c=chrome*.96;
             if (plate_x<.28 && plate_x>=0.) c=chrome*.96;
@@ -586,13 +616,13 @@ RaceLight RailFinish
                     hot=mix(hot,.27*wall+.46*hot,lines)*(1.-dip);
                     c+=1.58*hue*light*(.42*core+.65*wall);
                     c+=(.68+.52*hue)*flux*hot;
-                    mask=wall*on*(1.-.72*dip);
+                    mask=wall*on;
                 } else {
                     c+=hue*.44*flux*exp(-21.*abs(lip));
                     c+=flux*hue*.79*exp(-6.*h);
                     c+=flux*core*(1.58*hue
                         +.42*exp(-26.25*h*h));
-                    mask=core*light*min(1.,.94+.4*charge);
+                    mask=core*on;
                 }
             }
             c+=.45*chrome*exp(-92.*abs(edge-.052));
@@ -601,8 +631,30 @@ RaceLight RailFinish
                 c-=hot*hot/(hot+.26);
             }
             if (ubo.strike.z==2. && (kind==1 || kind==4) && !trim) {
-                float wisp=plasma_wisp(pos.xy);
+                float wisp=plasma_wisp(pos.xy,plasma_time());
                 c=mix(c,plasma*power,.09+.23*wisp);
+            }
+            if (kind>=10 && plate_x>=0.) {
+                vec2 tile=vec2(y/7.,x*.25);
+                vec2 span=vec2(.5,.125);
+                vec2 margin=vec2(.004,.012);
+                vec2 st=vec2(fract(tile.x),1.-tile.y);
+                st=clamp(st,margin,1.-margin);
+                st.y+=float(kind-10);
+                vec2 sx=dFdx(tile)*span;
+                vec2 sy=dFdy(tile)*span;
+                vec3 paint=textureGrad(panels,st*span,sx,sy).rgb;
+                vec2 at=st*span+vec2(.5,0.);
+                vec3 coat=textureGrad(panels,at,sx,sy).rgb;
+                vec2 slope=vec2(dFdx(coat.r),dFdy(coat.r));
+                vec3 bevel=plate_normal(delta,tile,n,.38*slope);
+                vec3 beam=reflect(-eye,bevel);
+                float light=.63+.36*bevel.z+.14*bevel.x;
+                float gloss=exp(-9.*abs(beam.z-.29));
+                vec3 ink=pow(paint,vec3(2.2));
+                c=ink*(light+3.65*coat.b+.51*coat.g*gloss);
+                c+=chrome*coat.g*(.18+.47*gloss);
+                mask=coat.b;
             }
             if (kind==9 && plate_x>=0.) {
                 vec2 pitch=vec2(1.2,2.078461);
@@ -760,7 +812,8 @@ RaceLight Plasma
         if (ubo.strike.z>1.5) {
             lane.y=dot(q,normalize(ubo.model[1].xyz));
         }
-        vec2 flow=vec2(0.,1.5*ubo.time);
+        float t=uv.y<0. ? plasma_time() : ubo.time;
+        vec2 flow=vec2(0.,1.5*t);
         swell=clamp(1.4*perlin((pos.xy-flow)/24.),-1.,1.);
     }
 
@@ -823,16 +876,12 @@ RaceLight Plasma
             ink*=1.-.71*shade;
             light*=1.-.62*shade;
         }
-        c=ink*alpha+light*(ubo.track.x>.5 ? .21 : 1.);
+        c=ink*alpha+light*(ubo.track.x>.5 ? .34 : 1.);
         float focus=1.-smoothstep(.55,1.85,abs(pad.x));
         c+=approach*(.16+.84*focus)*textureGain*(.10+1.66*tint);
         c=mix(c,vec3(.18,1.2,2.),hit);
         if (ubo.track.x>.5) {
-            float rim=smoothstep(.66,1.,u);
-            vec3 rail=.025+.18*hue;
-            c=mix(c,rail*alpha,.63*rim);
-            vec3 spill=.024+.47*hue;
-            spill*=exp(-1.55*edge);
+            vec3 spill=(.09+1.38*hue)*exp(-.95*edge);
             float cover=.24+.76*smoothstep(0.,.46,edge);
             alpha*=cover;
             c*=cover;
@@ -861,7 +910,7 @@ RaceLight Plasma
         if (ubo.land_drag.w>0.) reach=1.;
         float drift=.02*swell;
         if (d<0.) {
-            float wisp=plasma_wisp(pos.xy);
+            float wisp=plasma_wisp(pos.xy,plasma_time());
             vec3 hue=approach_hue(ubo.plasma_rgb,pad.y);
             vec3 tint=arrow_hue(pad.y);
             vec4 sheet=volume(dist,drift,wisp,hue,tint);

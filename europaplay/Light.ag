@@ -187,8 +187,12 @@ ModelViewProject RaceLight
             mix(seed(a+vec2(0,1)),seed(a+1.),f.x),f.y);
     }
 
-    func plasma_wisp [ p: vec2f ] -> FragGLSL float {
-        return noise(p*.46-vec2(.6,.9)*ubo.time);
+    func plasma_time [] -> GLSL float {
+        return 1.5*ubo.time;
+    }
+
+    func plasma_wisp [ p: vec2f, t: f32 ] -> FragGLSL float {
+        return noise(p*.46-vec2(.6,.9)*t);
     }
 
     func filtered_noise [ p: vec2f ] -> FragGLSL float {
@@ -258,19 +262,48 @@ ModelViewProject RaceLight
         return h;
     }
 
+    # Distances across the face are in metres.
+    func cast_edge [ sheet: sampler2D, st: vec2f, span: vec2f,
+        studs: bool, seams: bool, limit: float ] -> FragGLSL vec4f {
+        vec2 size=max(span,.001);
+        vec2 dx=dFdx(st)*size, dy=dFdy(st)*size;
+        vec2 p=(.5-abs(fract(st)-.5))*size;
+        float small=min(size.x,size.y);
+        float scale=min(limit,small/.4);
+        float gap=seams ? min(.009,.06*small) : 0.;
+        float width=.0945*scale;
+        float dist=min(p.x,p.y)-gap;
+        vec2 pixel=abs(dx)+abs(dy);
+        float spanXY=max(.0001,.5*(pixel.x+pixel.y));
+        float join=smoothstep(-spanXY,spanXY,p.x-p.y);
+        vec2 axis=normalize(vec2(1.-join,join));
+        float aa=max(.0001,.5*dot(axis,pixel));
+        float band=1.-smoothstep(width-aa,width+aa,dist);
+        float joint=seams ? 1.-smoothstep(-aa,aa,dist) : 0.;
+        float q=.009+min(.15,max(dist,aa)/scale);
+        vec4 h=hardware(sheet,vec2(0.),vec2(q,.18),
+            dx/scale,dy/scale);
+        h.xy=h.x*axis*band;
+        h.z=mix(max(h.z,0.),-.94,joint);
+        h.w=0.;
+        if (studs && small>=.39) {
+            float inset=min(width+.036,small*.5-.064);
+            vec2 pin=p-inset;
+            if (max(abs(pin.x),abs(pin.y))<.09) {
+                vec4 bolt=hardware(sheet,vec2(1.,0.),pin+.13,
+                    dx,dy);
+                float cover=smoothstep(0.,.18,bolt.w);
+                h.xyz=mix(h.xyz,bolt.xyz,cover);
+                h.w=bolt.w;
+            }
+        }
+        h.xy*=sign(.5-fract(st));
+        return h*(1.-smoothstep(.048,.16,aa/scale));
+    }
+
     func edging [ sheet: sampler2D, st: vec2f, span: vec2f,
         screws: bool ] -> FragGLSL vec4f {
-        vec2 size=max(span,.01);
-        vec2 dx=dFdx(st)*size, dy=dFdy(st)*size;
-        float small=min(size.x,size.y);
-        float scale=clamp(small/.39,.16,1.);
-        vec2 p=(.5-abs(fract(st)-.5))*size;
-        float stud=screws && small>=.39 ? 1. : 0.;
-        vec4 h=hardware(sheet,vec2(stud,0.),p/scale,
-            dx/scale,dy/scale);
-        h.xy*=sign(.5-fract(st));
-        float pixel=max(length(dx),length(dy));
-        return h*(1.-smoothstep(.026,.115,pixel/scale));
+        return cast_edge(sheet,st,span,screws,true,1.);
     }
 
     func lens_frame [ sheet: sampler2D, p: vec2f, halfSpan: vec2f,
@@ -316,7 +349,7 @@ ModelViewProject RaceLight
         vec3 steel=vec3(.85,.92,1.)*(.075+.39*sky+.83*stripe);
         steel+=vec3(.72,.62,.52)*lamp;
         vec3 body=mix(c,steel,.51*h.w);
-        body+=tilt*(.24*steel+.06*sky);
+        body*=1.+tilt*(.18*sky+.29*stripe+.21*lamp);
         return body*max(.015,1.+h.z);
     }
 
@@ -337,8 +370,8 @@ ModelViewProject RaceLight
     }
 
     # UV runs across and along each sheet in metres.
-    func brushed [ pos: vec3f, uv: vec2f, plate: vec2f, cut: float,
-        normal: vec3f ] -> FragGLSL vec4f {
+    func brushed_surface [ pos: vec3f, uv: vec2f, plate: vec2f,
+        slope: vec2f, normal: vec3f ] -> FragGLSL vec4f {
         vec3 x=dFdx(pos), y=dFdy(pos);
         vec3 base=normalize(normal);
         vec3 axis=abs(base);
@@ -362,8 +395,8 @@ ModelViewProject RaceLight
         if (dot(base,view)<0.) base=-base;
         vec3 r=cross(y,base), s=cross(base,x);
         float area=dot(x,r);
-        vec3 g=r*(dot(tilt,dx)+dFdx(cut));
-        g+=s*(dot(tilt,dy)+dFdy(cut));
+        vec3 g=r*(dot(tilt,dx)+slope.x);
+        g+=s*(dot(tilt,dy)+slope.y);
         vec3 n=normalize(base-g*sign(area)/max(1.e-12,abs(area)));
         vec3 ray=reflect(-view,n);
         float grazing=pow(1.-clamp(dot(n,view),0.,1.),4.);
@@ -382,6 +415,12 @@ ModelViewProject RaceLight
         c+=.15*grazing+polish*.37;
         c*=mix(vec3(1.),vec3(.31,.48,.57),ubo.strike.y);
         return vec4(c,polish);
+    }
+
+    func brushed [ pos: vec3f, uv: vec2f, plate: vec2f, cut: float,
+        normal: vec3f ] -> FragGLSL vec4f {
+        vec2 slope=vec2(dFdx(cut),dFdy(cut));
+        return brushed_surface(pos,uv,plate,slope,normal);
     }
 
     func alloy [ pos: vec3f, uv: vec2f, plate: vec2f, cut: float ]
@@ -856,7 +895,8 @@ RaceLight EuropaRoad
             c += blue*edge*.53;
         }
         if (id==6) {
-            float wave = filtered_noise(tile*6.-vec2(0,ubo.time*1.6));
+            vec2 flow=vec2(0.,plasma_time()*1.6);
+            float wave=filtered_noise(tile*6.-flow);
             c = glow*(.65+.72*wave);
             c += (.32+.22*glow)*smoothstep(.45,.7,wave);
             c += (.26+.44*glow)*gloss;
