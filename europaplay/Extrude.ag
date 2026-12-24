@@ -27,6 +27,7 @@ func link_span [ keys: vec PathStop, edge: PathLink ] -> PathLink
 func join_keys [ legs: vec CanyonSpline, links: vec PathLink,
     count: i32, controls: vec PathControl ] -> bool
     for [ leg: CanyonSpline ] in legs
+        leg.reference = leg.knots
         leg.stops = leg.knots
         leg.edited = false
         leg.entry = null
@@ -42,10 +43,21 @@ func join_keys [ legs: vec CanyonSpline, links: vec PathLink,
                 stop : leg.stops[ j ]
                 if [ j > gap.start && j < gap.end
                     && !controls[ stop.key ].removed ] return false
-                if [ j == gap.end ] keys += PathStop [ first ]
+                if [ j == gap.end ]
+                    at : controls[ first ].source_mm/1000.0
+                    if [ at != 0 ]
+                        if [ at <= keys[ j - 1 ].at || at >= stop.at ]
+                            return false
+                        ordered : vec PathStop []
+                        for [ pt: PathStop ] in leg.reference
+                            if [ pt.key == edge.end && pt.at > at ]
+                                ordered += PathStop [ first, at ]
+                            ordered += pt
+                        leg.reference = ordered
+                    keys += PathStop [ first, at ]
                 keys += stop
             leg.stops = keys
-            leg.edited = true
+            if [ !controls[ first ].source_mm ] leg.edited = true
             found = true
             break
         if [ !found ] return false
@@ -242,17 +254,21 @@ func path_tangent [ leg: CanyonSpline, i: i32, values: vec vec3f,
     home: vec vec3f, incoming: bool ] -> vec3f
     keys : leg.stops
     key : keys[ i ].key
+    if [ key >= home.count && !keys[ i ].at ]
+        return path_joint[ values[ previous_key[ leg, i ] ],
+            values[ key ], values[ next_key[ leg, i ] ] ]
+    for [ stop: PathStop ] in leg.reference
+        if [ stop.key != key ] continue
+        at : stop.at
+        p : leg.source_point[ at ]
+        if [ incoming && at > 0 ]
+            return path_dir[ leg.source_point[ max[ 0, at - 0.5 ] ], p ]
+        if [ !incoming && at < leg.nominal ]
+            q : leg.source_point[ min[ leg.nominal, at+0.5 ] ]
+            return path_dir[ p, q ]
     if [ key >= home.count ]
         return path_joint[ values[ previous_key[ leg, i ] ],
             values[ key ], values[ next_key[ leg, i ] ] ]
-    for [ stop: PathStop ] in leg.knots
-        if [ stop.key != key ] continue
-        if [ incoming && stop.at > 0 ]
-            before : i32 [ stop.at*2 ] - 1
-            return path_dir[ leg.samples[ before ], home[ key ] ]
-        if [ !incoming && stop.at < leg.nominal ]
-            after : i32 [ stop.at*2 ]+1
-            return path_dir[ home[ key ], leg.samples[ after ] ]
     return vec3f []
 
 func bend_tangent [ dir: vec3f, arm: vec3f, span: f32,
@@ -281,8 +297,8 @@ func extend_leg [ leg: CanyonSpline, values: vec vec3f,
             if [ !curve.portion[ values[ bend.start ],
                 values[ bend.end ], bend.from, bend.to, 0, 0.5 ] ]
                 return false
-        el [ a.key < home.count && b.key < home.count
-            && link_index[ leg.knots, PathLink [ a.key, b.key ] ] > 0 ]
+        el [ link_index[ leg.reference,
+            PathLink [ a.key, b.key ] ] > 0 ]
             curve.original[ leg, a.at, b.at ]
         el
             start : path_tangent[ leg, i - 1, values, home, false ]

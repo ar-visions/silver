@@ -1,0 +1,198 @@
+extend europaplay
+
+func has_key [ keys: vec i32, key: i32 ] -> bool
+    if [ keys ]
+        for [ i: i32 ] in keys
+            if [ i == key ] return true
+    return false
+
+func length_xyz [ v: vec3f ] -> f32
+    return sqrt[ v.x*v.x+v.y*v.y+v.z*v.z ]
+
+func turn_vector [ v: vec3f, axis: i32, angle: f32 ] -> vec3f
+    c : cos[ angle ]
+    s : sin[ angle ]
+    if [ axis == 88 ]
+        return vec3f [ v.x, c*v.y - s*v.z, s*v.y+c*v.z ]
+    if [ axis == 89 ]
+        return vec3f [ c*v.x+s*v.z, v.y, c*v.z - s*v.x ]
+    return vec3f [ c*v.x - s*v.y, s*v.x+c*v.y, v.z ]
+
+func rotated [ point: vec3f, centre: vec3f, axis: i32,
+    angle: f32 ] -> vec3f
+    v : turn_vector[ delta_xyz[ point, centre ], axis, angle ]
+    return shift_xyz[ centre, v, 1 ]
+
+func base_arm [ route: TrackPath, leg: CanyonSpline, i: i32,
+    points: vec vec3f, incoming: bool ] -> vec3f
+    j : (incoming) ? i : i+1
+    edge : PathLink [ previous_key[ leg, j ], next_key[ leg, j - 1 ] ]
+    at : link_index[ leg.reference, edge ]
+    span : horizontal[ points[ edge.start ], points[ edge.end ] ]
+    if [ at > 0 ]
+        span = leg.reference[ at ].at - leg.reference[ at - 1 ].at
+    v : path_tangent[ leg, i, points, route.home, incoming ]
+    return shift_xyz[ vec3f [], v, (incoming) ? 0 - span/3 : span/3 ]
+
+# Offsets are relative to the original guide tangent.
+func turn_pins [ route: TrackPath, keys: vec i32, points: vec vec3f,
+    controls: vec PathControl, axis: i32, angle: f32 ]
+    for [ leg: CanyonSpline ] in route.legs
+        for [ i: i32 0, i < leg.stops.count, i += 1 ]
+            key : leg.stops[ i ].key
+            if [ !has_key[ keys, key ] ] continue
+            pin : controls[ key ]
+            for [ j: i32 0, j < 2, j += 1 ]
+                if [ !j && !i ] continue
+                if [ j && i+1 == leg.stops.count ] continue
+                old : base_arm[ route, leg, i, route.points, !j ]
+                arm : (j) ? route.handles[ key ].outgoing
+                    : route.handles[ key ].incoming
+                v : turn_vector[ shift_xyz[ old, arm, 1 ], axis, angle ]
+                now : base_arm[ route, leg, i, points, !j ]
+                if [ j ] pin.outgoing = delta_xyz[ v, now ]
+                el pin.incoming = delta_xyz[ v, now ]
+            controls[ key ] = pin
+
+class CurveHit
+    public leg : CanyonSpline
+    public index : i32
+    public at : f32
+    public best : f32
+
+    func test [ p: vec2f, q: vec2f, mouse: vec2f,
+        start: f32, end: f32 ] -> bool
+        if [ p.x == -10000 || q.x == -10000 ] return false
+        x : q.x - p.x
+        y : q.y - p.y
+        dx : mouse.x - p.x
+        dy : mouse.y - p.y
+        len : x*x+y*y
+        if [ len < 0.000001 ] return false
+        t : clamp[ (dx*x+dy*y)/len, 0, 1 ]
+        dx -= t*x
+        dy -= t*y
+        if [ dx*dx+dy*dy >= best ] return false
+        best = dx*dx+dy*dy
+        at = between[ start, end, t ]
+        return true
+
+    func find [ chart: PathMap, route: TrackPath, p: vec2f ] -> bool
+        best = max[ 36, 64*chart.u*chart.u ]
+        for [ curve: CanyonSpline ] in route.legs
+            if [ curve.flight && !curve.connected ] continue
+            keys : curve.stops
+            for [ i: i32 1, i < keys.count, i += 1 ]
+                a : keys[ i - 1 ]
+                b : keys[ i ]
+                if [ route.hidden[ a.key ] || route.hidden[ b.key ] ]
+                    continue
+                if [ route.head.active && curve == route.head.first
+                    && i > route.head.low && (curve != route.head.last
+                    || i <= route.head.high) ] continue
+                if [ route.head.active && curve == route.head.last
+                    && curve != route.head.first
+                    && i <= route.head.high ] continue
+                d : a.at
+                from : chart.project[ curve.point[ d ] ]
+                step : max[ 0.5, floor[ 3/chart.scale ]*0.5 ]
+                while [ d < b.at ]
+                    stop : min[ d+step, b.at ]
+                    to : chart.project[ curve.point[ stop ] ]
+                    if [ test[ from, to, p, d, stop ] ]
+                        leg = curve
+                        index = i
+                    from = to
+                    d = stop
+        return leg != null
+
+    func split [ lane: RaceLine, key: i32 ] -> bool
+        editor : lane.segments
+        route : editor.route
+        a : leg.stops[ index - 1 ]
+        b : leg.stops[ index ]
+        edge : PathLink [ a.key, b.key ]
+        if [ min[ at - a.at, b.at - at ] < 4 ] return false
+        t : (at - a.at)/(b.at - a.at)
+        pts : copy_points[ route.points ]
+        pins : controls_copy[ route.handles ]
+        links : copy_links[ route.links ]
+        first : pins[ a.key ]
+        last : pins[ b.key ]
+        middle : PathControl []
+        origin : link_index[ leg.reference, edge ]
+        p : pts[ a.key ]
+        q : pts[ b.key ]
+        left : first.outgoing
+        right : last.incoming
+        if [ origin > 0 ]
+            start : leg.reference[ origin - 1 ]
+            end : leg.reference[ origin ]
+            metres : between[ start.at, end.at, t ]
+            middle.source_mm = round[ metres*1000 ]
+            t = (middle.source_mm/1000.0 - start.at)/(end.at - start.at)
+            p = route.offset_at[ leg, start, pts ]
+            q = route.offset_at[ leg, end, pts ]
+        el
+            left = shift_xyz[ left,
+                base_arm[ route, leg, index - 1, pts, false ], 1 ]
+            right = shift_xyz[ right,
+                base_arm[ route, leg, index, pts, true ], 1 ]
+            # Match the clicked distance on a free cubic.
+            length : horizontal[ p, q ]
+            from : shift_xyz[ vec3f [], left, 3/length ]
+            to : shift_xyz[ vec3f [], right, -3/length ]
+            total : f32 0
+            prev : p
+            steps : max[ 16, ceil[ length*2 ] ]
+            for [ i: i32 1, i <= steps, i += 1 ]
+                next : path_bend[ p, q, from, to, f32[ i ]/steps ]
+                span : horizontal[ prev, next ]
+                if [ total+span >= at - a.at ]
+                    t = (i - 1+(at - a.at - total)/span)/steps
+                    break
+                total += span
+                prev = next
+        u : shift_xyz[ p, left, 1 ]
+        v : shift_xyz[ q, right, 1 ]
+        front : blend_point[ p, u, t ]
+        rear : blend_point[ v, q, t ]
+        join : blend_point[ u, v, t ]
+        lead : blend_point[ front, join, t ]
+        trail : blend_point[ join, rear, t ]
+        centre : blend_point[ lead, trail, t ]
+        first.outgoing = delta_xyz[ front, p ]
+        last.incoming = delta_xyz[ rear, q ]
+        middle.incoming = delta_xyz[ lead, centre ]
+        middle.outgoing = delta_xyz[ trail, centre ]
+        middle.roll = saved_roll[ first.roll, last.roll, t ]
+        if [ origin > 0 ]
+            base : leg.source_point[ middle.source_mm/1000.0 ]
+            centre = shift_xyz[ base, centre, 1 ]
+        pts += centre
+        links += edge
+        if [ origin < 0 ]
+            if [ !step_fits[ p, centre ] || !step_fits[ centre, q ] ]
+                return false
+            pins += middle
+            if [ !join_keys[ route.legs, links, route.home.count,
+                pins ] ] return false
+            arm : base_arm[ route, leg, index - 1, pts, false ]
+            first.outgoing = delta_xyz[ first.outgoing, arm ]
+            arm = base_arm[ route, leg, index+1, pts, true ]
+            last.incoming = delta_xyz[ last.incoming, arm ]
+            arm = base_arm[ route, leg, index, pts, true ]
+            middle.incoming = delta_xyz[ middle.incoming, arm ]
+            arm = base_arm[ route, leg, index, pts, false ]
+            middle.outgoing = delta_xyz[ middle.outgoing, arm ]
+            pins[ pts.count - 1 ] = middle
+            route.reshape[ route.points ]
+        el pins += middle
+        pins[ a.key ] = first
+        pins[ b.key ] = last
+        edit : editor.before_path[ key ]
+        if [ !route.install_route[ pts, links, route.head, pins ] ]
+            return false
+        editor.remember[ edit ]
+        editor.new_shape[]
+        return true

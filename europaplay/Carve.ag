@@ -207,6 +207,7 @@ class IceField
         radius: @f32, cap: @f32, bed: @f32 ]
         d : start
         extent : i32 [ ceil[ 116.0 / CELL ] ]
+        reach : RAIL_X + SLIDE_OUT + 2*CELL
         prev_x : f32 0
         prev_y : f32 0
         while [ d < end ]
@@ -249,9 +250,15 @@ class IceField
                     dist : sqrt[ square ]
                     room : between[ width, far, t ] - dist
                     radius[ i ] = max[ radius[ i ], room ]
-                    if [ dist >= nearest[ i ] ] continue
-                    nearest[ i ] = dist
-                    bed[ i ] = between[ p.z, q.z, t ]
+                    z : between[ p.z, q.z, t ]
+                    # Ice belongs below the lowest deck.
+                    if [ dist <= reach && nearest[ i ] <= reach ]
+                        nearest[ i ] = min[ dist, nearest[ i ] ]
+                        if [ z >= bed[ i ] ] continue
+                    el
+                        if [ dist >= nearest[ i ] ] continue
+                        nearest[ i ] = dist
+                    bed[ i ] = z
                     cap[ i ] = roof - 0.004*square
                     plain[ i ] = low
                     at : between[ d, stop, t ]

@@ -1,0 +1,20 @@
+ice open_edge low_sill open_rail runway turn_sign cave_wall glass_screen rumble_strip fork_divider
+mariner open_edge strata_wall arch_rail landing_curb turn_marker cave_wall dust_screen rail_transition
+ice_decks graphite silver_deck cave_deck grating light_tile turn_deck taper mirrored_pair
+mariner_decks basalt_deck rim_deck cave_deck dust_grate launch_deck landing_deck taper plasma_channel mirrored_pair
+lagoon_decks plasma_channel graphite silver_deck cave_deck grating light_tile turn_deck taper mirrored_pair
+Canyon.seg ice 180 lagoon_decks
+Coil.seg ice 180 ice_decks
+Undertow.seg ice 180 ice_decks
+Rift.seg ice 180 ice_decks
+Breach.seg ice 180 ice_decks
+Caldera.seg ice 180 ice_decks
+Orbit.seg ice 180 ice_decks
+Earthrise.seg ice 180 ice_decks
+Hopper.seg ice 180 ice_decks
+Mars.seg mariner 180 mariner_decks
+Tharsis.seg mariner 180 mariner_decks
+Pluto.seg mariner 180 mariner_decks
+nacre open_edge wall_start wall_continuation wall_end_cap turn_marker
+nacre_decks embossed_steel silver_deck graphite grating plasma_channel
+Aurora.seg nacre 180 nacre_decks

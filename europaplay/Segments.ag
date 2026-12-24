@@ -63,6 +63,10 @@ func walls_changed [ a: Walls, b: Walls ] -> bool
         || bank_changed[ a, b ]
 
 class TrackEdit
+    public appearance : bool
+    public palette : string
+    public world_id : i32
+    public rows : vec Walls
     public terrain_id : i32
     public shift : vec2f
     public row : i32
@@ -75,6 +79,15 @@ class TrackEdit
     public head : RoadHead
 
 class Segments
+    public palette : string
+    public world_id : i32
+    public library : vec MarinerPart
+    public heights : vec f32
+    mutable saved_palette : string
+    mutable base_palette : string
+    mutable base_decks : string
+    mutable base_world : i32
+    mutable saved_world : i32
     public terrain : Terrain []
     public trial : bool
     public variant : string
@@ -327,6 +340,11 @@ class Segments
         list : choices_for[ data, key ]
         ext : choices_for[ data, deck ]
         if [ !list || !ext ] return false
+        base_palette = key
+        palette = key
+        library = null
+        base_decks = deck
+        world_id = base_world
         types = list
         decks = ext
         limit = degrees
@@ -346,7 +364,92 @@ class Segments
             return choices
         return null
 
+    func use_palette [ which: string ] -> bool
+        data : string catalog.load[ typeid[string], null ]
+        if [ !data ] return false
+        deck : '{which}_decks'
+        if [ which == base_palette ] deck = base_decks
+        list : choices_for[ data, which ]
+        ext : choices_for[ data, deck ]
+        if [ !list || !ext ] return false
+        types = list
+        decks = ext
+        palette = which
+        library = null
+        heights = null
+        return true
+
+    func mapped [ rows: vec Walls ] -> vec Walls
+        result : vec Walls []
+        for [ i: i32 0, i < rows.count, i += 1 ]
+            pair : rows[ i ]
+            for [ j: i32 0, j < 2, j += 1 ]
+                part : (j) ? pair.right : pair.left
+                new_wall : types[ 1 ]
+                if [ part == Part.branch_gap || part == Part.open_edge ]
+                    new_wall = part
+                el [ palette == 'nacre' ]
+                    new_wall = Part.wall_continuation
+                    if [ part == Part.turn_sign
+                        || part == Part.turn_marker ]
+                        new_wall = Part.turn_marker
+                    if [ bay_break[ rows, i - 1, j ] ]
+                        new_wall = Part.wall_start
+                    el [ bay_break[ rows, i+1, j ] ]
+                        new_wall = Part.wall_end_cap
+                el [ part == Part.turn_marker
+                    || part == Part.turn_sign ]
+                    new_wall = types[ 4 ]
+                if [ j ]
+                    pair.right = new_wall
+                    pair.right_deck = decks[ 0 ]
+                el
+                    pair.left = new_wall
+                    pair.left_deck = decks[ 0 ]
+            result += pair
+        return result
+
+    func appearance_edit [] -> TrackEdit
+        copy : vec Walls []
+        for [ pair: Walls ] in walls
+            copy += pair
+        return TrackEdit [ appearance: true, palette: palette,
+            world_id: world_id, rows: copy ]
+
+    func assign [ lane: RaceLine, theme: string, place: i32 ] -> bool
+        if [ drag || scrub || refresh[ lane ] || error ] return false
+        if [ place < 0 || place >= WORLDS ] return false
+        if [ theme == palette && place == world_id ] return false
+        prior : appearance_edit[]
+        if [ theme != palette ]
+            if [ !use_palette[ theme ] ] return false
+            source_rows : vec Walls null
+            if [ theme == base_palette ] source_rows = original
+            if [ theme == saved_palette ] source_rows = saved_rows
+            for [ i: i32 history.count - 1, i >= 0, i -= 1 ]
+                entry : history[ i ]
+                if [ !entry.appearance || entry.palette != theme ]
+                    continue
+                source_rows = entry.rows
+                break
+            if [ !source_rows ] walls = mapped[ walls ]
+            el
+                walls = vec Walls []
+                for [ i: i32 0, i < source_rows.count, i += 1 ]
+                    pair : prior.rows[ i ]
+                    base : source_rows[ i ]
+                    pair.left = base.left
+                    pair.right = base.right
+                    pair.left_deck = base.left_deck
+                    pair.right_deck = base.right_deck
+                    walls += pair
+        world_id = place
+        remember[ prior ]
+        repaint[]
+        return true
+
     func load [ lane: RaceLine ]
+        base_world = native_world[ lane ]
         route = lane.route_data
         route.half_width = lane.edge_x
         spans = vec PaletteRun []
@@ -412,6 +515,20 @@ class Segments
             n : cols[ 0 ].integer_value[]
             if [ n < 1 || cols[ 0 ] != '{n}' ] return false
             side : cols[ 1 ]
+            if [ side == 'world' ]
+                place : cols[ 3 ].integer_value[]
+                if [ cols[ 2 ] != '{base_world}' || place < 0
+                    || place >= WORLDS || '{place}' != cols[ 3 ] ]
+                    return false
+                world_id = place
+                continue
+            if [ side == 'palette' ]
+                if [ cols[ 2 ] != base_palette
+                    || !use_palette[ cols[ 3 ] ] ] return false
+                translated : mapped[ rows ]
+                for [ i: i32 0, i < rows.count, i += 1 ]
+                    rows[ i ] = translated[ i ]
+                continue
             if [ side == 'terrain' ]
                 if [ n > terrain_rows.count || terrain_rows[ n - 1 ] ]
                     return false
@@ -421,7 +538,7 @@ class Segments
                 continue
             if [ side == 'incoming' || side == 'outgoing'
                 || side == 'bridge' || side == 'roll'
-                || side == 'removed' ]
+                || side == 'removed' || side == 'source_mm' ]
                 if [ !route || !route.control_patch[ n, cols ] ]
                     error = 'Check {name} at {side} {n}'
                     return false
@@ -626,6 +743,8 @@ class Segments
         return true
 
     func snapshot []
+        saved_palette = palette
+        saved_world = world_id
         terrain.snapshot[]
         route.saved = copy_points[ route.points ]
         route.saved_links = copy_links[ route.links ]
@@ -640,6 +759,8 @@ class Segments
 
     func modified [] -> bool
         if [ !saved_rows ] return false
+        if [ saved_world != world_id || saved_palette != palette ]
+            return true
         if [ route.changed[] || terrain.changed[] ] return true
         for [ i: i32 0, i < walls.count, i += 1 ]
             if [ walls_changed[ walls[ i ], saved_rows[ i ] ] ]
@@ -686,8 +807,15 @@ class Segments
         temp : path '{edits}.new'
         fp : fopen[ temp.chars, "wb" ]
         if [ !fp ] return false
+        source_rows : original
+        if [ world_id != base_world ]
+            fprintf[ fp, "1 world %d %d\n", base_world, world_id ]
+        if [ palette != base_palette ]
+            fprintf[ fp, "1 palette %s %s\n", base_palette.chars,
+                palette.chars ]
+            source_rows = mapped[ original ]
         for [ i: i32 0, i < rows.count, i += 1 ]
-            before : original[ i ]
+            before : source_rows[ i ]
             after : rows[ i ]
             for [ j: i32 0, j < 4, j += 1 ]
                 old : brush_value[ before, j ]
@@ -736,6 +864,7 @@ class Segments
         if [ fclose[ fp ] || failed || !temp.move[ edits ] ]
             return false
         custom = length > 0 || terrain.moved || trial
+            || world_id != base_world || palette != base_palette
         save_time = edits.modified_time[]
         return true
 
@@ -773,7 +902,12 @@ class Segments
         if [ !history.count || drag || scrub || refresh[ lane ]
             || error ] return null
         edit : history[ history.count - 1 ]
-        if [ edit.points ]
+        if [ edit.appearance ]
+            if [ !use_palette[ edit.palette ] ] return null
+            world_id = edit.world_id
+            walls = edit.rows
+            repaint[]
+        el [ edit.points ]
             if [ !route.install_route[ edit.points, edit.links,
                 edit.head, edit.handles ] ] return null
             route.blocked = false
@@ -1056,18 +1190,24 @@ expect func t_side_width [] -> bool
     road : Course [ pluto: true ]
     lane : road.track
     run : lane.runs[ 0 ]
-    d : segment_distance[ lane, 1 ]
+    slot : run.first+1
+    while [ slot < run.first+run.count
+        && palette_row[ lane, slot ] == palette_row[ lane, slot - 1 ] ]
+        slot += 1
+    if [ slot == run.first+run.count ] return false
+    row : palette_row[ lane, slot ]
+    d : segment_distance[ lane, slot ]
     right : RAIL_X + SLIDE_OUT
     left : RAIL_X + SLIDE_IN
     bank : cos[ road_bank[ lane, d ] ]
-    pair : lane.segments.walls[ 1 ]
+    pair : lane.segments.walls[ row ]
     pair.left = Part.open_edge
     pair.right = Part.turn_marker
-    lane.segments.walls[ 1 ] = pair
+    lane.segments.walls[ row ] = pair
     before : road.rise[ d, right*bank ]
     pair.left_x = SLIDE_IN
     pair.right_x = SLIDE_OUT
-    lane.segments.walls[ 1 ] = pair
+    lane.segments.walls[ row ] = pair
     if [ abs[ rail_x[ lane, d, 1 ] - right ] > 0.001
         || abs[ deck_edge[ lane, d, -1 ] - left ] > 0.001 ]
         return false
@@ -1076,10 +1216,10 @@ expect func t_side_width [] -> bool
     lift : road.rise[ d, right*bank ] - before
     if [ abs[ lift - BANK_LIFT*(SLIDE_OUT - BANK_FROM) ] > 0.001
         || slide_lift[ right, BANK_FROM ].x != 0 ] return false
-    a : shift_span[ lane, run, 0, 1 ]
-    b : shift_span[ lane, run, 1, 1 ]
-    tail : run.count - 1
-    lane.segments.walls[ tail ] = lane.segments.walls[ 1 ]
+    a : shift_span[ lane, run, slot - 1, 1 ]
+    b : shift_span[ lane, run, slot, 1 ]
+    tail : run.first+run.count - 1
+    lane.segments.walls[ palette_row[ lane, tail ] ] = pair
     return a.z == b.x && shift_span[ lane, run, tail, 1 ].z == 0
         && slide_room[ SLIDE_OUT, GLASS_PULL ] == 0
 

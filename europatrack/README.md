@@ -406,11 +406,11 @@ The open side widens smoothly to meet a wall or a jump lip.
 The deck and steel side follow the same curve on banked turns.
 
 [Mariner.ag](../europaplay/Mariner.ag) lists the `Part` names.
-`PALETTE_STRETCH` scales local Y to 300% for the whole palette.
-The 12 m spacing between group origins gives a target of 36 m
-along track Y. The game fits a whole number of segments between
-jumps and distributes the difference evenly. If the stretch changes,
-the game spreads the same list of pairs over the new segment count.
+Ice, Mariner and Nacre use `BAY_Y`, a target of 21 m along track Y.
+The game fits whole groups between jumps and spreads saved rows
+over the resulting groups. Mariner and Nacre source groups span
+12 m on Blender Y. Signs stand about 4 m tall along local Z.
+Wall height, light placement and collision follow the same scale.
 
 ### Edit a model in Blender
 
@@ -424,11 +424,27 @@ group can be shorter or overlap. For example, the three low rails
 in the landing curb overlap by 126 mm along local Y. Local X runs
 across the track and Z points up. Keep the group title, parent,
 material slots and sector names intact. The exporter reads mesh
-children relative to the parent and uses the saved faces. Bevel
-modifiers stay in Blender. Keep paint, glass, fasteners and lenses
-separate. The game places the 07 once on the left on the first
-approach. The fork divider stays in the library because the route
-has no split.
+children relative to the parent. Keep paint, glass, fasteners and
+lenses separate. The game places the 07 once on the left on the
+first approach. The fork divider stays in the library because the
+route has no split.
+
+Bevels and screw meshes stay in Blender. The Mariner exporter
+keeps 12 of the 24 wire sections per spring turn. Both exporters
+store local surface coordinates in the existing vertex records.
+To regenerate the shared surface map from the Silver root, run
+
+```sh
+blender -b --factory-startup -P europatrack/bake_palette.py
+```
+
+This bakes four Blender models into the 1024 by 1024 pixel
+[palette map](../europaplay/textures/palette-normal.png).
+Each quadrant covers 256 mm along each surface axis plus padding.
+Red and green hold the normal along the two surface axes.
+Blue holds reflectance. Alpha selects the metal screw or lamp.
+The game fits the details in metres on each face at all three
+distances.
 
 Walls, shoulders and grooved curb groups share the same spacing
 along track Y. Keep the grooves parallel on the Blender sheet.

@@ -29,6 +29,11 @@ struct ShoulderRow
     first : i32
     next : i32
 
+struct PanelJoin
+    point : vec3f
+    cave : f32
+    rim : f32
+
 struct ProfileSpan
     first : i32
     rows : i32
@@ -306,6 +311,15 @@ func field_width [ net: Canyon ] -> f32
 func channel_scale [ span: f32 ] -> f32
     return clamp[ (span - PLASMA_X)/(RAIL_X - PLASMA_X), 0, 1 ]
 
+func inner_lens [ net: Canyon, lane: RaceLine, d: f32, step: f32 ]
+    -> bool
+    entry : d - lane.fork < lane.merge - d
+    at : (entry) ? d + step : d - step
+    return net.divide[ lane, at ] + 0.02 >= PLASMA_X
+
+func field_level [ h: f32, join: f32 ] -> f32
+    return between[ h*FIELD_DEPTH, LENS_Z + h*LENS_SPAN, join ]
+
 # The return panels are shared by both routes.
 func light_run [ net: Canyon, lane: RaceLine, d: f32 ] -> f32
     if [ !lane.coil ] return d*0.5
@@ -497,11 +511,8 @@ class Glacier
                 level : h*c + BEAM_Z
                 shift : h*s
                 if [ net.coil ]
-                    span : (x < 0) ? left : right
-                    join : ease_in[ abs[ x ]/width ]
-                    join = max[ dock, join*channel_scale[ span ] ]
-                    seat : LENS_Z + h*LENS_SPAN
-                    level = between[ h*FIELD_DEPTH, seat, join ]
+                    join : max[ dock, ease_in[ abs[ x ]/width ] ]
+                    level = field_level[ h, join ]
                     shift = 0
                 q : across[ p, v, x*c - shift, z + level ]
                 cue : vec2f [ (x - row.centre)*row.scale, row.approach ]
@@ -510,6 +521,104 @@ class Glacier
                     j : prev + layer*(steps+1) + i
                     rails.quad[ j - 1, j, k, k - 1 ]
         return first
+
+    func seam_point [ run: f32, entry: bool ] -> vec3f
+        low : net.cave
+        high : net.rim
+        d : (entry) ? low.fork + run : low.merge - run
+        at : net.alongside[ low, d ]
+        left : net.inner_edge[ low, d, -1 ]
+        right : net.inner_edge[ high, at, 1 ]
+        return blend_point[ left, right, 0.5 ]
+
+    func join_field [ lane: RaceLine, d: f32, first: i32,
+        deck: bool, corner: bool, tip: vec3f ]
+        start : d - lane.fork
+        end : lane.merge - d
+        entry : start < end
+        # Keep half steps at decks and the end of a run.
+        run : round[ 2*min[ start, end ] ]*0.5
+        whole : floor[ run ]
+        q : seam_point[ whole, entry ]
+        if [ corner ] q = tip
+        el [ run > whole && (deck || whole == 0) ]
+            q = blend_point[ q, seam_point[ whole+1, entry ], 0.5 ]
+        edge : (lane == net.cave) ? first : first+FIELD_STEPS
+        data : rails.vertices
+        at : (entry) ? net.cave.fork + whole : net.cave.merge - whole
+        span : net.divide[ net.cave, at ]
+        join : (corner) ? 1.0 : ease_in[ span/PLASMA_X ]
+        for [ i: i32 0, i < FIELD_LAYERS, i += 1 ]
+            k : (edge + i*(FIELD_STEPS+1))*rails.stride
+            data[ k ] = q.x
+            data[ k+1 ] = q.y
+            h : data[ k+4 ] + PLASMA_X
+            data[ k+2 ] = q.z + field_level[ h, join ]
+
+    # Intersect equal offsets on the two curved roads.
+    func panel_join [ x: f32, entry: bool ] -> PanelJoin
+        low : net.cave
+        high : net.rim
+        d : (entry) ? low.divider.x : low.divider.y
+        at : (entry) ? high.divider.x : high.divider.y
+        p : vec3f []
+        q : vec3f []
+        for [ i: i32 0, i < 8, i += 1 ]
+            v : low.floor_direction[ d ]
+            w : high.floor_direction[ at ]
+            a : low.profile[ d ]
+            b : high.profile[ at ]
+            p = across[ low.point[ d ], v, 0 - x*cos[ a.x ],
+                a.y - x*sin[ a.x ] ]
+            q = across[ high.point[ at ], w, x*cos[ b.x ],
+                b.y + x*sin[ b.x ] ]
+            gap : v.x*w.y - v.y*w.x
+            if [ horizontal[ p, q ] < 0.001 || abs[ gap ] < 0.001 ]
+                break
+            dx : q.x - p.x
+            dy : q.y - p.y
+            d += (dx*w.y - dy*w.x)/gap
+            at += (dx*v.y - dy*v.x)/gap
+        return PanelJoin [ blend_point[ p, q, 0.5 ], d, at ]
+
+    func fit_corner [ lane: RaceLine, rows: vec ShoulderRow,
+        cuts: vec vec2f, entry: bool ]
+        if [ !rows.count ] return
+        data : mounts.vertices
+        for [ i: i32 0, i < cuts.count+6, i += 1 ]
+            cut : cuts[ min[ i, cuts.count - 1 ] ]
+            x : cut.x
+            z : cut.y
+            if [ x > CHANNEL_DEPTH ] x *= SIDE_SCALE
+            if [ i >= cuts.count+1 ]
+                t : 0.25*(cuts.count+5 - i)
+                x = (RAIL_X - PLASMA_X)*t
+                z = between[ CHANNEL_BASE, SHOULDER_BASE, t ]
+            el [ i >= cuts.count - 1 ]
+                x += 0.45
+                z -= 0.025
+            joint : panel_join[ PLASMA_X+x, entry ]
+            low : light_run[ net, net.cave, joint.cave ]
+            high : light_run[ net, net.rim, joint.rim ]
+            v : (low + high)*0.5
+            offset : v - ((lane == net.cave) ? low : high)
+            at : (lane == net.cave) ? joint.cave : joint.rim
+            for [ row: ShoulderRow ] in rows
+                gap : (entry) ? row.d - at : at - row.d
+                if [ gap >= BAY_Y ] continue
+                for [ j: i32 0, j < 2, j += 1 ]
+                    start : (j == 0) ? row.first : row.next
+                    if [ start < 0 ] continue
+                    k : (start+i)*mounts.stride
+                    y : abs[ data[ k+4 ] ]
+                    if [ gap <= 0 ]
+                        data[ k ] = joint.point.x
+                        data[ k+1 ] = joint.point.y
+                        data[ k+2 ] = joint.point.z + z
+                        y = v
+                    el y += offset*(1 - ease_in[ gap/BAY_Y ])
+                    data[ k+4 ] = (data[ k+4 ] < 0) ? 0 - y : y
+                    if [ row.first == row.next ] break
 
     # Duplicate end rows keep panel types discrete.
     func shoulder [ p: vec3f, v: vec3f, side: f32, span: f32,
@@ -527,7 +636,7 @@ class Glacier
         last : cuts[ cuts.count - 1 ]
         width : min[ RAIL_X - PLASMA_X, last.x*SIDE_SCALE ]
         start : min[ span, PLASMA_X ]
-        scale : channel_scale[ span ]
+        scale : (net.coil) ? 1.0 : channel_scale[ span ]
         tag : 40 + 10*kind
         base_z : profile.y
         pitch : SIDE_SCALE
@@ -550,7 +659,7 @@ class Glacier
             if [ i < CHANNEL_RIM ]
                 rise = field_rise[ start, pull ]
                 u = cut.y - CHANNEL_TOP
-            z : base_z + side*x*s + rise + cut.y*scale
+            z : base_z + side*x*s + rise + cut.y
             dx : side*x*c
             if [ i == cuts.count - 1 ]
                 dx += scale*side*0.45*c
@@ -568,7 +677,7 @@ class Glacier
             x : start + (width+slide)*scale*i/4
             z : base_z + side*x*s + steel_rise[ side*x, pull, s ]
             z += slide_lift[ side*x, slide ].x
-            z += scale*between[ CHANNEL_BASE, SHOULDER_BASE, 0.25*i ]
+            z += between[ CHANNEL_BASE, SHOULDER_BASE, 0.25*i ]
             q : across[ p, v, side*x*c, z ]
             k : mounts.vertex[ q, tag + 5, d ]
             if [ prev >= 0 ]
@@ -709,15 +818,28 @@ class Glacier
         slab : i32 -1
         half : (end - start)/(2*count)
         cuts : road_section[]
-        if [ lane.mariner[] ] cuts = mars_section[ cuts ]
+        if [ mars_panels[ lane ] ] cuts = mars_section[ cuts ]
         panel_l : i32 -1
         panel_r : i32 -1
         prev_l : i32 0
         prev_r : i32 0
         rows_l : vec ShoulderRow []
         rows_r : vec ShoulderRow []
+        fork : vec ShoulderRow []
+        merge : vec ShoulderRow []
+        nose : PanelJoin []
+        tail : PanelJoin []
+        from_fork : f32 0
+        to_merge : f32 0
+        if [ split && net.coil ]
+            nose = panel_join[ PLASMA_X, true ]
+            tail = panel_join[ PLASMA_X, false ]
+            from_fork = max[ nose.cave - net.cave.fork,
+                nose.rim - net.rim.fork ]
+            to_merge = max[ net.cave.merge - tail.cave,
+                net.rim.merge - tail.rim ]
         parts.strips.clear[]
-        if [ !lane.mariner[] ]
+        if [ !mars_panels[ lane ] ]
             parts.bays[ lane, start, end, -1, split ]
             parts.bays[ lane, start, end, 1, split ]
         for [ i: i32 0, i <= count, i += 1 ]
@@ -749,7 +871,7 @@ class Glacier
                 el right = span
             profile : lane.profile[ d ]
             bank : profile.x
-            if [ !lane.mariner[] ]
+            if [ !mars_panels[ lane ] ]
                 row.left_x = slide_x[ lane, d, -1 ]
                 row.right_x = slide_x[ lane, d, 1 ]
             pull : field_pull[ lane, d ]
@@ -766,10 +888,23 @@ class Glacier
             if [ i == 0 && pad == GRID_DECK ] last_pad = pad
             way : f32 0
             if [ pad != last_pad ] way = (pad == -1) ? -1.0 : 1.0
+            # Both arms must clear the same last shared row.
+            entry : d - lane.fork < lane.merge - d
+            joint : (entry) ? nose : tail
+            limit : (entry) ? from_fork : to_merge
+            along : min[ d - lane.fork, lane.merge - d ]
+            shared : split && net.coil && along <= limit
+            corner : false
             if [ last_pad == -1 || pad == -1 ]
                 dock : 1 - ease_in[ (gap_y - 2*half)/1.2 ]
                 waves = field[ p, v, left, right, profile,
                     pull, dock, waves, row ]
+                if [ shared ]
+                    deck : row.pad != -1
+                    step : (deck) ? 2*half : 4*half
+                    corner = along + step > limit
+                    join_field[ lane, d, waves, deck, corner,
+                        joint.point ]
                 if [ rolled ] moon_fold[ rails, lane, d, waves ]
             if [ pad != -1 || last_pad != -1 ]
                 id : (pad == -1) ? last_pad : pad
@@ -786,6 +921,13 @@ class Glacier
             if [ i == 0 ]
                 prev_l = kind_l
                 prev_r = kind_r
+            if [ shared && !corner ]
+                if [ lane == net.cave ]
+                    kind_l = 0
+                    prev_l = 0
+                el
+                    kind_r = 0
+                    prev_r = 0
             panel_l = shoulder[ p, v, -1, left, profile, pull,
                 run, prev_l, cuts, panel_l, row.approach,
                 row.left_x ]
@@ -805,6 +947,16 @@ class Glacier
             if [ parts.strips.count ]
                 rows_l += ShoulderRow [ d, first_l, panel_l ]
                 rows_r += ShoulderRow [ d, first_r, panel_r ]
+            if [ split && net.coil ]
+                inner : ShoulderRow [ d, first_l, panel_l ]
+                if [ lane == net.rim ]
+                    inner = ShoulderRow [ d, first_r, panel_r ]
+                if [ corner ]
+                    inner.d = (lane == net.cave) ? joint.cave
+                        : joint.rim
+                if [ inner.first >= 0 || inner.next >= 0 ]
+                    if [ d < lane.divider.x+BAY_Y ] fork += inner
+                    if [ d > lane.divider.y - BAY_Y ] merge += inner
             prev_l = kind_l
             prev_r = kind_r
             if [ rolled ] moon_fold[ mounts, lane, d, first ]
@@ -841,6 +993,8 @@ class Glacier
             if [ rolled ]
                 moon_fold[ rails, lane, d, glow ]
                 moon_fold[ mounts, lane, d, mount ]
+        fit_corner[ lane, fork, cuts, true ]
+        fit_corner[ lane, merge, cuts, false ]
         fit_strips[ rows_l, -1, cuts.count ]
         fit_strips[ rows_r, 1, cuts.count ]
         seal[ last_l ]
@@ -868,15 +1022,17 @@ class Glacier
         width : (net.moon) ? SMOOTH_STRIDE : PLASMA_STRIDE
         mounts = IceMesh [ stride: width ]
 
-    func preview_lane [ lane: RaceLine, d: f32, branch: bool ]
+    func preview_lane [ lane: RaceLine, d: f32, branch: bool,
+        extra: f32 ]
         gap : preview_cut[ lane ]
+        reach : min[ lane.metres/2, 185+extra ]
         for [ run: PaletteRun ] in lane.runs
             if [ branch && run.inner == 0 ] continue
             step : (run.end - run.start)/run.count
             for [ i: i32 -1, i <= 1, i += 1 ]
                 at : d + i*lane.metres - run.start
-                start : max[ 0, floor[ (at - 185)/step ] ]
-                end : min[ run.count, ceil[ (at+185)/step ] ]
+                start : max[ 0, floor[ (at - reach)/step ] ]
+                end : min[ run.count, ceil[ (at+reach)/step ] ]
                 if [ start >= end ] continue
                 first : run.start + start*step
                 last : run.start + end*step
@@ -897,12 +1053,13 @@ class Glacier
                 if [ last > gap.y + 0.01 ]
                     sheet[ lane, gap.y, last, split, upper ]
 
-    func preview [ lane: RaceLine, d: f32 ]
+    func preview [ lane: RaceLine, d: f32, extra: f32 ]
         begin_surface[]
-        preview_lane[ lane, d, false ]
+        preview_lane[ lane, d, false, extra ]
         other : net.opposite[ lane ]
         if [ other ]
-            preview_lane[ other, net.alongside[ lane, d ], true ]
+            preview_lane[ other, net.alongside[ lane, d ], true,
+                extra ]
         if [ lane.moon ] moon_normals[ mounts ]
         if [ lane.rift ]
             rift_fold[ mounts ]
@@ -938,9 +1095,9 @@ expect func t_preview_branches [] -> bool
     ice : Glacier [ net: net, items: road.items ]
     for [ d: f32 ] in vec f32 [] [ net.cave.fork + 10,
         net.cave.merge - 10 ]
-        ice.preview[ net.cave, d ]
+        ice.preview[ net.cave, d, 0 ]
         count : ice.mounts.vertices.count
-        ice.preview[ net.rim, net.alongside[ net.cave, d ] ]
+        ice.preview[ net.rim, net.alongside[ net.cave, d ], 0 ]
         if [ count != ice.mounts.vertices.count ] return false
     return true
 
@@ -1077,6 +1234,13 @@ expect func t_sheets [] -> bool
     first : indices[ 0 ]*ice.rails.stride
     span : field[ first + ice.rails.stride*steps ] - field[ first ]
     if [ ice.net.coil ]
+        for [ row: ProfileSpan ] in ice.mounts.profiles
+            if [ row.shape != RoadProfile.deck ] continue
+            bottom : ice.mounts.position[ row.first+5 ]
+            top : ice.mounts.position[ row.first+6 ]
+            if [ abs[ top.z - bottom.z - LENS_SPAN ] > 0.001 ]
+                log 'Plasma edge at {bottom} m spans {top.z - bottom.z} m on world Z'
+                return false
         lip : ice.mounts.position[ 0 ]
         lower : ice.mounts.position[ 1 ]
         back : ice.mounts.position[ 2 ]
@@ -1348,7 +1512,7 @@ func test_route [ route: i32 ] -> Course
         io: route == 3, orbit: route == 4, moon: route == 5,
         hopper: route == 6, mars: route == 7, pluto: route == 8,
         tharsis: route == 9,
-        design: (route == DESIGN_SLOT) ? DESIGN_TITLE : null ]
+        design: track_design[ route ] ]
 
 expect func t_road_dips [] -> bool
     for [ route: i32 0, route < COURSES, route += 1 ]

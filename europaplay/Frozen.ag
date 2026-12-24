@@ -342,9 +342,12 @@ IceLight FrozenLake
     }
 
 RaceLight RailFinish
+    attrib fittings : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.rough, count:1, format:typeid[ rgba8 ] ]
     mutable panel : vec4f [ SIDE_SCALE, BAY_SCALE,
         CHANNEL_TOP - LENS_Z, 0.5*LENS_SPAN ]
     attrib approach : VertexOutput [ type:typeid[ f32 ] ]
+    attrib delta : VertexOutput [ type:typeid[ vec3f ] ]
     attrib normal : VertexOutput [ type:typeid[ vec3f ] ]
     attrib pos : VertexOutput [ type:typeid[ vec3f ] ]
     attrib uv : VertexOutput [ type:typeid[ vec2f ] ]
@@ -356,6 +359,7 @@ RaceLight RailFinish
     func channel [ point: vec3f, tex: vec2f, pad: vec2f ]
         -> VertGLSL none {
         pos=point;
+        delta=point-ubo.eye.xyz;
         approach=pad.y;
         float code=max(0.,floor((tex.x+3.)/10.));
         deck=code-4.;
@@ -428,17 +432,23 @@ RaceLight RailFinish
             vec3 gold=vec3(1.,.48,.025);
             float power=lens_power(y);
             float gap=abs(x-3.1);
-            float joint=1.-smoothstep(.012,.028+b,seam);
             float rim=abs(x-1.76);
-            float drill=min(abs(x-.356),abs(x-1.51));
-            float bolt=length(vec2(drill,seam-.174));
             float ring=abs(gap-.189);
             float edge=min(rim,abs(x-.11));
             vec2 plate=vec2(floor(path/7.),step(1.97,x));
-            float cut=-.009*(1.-smoothstep(.0,.055,seam));
-            cut-=.006*(1.-smoothstep(.038,.084,bolt));
-            vec4 finish=brushed(pos,uv*ubo.panel.xy,plate,cut*fine,n);
-            n=normalize(n);
+            bool lip=plate_x<0.;
+            vec2 strip=x<1.97 ? vec2(.23,1.97) : vec2(1.97,4.);
+            if (x<.23) strip=vec2(0.,.23);
+            if (lip) strip=vec2(-2.*ubo.panel.z,0.);
+            float extent=strip.y-strip.x;
+            bool striped=kind==2 && x>2.;
+            float lengthY=striped ? 1.75 : 7.;
+            float along=striped ? y : path;
+            vec2 st=vec2(along/lengthY,(x-strip.x)/extent);
+            vec2 span=vec2(lengthY*ubo.panel.y,extent*ubo.panel.x);
+            vec4 relief=edging(fittings,st,span,!lip);
+            n=plate_normal(delta,st,n,relief.xy);
+            vec4 finish=brushed(pos,uv*ubo.panel.xy,plate,0.,n);
             vec3 chrome=finish.rgb;
             vec3 night=vec3(.046,.053,.078)+.12*chrome;
             night+=finish.a*.21;
@@ -447,12 +457,10 @@ RaceLight RailFinish
             bool tunnel=ubo.strike.z==2. && kind==5;
             if (kind==2 || kind==8 || kind==7) {
                 c=chrome*(kind==2 ? 1.04 : .78);
-                if (kind==2 && x>2.) {
-                    float white=mod(floor(y/1.75),2.);
+                if (striped) {
+                    float white=mod(floor(st.x),2.);
                     float show=1.-smoothstep(.35,1.75,width.y);
                     c=mix(night,chrome,mix(.5,white,show));
-                    float cut=abs(mod(y+.875,1.75)-.875);
-                    c*=1.-.58*show*(1.-smoothstep(.0,.03+b,cut));
                 }
                 float d=max(abs(local)-.214,abs(x-3.64)-.108);
                 if (kind==2) {
@@ -531,7 +539,6 @@ RaceLight RailFinish
                 mask=.081*(1.-smoothstep(-a,.022+a,bar));
                 c+=red*.21*exp(-13.*ring);
             }
-            c*=.34+.66*smoothstep(.043,.096+a,abs(x-1.973));
             c+=chrome*.45*exp(-38.*ring);
             vec3 plasma=approach_hue(ubo.plasma_rgb,approach);
             c+=.06*plasma*exp(-x);
@@ -572,9 +579,14 @@ RaceLight RailFinish
                 c+=(.012+.093*hue)*core;
                 if (ubo.strike.z==.5) {
                     float hot=1.-smoothstep(.23*lens-a,.75*lens+a,h);
+                    float layer=abs(fract(2.*h/lens)-.5);
+                    float lines=1.-smoothstep(.012,.048,a);
+                    float dip=lines*smoothstep(.18,.48,layer);
+                    light*=1.-.72*dip;
+                    hot=mix(hot,.27*wall+.46*hot,lines)*(1.-dip);
                     c+=1.58*hue*light*(.42*core+.65*wall);
                     c+=(.68+.52*hue)*flux*hot;
-                    mask=wall*on;
+                    mask=wall*on*(1.-.72*dip);
                 } else {
                     c+=hue*.44*flux*exp(-21.*abs(lip));
                     c+=flux*hue*.79*exp(-6.*h);
@@ -588,13 +600,38 @@ RaceLight RailFinish
                 vec3 hot=max(vec3(0.),c-.74);
                 c-=hot*hot/(hot+.26);
             }
-            c*=1.-.89*joint*fine;
-            c+=chrome*.26*exp(-58.*abs(seam-.049))*fine;
-            c+=fastener(bolt,.056,a+.15*b)*fine;
             if (ubo.strike.z==2. && (kind==1 || kind==4) && !trim) {
                 float wisp=plasma_wisp(pos.xy);
                 c=mix(c,plasma*power,.09+.23*wisp);
             }
+            if (kind==9 && plate_x>=0.) {
+                vec2 pitch=vec2(1.2,2.078461);
+                vec2 p=vec2(y*3.,2.25*x)-.5*pitch;
+                vec2 cell=mod(p,pitch)-.5*pitch;
+                vec2 alt=mod(p+.5*pitch,pitch)-.5*pitch;
+                if (dot(alt,alt)<dot(cell,cell)) cell=alt;
+                vec2 axis=abs(cell);
+                float d=.6-max(axis.x,dot(axis,vec2(.5,.8660254)));
+                float aa=clamp(.5*fwidth(d),.001,.09);
+                float face=smoothstep(.007-aa,.043+aa,d);
+                float rim=1.-smoothstep(.064-aa,.094+aa,d);
+                float polish=exp(-abs(d-.037)*46.);
+                float groove=exp(-abs(d-.107)*116.);
+                float raised=face*(.677+.298*rim-.076*groove);
+                vec3 side=normalize(cross(n,eye)+vec3(.00001));
+                vec3 relief=side*dFdx(raised)+cross(side,n)
+                    *dFdy(raised);
+                vec3 bump=normalize(n-relief*min(4.,.04/aa));
+                vec3 beam=reflect(-eye,bump);
+                float shine=exp(-10.*abs(beam.z-.17));
+                vec3 steel=vec3(.155,.215,.29);
+                steel*=.75+.31*beam.y+.6*shine+.54*polish;
+                steel*=mix(.085,1.,face)-.12*groove;
+                steel+=chrome*(.18*rim+.042)*face;
+                c=mix(vec3(.13,.17,.23),steel,fine);
+                mask=0.;
+            }
+            c=plate_finish(c,relief,n,eye);
             if (plate_x>=0.) c=car_light(pos,c);
             float fog=moon ? 0. : smoothstep(85.,370.,dist);
             fragColor=track_finish(c,pos,mask,fog);

@@ -38,7 +38,8 @@ def idle(module):
 
 
 def inputs(guides, mars=False):
-    files = [here / "export_mars.py", scenes / "Mars-parts.blend"]
+    files = [here / "export_mars.py", here / "palette_uv.py",
+             scenes / "Mars-parts.blend"]
     if mars:
         return {p: p.stat().st_mtime_ns for p in files}
     files.extend([here / "export_play.py", here / "track.py", here / "guides.py",
@@ -67,7 +68,8 @@ def export(saved, guides, mars=False):
          [here / "export_play.py", here / "track.py", scenes / "Sections.xlsx", generator]),
         ("Coil", ("coil.bin",), [here / "guides.py"]),
         ("Canyon", ("canyon.bin",), [here / "guides.py"]),
-        ("Mars-parts", ("mars.bin",), [here / "export_mars.py"]),
+        ("Mars-parts", ("mars.bin",),
+         [here / "export_mars.py", here / "palette_uv.py"]),
     ]
     for course, outputs, sources in jobs:
         if mars and course != "Mars-parts":

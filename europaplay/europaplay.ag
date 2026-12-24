@@ -64,6 +64,8 @@ import Bezier
 import Path
 import Extrude
 import PathView
+import CurveEdit
+import Turns
 import Classic
 import TrackLoad
 import View
@@ -76,8 +78,9 @@ MARS : i32 [ 4 ]
 PLUTO : i32 [ 5 ]
 WORLDS : i32 [ 6 ]
 DESIGN_SLOT : i32 [ 10 ]
-COURSES : i32 [ DESIGN_SLOT + 1 ]
-EUROPA_TRACKS : i32 [ 4 ]
+AURORA_SLOT : i32 [ DESIGN_SLOT + 1 ]
+COURSES : i32 [ AURORA_SLOT + 1 ]
+EUROPA_TRACKS : i32 [ 5 ]
 DESIGN_TITLE : 'Undertow'
 RACE_LAPS : i32 [ 3 ]
 LAP_GAIN : f32 [ 0.25 ]
@@ -201,6 +204,8 @@ element europaplay : trinity
     persist terrain_test : bool
     persist designed : bool
     persist design_best : f64
+    persist aurora : bool
+    persist aurora_best : f64
     persist track_name : string
     persist name_entry : string
     persist name_error : string
@@ -212,6 +217,8 @@ element europaplay : trinity
     persist land_range : f32
     mutable land_shift : vec2f
     mutable land_down : bool
+    persist world_draft : i32
+    persist palette_draft : string
     persist wall_draft : vec Walls
     persist point_draft : vec vec3f
     persist link_draft : vec PathLink
@@ -222,6 +229,13 @@ element europaplay : trinity
     persist cut_pick : i32
     persist path_mode : bool
     persist path_key : i32
+    persist path_selection : vec i32
+    persist tip_selection : vec i32
+    persist follow_path : bool [ true ]
+    persist turn_choice : i32
+    persist turn_picker : bool
+    persist turn_slide : f32
+    mutable turn_hover : i32
     persist height_entry : string
     persist editing_roll : bool
     persist path_range : f32 [ PATH_RANGE ]
@@ -284,6 +298,8 @@ element europaplay : trinity
     persist heading : f32
     persist yaw_rate : f32
     persist steer_input : f32
+    persist steer_velocity : f32
+    persist key_steering : bool
     persist brake_input : f32
     persist transfer : f32
     persist outside : f32
@@ -463,6 +479,7 @@ element europaplay : trinity
         if [ moon ] return (hopper) ? 6 : 5
         if [ orbit ] return 4
         if [ io ] return 3
+        if [ aurora ] return AURORA_SLOT
         if [ designed ] return DESIGN_SLOT
         if [ breach ] return 2
         return (rift) ? 1 : 0
@@ -556,6 +573,9 @@ element europaplay : trinity
         el [ slot == DESIGN_SLOT ]
             best = design_best
             design_best = last
+        el [ slot == AURORA_SLOT ]
+            best = aurora_best
+            aurora_best = last
 
     func select_world [ place_id: i32 ]
         if [ !can_choose[] || place_id == world[] ] return
@@ -585,9 +605,11 @@ element europaplay : trinity
         rift = slot == 1
         breach = slot == 2
         designed = slot == 3
+        aurora = slot == 4
         change_course[]
 
     func europa_choice [] -> i32
+        if [ aurora ] return 4
         return (designed) ? 3 : track_slot[]
 
     func change_course []
@@ -712,32 +734,28 @@ element europaplay : trinity
         racing = true
 
     func race_title [] -> string
-        name : 'ORION    /    EUROPA'
-        if [ road && road.classic ] name = '{name}    /    CLASSIC'
-        el [ io ] name = 'ORION    /    IO    /    CALDERA'
-        el [ pluto ]
-            name = 'ORION    /    PLUTO    /    SPUTNIK PLANITIA'
-        el [ mars && tharsis ]
-            name = 'ORION    /    MARS    /    THARSIS'
-        el [ mars ]
-            name = 'ORION    /    MARS    /    VALLES MARINERIS'
-        el [ moon && hopper ]
-            name = 'ORION    /    MOON    /    MOON HOPPER'
-        el [ moon ]
-            name = 'ORION    /    MOON    /    EARTHRISE'
-        el [ orbit ]
-            name = 'ORION    /    JUPITER    /    ORBIT'
-        el [ rift ] name = '{name}    /    RIFT'
-        el [ breach ] name = '{name}    /    BREACH'
-        el [ designed ] name = '{name}    /    {DESIGN_TITLE}'
-        el [ loading || (road.canyon && road.canyon.coil) ]
-            name = '{name}    /    COIL'
-        el name = '{name}    /    CANYON'
-        if [ track_name ]
-            pieces : vec string name.split[ '    /    ' ]
-            name = 'ORION    /    {pieces[ 1 ]}    /    {track_name}'
-        if [ terrain_test ] name = '{name}  TEST'
-        return name
+        place : world[]
+        if [ road && road.track && !loading ]
+            place = scene_world[ road ]
+        body : world_label[ place ]
+        title : 'CANYON'
+        if [ road && road.classic ] title = 'CLASSIC'
+        el [ io ] title = 'CALDERA'
+        el [ pluto ] title = 'SPUTNIK PLANITIA'
+        el [ mars && tharsis ] title = 'THARSIS'
+        el [ mars ] title = 'VALLES MARINERIS'
+        el [ moon && hopper ] title = 'MOON HOPPER'
+        el [ moon ] title = 'EARTHRISE'
+        el [ orbit ] title = 'ORBIT'
+        el [ rift ] title = 'RIFT'
+        el [ breach ] title = 'BREACH'
+        el [ aurora ] title = 'AURORA'
+        el [ designed ] title = DESIGN_TITLE
+        el [ loading || (road && road.canyon && road.canyon.coil) ]
+            title = 'COIL'
+        if [ track_name ] title = track_name
+        if [ terrain_test ] title = '{title}  TEST'
+        return 'ORION    /    {body}    /    {title}'
 
     func race_stage [] -> string
         if [ !road.track ] return 'CLASSIC'
@@ -1032,6 +1050,9 @@ element europaplay : trinity
         lane : edit_lane[]
         if [ lane.segments.drag != 0 || lane.segments.scrub ] return
         if [ lane.route_data.head.active ] return
+        chart.fixed_view = false
+        path_selection = null
+        tip_selection = null
         if [ path_mode ] chart.release[ a ]
         el
             path_key = route_key[ lane, edit_slot ]
@@ -1059,6 +1080,9 @@ element europaplay : trinity
 
     func select_point [ key: i32 ]
         edit_lane[].route_data.head.picked = 0
+        chart.fixed_view = false
+        path_selection = vec i32 [] [ key ]
+        tip_selection = null
         path_key = key
         edit_slot = route_slot[ road, key ]
         edit_pan = vec2f []
@@ -1075,15 +1099,35 @@ element europaplay : trinity
         if [ !head.locate[ route.legs ] ] return
         editor.remember[ editor.before_path[ path_key ] ]
         route.head = head
+        turn_picker = false
         editor.changed = true
         route.blocked = false
         editor.unsaved = editor.modified[]
         select_point[ edge.start ]
 
+    func cut_span [] -> PathLink
+        lane : edit_lane[]
+        if [ !path_selection || path_selection.count < 2 ]
+            return edge_after[ lane, path_key ]
+        for [ leg: CanyonSpline ] in lane.legs
+            if [ leg.flight && !leg.connected ] continue
+            low : i32 -1
+            high : i32 -1
+            found : i32 0
+            for [ stop: PathStop ] in leg.stops
+                if [ !has_key[ path_selection, stop.key ] ] continue
+                if [ low < 0 ] low = stop.key
+                if [ found && stop.key == low ] continue
+                high = stop.key
+                found += 1
+                if [ found == path_selection.count ]
+                    return PathLink [ low, high ]
+        return PathLink [ -1, -1 ]
+
     func begin_cut []
         lane : edit_lane[]
         if [ lane.route_data.head.active ] return
-        start_gap[ edge_after[ lane, path_key ] ]
+        start_gap[ cut_span[] ]
 
     func remove_point []
         lane : edit_lane[]
@@ -1109,33 +1153,80 @@ element europaplay : trinity
         if [ released ] chart.dial = StepDial.idle
         if [ ux ] ux.dirty_tree[ ux.root ]
 
+    func showing_turns [] -> bool
+        return turn_picker || turn_slide > 0
+
+    func slide_turns [ dt: f32 ]
+        if [ turn_picker ] turn_slide = min[ 1, turn_slide+dt/0.18 ]
+        el turn_slide = max[ 0, turn_slide - dt/0.18 ]
+
+    func preview_turn [] -> i32
+        if [ turn_picker && turn_hover ] return turn_hover
+        return turn_choice
+
+    func choose_turn [ p: vec2f, click: bool ]
+        panel : turn_panel[ screen_size, turn_slide ]
+        pick : turn_hit[ panel, p ]
+        if [ click && pick ] turn_choice = pick
+        el [ click ]
+            u : panel.w/TURN_WIDTH
+            x : (panel.x+panel.w - p.x)/u
+            y : (p.y - panel.y)/u
+            if [ abs[ x - 135 ] < 65 && abs[ y - 25 ] < 21 ]
+                turn_choice = 0
+        turn_picker = false
+        turn_hover = 0
+
     func step_press [ x: f32, bottom: f32 ]
+        if [ abs[ x - TURN_BUTTON_X ] < 42
+            && abs[ bottom - TURN_BUTTON_Y ] < 35 ]
+            turn_hover = 0
+            turn_picker = true
+            return
+        if [ x > 332 && x < 606 && bottom >= 116 ]
+            follow_path = !follow_path
+            return
         for [ i: i32 1, i <= StepDial.twist, i += 1 ]
             dial : StepDial [ i ]
             centre : dial_centre[ dial ]
             if [ abs[ bottom - centre.y ] >= 20
                 || abs[ x - centre.x ] > STEP_BAR+17 ] continue
+            turn_choice = 0
             chart.dial = dial
             step_slide[ x, false ]
             return
+
+    func next_turn [ origin: MoonFrame, frame: MoonFrame, i: i32 ]
+        -> MoonFrame
+        return turn_step[ preview_turn[], i, origin, frame,
+            chart.segment_m, step_angles ]
 
     func place_step []
         lane : edit_lane[]
         editor : lane.segments
         route : lane.route_data
         head : route.head
-        if [ !head.building[ path_key ] || chart.down
+        if [ !head.building[ path_key ] || chart.down || turn_picker
             || chart.dial != StepDial.idle || editor.error
             || editor.refresh[ lane ] ] return
         chart.aim[ a ]
         start : head.tip[ route.points ]
         f : chart.frame[ route, start, route.point_roll[ path_key ] ]
-        next : road_step[ f, step_angles, chart.segment_m ]
-        route.blocked = !step_fits[ start, next.centre ]
-        if [ !route.blocked ]
-            editor.remember[ editor.before_path[ path_key ] ]
-            head.tail += step_tip[ next ]
-            editor.unsaved = editor.modified[]
+        origin : f
+        tips : vec PathTip []
+        count : turn_count[ turn_choice ]
+        for [ i: i32 0, i < count, i += 1 ]
+            next : next_turn[ origin, f, i ]
+            route.blocked = !step_fits[ f.centre, next.centre ]
+            if [ route.blocked ] return
+            tips += step_tip[ next ]
+            f = next
+        editor.remember[ editor.before_path[ path_key ] ]
+        for [ tip: PathTip ] in tips
+            head.tail += tip
+        tip_selection = null
+        chart.fixed_view = false
+        editor.unsaved = editor.modified[]
         if [ ux ] ux.dirty_tree[ ux.root ]
 
     func finish_cut []
@@ -1147,6 +1238,7 @@ element europaplay : trinity
             return
         chart.down = false
         chart.moving_tip = false
+        turn_picker = false
         added : route.head.tail.count
         edit : editor.before_path[ path_key ]
         route.blocked = !route.connect[]
@@ -1154,6 +1246,9 @@ element europaplay : trinity
             editor.remember[ edit ]
             editor.new_shape[]
             road.update_route[]
+            path_selection = null
+            tip_selection = null
+            chart.fixed_view = false
             if [ added > 0 ] path_key = route.points.count - 1
             edit_slot = route_slot[ road, path_key ]
         if [ ux ] ux.dirty_tree[ ux.root ]
@@ -1170,6 +1265,7 @@ element europaplay : trinity
             route.head = RoadHead []
             editor.changed = true
         el route.head.pop[]
+        tip_selection = null
         route.blocked = false
         editor.unsaved = editor.modified[]
         if [ ux ] ux.dirty_tree[ ux.root ]
@@ -1187,16 +1283,9 @@ element europaplay : trinity
         if [ key >= 0 ] select_point[ key ]
 
     func set_z [ z: f32 ]
-        lane : edit_lane[]
-        route : lane.route_data
-        head : route.head
         if [ chart.down || abs[ z ] >= 100000 ] return
-        p : chart.value[ route, path_key ]
-        p.z = z
-        if [ head.at_key[ path_key ] ]
-            if [ !head.tail.count ] return
-            lane.segments.move_tip[ p, route.point_roll[ path_key ] ]
-        el lane.segments.change_point[ lane, path_key, p ]
+        chart.aim[ a ]
+        chart.elevate[ a, z ]
         if [ ux ] ux.dirty_tree[ ux.root ]
 
     func set_roll [ angle: f32 ]
@@ -1276,6 +1365,7 @@ element europaplay : trinity
         if [ ux ] ux.dirty_tree[ ux.root ]
 
     func home_view []
+        chart.fixed_view = false
         look_turn = 0
         look_down = 26
         look_range = 57
@@ -1295,6 +1385,7 @@ element europaplay : trinity
 
     func undo_edit []
         if [ land_down ] return
+        turn_picker = false
         if [ chart.down || mouse_key || chart.dial != StepDial.idle ]
             return
         lane : edit_lane[]
@@ -1303,6 +1394,9 @@ element europaplay : trinity
         if [ !edit ] return
         height_entry = null
         bank_entry = null
+        if [ edit.appearance ]
+            if [ ux ] ux.dirty_tree[ ux.root ]
+            return
         if [ edit.terrain_id ]
             if [ !terrain_mode ] toggle_land[]
             land_index = edit.terrain_id - 1
@@ -1314,6 +1408,8 @@ element europaplay : trinity
             if [ !path_mode || path_key != edit.key ]
                 edit_pan = vec2f []
             path_mode = true
+            path_selection = null
+            tip_selection = null
             path_key = edit.key
             edit_slot = route_slot[ road, path_key ]
         el
@@ -1360,7 +1456,7 @@ element europaplay : trinity
         if [ ux ] ux.dirty_tree[ ux.root ]
 
     public func on_wheel [ ev: Event ]
-        if [ !editing || exit_edit ] return
+        if [ !editing || exit_edit || showing_turns[] ] return
         weight : pow[ 1.12, 0 - ev.mouse.wheel_delta.y ]
         if [ terrain_mode ]
             if [ land_down ] return
@@ -1372,15 +1468,19 @@ element europaplay : trinity
         ev.no_default = true
         if [ ux ] ux.dirty_tree[ ux.root ]
 
-    func curve_tools [] -> bool
-        return chart.grip != 0 || (ux && ux.cmd)
-
     func editor_press [ ev: Event ]
         lane : edit_lane[]
         editor : lane.segments
         size : screen_size
         u : min[ size.x/1280, size.y/720 ]
         if [ !u || editor.drag != 0 ] return
+        if [ path_mode && chart.rotating ]
+            if [ ev.mouse.button ] chart.abort[ editor.route ]
+            el
+                chart.move[ a, ev.mouse.pos ]
+                chart.release[ a ]
+            if [ ux ] ux.dirty_tree[ ux.root ]
+            return
         if [ path_mode && (mouse_key || chart.down
             || chart.dial != StepDial.idle) ] return
         p : ev.mouse.pos
@@ -1399,6 +1499,23 @@ element europaplay : trinity
             if [ click && y < 80 && abs[ x+246 ] < 46 ]
                 name_key[ 257 ]
             el name_key[ 256 ]
+            return
+        if [ showing_turns[] ]
+            if [ turn_picker ] choose_turn[ p, click ]
+            return
+        if [ abs[ y - 112 ] < 21 && !land_down && !mouse_key
+            && !editor.scrub && x > -210 && x < 264 ]
+            step : (click && !ev.key.shift) ? 1 : -1
+            if [ x < 27 ]
+                id : (editor.world_id+WORLDS+step) % WORLDS
+                editor.assign[ lane, editor.palette, id ]
+            el
+                names : vec string [] [ 'ice', 'nacre', 'mariner' ]
+                for [ i: i32 0, i < names.count, i += 1 ]
+                    if [ names[ i ] != editor.palette ] continue
+                    id : (i+names.count+step) % names.count
+                    editor.assign[ lane, names[ id ], editor.world_id ]
+                    break
             return
         if [ click && !terrain_test && abs[ y - 112 ] < 21
             && abs[ x - 364 ] < 76 ]
@@ -1452,7 +1569,9 @@ element europaplay : trinity
                     el [ abs[ x - 329 ] < 84 ] undo_cut[ true ]
                     el [ abs[ x - 158 ] < 80 ] remove_point[]
                     el [ abs[ x+198 ] < 80 ] place_step[]
-                    el [ abs[ x+370 ] < 80 ] step_angles = vec3f []
+                    el [ abs[ x+370 ] < 80 ]
+                        step_angles = vec3f []
+                        turn_choice = 0
                     el [ abs[ x+542 ] < 80 ] snap_steps = !snap_steps
                 el [ abs[ x - 510 ] < 89 ]
                     if [ route.head.active ]
@@ -1472,7 +1591,9 @@ element europaplay : trinity
                             route.defaults[ path_key ] ]
                 return
             if [ click && !editor.error ]
-                chart.pick[ a, p, ev.key.shift ]
+                if [ ev.mouse.double_click
+                    && chart.insert_point[ a, p ] ] return
+                chart.pick[ a, p, ev.key.shift, ev.key.alt ]
             if [ !click || (route.head.active && !chart.down) ]
                 mouse_key = ev.mouse.button+1
                 mouse_pan = ev.key.shift
@@ -1551,11 +1672,19 @@ element europaplay : trinity
                 select_row[ abs[ key ] - 1 ]
 
     func editor_move [ p: vec2f ]
+        if [ turn_picker ]
+            panel : turn_panel[ screen_size, turn_slide ]
+            pick : turn_hit[ panel, p ]
+            if [ pick == turn_hover ] return
+            turn_hover = pick
+            if [ ux ] ux.dirty_tree[ ux.root ]
+            return
         if [ terrain_mode ]
             if [ mouse_key ] pan_camera[ p ]
             el land_move[ p ]
             return
         if [ path_mode ]
+            chart.pointer = p
             if [ chart.dial != StepDial.idle ]
                 step_slide[ (p.x - screen_size.x/2)/chart.u, false ]
             el [ mouse_key ] pan_camera[ p ]
@@ -1793,6 +1922,15 @@ element europaplay : trinity
             if [ exit_edit ]
                 leave_choice[ k ]
                 return
+            if [ path_mode && chart.down && !terrain_mode ]
+                if [ k == 256 ] chart.abort[ edit_lane[].route_data ]
+                el [ chart.rotating ]
+                    if [ k == 257 ] chart.release[ a ]
+                    el [ k == 88 || k == 89 || k == 90 ]
+                        chart.spin_axis = k
+                        chart.move[ a, chart.pointer ]
+                if [ ux ] ux.dirty_tree[ ux.root ]
+                return
             if [ k == 90 && (ev.key.ctrl || ev.key.meta) ]
                 ev.no_default = true
                 if [ ev.key.state == 1 ] undo_edit[]
@@ -1802,6 +1940,13 @@ element europaplay : trinity
                 if [ bank_entry != null ] enter_bank[ 257 ]
                 if [ bank_entry == null && height_entry == null ]
                     save_work[]
+                return
+            if [ turn_picker ]
+                if [ k == 257 && turn_hover ] turn_choice = turn_hover
+                if [ k == 256 || k == 257 ]
+                    turn_picker = false
+                    turn_hover = 0
+                    if [ ux ] ux.dirty_tree[ ux.root ]
                 return
             if [ k == 84 && !bank_entry && !height_entry ]
                 if [ ev.key.state == 1 ] toggle_land[]
@@ -1843,12 +1988,20 @@ element europaplay : trinity
                     remove_point[]
                 el [ k == 68 && !head.active ] begin_cut[]
                 el [ k == 90 ] begin_value[ false ]
-                el [ k == 82 ] begin_value[ true ]
+                el [ k == 82 ] chart.rotate[ a ]
+                el [ k == 66 ] begin_value[ true ]
+                el [ k == 79 ] follow_path = !follow_path
+                el [ k == 65 && !head.active ]
+                    route : edit_lane[].route_data
+                    path_selection = vec i32 []
+                    for [ i: i32 0, i < route.points.count, i += 1 ]
+                        if [ !route.hidden[ i ] ] path_selection += i
                 el [ k == 256 || k == 258 ] close_editor[]
                 el [ k == 263 ] step_point[ -1 ]
                 el [ k == 262 ] step_point[ 1 ]
                 el [ k == 265 ] lift_point[ 1 ]
                 el [ k == 264 ] lift_point[ -1 ]
+                if [ ux ] ux.dirty_tree[ ux.root ]
                 return
             if [ bank_entry != null ] enter_bank[ k ]
             el [ k == 65 ]
@@ -2012,6 +2165,8 @@ element europaplay : trinity
         pitch_rate = 0
         yaw_rate = 0
         steer_input = 0
+        steer_velocity = 0
+        key_steering = false
         brake_input = 0
         transfer = 0
         outside = 0
@@ -2023,6 +2178,24 @@ element europaplay : trinity
     func steer [] -> f32
         if [ turn_left == turn_right ] return 0
         return (turn_left) ? -1.0 : 1.0
+
+    func steer_pads [ dt: f32 ] -> f32
+        turn : steer[]
+        # Keep the last steering source through the release.
+        if [ turn != 0 ]
+            keys : (left_keys | right_keys) & (LETTER_KEYS | ARROW_KEYS)
+            key_steering = keys != 0
+        gap : turn - steer_input
+        if [ key_steering ]
+            spring : (turn == 0) ? 28.0 : 72.0
+            steer_velocity = damped_rate[ gap, steer_velocity,
+                spring, dt ]
+            steer_input += steer_velocity*dt
+            return steer_input
+        steer_velocity = 0
+        response : (turn == 0) ? 32.0 : 22.0
+        steer_input += gap*response*dt
+        return turn
 
     # The jets steer even when the hull is still.
     func idle_turn [] -> f32
@@ -2323,26 +2496,27 @@ element europaplay : trinity
         return vec2f [ side, load ]
 
     func powertrain [ dt: f32, slope: vec2f ] -> f32
-        turn : steer[]
+        turn : steer_pads[ dt ]
+        effort : abs[ turn ]
         lap : lap_scale[]
         turn_cap : lap
         if [ signal_kind == RED_ARROWS && pad_time > 0 ]
             turn_cap *= arrow_factor[]
         extra : clamp[ speed/CRUISE_SPEED - 1, 0.0, turn_cap - 1 ]
         turn_scale : 1.0 + 0.5*extra
-        bonus : (turn == 0) ? 1.0 : 1 + 0.10*shoulder[]
+        bonus : f32 1
         lift : f32 0
-        if [ turn != 0 && !throttle && free_to_drift[] ]
-            forward : vx*sin[ heading ] + vy*cos[ heading ]
-            lift = ease_in[ forward/DRIFT_SPEED ]
+        if [ effort > 0.0001 ]
+            bonus += 0.10*shoulder[]*effort
+            if [ !throttle && free_to_drift[] ]
+                forward : vx*sin[ heading ] + vy*cos[ heading ]
+                lift = ease_in[ forward/DRIFT_SPEED ]*effort
         if [ car_slot == ROSEWING ] bonus *= 1 + 0.15*lift
         el [ car_slot == SCARAB ] bonus *= 1 + 0.20*lift
         rate : steering_rate[ speed ]*turn_scale*bonus
         rate *= 1 + 0.55*lift
         kmh : speed*3.6
         rate *= steering_scale[ kmh ]
-        response : (turn == 0) ? 32.0 : 22.0
-        steer_input += (turn - steer_input)*response*dt
         pedal : (braking) ? 1.0 : 0.0
         brake_input += (pedal - brake_input)*dt*22
         if [ airborne || launched ]
@@ -2941,11 +3115,6 @@ element europaplay : trinity
             safe : clamp[ pitch, level - limit, level + limit ]
             if [ safe != pitch ] pitch_rate = 0
             pitch = safe
-        el [ road.track && !airborne ]
-            health -= SURFACE_DAMAGE*dt
-            if [ health <= 0 ]
-                gap_here : road.track.gap_at[ distance ]
-                destroy_car[ (gap_here) ? retry_at : distance, dt ]
 
     func detonate [ item: TrackItem, axis: vec3f ]
         end_slide[]
@@ -3072,7 +3241,8 @@ element europaplay : trinity
         level : atan2[ climb, max[ 0.1, sqrt[ vx*vx + vy*vy ] ] ]
         pitch_rate = damped_rate[ level - pitch, pitch_rate, 18, dt ]
         pitch += pitch_rate*dt
-        roll : -0.14*steer[] - lean
+        turn : (key_steering) ? steer_input : steer[]
+        roll : -0.14*turn - lean
         lean_rate = damped_rate[ roll, lean_rate, 10, dt ]
         lean += lean_rate*dt
         if [ road.track.gap_at[ distance ] ]
@@ -3175,6 +3345,15 @@ element europaplay : trinity
         retry_s = 1.6
         recover_lane[]
 
+    func follows_roll [] -> bool
+        lane : road.track
+        if [ !lane || airborne || !lane.rolls[] ] return false
+        if [ lane.moon ] return true
+        if [ !over_deck[] ] return false
+        if [ lane.open_drop[] && distance >= lane.lip - 1
+            && distance < lane.landing ] return false
+        return true
+
     func moon_drive [ dt: f32 ] -> f32
         lane : road.track
         d : distance
@@ -3197,6 +3376,10 @@ element europaplay : trinity
         p : across[ next.centre, v, offset, 0 ]
         world_x = p.x
         world_y = p.y
+        here_on_road : vec2f [ distance, offset ]
+        location : road.branch[ p.x, p.y, here_on_road, lane ]
+        distance = location.x
+        offset = location.y
         before : vx
         c : cos[ angle ]
         s : sin[ angle ]
@@ -3235,6 +3418,7 @@ element europaplay : trinity
         before : support[]
         above : over_deck[]
         if [ !airborne && (road.classic || above) ] retry_at = from
+        on_surface : !above && !airborne
         incoming : road.tangent[ distance ]
         slope : slope_at[ incoming ]
         pads = measure_pads[ incoming ]
@@ -3249,7 +3433,7 @@ element europaplay : trinity
         drive : powertrain[ dt, slope ]
         vy /= metric
         rocks[ dt ]
-        if [ road.moon && !airborne ]
+        if [ follows_roll[] ]
             angle : moon_drive[ dt ]
             c : cos[ angle ]
             s : sin[ angle ]
@@ -3261,10 +3445,7 @@ element europaplay : trinity
                 travel *= rift_rate[ world_x, world_y, vx, vy ]
             world_x += vx*travel
             world_y += vy*travel
-            # The spiral decks share XY at different depths.
-            stack : road.breach || road.mariner[]
-            location : (stack) ? road.project[ world_x, world_y,
-                distance ] : road.locate[ world_x, world_y ]
+            location : road.follow[ world_x, world_y, distance ]
             distance = location.x
             offset = location.y
         if [ road.track ] lower = road.track == road.canyon.cave
@@ -3309,6 +3490,14 @@ element europaplay : trinity
                 || road.track.windows)
                 && tube_inset[ road.track, distance ] >= 0
             suspension[ dt, before, slope, drive, lateral ]
+            # Count either end of a step across a shelf.
+            if [ road.track && !over_deck[] && (on_surface || !airborne)
+                && !road.open_below[ distance, offset ] ]
+                health -= SURFACE_DAMAGE*dt
+                if [ health <= 0 ]
+                    gap : road.track.gap_at[ distance ]
+                    destroy_car[ (gap) ? retry_at : distance, dt ]
+                    return
             if [ tube ] tube_contact[ axis, metric ]
             el [ road.track && road.track.rock_cover[ distance ] > 0 ]
                 tunnel_contact[]
@@ -3359,6 +3548,10 @@ element europaplay : trinity
                     for [ i: i32 0, i < land_draft.count, i += 1 ]
                         terrain.put[ i, land_draft[ i ].shift ]
                 land_draft = null
+                if [ palette_draft ]
+                    editor.use_palette[ palette_draft ]
+                    editor.world_id = world_draft
+                    palette_draft = null
                 editor.walls = wall_draft
                 editor.resolve_banks[]
                 editor.unsaved = editor.modified[]
@@ -3409,6 +3602,8 @@ element europaplay : trinity
             undo_draft = road.layout[].segments.history
         if [ editing && road && road.layout[].segments.unsaved ]
             land_draft = road.layout[].segments.terrain.items
+            world_draft = road.layout[].segments.world_id
+            palette_draft = road.layout[].segments.palette
             wall_draft = road.layout[].segments.walls
             route : road.layout[].route_data
             point_draft = route.points
@@ -3480,6 +3675,15 @@ element europaplay : trinity
         now : epoch_micros[]
         dt : (now - tick) / 1000000.0
         if [ w.fixed_dt > 0 ] dt = w.fixed_dt
+        if [ showing_turns[] ]
+            if [ !editing || !path_mode || !lane
+                || !lane.route_data.head.building[ path_key ] ]
+                turn_picker = false
+                turn_slide = 0
+            el [ !turn_picker || turn_slide < 1 ]
+                slide_turns[ min[ 0.033, dt ] ]
+                w.will_animate = true
+                w.dirty_tree[ w.root ]
         if [ tick > 0 && racing && !editing && view_left > 0 ]
             view_left = max[ 0.0, view_left - dt ]
         if [ tick > 0 && !paused && tag_time > 0 ]
@@ -3505,6 +3709,20 @@ element europaplay : trinity
 
     public readings : string
 
+    func road_preview [ run: f32 ] -> f32
+        d : distance + run
+        lane : road.track
+        if [ lane && lane.rolls[] ]
+            f : moon_frame[ lane, distance ]
+            q : moon_frame[ lane, d ].centre
+            p : f.centre
+            return moon_turn[ f, vec3f [ q.x - p.x, q.y - p.y,
+                q.z - p.z ] ]
+        axis : road.tangent[ distance ]
+        here : road.point[ distance ]
+        there : road.point[ d ]
+        return (there.x - here.x)*axis.y - (there.y - here.y)*axis.x
+
     public func on_agent [ request: string ]
         if [ loading ]
             readings = 'Loading {race_title[]}'
@@ -3526,6 +3744,11 @@ element europaplay : trinity
         if [ car_slot == SCARAB ] vehicle = 'Scarab'
         if [ car_slot == HORNET ] vehicle = 'Hornet'
         if [ car_slot == REDEMPTOR ] vehicle = 'Redemptor'
+        axis : road.tangent[ distance ]
+        yaw : atan2[ axis.x, axis.y ]
+        roll : f32 0
+        if [ road.track && road.track.rolls[] ]
+            roll = lunar_bank[ road.track, distance ]
         readings = string {
             Racing {racing}, paint {choice + 1}, turn Z {azimuth} rad
             {race_title[]}
@@ -3545,11 +3768,20 @@ element europaplay : trinity
             Drift time {charge} s, boost remaining {boost} s
             Shield {shield}, turbo {turbo}, item flags {spent}
             Item flags 65 to 128 {spent_high}
+            Road heading {yaw} rad, roll {roll} rad
+            Road X at 12 m ahead {road_preview[ 12 ]} m
+            Road X at 24 m ahead {road_preview[ 24 ]} m
+            Road X at 48 m ahead {road_preview[ 48 ]} m
+            Route length {road.metres} m
         }
 
     public func render [] -> Elements
-        return Elements [ 'track': RaceView [ animated: moving[],
-            cockpit: in_cockpit[] ] ]
+        u : min[ screen_size.x/1280, screen_size.y/720 ]
+        blur : 7*u*ease_in[ turn_slide ]
+        views : Elements [ 'track': RaceView [ animated: moving[],
+            cockpit: in_cockpit[], blur_px: blur ] ]
+        if [ showing_turns[] ] views[ 'turns' ] = TurnChooser []
+        return views
 
 expect func t_wake_travel [] -> bool
     game : europaplay [ road: Course [] ]
@@ -4037,6 +4269,42 @@ func check_controller [ game: europaplay ] -> bool
     game.pick_controller[ 1, 0 ]
     return game.active_pad == 1 && game.using_gamepad
 
+expect func t_key_steering [] -> bool
+    game : europaplay [ road: Course [] ]
+    racing : game.racing
+    game.racing = true
+    ev : Event []
+    ok : true
+    for [ hand: i32 -1, hand <= 1, hand += 2 ]
+        game.reset_run[]
+        game.speed = 60
+        game.place[]
+        game.throttle = true
+        ev.key.unicode = (hand < 0) ? 65 : 262
+        held : f32 0
+        for [ i: i32 0, i < 120, i += 1 ]
+            if [ i == 0 || i == 48 || i == 84 || i == 87 ]
+                ev.key.state = (i == 48 || i == 87) ? 0 : 1
+                game.on_key[ ev ]
+            if [ i == 87 ]
+                ev.key.unicode = (hand < 0) ? 68 : 263
+                ev.key.state = 1
+                game.on_key[ ev ]
+            game.powertrain[ 1.0/120, vec2f [] ]
+            yaw : hand*game.yaw_rate
+            if [ !i ] ok = ok && yaw > 0 && yaw < 0.1
+            if [ i == 5 ] ok = ok && game.steer_input*hand > 0.75
+            if [ i == 47 ] held = yaw
+            if [ i == 53 ]
+                log 'Turn about Z at 60 m/s, held {held} rad/s, 50 ms after release {yaw} rad/s'
+                ok = ok && held > 0.5 && yaw > held*0.72 && yaw < held
+            if [ i == 83 ] ok = ok && abs[ yaw ] < 0.08
+            if [ i == 87 ] ok = ok && yaw > 0
+        ok = ok && hand*game.yaw_rate < -0.5
+    game.release_keys[]
+    game.racing = racing
+    return ok
+
 expect func t_lift_keys [] -> bool
     game : europaplay [ road: Course [] ]
     racing : game.racing
@@ -4231,6 +4499,365 @@ expect func t_segment_menu [] -> bool
     game.edit_slot = slot
     game.distance = d
     return ok
+
+expect func t_editor_input [] -> bool
+    game : europaplay [ chart: PathMap [] ]
+    editing : game.editing
+    mode : game.path_mode
+    terrain : game.terrain_mode
+    slot : game.edit_slot
+    key : game.path_key
+    selected : game.path_selection
+    tips : game.tip_selection
+    pick : game.turn_choice
+    menu : game.turn_picker
+    slide : game.turn_slide
+    pan : game.edit_pan
+    follow : game.follow_path
+    size : game.screen_size
+    game.editing = true
+    game.terrain_mode = false
+    game.path_mode = true
+    game.follow_path = true
+    game.turn_picker = false
+    game.turn_slide = 0
+    game.turn_choice = 0
+    ok : check_curve_input[ game ] && check_turn_choices[ game ]
+        && check_inversions[ game ] && check_open_span[ game ]
+        && check_editor_save[ game ]
+    game.editing = editing
+    game.path_mode = mode
+    game.terrain_mode = terrain
+    game.edit_slot = slot
+    game.path_key = key
+    game.path_selection = selected
+    game.tip_selection = tips
+    game.turn_choice = pick
+    game.turn_picker = menu
+    game.turn_slide = slide
+    game.edit_pan = pan
+    game.follow_path = follow
+    game.screen_size = size
+    return ok
+
+func editor_test [ game: europaplay ]
+    game.road = test_route[ AURORA_SLOT ]
+    game.chart = PathMap []
+    game.screen_size = vec2f [ 1280, 720 ]
+    game.select_point[ 1 ]
+    game.chart.aim[ game ]
+    at : game.chart.focus
+    eye : vec3f [ at.x, at.y, at.z+300 ]
+    view : mat4f.look_at[ eye, at, vec3f [ 0, 1, 0 ] ]
+    lens : mat4f.perspective[ 1.04, 1280.0/720, 0.6, 1500 ]
+    lens.m[ 5 ] = 0 - lens.m[ 5 ]
+    game.chart.prepare[ game, game.screen_size, lens.mul[ view ], 2 ]
+
+func check_curve_input [ game: europaplay ] -> bool
+    editor_test[ game ]
+    chart : game.chart
+    lane : game.edit_lane[]
+    editor : lane.segments
+    route : editor.route
+    count : route.points.count
+    sample : lane.point[ 45 ]
+    ev : Event []
+    ev.mouse.pos = chart.project[ sample ]
+    ev.mouse.double_click = true
+    game.on_press[ ev ]
+    game.on_release[ ev ]
+    ev.mouse.double_click = false
+    if [ route.points.count != count+1 || game.path_key != count
+        || !close_join[ sample, route.points[ count ] ]
+        || !same_points[ route.legs[ 0 ].points,
+            route.legs[ 0 ].samples ] ]
+        log 'Double-click at track Y 45 m changed the curve or missed the segment'
+        return false
+    chart.aim[ game ]
+    ev.key.shift = true
+    ev.mouse.pos = chart.project[ route.points[ 1 ] ]
+    game.on_press[ ev ]
+    game.on_release[ ev ]
+    ev.key.shift = false
+    if [ game.path_selection.count != 2 ] return false
+    chart.aim[ game ]
+    old : route.points[ 1 ]
+    game.lift_point[ 3 ]
+    if [ route.points[ 1 ].z != old.z+3
+        || route.points[ count ].z != sample.z+3 ] return false
+    game.undo_edit[]
+    chart.select[ game, count, true ]
+    chart.aim[ game ]
+    ev.mouse.pos.x += 12
+    game.on_move[ ev ]
+    ev.key.state = 1
+    ev.key.unicode = 82
+    game.on_key[ ev ]
+    if [ !chart.rotating ] return false
+    ev.mouse.pos.x += 6
+    game.on_move[ ev ]
+    ev.key.unicode = 257
+    game.on_key[ ev ]
+    gap : horizontal[ route.points[ 1 ], route.points[ count ] ]
+    if [ abs[ gap - 45 ] > 0.01 || route.points[ 1 ].x == old.x
+        || route.points[ count ].x == sample.x || chart.down ]
+        log 'Rotation changed the 45 m spacing or left a selected point behind'
+        return false
+    ev.key.ctrl = true
+    ev.key.unicode = 90
+    game.on_key[ ev ]
+    if [ !same_xyz[ route.points[ 1 ], old ] ] return false
+    game.on_key[ ev ]
+    return route.points.count == count && !editor.unsaved
+
+func check_turn_choices [ game: europaplay ] -> bool
+    editor_test[ game ]
+    editor : game.edit_lane[].segments
+    route : editor.route
+    ev : Event []
+    ev.key.state = 1
+    ev.key.unicode = 68
+    game.on_key[ ev ]
+    if [ !route.head.active ] return false
+    button : vec2f [ 640+TURN_BUTTON_X, 720 - TURN_BUTTON_Y ]
+    for [ i: i32 1, i <= TURN_CHOICES, i += 1 ]
+        ev.mouse.pos = button
+        game.on_press[ ev ]
+        game.on_release[ ev ]
+        if [ !game.turn_picker ] return false
+        game.slide_turns[ 0.09 ]
+        if [ !game.showing_turns[] ] return false
+        game.slide_turns[ 0.1 ]
+        panel : turn_panel[ game.screen_size, game.turn_slide ]
+        at : turn_tile[ panel, i ]
+        ev.mouse.pos = vec2f [ at.x+at.w/2, at.y+at.h/2 ]
+        prev : game.turn_choice
+        game.on_move[ ev ]
+        if [ game.preview_turn[] != i || game.turn_choice != prev
+            || route.head.tail.count ] return false
+        game.on_press[ ev ]
+        game.on_release[ ev ]
+        game.slide_turns[ 0.09 ]
+        if [ !game.showing_turns[] || game.turn_picker ] return false
+        game.slide_turns[ 0.1 ]
+        if [ game.showing_turns[] || game.turn_choice != i ]
+            return false
+        ev.mouse.pos = vec2f [ 442, 698 ]
+        game.on_press[ ev ]
+        game.on_release[ ev ]
+        if [ route.head.tail.count != turn_count[ i ] ]
+            log 'Could not place turn {i} on Aurora'
+            return false
+        game.undo_edit[]
+        if [ !route.head.active || route.head.tail.count ] return false
+    for [ i: i32 0, i < 3, i += 1 ]
+        ev.mouse.pos = button
+        game.on_press[ ev ]
+        game.on_release[ ev ]
+        game.slide_turns[ 0.2 ]
+        if [ i == 0 ]
+            ev.key.unicode = 256
+            game.on_key[ ev ]
+        el
+            ev.mouse.pos = vec2f [ 10, 10 ]
+            if [ i == 2 ] ev.mouse.pos = vec2f [ 1070, 52 ]
+            game.on_press[ ev ]
+            game.on_release[ ev ]
+        game.slide_turns[ 0.2 ]
+        if [ game.showing_turns[] || !route.head.active ] return false
+        if [ i < 2 && game.turn_choice != TURN_CHOICES ] return false
+    game.undo_edit[]
+    return !game.turn_choice && !route.head.active && !editor.unsaved
+
+func check_turn_path [ game: europaplay, pick: i32 ] -> bool
+    editor_test[ game ]
+    chart : game.chart
+    chart.select[ game, 4, true ]
+    game.begin_cut[]
+    game.turn_choice = pick
+    lane : game.edit_lane[]
+    route : lane.route_data
+    head : route.head
+    first : route.points.count
+    base : route.points[ head.edge.start ]
+    spiral : pick >= SPIRAL_UP
+    count : turn_count[ pick ]
+    pieces : (spiral) ? 4 : 1
+    for [ i: i32 0, i < pieces, i += 1 ]
+        game.place_step[]
+        if [ head.tail.count != count*(i+1) ] return false
+    if [ spiral ]
+        step : chart.segment_m*spiral_grade[ pick ]
+        for [ i: i32 0, i < head.tail.count, i += 1 ]
+            p : head.tail[ i ]
+            if [ abs[ p.point.z - base.z - step*(i+1) ] > 0.01
+                || abs[ p.roll ] > 0.01 ] return false
+            if [ i+1 == count*2 && horizontal[ base, p.point ] > 0.01 ]
+                return false
+            if [ i < count*2 ] continue
+            q : head.tail[ i - count*2 ].point
+            if [ horizontal[ p.point, q ] > 0.01 ] return false
+    el
+        end : head.tip[ route.points ]
+        if [ abs[ end.x - base.x ] < 2*route.half_width
+            || abs[ end.z - base.z ] > 0.01 ] return false
+    chart.aim[ game ]
+    chart.prepare[ game, game.screen_size, chart.pose, 2 ]
+    if [ !chart.preview || chart.preview.invalid
+        || chart.preview.radius <= route.half_width
+        || !chart.connection ] return false
+    game.finish_cut[]
+    if [ route.head.active || route.points.count != first+count*pieces ]
+        return false
+    chart.aim[ game ]
+    for [ i: i32 first, i < route.points.count, i += 1 ]
+        d : route.station[ i ]
+        if [ abs[ d - chart.section.x ] > chart.section.y+0.01 ]
+            return false
+        if [ spiral ]
+            p : lane.point[ d ]
+            at : game.road.follow[ p.x, p.y, d - 0.3 ]
+            if [ abs[ at.x - d ] > 0.01 || abs[ at.y ] > 0.01 ]
+                return false
+    if [ !spiral ]
+        crest : moon_frame[ lane, route.station[ first+count/2 ] ]
+        if [ crest.up.z > -0.98 || crest.ahead.y > -0.98
+            || crest.centre.z < base.z+2*route.half_width ]
+            return false
+        end : moon_frame[ lane, route.station[ first+count - 1 ] ]
+        if [ end.up.z < 0.98 || end.ahead.y < 0.98 ] return false
+    game.undo_edit[]
+    if [ !route.head.active ] return false
+    game.undo_edit[]
+    return route.head.tail.count == count*(pieces - 1)
+
+func check_inversions [ game: europaplay ] -> bool
+    for [ i: i32 LOOP_TURN, i <= TURN_CHOICES, i += 1 ]
+        if [ check_turn_path[ game, i ] ] continue
+        log 'Could not build or reconnect {turn_name[ i ]} on Aurora'
+        return false
+    return true
+
+func check_open_span [ game: europaplay ] -> bool
+    editor_test[ game ]
+    chart : game.chart
+    lane : game.edit_lane[]
+    editor : lane.segments
+    route : editor.route
+    count : route.points.count
+    chart.select[ game, 4, true ]
+    game.begin_cut[]
+    if [ !route.head.active || route.head.skipped.count != 2 ]
+        log 'Aurora did not open between the two selected points'
+        return false
+    game.turn_choice = 15
+    game.place_step[]
+    head : route.head
+    chart.aim[ game ]
+    chart.prepare[ game, game.screen_size, chart.pose, 2 ]
+    ev : Event []
+    pos : head.tail[ 2 ].point
+    end : head.tip[ route.points ]
+    ev.mouse.pos = chart.project[ pos ]
+    game.on_press[ ev ]
+    ev.mouse.pos.x += 9
+    game.on_move[ ev ]
+    game.on_release[ ev ]
+    change : delta_xyz[ head.tail[ 2 ].point, pos ]
+    last : delta_xyz[ head.tip[ route.points ], end ]
+    if [ abs[ change.x ] < 1 || abs[ change.x - last.x ] > 0.01 ]
+        log 'Moving the third point did not move the end of the chicane'
+        return false
+    game.undo_edit[]
+    chart.aim[ game ]
+    chart.prepare[ game, game.screen_size, chart.pose, 2 ]
+    ev.mouse.double_click = true
+    ev.mouse.pos = chart.project[ chart.preview.points[ 62 ] ]
+    game.on_press[ ev ]
+    game.on_release[ ev ]
+    if [ route.head.tail.count != 9 ]
+        log 'Double-click did not split the open chicane'
+        return false
+    game.undo_edit[]
+    ev.key.state = 1
+    ev.key.unicode = 257
+    game.on_key[ ev ]
+    if [ !route.head.building[ game.path_key ] ] return false
+    game.on_key[ ev ]
+    if [ route.head.active || route.points.count != count+8 ]
+        log 'Aurora could not reconnect the eight-point chicane'
+        return false
+    game.undo_edit[]
+    game.undo_edit[]
+    game.undo_edit[]
+    return !editor.unsaved && !route.head.active
+
+func check_editor_save [ game: europaplay ] -> bool
+    editor_test[ game ]
+    lane : game.edit_lane[]
+    editor : lane.segments
+    route : editor.route
+    ev : Event []
+    if [ editor.palette != 'nacre' || editor.world_id != EUROPA ]
+        return false
+    ev.mouse.pos = vec2f [ 548, 112 ]
+    game.on_press[ ev ]
+    game.on_release[ ev ]
+    ev.mouse.pos = vec2f [ 788, 112 ]
+    game.on_press[ ev ]
+    game.on_release[ ev ]
+    if [ editor.world_id != IO || editor.palette != 'mariner'
+        || !editor.unsaved || route != editor.route ] return false
+    game.undo_edit[]
+    if [ editor.palette != 'nacre' || editor.world_id != IO ]
+        return false
+    ev.key.shift = true
+    game.on_press[ ev ]
+    game.on_release[ ev ]
+    ev.key.shift = false
+    if [ editor.palette != 'ice' ] return false
+    game.set_roll[ 5.123 ]
+    ev.mouse.pos = game.chart.project[ lane.point[ 45 ] ]
+    ev.mouse.double_click = true
+    game.on_press[ ev ]
+    game.on_release[ ev ]
+    if [ route.links.count != 1 ] return false
+    game.select_point[ 1 ]
+    game.chart.aim[ game ]
+    game.chart.select[ game, 4, true ]
+    game.begin_cut[]
+    game.turn_choice = 15
+    game.place_step[]
+    game.finish_cut[]
+    if [ route.head.active || route.links.count != 9 ] return false
+    file : getenv[ "EUROPA_EDIT_TEST" ]
+    if [ !file ] return true
+    editor.edits = path [ file ]
+    if [ editor.edits.exists[] ] return false
+    ev.key.ctrl = true
+    ev.key.unicode = 83
+    ev.key.state = 1
+    game.on_key[ ev ]
+    if [ editor.unsaved || !editor.edits.exists[] ] return false
+    other : test_route[ AURORA_SLOT ].layout[]
+    back : other.segments
+    back.edits = editor.edits
+    if [ !back.refresh[ other ] || back.error ] return false
+    if [ back.palette != 'ice' || back.world_id != IO ] return false
+    for [ i: i32 0, i < editor.walls.count, i += 1 ]
+        if [ walls_changed[ back.walls[ i ], editor.walls[ i ] ] ]
+            return false
+    if [ back.route.points.count != route.points.count ] return false
+    fields : vec string [] [ 'incoming', 'outgoing', 'source_mm',
+        'removed', 'bridge', 'roll' ]
+    for [ i: i32 0, i < route.points.count, i += 1 ]
+        p : point_record[ route.points[ i ] ]
+        if [ point_record[ back.route.points[ i ] ] != p ] return false
+        for [ field: string ] in fields
+            old : control_text[ route.handles[ i ], field ]
+            next : control_text[ back.route.handles[ i ], field ]
+            if [ old != next ] return false
+    return true
 
 func check_segment_menu [ game: europaplay ] -> bool
     road : game.road

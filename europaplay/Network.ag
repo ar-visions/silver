@@ -57,6 +57,17 @@ class CanyonSpline
     public samples : vec vec3f
     public stops : vec PathStop
     public knots : vec PathStop
+    public reference : vec PathStop
+    public original_end : vec3f
+
+    func source_point [ at: f32 ] -> vec3f
+        if [ at >= nominal ] return original_end
+        i : i32 [ at*2 ]
+        t : at - i*0.5
+        if [ i+1 < samples.count ]
+            return blend_point[ samples[ i ], samples[ i+1 ], t*2 ]
+        return blend_point[ samples[ i ], original_end,
+            t/(nominal - i*0.5) ]
     public edited : bool
     public entry : SharedBend
     public exit : SharedBend
@@ -351,8 +362,44 @@ class Canyon
         editor : cave.segments
         if [ cave.banks && bank_revision == editor.shape ] return
         cave.banks = bank_curve[ cave ]
-        if [ rim != cave ] rim.banks = bank_curve[ rim ]
+        if [ rim != cave ]
+            rim.banks = bank_curve[ rim ]
+            low : joined_banks[ cave, rim, -1 ]
+            rim.banks = joined_banks[ rim, cave, 1 ]
+            cave.banks = low
         bank_revision = editor.shape
+
+    func inner_edge [ lane: RaceLine, d: f32, side: f32 ] -> vec3f
+        x : side*divide[ lane, d ]
+        frame : lane.profile[ d ]
+        p : lane.point[ d ]
+        p.z += frame.y
+        return across[ p, lane.floor_direction[ d ],
+            x*cos[ frame.x ], x*sin[ frame.x ] ]
+
+    func joined_banks [ lane: RaceLine, other: RaceLine, side: f32 ]
+        -> vec vec4f
+        curve : vec vec4f []
+        for [ i: i32 0, i < lane.banks.count, i += 1 ]
+            curve.push[ lane.banks[ i ] ]
+            d : lane.metres - i*BANK_STEP
+            if [ d <= lane.fork || d >= lane.merge ] continue
+            entry : d - lane.fork < lane.merge - d
+            edge : (entry) ? lane.divider.x : lane.divider.y
+            room : (entry) ? d - edge : edge - d
+            run : (entry) ? 3*BAY_Y : 6*BAY_Y
+            if [ room >= run ] continue
+            # Keep the cubic samples past the divider.
+            shift : max[ 0, room - 2*BANK_STEP ]
+            here : (entry) ? d - shift : d + shift
+            at : alongside[ lane, here ]
+            far : inner_edge[ other, at, 0 - side ].z
+            near : inner_edge[ lane, here, side ].z
+            # Lowering either edge can expose the ground.
+            frame : lane.banks[ i ]
+            frame.y += max[ 0, far - near ]*(1 - ease_in[ room/run ])
+            curve[ i ] = frame
+        return curve
 
     func opposite [ lane: RaceLine ] -> RaceLine
         if [ rim == cave ] return null
@@ -405,6 +452,26 @@ expect func t_routes [] -> bool
         && high.divider.y < high.merge && high.divider.y > high.fork
         && net.divide[ low, low.divider.x ] >= RAIL_X + 0.45
         && net.divide[ high, high.divider.y ] >= RAIL_X + 0.45
+
+expect func t_split_height [] -> bool
+    for [ slot: i32 0, slot < COURSES, slot += 1 ]
+        road : test_route[ slot ]
+        net : road.canyon
+        low : net.cave
+        high : net.rim
+        if [ low == high ] continue
+        for [ side: i32 -1, side <= 1, side += 2 ]
+            edge : (side > 0) ? low.divider.x : low.divider.y
+            start : (side > 0) ? low.fork : low.merge
+            for [ y: f32 0, y <= abs[ start - edge ], y += 0.5 ]
+                d : start + side*y
+                at : net.alongside[ low, d ]
+                gap : net.inner_edge[ low, d, -1 ].z
+                gap -= net.inner_edge[ high, at, 1 ].z
+                if [ abs[ gap ] > 0.005 ]
+                    log 'Track {slot} at track Y {d} m, inner edges differ by {gap} m on world Z'
+                    return false
+    return true
 
 expect func t_plain [] -> bool
     net : Canyon []

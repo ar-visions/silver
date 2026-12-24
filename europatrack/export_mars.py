@@ -10,6 +10,9 @@ from pathlib import Path
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from palette_uv import face_coordinates
+
 started = time.monotonic()
 target = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
 # Keep the packed mesh order compatible with Mariner.ag.
@@ -36,14 +39,8 @@ def fit_hardware(ob, part, local):
     name = ob.name.split('.')[0]
     centre = local.translation.y
     ratio = 1.
-    if name in ('Socket head', 'Recess ring'):
-        ratio = .20 if part in barriers else .44
-        if part == 'open_edge':
-            ratio = 1/3
-        if part == 'rumble_strip':
-            ratio = .32
     if name in ('Ferrule', 'Damper shaft', 'Compression spring'):
-        centre, ratio = 3.574, .20
+        centre, ratio = 3.574, 12 / 21
     if part == 'wall_number':
         centre, ratio = 5.44, .22
     if name in ('Reflector', 'Opal lens', 'Optical partition'):
@@ -61,6 +58,29 @@ for i in range(36):
     z = (i+.5)/18-1
     r = math.sqrt(1-z*z)
     directions.append(Vector((r*math.cos(t),r*math.sin(t),z)))
+
+
+def triangles(data, bm):
+    # Straight corners can collapse in packed UVs.
+    thin = {tri.polygon_index for tri in data.loop_triangles
+            if tri.area < 1e-7}
+    for tri in data.loop_triangles:
+        if tri.polygon_index not in thin:
+            yield tri.material_index, tri.loops
+    if not thin:
+        return
+    source = bm.faces.layers.int.new('source')
+    bm.faces.ensure_lookup_table()
+    for i in thin:
+        bm.faces[i][source] = i + 1
+    bmesh.ops.triangulate(bm, faces=[bm.faces[i] for i in sorted(thin)],
+                          ngon_method='BEAUTY')
+    for face in bm.faces:
+        if not face[source]:
+            continue
+        poly = data.polygons[face[source] - 1]
+        loops = dict(zip(poly.vertices, poly.loop_indices))
+        yield poly.material_index, [loops[v.index] for v in face.verts]
 
 
 def occlusion(points,ids):
@@ -85,7 +105,11 @@ def occlusion(points,ids):
                 if hit is not None and hit.dot(ray) > 0:
                     sample += w*(1-distance/.83)**2
         shade = sample/weight if weight else 0.
-        yield struct.pack('<8f',*p[:4],shade,*p[5:])
+        if p[4] < 0:
+            # Store shade after the material index.
+            yield struct.pack('<8f', *p[:3], p[3]+.25*shade, *p[4:])
+        else:
+            yield struct.pack('<8f', *p[:4], shade, *p[5:])
 
 
 for scene in bpy.data.scenes:
@@ -100,6 +124,8 @@ for scene in bpy.data.scenes:
         for ob in piece.children:
             if ob.type != 'MESH' or ob.hide_render:
                 continue
+            if ob.name.split('.')[0] in ('Socket head', 'Recess ring'):
+                continue
             part = name
             if ob.name.startswith('Sector '):
                 part = ('wall_number' if name == 'strata_wall'
@@ -108,18 +134,28 @@ for scene in bpy.data.scenes:
                 part = 'dust_glass'
             batch = assets[part]
             indices, points = batch['faces'], batch['points']
-            # Export only faces stored in the Blender mesh.
             data = ob.data
             meshes += 1
             bm = bmesh.new()
             bm.from_mesh(data)
+            if ob.name.split('.')[0] == 'Compression spring':
+                # Keep 12 of the 24 rings per turn.
+                count = max(len(face.verts) for face in bm.faces)
+                last = len(bm.verts) // count - 1
+                loops = [e for e in bm.edges
+                         if all(v.index // count < last and
+                                (v.index // count) % 2 for v in e.verts)]
+                bmesh.ops.dissolve_edges(bm, edges=loops, use_verts=True)
+                data = data.copy()
+                bm.to_mesh(data)
+                data.update()
             bad = sum(not e.is_manifold for e in bm.edges)
             area = min(face.calc_area() for face in bm.faces)
             volume = bm.calc_volume(signed=True)
             if bad or area < 1e-12 or volume <= 0:
                 faults.append((piece.name,ob.name,bad,area,volume))
-            bm.free()
             if name == 'rail_transition' and part == 'deck_number':
+                bm.free()
                 continue
             local = ob.matrix_parent_inverse @ ob.matrix_basis
             local = fit_hardware(ob, part, local)
@@ -133,13 +169,24 @@ for scene in bpy.data.scenes:
                 if not all(math.isfinite(a) for a in (*v,*n)):
                     raise ValueError(ob.name)
                 lookup.append((-v.x, v.y, v.z, -n.x, n.y, n.z))
+            coords = [0] * len(lookup)
+            if part not in shoulders:
+                whole = face_coordinates([v[:3] for v in lookup])
+                for face in data.polygons:
+                    loops = face.loop_indices
+                    encode = whole if face.use_smooth else face_coordinates(
+                        [lookup[i][:3] for i in loops])
+                    for i in loops:
+                        coords[i] = -1 - encode(lookup[i])
             first = len(indices)
-            for tri in data.loop_triangles:
-                paint = data.materials[tri.material_index]['slot']
-                for i in tri.loops:
+            for slot, loops in triangles(data, bm):
+                paint = data.materials[slot]['slot']
+                for i in loops:
                     x,y,z,a,b,c = lookup[i]
-                    row = struct.pack('<8f',x,y,z,paint,0,a,b,c)
+                    box = coords[i]
+                    row = struct.pack('<8f',x,y,z,paint,box,a,b,c)
                     indices.append(points.setdefault(row,len(points)))
+            bm.free()
             if len(indices) - first != 3*len(data.loop_triangles):
                 raise ValueError(f'Triangle count changed in {ob.name}')
 

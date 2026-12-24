@@ -34,13 +34,16 @@ enum Part : i32
     grating
     light_tile
     turn_deck
+    wall_start
+    wall_continuation
+    wall_end_cap
+    embossed_steel
     branch_gap
 
 MARS_MAGIC : i32 [ 0x4d415253 ]
 
 # Blender group spacing on local Y in metres.
 PALETTE_Y : i32 [ 12 ]
-PALETTE_STRETCH : f32 [ 3 ]
 MARS_BASE : f32 [ PLASMA_X + 0.35 ]
 MARS_EDGE : f32 [ RAIL_X + 2.87 ]
 SILL_INSET : f32 [ 0.85 ]
@@ -56,13 +59,12 @@ func fit_palette [ lane: RaceLine, name: string, edge: f32 ]
     lane.edge_x = edge
     lane.runs = vec PaletteRun []
     lane.slots = 0
-    span : PALETTE_Y*PALETTE_STRETCH
     start : f32 0
     gaps : (lane.hops) ? lane.hops.count : 0
     for [ i: i32 0, i <= gaps, i += 1 ]
         end : lane.metres
         if [ i < gaps ] end = lane.hops[ i ].x
-        n : i32 [ max[ 1, round[ (end - start)/span ] ] ]
+        n : i32 [ max[ 1, round[ (end - start)/BAY_Y ] ] ]
         lane.runs += PaletteRun [ start, end, lane.slots, n ]
         lane.slots += n
         if [ i < gaps ] start = lane.hops[ i ].y
@@ -160,7 +162,7 @@ func slide_x [ lane: RaceLine, d: f32, side: f32 ] -> f32
 
 func steel_x [ lane: RaceLine, d: f32, side: f32, x: f32 ] -> f32
     if [ !lane.segments ] return x
-    if [ !lane.mariner[] ] return x + slide_x[ lane, d, side ]
+    if [ !mars_panels[ lane ] ] return x + slide_x[ lane, d, side ]
     pull : side_pull[ side, field_pull[ lane, d ], lane.profile[ d ] ]
     wide : (x - MARS_BASE)*MARS_SPREAD*glass_bend[ pull ]
     return x + wide + slide_room[ shift_at[ lane, d, side ], pull ]
@@ -179,7 +181,7 @@ func slide_lift [ x: f32, shift: f32 ] -> vec2f
     return vec2f [ h*u, grade ]
 
 func deck_edge [ lane: RaceLine, d: f32, x: f32 ] -> f32
-    if [ !lane.mariner[] ] return rail_x[ lane, d, x ]
+    if [ !mars_panels[ lane ] ] return rail_x[ lane, d, x ]
     run : palette_run[ lane, d ]
     if [ !run.count ] return lane.edge_x
     i : run_index[ run, d ]
@@ -284,8 +286,7 @@ class MarinerPart
             'Missing Mars triangle data'
 
     # Sample height along edges without splitting the faces.
-    func heights [ tops: vec f32, kind: i32 ]
-        fit : wall_fit[ kind ]
+    func heights [ tops: vec f32, kind: i32, fit: vec4f ]
         ids : mesh.indices
         for [ i: i32 0, i < ids.count, i += 1 ]
             p : mesh.position[ ids[ i ] ]
@@ -411,8 +412,49 @@ class MarinerPart
         display[ 0, count ]
 
 func wall_fit [ kind: i32 ] -> vec4f
-    height : (kind == Part.turn_marker) ? 1.5 : 1.67
-    return vec4f [ RAIL_X + 0.04, 1.7, 0.09, height ]
+    bottom : f32 0
+    height : SIGN_TOP/4
+    if [ kind == Part.turn_marker ]
+        bottom = 0.14
+        height = SIGN_TOP/(4.17 - bottom)
+    if [ kind == Part.cave_wall ]
+        bottom = 0.13
+        height = SIGN_TOP/(4.23 - bottom)
+    if [ kind == Part.landing_curb ] height = SILL_TOP/1.95
+    return vec4f [ RAIL_X+0.04, 1, PANEL_TOP - bottom*height, height ]
+
+func nacre_fit [] -> vec4f
+    return vec4f [ RAIL_X, 1, 0.106, SIGN_TOP/2.31 ]
+
+func nacre_mesh [ kind: Part ] -> i32
+    if [ kind == Part.wall_start ] return 1
+    if [ kind == Part.wall_continuation ] return 2
+    if [ kind == Part.wall_end_cap ] return 3
+    if [ kind == Part.turn_marker ] return 4
+    return 0
+
+func palette_meshes [ lane: RaceLine ] -> vec MarinerPart
+    editor : lane.segments
+    if [ editor.library ] return editor.library
+    parts : vec MarinerPart []
+    if [ editor.palette == 'mariner' ] load_mariner[ lane, parts ]
+    el
+        file : path [ '{track_folder[]}/Nacre.bin' ]
+        fp : fopen[ file.chars, "rb" ]
+        expect fp, 'Missing Nacre model at {file}'
+        tag : read_int[ fp ]
+        n : read_int[ fp ]
+        expect tag == 0x5243414e && n == 5,
+            'Invalid Nacre model at {file}'
+        editor.heights = vec f32 [ n*MARS_STEPS ]
+        for [ i: i32 0, i < n, i += 1 ]
+            model : MarinerPart []
+            model.load[ fp ]
+            model.heights[ editor.heights, i, nacre_fit[] ]
+            parts += model
+        fclose[ fp ]
+    editor.library = parts
+    return parts
 
 func load_mariner [ lane: RaceLine, parts: vec MarinerPart ]
     file : race_file[ 'mars.bin' ]
@@ -427,19 +469,24 @@ func load_mariner [ lane: RaceLine, parts: vec MarinerPart ]
         if [ !parts && i == Part.open_edge ] break
         part : MarinerPart []
         part.load[ fp ]
-        if [ i < Part.open_edge ] part.heights[ tops, i ]
+        if [ i < Part.open_edge ]
+            solid : part
+            if [ i == Part.turn_marker || i == Part.cave_wall ]
+                shape : PaletteShape [ full: true ]
+                solid = MarinerPart [ mesh: shape.build[ Part [ i ] ] ]
+            solid.heights[ tops, i, wall_fit[ i ] ]
         if [ parts ] parts += part
     fclose[ fp ]
     lane.wall_tops = tops
 
 # The model and the collision profile share the same Y.
 func mariner_top [ lane: RaceLine, d: f32, hand: f32 ] -> f32
-    run : palette_run[ lane, d ]
-    if [ !run.count ] return 0
+    run : side_run[ palette_run[ lane, d ], hand ]
+    if [ !run.count || d < run.start || d > run.end ] return 0
     i : run_index[ run, d ]
     row : lane.segments.walls[ palette_row[ lane, run.first+i ] ]
     kind : (hand < 0) ? row.left : row.right
-    if [ kind == Part.open_edge ] return 0
+    if [ kind == Part.open_edge || kind == Part.branch_gap ] return 0
     if [ !lane.wall_tops ] load_mariner[ lane, null ]
     t : (d - run.start)*run.count/(run.end - run.start) - i
     strip : i32 [ clamp[ t*MARS_STEPS, 0, MARS_STEPS - 1 ] ]
@@ -487,7 +534,7 @@ class MarinerKit
                     v : lane.floor_direction[ t ]
                     frame : lane.profile[ t ]
                     x : side*rail_x[ lane, t, side ]
-                    h : (light) ? 3.5 : 0.85
+                    h : fit.z+fit.w*((light) ? 2.16 : 0.51)
                     lift : field_pull[ lane, t ]
                     pull : side_pull[ side, lift, frame ]
                     h += frame.y + steel_rise[ x, pull, sin[ frame.x ] ]
@@ -618,6 +665,7 @@ class MarinerKit
                 visible.buffer_handle[], order.origin, order.count ]
 
 RaceLight MarinerPaint
+    mutable piece : i32
     mutable remap : i32 [ -1 ]
     mutable first : i32
     mutable instances : i32
@@ -639,6 +687,8 @@ RaceLight MarinerPaint
         id:Surface.normal, count:1, format:typeid[ u32 ] ]
     attrib panels : LayoutBinding [ type:typeid[ Surface ],
         id:Surface.height, count:1, format:typeid[ rgba8 ] ]
+    attrib fittings : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.rough, count:1, format:typeid[ rgba8 ] ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_normal : VertexInput [ type:typeid[ vec3f ] ]
     attrib a_uv : VertexInput [ type:typeid[ vec2f ] ]
@@ -647,6 +697,8 @@ RaceLight MarinerPaint
     attrib normal : VertexOutput [ type:typeid[ vec4f ] ]
     attrib finish : VertexOutput [ type:typeid[ vec4f ] ]
     attrib curb : VertexOutput [ type:typeid[ vec4f ] ]
+    attrib box : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib delta : VertexOutput [ type:typeid[ vec3f ] ]
     attrib fragColor : FragmentOutput [ type:typeid[ vec4f ] ]
 
     func vertex [] -> GLSL none {
@@ -749,14 +801,24 @@ RaceLight MarinerPaint
         }
         normal=vec4(normalize(side*n.x+along*n.y+up*n.z),
             a_pos.y*control.w);
-        finish=vec4(a_uv.x,control.z,z,a_uv.y);
+        delta=pos.xyz-ubo.eye.xyz;
+        finish=vec4(floor(a_uv.x),control.z,z,a_uv.y);
+        if (a_uv.y<0.) {
+            box=part_axes(-1.-a_uv.y);
+            finish.w=4.*fract(a_uv.x);
+        } else {
+            int id=gl_VertexIndex&3;
+            float u=float(id>=2), v=float(id==1 || id==2);
+            if (ubo.piece==6 || ubo.piece>=9) u=y;
+            box=vec3(0.,u,v);
+        }
         curb=vec4(0.,control.x,ubo.model_y*abs(control.w)/3.,0.);
         curb.w=boundary+slide-spare;
         if (control.y!=0.) {
             float centre=hand<0. ? .25 : .75;
             curb.x=abs(control.y)+3.*y-centre;
         }
-        if (a_uv.x==10.) curb.x=float(k/stride);
+        if (finish.x==10.) curb.x=float(k/stride);
         if (a_uv.x>=18.) {
             finish.z=ubo.panel_edge-inner;
             finish.w=(abs(x)-inner)/finish.z;
@@ -765,28 +827,33 @@ RaceLight MarinerPaint
         gl_Position=ubo.proj*ubo.view*vec4(pos.xyz,1.);
     }
 
-    # The lens and its arrows share one depth.
-    func marker_face [ mat: int, p: vec2f, metal: vec3f, red: vec3f ]
-        -> FragGLSL vec4f {
+    func marker_bounds [ mat: int, p: vec2f ] -> FragGLSL vec4f {
+        float y=p.x, z=p.y;
+        if (mat==16)
+            return vec4(max(.7,.83*z-.39),.85,11.36+.08*z,3.74);
+        if (mat==17) {
+            float mid=y<6. ? 3.185 : 8.815;
+            return vec4(mid-1.945,1.,mid+1.945,3.34);
+        }
+        float left=max(1.74+.46*z,3.91+1.34*(z-3.45));
+        return vec4(left,.86,9.72+.46*z,3.53+.026*(y-7.));
+    }
+
+    func marker_face [ mat: int, p: vec2f, metal: vec3f, red: vec3f,
+        edge: float ] -> FragGLSL vec4f {
         float y=p.x, z=p.y;
         float centre=7.279, stepY=1.979, size=1.131, height=2.16;
-        float left=max(1.74+.46*z,3.91+1.34*(z-3.45));
-        float edge=min(min(y-left,9.72+.46*z-y),
-            min(z-.86,3.53+.026*(y-7.)-z));
         if (mat==16) {
             centre=6.486;
             stepY=2.974;
             size=1.174;
             height=2.262;
-            edge=min(min(y-max(.7,.83*z-.39),11.36+.08*z-y),
-                min(z-.85,3.74-z));
         }
         if (mat==17) {
             y=abs(y-6.);
             centre=2.88;
             stepY=1.39;
             size=.91;
-            edge=min(min(y-.87,4.76-y),min(z-1.,3.34-z));
         }
         float id=(y-centre)/stepY;
         float cell=mat==17 ? step(0.,id)-.5 : clamp(round(id),-1.,1.);
@@ -853,20 +920,44 @@ RaceLight MarinerPaint
         if (marker!=0) mat=2;
         int deck=mat-18;
         float z=finish.z;
+        vec2 st=plate_uv(box);
+        bool pad=ubo.piece==6;
+        if (pad) st.x*=6.;
         vec4 sheet=vec4(0.);
         if (deck>=0) {
             float u=1.-abs(mod(finish.w,2.)-1.);
             // Keep the red lamp inside the narrowest panel.
             if (deck==2) u=1.-u;
             vec2 p=vec2(u,abs(normal.w)/(3.*curb.z));
+            st=vec2(p.y,finish.w);
             sheet=panel_map(deck,p,finish.z);
             if (deck==7 && p.x*finish.z>=2.62) deck=0;
             z=.0825;
             mat=2;
         }
         vec3 v=normalize(ubo.eye.xyz-pos.xyz);
-        vec3 n=normalize(normal.xyz);
-        if (dot(n,v)<0.) n=-n;
+        vec2 size=plate_size(delta,st);
+        bool studs=mat<=3 || mat==5 || mat==6;
+        vec4 h=edging(fittings,st,size,studs);
+        float border=0.;
+        if (marker!=0) {
+            vec4 edges=marker_bounds(marker,curb.zw);
+            vec2 mid=.5*(edges.xy+edges.zw);
+            vec2 halfSize=.5*(edges.zw-edges.xy);
+            vec2 pitch=plate_size(delta,curb.zw);
+            vec2 p=(curb.zw-mid)*pitch;
+            vec2 reach=halfSize*pitch;
+            vec2 gap=reach-abs(p);
+            border=min(gap.x,gap.y);
+            vec4 rim=lens_frame(fittings,p,reach,1.);
+            h.xyz+=rim.xyz*(1.-smoothstep(45.,130.,length(delta)));
+        }
+        if (pad && mat==1) {
+            vec2 centre=(fract(st)-.5)*size;
+            h+=grips(fittings,centre,size)
+                *(1.-smoothstep(36.,125.,length(delta)));
+        }
+        vec3 n=plate_normal(delta,st,normal.xyz,h.xy);
         vec3 sun=normalize(vec3(.61,.792,.167));
         vec3 ray=reflect(-v,n);
         float fres=pow(clamp(1.-dot(n,v),0.,1.),4.);
@@ -916,7 +1007,7 @@ RaceLight MarinerPaint
         vec3 bounce=vec3(.14,.077,.064)*(.3+.61*grit);
         bounce+=vec3(.47,.13,.038)*pow(max(0.,ray.y),19.);
         c+=bounce*falloff*(1.-.5*ao)*spec;
-        float across=abs(n.z)>.6 ? pos.w : z;
+        float across=abs(normal.z)>.6 ? pos.w : z;
         vec2 uv=vec2(across,normal.w);
         float mask=0.;
         if (mat==0 || mat==2 || mat==3 || mat==5 || mat==6) {
@@ -957,7 +1048,7 @@ RaceLight MarinerPaint
             vec3 hot=max(vec3(0.),lens-.86);
             lens-=hot*hot/(hot+.14);
             if (marker!=0) {
-                vec4 sign=marker_face(marker,curb.zw,c,lens);
+                vec4 sign=marker_face(marker,curb.zw,c,lens,border);
                 c=sign.rgb;
                 mask*=sign.a;
             } else if (deck>=0) {
@@ -990,6 +1081,7 @@ RaceLight MarinerPaint
             fragColor=vec4(alpha*dust(glass,pos.xyz,roof),alpha);
             return;
         }
+        c=plate_finish(c,h,n,v);
         c=car_light(pos.xyz,c);
         vec4 air=mars_fog(pos.xyz,roof);
         c=mix(c,air.rgb,air.a)+.22*paper();
@@ -1059,8 +1151,7 @@ func check_rows [ road: Course, kit: MarinerKit ] -> bool
         if [ wall_row[ lane, (gap.x+gap.y)*0.5 ] >= 0 ] return false
     for [ run: PaletteRun ] in lane.runs
         length : run.end - run.start
-        target : PALETTE_Y*PALETTE_STRETCH
-        if [ abs[ length/target - run.count ] > 0.5 ] return false
+        if [ abs[ length/BAY_Y - run.count ] > 0.5 ] return false
         step : length/run.count
         for [ i: i32 0, i < run.count, i += 1 ]
             d : run.start + (i+0.5)*step

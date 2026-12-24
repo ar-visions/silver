@@ -1,0 +1,134 @@
+extend europaplay
+
+LOOP_TURN : i32 [ 31 ]
+SPIRAL_UP : i32 [ 33 ]
+SPIRAL_DOWN : i32 [ 35 ]
+TURN_CHOICES : i32 [ 36 ]
+LOOP_STEPS : i32 [ 25 ]
+SPIRAL_STEPS : i32 [ 16 ]
+SPIRAL_GRADE : f32 [ 0.125 ]
+
+func turn_shape [ index: i32 ] -> string
+    names : vec string [] [ 'Kink 15°', 'Sweep 30°', 'Bend 45°',
+        'Bend 60°', 'Quarter 90°', 'Long 120°', 'Hairpin 180°',
+        'Chicane', 'Reverse S', 'Lane change', 'Double apex',
+        'Climbing turn', 'Diving turn', 'Banked turn', 'Corkscrew',
+        'Inversion loop', 'Spiral up 180°', 'Spiral down 180°' ]
+    return names[ index ]
+
+func turn_name [ choice: i32 ] -> string
+    if [ !choice ] return 'Manual'
+    hand : (choice % 2) ? 'Left' : 'Right'
+    return '{hand}  {turn_shape[ (choice - 1)/2 ]}'
+
+TURN_WIDTH : f32 [ 1128 ]
+TURN_HEIGHT : f32 [ 666 ]
+TURN_HEAD : f32 [ 66 ]
+TURN_BUTTON_X : f32 [ 85 ]
+TURN_BUTTON_Y : f32 [ 107 ]
+
+func turn_panel [ size: vec2f, slide: f32 ] -> rect
+    u : min[ size.x/1280, size.y/720 ]
+    w : TURN_WIDTH*u
+    h : TURN_HEIGHT*u
+    x : (size.x - w)/2+size.x*(1 - ease_in[ slide ])
+    return rect [ x: x, y: (size.y - h)/2, w: w, h: h ]
+
+func turn_tile [ panel: rect, pick: i32 ] -> rect
+    u : panel.w/TURN_WIDTH
+    row : (pick - 1)/6
+    col : (pick - 1) % 6
+    w : panel.w/6
+    h : (panel.h - TURN_HEAD*u)/(TURN_CHOICES/6)
+    gap : (col % 2) ? 2.0 : 10.0
+    x : panel.x+w*col+gap*u
+    y : panel.y+TURN_HEAD*u+h*row
+    return rect [ x: x, y: y, w: w - 12*u, h: h - 10*u ]
+
+func turn_hit [ panel: rect, p: vec2f ] -> i32
+    for [ i: i32 1, i <= TURN_CHOICES, i += 1 ]
+        b : turn_tile[ panel, i ]
+        if [ p.x >= b.x && p.x < b.x+b.w
+            && p.y >= b.y && p.y < b.y+b.h ] return i
+    return 0
+
+func turn_count [ choice: i32 ] -> i32
+    if [ !choice ] return 1
+    if [ choice >= SPIRAL_UP ] return SPIRAL_STEPS
+    if [ choice >= LOOP_TURN ] return LOOP_STEPS
+    steps : vec i32 [] [ 3, 6, 6, 8, 10, 12, 18, 8, 12, 8, 14,
+        10, 10, 12, 24 ]
+    return steps[ (choice - 1)/2 ]
+
+func turn_angles [ choice: i32, i: i32, manual: vec3f ] -> vec3f
+    if [ !choice ] return manual
+    kind : (choice - 1)/2
+    side : (choice % 2) ? 1.0 : -1.0
+    count : turn_count[ choice ]
+    pitch : f32 0
+    twist : f32 0
+    yaw : f32 0
+    if [ kind < 7 ]
+        degrees : vec f32 [] [ 15, 30, 45, 60, 90, 120, 180 ]
+        yaw = degrees[ kind ]/count
+    el [ kind == 7 ]
+        yaw = (i < 2 || i >= 6) ? 9.0 : -9.0
+    el [ kind == 8 ] yaw = (i < 6) ? 8.0 : -8.0
+    el [ kind == 9 ]
+        if [ i < 3 ] yaw = 7
+        if [ i >= 5 ] yaw = -7
+    el [ kind == 10 ] yaw = (i < 5 || i >= 9) ? 9.0 : 1.5
+    el [ kind == 11 || kind == 12 ]
+        yaw = 6
+        if [ i < 3 ] pitch = 3
+        if [ i >= 7 ] pitch = -3
+        if [ kind == 12 ] pitch = 0 - pitch
+    el [ kind == 13 ]
+        yaw = 7.5
+        if [ i < 4 ] twist = 4
+        if [ i >= 8 ] twist = -4
+    el
+        yaw = 8
+        twist = 15
+    return vec3f [ pitch, yaw*side, twist*side ]
+
+func spiral_grade [ choice: i32 ] -> f32
+    if [ choice >= SPIRAL_DOWN ] return 0 - SPIRAL_GRADE
+    return SPIRAL_GRADE
+
+func spiral_height [ choice: i32, metres: f32 ] -> string
+    rise : round[ spiral_grade[ choice ]*SPIRAL_STEPS*metres*10 ]/10.0
+    if [ rise > 0 ] return 'Z +{rise} m'
+    return 'Z {rise} m'
+
+func turn_step [ choice: i32, i: i32, origin: MoonFrame,
+    f: MoonFrame, metres: f32, manual: vec3f ] -> MoonFrame
+    if [ choice < LOOP_TURN ]
+        return road_step[ f, turn_angles[ choice, i, manual ], metres ]
+    axis : path_dir[ vec3f [], origin.ahead ]
+    bank : atan2[ origin.right.z, origin.up.z ]
+    hand : (choice % 2) ? -1.0 : 1.0
+    along : f32 0
+    side : f32 0
+    rise : f32 0
+    if [ choice >= SPIRAL_UP ]
+        # Turn around world Z without accumulating pitch.
+        angle : radians[ 180.0*(i+1)/SPIRAL_STEPS ]
+        along = cos[ angle ]
+        side = hand*sin[ angle ]
+        rise = spiral_grade[ choice ]
+    el
+        pitch : radians[ 360.0*i/(LOOP_STEPS - 1) ]
+        lift : sin[ pitch ]
+        along = cos[ pitch ]
+        # The loop exits beside its entry on track X.
+        side = hand*0.56*lift*lift
+        rise = lift+axis.z*along
+        # Keep the road normal facing into the loop.
+        size : sqrt[ along*along+side*side+rise*rise ]
+        bank += atan2[ 0 - side*rise, along*size ]
+    v : vec3f [ axis.x*along+axis.y*side,
+        axis.y*along - axis.x*side, rise ]
+    dir : path_dir[ vec3f [], v ]
+    p : shift_xyz[ f.centre, dir, metres ]
+    return road_axes[ p, dir, bank ]

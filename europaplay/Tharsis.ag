@@ -181,7 +181,13 @@ expect func t_tharsis [] -> bool
     lane : game.road.track
     ok : game.road.tharsis && game.best == 0
     ok = ok && lane.segments.name == 'Tharsis.seg'
-    ok = ok && lane.segments.walls.count == lane.slots
+    last : i32 -1
+    for [ i: i32 0, i < lane.slots, i += 1 ]
+        row : wall_row[ lane, segment_distance[ lane, i ] ]
+        ok = ok && row == palette_row[ lane, i ]
+        ok = ok && (row == last+1 || (last >= 0 && row == last))
+        last = row
+    ok = ok && last >= 0 && last+1 == lane.segments.walls.count
     ok = ok && game.road.items.count && game.can_test[]
     game.best = 87
     game.switch_test[]

@@ -257,12 +257,30 @@ class Course
             return project[ x, y, d ]
         prev : track
         choose[ lane == low ]
-        here : project[ x, y, d ]
-        if [ min[ enter, exit_m ] > 75 ] return here
+        return branch[ x, y, project[ x, y, d ], prev ]
+
+    # Overlapping decks share X and Y at different heights.
+    func follow [ x: f32, y: f32, start: f32 ] -> vec2f
+        if [ breach || mariner[] ] return project[ x, y, start ]
+        if [ !track || !track.route_data || !track.route_data.moved ]
+            return locate[ x, y ]
+        return branch[ x, y, project[ x, y, start ], track ]
+
+    func branch [ x: f32, y: f32, here: vec2f, prev: RaceLine ]
+        -> vec2f
+        if [ canyon.cave == canyon.rim ] return here
+        lane : track
+        low : canyon.cave
+        enter : here.x - lane.fork
+        exit_m : lane.merge - here.x
+        room : min[ enter, exit_m ]
+        if [ room > 75 || (room < 0 && lane == prev) ] return here
         # Both exits start parallel. Compare perpendiculars.
-        choose[ lane == high ]
-        other : (enter < exit_m) ? d : track.merge - exit_m
+        other : canyon.alongside[ lane, here.x ]
+        choose[ lane != low ]
         there : project[ x, y, other ]
+        # Outside the split, stay on the original route.
+        if [ room < 0 ] return there
         # Keep lap distance continuous where the roads meet.
         overlap : max[ abs[ here.y ], abs[ there.y ] ]
         if [ exit_m < enter && overlap < RAIL_X - HULL_X ]

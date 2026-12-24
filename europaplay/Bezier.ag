@@ -6,6 +6,7 @@ struct PathControl
     bridge : bool
     removed : bool
     roll : f32
+    source_mm : i32
 
 struct PathTip
     point : vec3f
@@ -26,7 +27,8 @@ func same_controls [ left: vec PathControl, right: vec PathControl ]
     for [ i: i32 0, i < left.count, i += 1 ]
         p : left[ i ]
         q : right[ i ]
-        if [ p.bridge != q.bridge || p.roll != q.roll
+        if [ p.source_mm != q.source_mm || p.bridge != q.bridge
+            || p.roll != q.roll
             || p.removed != q.removed
             || !same_xyz[ p.incoming, q.incoming ]
             || !same_xyz[ p.outgoing, q.outgoing ] ] return false
@@ -53,6 +55,7 @@ func control_value [ text: string ] -> vec3f
         xyz[ 2 ].integer_value[]/1000.0 ]
 
 func control_text [ pin: PathControl, kind: string ] -> string
+    if [ kind == 'source_mm' ] return '{pin.source_mm}'
     if [ kind == 'removed' ] return (pin.removed) ? "1" : "0"
     if [ kind == 'roll' ] return '{pin.roll}'
     if [ kind == 'incoming' ] return point_record[ pin.incoming ]
@@ -62,7 +65,8 @@ func control_text [ pin: PathControl, kind: string ] -> string
 func control_set [ pin: PathControl, kind: string, value: string ]
     -> PathControl
     next : pin
-    if [ kind == 'roll' ] next.roll = bank_value[ value ]
+    if [ kind == 'source_mm' ] next.source_mm = value.integer_value[]
+    el [ kind == 'roll' ] next.roll = bank_value[ value ]
     el [ kind == 'incoming' ] next.incoming = control_value[ value ]
     el [ kind == 'outgoing' ] next.outgoing = control_value[ value ]
     el [ kind == 'removed' ] next.removed = value == "1"
@@ -82,6 +86,12 @@ func roll_between [ start: f32, end: f32, t: f32 ] -> f32
     if [ delta > 180 ] delta -= 360
     if [ delta < -180 ] delta += 360
     return start + delta*ease_in[ t ]
+
+func saved_roll [ start: f32, end: f32, t: f32 ] -> f32
+    angle : roll_between[ start, end, t ]
+    if [ angle > 180 ] angle -= 360
+    if [ angle < -180 ] angle += 360
+    return round[ angle*1000 ]/1000.0
 
 func path_roll [ lane: RaceLine, d: f32 ] -> f32
     data : lane.route_data

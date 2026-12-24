@@ -1,5 +1,9 @@
 extend europaplay
 
+func track_design [ slot: i32 ] -> string
+    if [ slot == AURORA_SLOT ] return 'Aurora'
+    return (slot == DESIGN_SLOT) ? DESIGN_TITLE : null
+
 class TrackMesh
     public source : IceMesh
     public sight : Sight []
@@ -126,7 +130,7 @@ class TrackLoad
                 rift: slot == 1, breach: slot == 2, io: slot == 3,
                 orbit: slot == 4, moon: slot == 5, hopper: slot == 6,
                 mars: slot == 7, pluto: slot == 8, tharsis: slot == 9,
-                design: (slot == DESIGN_SLOT) ? DESIGN_TITLE : null ]
+                design: track_design[ slot ] ]
         road.choose[ lower ]
         lane : road.layout[]
         if [ !lane || !lane.segments ] return
@@ -153,13 +157,14 @@ class TrackLoad
                 hills = Sight [ far_m: far ]
                 hills.terrain[ rock ]
             terrain = rock.model[ 'chasma' ]
-            mariner = MarinerKit [ lane: lane, lamps: kit.bulbs ]
-            mariner.build[]
-            panels = deck_texture[ mariner.parts ]
-            for [ i: i32 0, i < mariner.parts.count, i += 1 ]
-                if [ stale[] ] return
-                part : mariner.parts[ i ]
-                part.prepare[ Part [ i ] ]
+            if [ lane.segments.palette == 'mariner' ]
+                mariner = MarinerKit [ lane: lane, lamps: kit.bulbs ]
+                mariner.build[]
+                panels = deck_texture[ mariner.parts ]
+                for [ i: i32 0, i < mariner.parts.count, i += 1 ]
+                    if [ stale[] ] return
+                    part : mariner.parts[ i ]
+                    part.prepare[ Part [ i ] ]
             if [ road.pluto ]
                 pluto_windows[ kit, lane ]
                 cave = pack_track[ pluto_vault[ lane ], 'ice-vault',
@@ -261,12 +266,15 @@ class TrackLoad
             if [ !source ] throw 'Run europatrack/play first'
             street = classic_road[ source ]
         if [ stale[] ] return
-        if [ road.moon && need_earth ]
+        prepare_sky[]
+
+    func prepare_sky []
+        place : scene_world[ road ]
+        if [ place == MOON && need_earth ]
             earth = moon_image[ path 'textures/earth.png' ]
             clouds = moon_image[ path 'textures/clouds.png' ]
             cities = moon_image[ path 'textures/cities.png' ]
-        el [ need_belts && !road.moon && !road.mariner[]
-            && !road.orbit ]
+        el [ need_belts && (place == EUROPA || place == IO) ]
             file : path 'textures/jupiter.png'
             expect file.exists[], 'Run silver --export scenes for Jupiter'
             belts = Image [ uri: file ]

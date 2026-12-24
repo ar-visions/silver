@@ -1,5 +1,15 @@
 extend europaplay
 
+func palette_map [] -> Image
+    file : path 'textures/palette-normal.png'
+    if [ !file.exists[] ]
+        root : path.path_share_path[]
+        file = path [ '{root}/textures/palette-normal.png' ]
+    sheet : Image [ uri: file, linear: true ]
+    expect sheet.width == 1024 && sheet.height == 1024
+        && sheet.format == Pixel.rgba8, 'Invalid palette map at {file}'
+    return sheet
+
 RaceLight Fittings
     mutable sizes : vec4f [ PLASMA_X, RAIL_X, BAY_Y, TUBE_Z ]
     attrib a_pos : VertexInput [ type:typeid[ vec3f ] ]
@@ -192,15 +202,43 @@ Fittings ScreenGlass
     }
 
 Fittings Roadside
+    attrib fittings : LayoutBinding [ type:typeid[ Surface ],
+        id:Surface.rough, count:1, format:typeid[ rgba8 ] ]
+    attrib box : VertexOutput [ type:typeid[ vec3f ] ]
+    attrib profile : VertexOutput [ type:typeid[ vec2f ] ]
+    attrib delta : VertexOutput [ type:typeid[ vec3f ] ]
     mutable editing : i32
     mutable used : vec4f
     mutable used_high : vec4f
     mutable grid_y : f32 [ GRID_LINE ]
 
+    func vertex [] -> GLSL none {
+        pos=a_pos;
+        uv=a_uv;
+        part=a_normal;
+        delta=pos-ubo.eye.xyz;
+        box=vec3(4.*fract(part.x),uv.x,clamp(uv.y,0.,1.));
+        profile=vec2(-1.);
+        if (part.x>=32. && uv.x<0.) {
+            box=part_axes(-1.-uv.x);
+            if (part.x==42.) {
+                part.z=4.*fract(part.y);
+                part.y=floor(part.y);
+            } else {
+                uv=vec2(mod(uv.y,4096.),floor(uv.y/4096.))/4095.;
+                float code=floor(.5*part.z);
+                part.z-=2.*code;
+                if (code>0.)
+                    profile=vec2(mod(code-1.,2.),floor(.5*(code-1.)));
+            }
+        } else if (part.x<16.) part.x=floor(part.x);
+        gl_Position=ubo.proj*ubo.view*vec4(pos,1.);
+    }
+
     # The vertical and horizontal edges share a rounded cut.
-    func recess [ delta: vec2f, halfSize: vec2f, radius: float ]
+    func recess [ localUV: vec2f, halfSize: vec2f, radius: float ]
         -> FragGLSL vec3f {
-        vec2 p=abs(delta)-halfSize+radius;
+        vec2 p=abs(localUV)-halfSize+radius;
         float d=length(max(p,0.))+min(max(p.x,p.y),0.)-radius;
         vec2 slope=vec2(dFdx(d),dFdy(d));
         float w=max(.001,length(slope));
@@ -236,6 +274,52 @@ Fittings Roadside
     func fragment [] -> GLSL none {
         int kind=int(part.x+.5);
         if (ubo.editing!=0 && (kind==27 || kind==16)) discard;
+        if (kind>=32) {
+            vec2 st=plate_uv(box);
+            bool rail=profile.x>-.5;
+            if (rail && fwidth(box.y)>1.e-6) {
+                float v=fwidth(profile.x)>1.e-6 ? profile.x : profile.y;
+                st=vec2(box.y,v);
+            }
+            vec2 size=plate_size(delta,st);
+            bool body=kind==32 || kind==42;
+            if (body && size.x>16.) {
+                st.x*=3.;
+                size.x/=3.;
+            }
+            bool pins=body && (rail || kind==42);
+            vec4 h=edging(fittings,st,size,pins);
+            vec3 base=cross(dFdx(delta),dFdy(delta));
+            vec3 n=plate_normal(delta,st,base,h.xy);
+            vec3 eye=normalize(ubo.eye.xyz-pos);
+            float sky=.52+.33*n.z+.16*n.x;
+            float rim=pow(1.-max(0.,dot(n,eye)),4.);
+            vec3 beam=reflect(-eye,n);
+            float shine=exp(-32.*abs(beam.z-.36));
+            vec3 paint=vec3(uv,part.y);
+            float glow=part.x-32.;
+            float metal=part.z;
+            if (kind==42) {
+                paint=mix(vec3(.09,.044,.031),vec3(.72,.23,.074),
+                    .5+.5*cos(2.*part.y));
+                paint*=1.-.65*part.z;
+                metal=.57;
+                glow=0.;
+            }
+            vec3 c=paint*(sky+glow+.31*metal*rim);
+            c+=vec3(.62,.82,1.)*metal*(.34*shine+.19*rim);
+            if (body) {
+                vec2 grain=st.yx*vec2(2.,7.);
+                vec4 steel=brushed(pos,grain,floor(st),0.,n);
+                c*=.84+.38*steel.rgb+.56*steel.a;
+                c+=.095*metal*steel.rgb;
+            }
+            c=plate_finish(c,h,n,eye);
+            float fog=smoothstep(95.,385.,length(ubo.eye.xyz-pos));
+            fragColor=rail_finish(c,pos,min(1.,glow),
+                vec4(.29,.35,.36,fog));
+            return;
+        }
         if (kind==27) {
             vec2 size=vec2(12.,3.14159265*30./16.);
             vec2 p=vec2(uv.x,30.*uv.y);
@@ -521,10 +605,52 @@ Fittings Roadside
         float az=clamp(fwidth(v)*.55,.003,.22);
         float fine=1.-smoothstep(36.,125.,dist);
         float flow=.89+.11*sin(.38*s-4.*ubo.time);
-        float border=min(u,1.-u);
-        float cut=-.006*(1.-smoothstep(.0,.012,border));
+        vec3 plane=abs(cross(dFdx(box),dFdy(box)));
+        bool end=plane.y>max(plane.x,plane.z);
+        bool cap=plane.z>max(plane.x,plane.y);
+        vec2 st=plate_uv(box);
+        bool tube=kind==2 || kind==12;
+        bool pad=kind==7;
+        bool sill=kind==1 || kind==3 || kind==15;
+        float cells=pad ? 6. : (sill || kind==5 ? 3. : 1.);
+        if (!end) st.x*=cells;
+        vec2 size=plate_size(delta,st);
+        vec2 coord=(fract(st)-.5)*size;
+        bool bevel=cap && (box.x<.08 || box.x>.92);
+        bool post=kind==11 || kind==14;
+        bool pins=!tube && kind!=13 && kind!=10 && !bevel;
+        if (post && !end && !cap) pins=false;
+        vec2 edgeUV=tube ? vec2(u,.5) : st;
+        vec4 relief=edging(fittings,edgeUV,size,pins);
+        float lamp=0.;
+        bool lit=(kind==1 || kind==3) && !cap && !end;
+        if (lit) {
+            vec2 reach=vec2(.236,.129)*size;
+            vec4 rim=lens_frame(fittings,coord,reach,.98);
+            lamp=rim.a;
+            relief.xyz+=rim.xyz*fine;
+        }
+        if (!cap && !end && (kind==5 || kind==9 || post)) {
+            vec2 reach=vec2(.374,.02);
+            float at=.068;
+            if (kind==11) {
+                reach=vec2(.221,.276);
+                at=.333;
+            } else if (kind==14) {
+                reach=vec2(.35,.396);
+                at=.5;
+            }
+            vec2 p=coord+vec2(0.,(.5-at)*size.y);
+            vec4 rim=lens_frame(fittings,p,reach*size,post ? .5 : 1.);
+            relief.xyz+=rim.xyz*fine;
+        }
+        if (pad && cap && !bevel)
+            relief+=grips(fittings,coord,size)*fine;
+        vec3 base=cross(dFdx(delta),dFdy(delta));
+        vec3 n=plate_normal(delta,st,base,relief.xy);
         vec2 plate=vec2(0.,round(part.z*8.)+.31*part.x);
-        vec4 steel=alloy(pos,vec2(1.96*v,ubo.sizes.z*u),plate,cut);
+        vec2 grainUV=vec2(1.96*st.y,end ? st.x : u*ubo.sizes.z);
+        vec4 steel=brushed(pos,grainUV,plate,0.,n);
         vec3 chrome=steel.rgb;
         vec3 night=vec3(.046,.055,.081)+.119*chrome;
         night+=.193*steel.a*fine;
@@ -540,47 +666,34 @@ Fittings Roadside
         vec3 c=night;
         float mask=0.;
         float h=abs(v-.5);
-        float face=step(h,.501);
-        float bolt=length(vec2(7.*(border-.122),h-.372));
-        if (kind==1 || kind==3 || kind==7) {
-            float repeatN=kind==7 ? 6. : 3.;
-            float local=abs(fract(u*repeatN)-.5);
-            float seam=.5-local;
-            float gap=1.-smoothstep(.002,.011+repeatN*aa,seam);
-            float d=max(local-.233,h-.244);
+        float face=cap || end ? 0. : 1.;
+        if (sill || pad) {
+            c=cap || kind==15 ? chrome*.82 : night;
             vec3 hue=kind==1 ? ruby : cold;
-            if (kind==7) {
-                float white=mod(floor(u*repeatN),2.);
-                c=mix(night,chrome,white);
-                float groove=abs(fract(local*6.)-.5);
-                float tread=(1.-smoothstep(.05,.16+aa,groove));
-                c*=1.-.45*tread*(1.-smoothstep(.21,.34,h))*fine;
-            } else {
-                c=mix(c,vec3(.016,.013,.023),
-                    1.-smoothstep(.016,.061+aa,d));
-                c+=hue*(.26*exp(-8.*abs(d))+.07*exp(-4.*h));
-                c+=beacon(hue,d,aa+az*.32)*flow;
-                mask=.11*flow*(1.-smoothstep(-aa,.015+aa,d));
+            if (pad) {
+                float white=mod(floor(u*cells),2.);
+                c=mix(night,chrome,white)*(end ? .5 : .87);
+            } else if (lit) {
+                vec2 edge=abs(coord)-vec2(.236,.129)*size;
+                float d=max(edge.x,edge.y);
+                float core=1.-smoothstep(-az,az,d);
+                float glow=mix(core,lamp,fine);
+                c+=hue*(.082*exp(-6.*abs(d))+1.44*glow*flow);
+                mask=.21*flow*glow;
             }
-            bolt=length(vec2(2.3*(seam-.068),h-.36));
-            c*=1.-.92*gap*fine;
-            c+=.23*chrome*exp(-102.*abs(seam-.019))*fine;
-            if (face<.5) c=kind==7 ? c*.62 : chrome*.54;
         } else if (kind==2 || kind==12) {
             float line=pow(abs(cos(6.283*v-.55)),10.);
             c=chrome*(.5+.53*line)+.39*line;
             if (kind==12) c=night*.69+.13*c;
-            bolt=10.;
         } else if (kind==4 || kind==5 || kind==9) {
             bool fin=kind==4;
             float wall=kind==5 ? 1. : 0.;
-            float group=1.+wall;
+            float group=cells;
             vec3 x=dFdx(pos), y=dFdy(pos);
             vec2 dx=dFdx(uv), dy=dFdy(uv);
             float det=dx.x*dy.y-dy.x*dx.y;
             vec3 along=x*dy.y-y*dx.y;
             along*=sign(det)/max(length(along),1.e-9);
-            vec3 n=normalize(cross(x,y));
             vec3 up=cross(n,along)*sign(det);
             float rise=abs(dot(y*dx.x-x*dy.x,up));
             float height=clamp(rise/max(abs(det),1.e-9),.1,6.);
@@ -621,9 +734,6 @@ Fittings Roadside
                 c+=chrome*detail*bead*(.17-.39*rim.z);
             } else {
                 c*=.67+.32*smoothstep(.11,.22,v);
-                float seam=min(a,1.-a);
-                c*=.38+.62*smoothstep(.001,.01+aa,seam);
-                bolt=length(vec2(3.5*(seam-.041),2.*(h-.425)));
                 float slot=max(abs(a-.5)-.374,abs(v-.068)-.02);
                 c+=beacon(kind==9 ? amber : ruby,slot,aa+.008);
                 mask=.1*(1.-smoothstep(-aa,.012+aa,slot));
@@ -675,20 +785,14 @@ Fittings Roadside
             c=mix(c,vec3(.023),1.-smoothstep(.039,.069,lamp));
             c+=beacon(hue,lamp,.013+.55*aa)*flow;
             mask=.14*flow*(1.-smoothstep(-aa,.018+aa,lamp));
-            bolt=length(vec2(.35*(border-.138),v-.898));
             if (face<.5) c=chrome*.64;
-        } else if (kind==15) {
-            c=chrome*(.69+.25*face);
-            c+=.35*exp(-14.*abs(v-.92));
-            bolt=length(vec2(6.9*(border-.042),.35*(h-.175)));
         } else if (kind==13) {
             c+=cold*.48;
         } else {
             c+=chrome*.16;
             if (kind==6) c+=cold*.16;
-            bolt=length(vec2(.38*(border-.24),5.*(h-.46)));
         }
-        c+=fastener(bolt,.049,aa)*fine;
+        c=plate_finish(c,relief,n,normalize(ubo.eye.xyz-pos));
         c*=.58+.42*smoothstep(-.12,.24,v);
         float fog=smoothstep(95.,385.,dist);
         if (moon) {

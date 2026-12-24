@@ -5,6 +5,29 @@ COVER_ICE : i32 [ 1 ]
 COVER_SEA : i32 [ 2 ]
 COVER_OPEN : i32 [ 3 ]
 
+func bay_break [ rows: vec Walls, i: i32, side: i32 ] -> bool
+    if [ i < 0 || i >= rows.count ] return true
+    pair : rows[ i ]
+    id : (side) ? pair.right : pair.left
+    return id == Part.open_edge || id == Part.branch_gap
+
+func native_world [ lane: RaceLine ] -> i32
+    if [ lane.mars ] return MARS
+    if [ lane.pluto ] return PLUTO
+    if [ lane.moon ] return MOON
+    if [ lane.orbit ] return JUPITER
+    if [ lane.io ] return IO
+    return EUROPA
+
+func world_label [ place: i32 ] -> string
+    names : vec string [] [ 'EUROPA', 'IO', 'JUPITER',
+        'MOON', 'MARS', 'PLUTO' ]
+    return names[ place ]
+
+func scene_world [ road: Course ] -> i32
+    if [ !road.track || !road.track.segments ] return EUROPA
+    return road.track.segments.world_id
+
 func valid_title [ title: string ] -> bool
     if [ !title || !title.count || title.count > 14 ] return false
     for [ i: i32 0, i < title.count, i += 1 ]

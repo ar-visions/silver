@@ -227,6 +227,99 @@ ModelViewProject RaceLight
         return vec2(flash,1.+prism*(1.+1.6*flash));
     }
 
+    # X, Y and Z within each Blender object.
+    func part_axes [ code: float ] -> VertGLSL vec3f {
+        return mod(floor(code/vec3(1.,256.,65536.)),256.)/255.;
+    }
+
+    func plate_uv [ box: vec3f ] -> FragGLSL vec2f {
+        vec3 area=abs(cross(dFdx(box),dFdy(box)));
+        if (area.z>max(area.x,area.y)) return box.yx;
+        return area.y>area.x ? box.xz : box.yz;
+    }
+
+    # Metres per UV unit on either side of the track.
+    func plate_size [ p: vec3f, st: vec2f ] -> FragGLSL vec2f {
+        vec3 x=dFdx(p), y=dFdy(p);
+        vec2 a=dFdx(st), b=dFdy(st);
+        vec3 u=x*b.y-y*a.y, v=y*a.x-x*b.x;
+        float det=abs(a.x*b.y-b.x*a.y);
+        return min(vec2(length(u),length(v))/max(det,1.e-12),80.);
+    }
+
+    # RG is tangent XY, B is reflectance, A is the mask.
+    func hardware [ sheet: sampler2D, tile: vec2f, p: vec2f,
+        dx: vec2f, dy: vec2f ] -> FragGLSL vec4f {
+        vec2 scale=vec2(480./(.256*1024.));
+        vec2 at=.5*tile+vec2(16./1024.)+clamp(p,-.003,.252)*scale;
+        vec4 h=textureGrad(sheet,at,dx*scale,dy*scale);
+        h.xy=(h.xy*255.-128.)/127.;
+        h.z=h.z/.6-1.;
+        return h;
+    }
+
+    func edging [ sheet: sampler2D, st: vec2f, span: vec2f,
+        screws: bool ] -> FragGLSL vec4f {
+        vec2 size=max(span,.01);
+        vec2 dx=dFdx(st)*size, dy=dFdy(st)*size;
+        float small=min(size.x,size.y);
+        float scale=clamp(small/.39,.16,1.);
+        vec2 p=(.5-abs(fract(st)-.5))*size;
+        float stud=screws && small>=.39 ? 1. : 0.;
+        vec4 h=hardware(sheet,vec2(stud,0.),p/scale,
+            dx/scale,dy/scale);
+        h.xy*=sign(.5-fract(st));
+        float pixel=max(length(dx),length(dy));
+        return h*(1.-smoothstep(.026,.115,pixel/scale));
+    }
+
+    func lens_frame [ sheet: sampler2D, p: vec2f, halfSpan: vec2f,
+        scale: float ] -> FragGLSL vec4f {
+        vec2 local=p/scale;
+        vec2 d=.078+halfSpan/scale-abs(local);
+        vec4 h=hardware(sheet,vec2(0.,1.),d,dFdx(local),dFdy(local));
+        h.xy*=-sign(p);
+        return h;
+    }
+
+    func grips [ sheet: sampler2D, p: vec2f, width: vec2f ]
+        -> FragGLSL vec4f {
+        float pitch=max(.13,width.x*.155);
+        float offset=p.x-pitch*clamp(round(p.x/pitch),-2.,2.);
+        vec2 d=vec2(.044+abs(offset),.31*width.y-abs(p.y));
+        vec4 h=hardware(sheet,vec2(1.),d,dFdx(p),dFdy(p));
+        h.xy*=vec2(sign(offset),-sign(p.y));
+        return h;
+    }
+
+    func plate_normal [ p: vec3f, st: vec2f, face: vec3f,
+        tilt: vec2f ] -> FragGLSL vec3f {
+        vec3 x=dFdx(p), y=dFdy(p);
+        vec2 a=dFdx(st), b=dFdy(st);
+        float hand=sign(a.x*b.y-b.x*a.y);
+        vec3 t=x*b.y-y*a.y;
+        vec3 u=t*(hand*inversesqrt(max(dot(t,t),1.e-24)));
+        vec3 n=normalize(face);
+        if (dot(n,p)>0.) n=-n;
+        vec3 v=cross(n,u)*hand*sign(dot(cross(x,y),n));
+        float z=sqrt(max(.04,1.-dot(tilt,tilt)));
+        return normalize(n*z+u*tilt.x+v*tilt.y);
+    }
+
+    func plate_finish [ c: vec3f, h: vec4f, n: vec3f, viewDir: vec3f ]
+        -> FragGLSL vec3f {
+        vec3 r=reflect(-viewDir,n);
+        float tilt=min(1.,2.5*length(h.xy));
+        float sky=smoothstep(-.48,.81,r.z);
+        float stripe=exp(-13.*abs(r.z-.21*r.y-.46));
+        float lamp=exp(-22.*abs(r.z+.23*r.x+.31));
+        vec3 steel=vec3(.85,.92,1.)*(.075+.39*sky+.83*stripe);
+        steel+=vec3(.72,.62,.52)*lamp;
+        vec3 body=mix(c,steel,.51*h.w);
+        body+=tilt*(.24*steel+.06*sky);
+        return body*max(.015,1.+h.z);
+    }
+
     # Return height and both slopes of the filtered grain.
     func grain [ p: vec2f, rate: vec2f, width: vec2f ]
         -> FragGLSL vec3f {

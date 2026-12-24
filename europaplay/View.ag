@@ -2,12 +2,13 @@ extend europaplay
 
 func world_light [ road: Course ] -> f32
     if [ road.classic ] return 0
-    if [ road.io ] return 0.5
-    if [ road.moon ] return 1.25
-    if [ road.pluto ] return 1.375
-    if [ road.mars ] return 1.5
-    if [ road.ocean[] ] return 2
-    if [ road.orbit ] return 3
+    place : scene_world[ road ]
+    if [ place == IO ] return 0.5
+    if [ place == MOON ] return 1.25
+    if [ place == PLUTO ] return 1.375
+    if [ place == MARS ] return 1.5
+    if [ road.ocean[] && place == EUROPA ] return 2
+    if [ place == JUPITER ] return 3
     return 1
 
 # Blend the opposite edges before taking slopes.
@@ -159,10 +160,9 @@ func lens_lights [ road: Course, d: f32, nose: vec3f,
     if [ lane.rolls[] ] lunar = moon_frame[ lane, d ]
     for [ i: i32 0, i < 2, i += 1 ]
         x : (2*i - 1)*width
-        scale : f32 1
         if [ split && (i == 0) == (lane == net.cave) ]
-            scale = channel_scale[ net.divide[ lane, d ] + 0.02 ]
-        z : road.height[ d, x ] + LENS_Z*scale
+            if [ !inner_lens[ net, lane, d, 1 ] ] continue
+        z : road.height[ d, x ] + LENS_Z
         q : across[ p, nose, x, z - p.z ]
         if [ lane.rolls[] ]
             q = moon_point[ lunar, x, z - lane.floor_z[ d ] ]
@@ -171,7 +171,7 @@ func lens_lights [ road: Course, d: f32, nose: vec3f,
         pack.m[ k ] = q.x
         pack.m[ k+1 ] = q.y
         pack.m[ k+2 ] = q.z
-        pack.m[ k+3 ] = scale
+        pack.m[ k+3 ] = 1
     pack.m[ 8 ] = nose.x
     pack.m[ 9 ] = nose.y
     if [ lane.rolls[] ]
@@ -348,9 +348,13 @@ element RaceView
     mutable built : Course
     mutable built_revision : i32
     mutable built_shape : i32
+    mutable built_world : i32
+    mutable built_palette : string
     mutable preview : vec Model
     mutable ground_grid : Model
-    mutable preview_slot : i32
+    mutable edit_sky : Model
+    mutable sky_world : i32
+    mutable preview_span : vec2f
     mutable lamps : TrackLamps
     mutable mariner : MarinerKit
     mutable scene : Render
@@ -390,6 +394,7 @@ element RaceView
     mutable weather : Texture
     mutable cities : Texture
     mutable eddies : Texture
+    mutable hardware : Texture
     mutable rings : vec OrbitRings
     mutable wet : bool
     mutable sections : vec Sight
@@ -462,10 +467,11 @@ element RaceView
         lights.push[ bank ]
         lights.push[ trim ]
         lights.push[ plasma ]
-        mounts : Model [ vk: cv.vk, w: w, s: bank,
+        maps : map Au[string] [ 'rough': hardware ]
+        mounts : Model [ vk: cv.vk, w: w, s: bank, samplers: maps,
             id: job.banks.model, cull_none: true,
             blend: BlendState [] ]
-        frames : Model [ vk: cv.vk, w: w, s: trim,
+        frames : Model [ vk: cv.vk, w: w, s: trim, samplers: maps,
             id: job.metal.model, cull_none: true,
             blend: BlendState [] ]
         watch[ job.banks, mounts, true ]
@@ -501,7 +507,9 @@ element RaceView
         images : vec Model []
         cliffs.mirror = Model [ vk: cv.vk, w: w, s: ice, id: walls,
             samplers: maps, cull_none: true ]
+        plates : map Au[string] [ 'rough': hardware ]
         decks.mirror = Model [ vk: cv.vk, w: w, s: metal,
+            samplers: plates,
             id: supports, cull_none: true, blend: BlendState [] ]
         images.push[ decks.mirror ]
         if [ job.metal ]
@@ -519,8 +527,10 @@ element RaceView
             lights.push[ trim ]
             reflected.push[ trim_mirror ]
             rails.normal = Model [ vk: cv.vk, w: w, s: trim,
+                samplers: plates,
                 id: frame, cull_none: true, blend: BlendState [] ]
             rails.mirror = Model [ vk: cv.vk, w: w, s: trim_mirror,
+                samplers: plates,
                 id: frame, cull_none: true, blend: BlendState [] ]
             meshes.push[ rails.normal ]
             images.push[ rails.mirror ]
@@ -564,7 +574,7 @@ element RaceView
         wall : rock_wall[ w, field ]
         bank : RailMount [ vk: cv.vk, name: 'europa-bank' ]
         lake : IceLight null
-        if [ road.io ]
+        if [ scene_world[ road ] == IO ]
             lake = IoGround [ vk: cv.vk, name: 'io-ground',
                 grid: field.grid ]
         el
@@ -586,6 +596,7 @@ element RaceView
         cliffs.normal = Model [ vk: cv.vk, w: w, s: wall, id: walls,
             samplers: maps, cull_none: true, blend: BlendState [] ]
         decks.normal = Model [ vk: cv.vk, w: w, s: bank,
+            samplers: plates,
             id: supports, cull_none: true, blend: BlendState [] ]
         meshes.push[ decks.normal ]
         floor.normal = Model [ vk: cv.vk, w: w, s: lake,
@@ -649,6 +660,9 @@ element RaceView
         if [ hills ]
             hills.normal = terrain
             sections += hills
+        if [ !job.mariner ]
+            meshes += terrain
+            return
         mariner = job.mariner
         panels : Texture [ w: w, vk: w.vk, sampler: job.panels,
             mip_levels: 5, anisotropy: 8, linear: true ]
@@ -681,12 +695,13 @@ element RaceView
                     dst_a: VK_BLEND_FACTOR_ONE ]
             for [ level: PaletteLevel ] in part.levels
                 finish : MarinerPaint [ vk: w.vk, name: 'mariner',
-                    transparent: glass ]
+                    piece: i, transparent: glass ]
                 lights += finish
                 level.paint = finish
                 level.model = Model [ vk: w.vk, w: w, s: finish,
                     id: level.source, cull_none: true, blend: blend,
                     samplers: map Au[string] [ 'mounts': mounts,
+                        'rough': hardware,
                         'visible': mariner.visible, 'height': panels ] ]
                 if [ !glass ] meshes += level.model
             part.paint = part.levels[ 0 ].paint
@@ -694,9 +709,35 @@ element RaceView
             part.upload[]
         meshes += terrain
 
+    func bind_sky [ w: Window, job: TrackLoad, backdrop: Model ]
+        road : job.road
+        place : scene_world[ road ]
+        if [ place == JUPITER ]
+            if [ !jupiter ] jupiter = JovianClouds []
+            backdrop.samplers = jupiter.sky[ w, eddies ]
+        el [ place == MOON ]
+            if [ !earth ]
+                earth = moon_map[ w, job.earth ]
+                weather = moon_map[ w, job.clouds ]
+                cities = moon_map[ w, job.cities ]
+            backdrop.samplers[ 'color' ] = earth
+            backdrop.samplers[ 'normal' ] = weather
+            backdrop.samplers[ 'height' ] = cities
+        el [ place == EUROPA || place == IO ]
+            if [ !belts ]
+                belts = Texture [ w: w, vk: w.vk, sampler: job.belts,
+                    linear: true, wrap_u: true, mip_levels: 13 ]
+            backdrop.samplers[ 'normal' ] = belts
+            if [ road.ocean[] ]
+                backdrop.samplers[ 'color' ] = water.ocean_view.color
+
     func build [ cv: Canvas, w: Window, job: TrackLoad ]
         road : job.road
         net : road.canyon
+        if [ net && !hardware ]
+            sheet : palette_map[]
+            hardware = Texture [ vk: w.vk, w: w, sampler: sheet,
+                mip_levels: 6, anisotropy: 4, linear: true ]
         if [ built && built != road && built.track ]
             built.track.segments.terrain.raw = null
         built = road
@@ -706,6 +747,8 @@ element RaceView
         if [ road.track ]
             built_revision = road.track.segments.revision
             built_shape = road.track.segments.shape
+            built_world = road.track.segments.world_id
+            built_palette = road.track.segments.palette
         racers = map Model[string] []
         reflections = map Model[string] []
         water = null
@@ -741,27 +784,14 @@ element RaceView
         meshes : vec Model []
         backdrop : Model [ vk: cv.vk, w: w, s: sky, cull_none: true ]
         if [ !eddies ] eddies = plume_noise[ w ]
-        if [ road.orbit ]
-            if [ !jupiter ] jupiter = JovianClouds []
-            backdrop.samplers = jupiter.sky[ w, eddies ]
-        el [ road.moon ]
-            if [ !earth ]
-                earth = moon_map[ w, job.earth ]
-                weather = moon_map[ w, job.clouds ]
-                cities = moon_map[ w, job.cities ]
-            backdrop.samplers[ 'color' ] = earth
-            backdrop.samplers[ 'normal' ] = weather
-            backdrop.samplers[ 'height' ] = cities
-        el [ !road.mariner[] ]
-            if [ !belts ]
-                belts = Texture [ w: w, vk: w.vk, sampler: job.belts,
-                    linear: true, wrap_u: true, mip_levels: 13 ]
-            backdrop.samplers[ 'normal' ] = belts
-            if [ road.ocean[] ]
-                shoal : RiftSea []
-                shoal.populate[ w, a, net, job.animal ]
-                water = shoal
-                backdrop.samplers[ 'color' ] = water.ocean_view.color
+        place : scene_world[ road ]
+        if [ road.ocean[] ]
+            shoal : RiftSea []
+            shoal.populate[ w, a, net, job.animal ]
+            water = shoal
+        bind_sky[ w, job, backdrop ]
+        edit_sky = backdrop
+        sky_world = place
         spray = null
         beams : job.beams
         window : job.window
@@ -1837,6 +1867,8 @@ element RaceView
                 game.breach, accent ]
             option[ cv, '4  UNDERTOW', x + 3*part, 104*u, part,
                 game.designed, accent ]
+            option[ cv, '5  AURORA', x + 4*part, 104*u, part,
+                game.aurora, accent ]
         if [ game.loading ]
             cv.restore[]
             return
@@ -2262,15 +2294,30 @@ element RaceView
                     near = p
                     far = q
 
-    func make_preview [ game: europaplay, lane: RaceLine, d: f32 ]
+    func make_preview [ game: europaplay, lane: RaceLine, span: vec2f ]
         scene.sync_fence[]
-        preview_slot = game.edit_slot
+        preview_span = span
         if [ !ground_grid ]
-            ink : EditorGrid [ vk: scene.vk, name: 'track-grid' ]
+            ink : EditorGrid [ vk: scene.vk, name: 'track-grid',
+                transparent: true ]
+            grid : BlendState [ src: VK_BLEND_FACTOR_ONE,
+                dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                src_a: VK_BLEND_FACTOR_ZERO,
+                dst_a: VK_BLEND_FACTOR_ONE ]
             ground_grid = Model [ vk: scene.vk, w: scene.w,
-                s: ink, cull_none: true ]
+                s: ink, cull_none: true, blend: grid ]
             ground_grid.finish[ scene, 0 ]
-        preview = vec Model [] [ ground_grid ]
+        if [ sky_world != lane.segments.world_id ]
+            w : scene.w
+            job : TrackLoad [ road: game.road, need_earth: !earth,
+                need_belts: !belts ]
+            job.prepare_sky[]
+            sky : canyon_sky[ w, game.road ]
+            edit_sky = Model [ vk: w.vk, w: w, s: sky, cull_none: true ]
+            bind_sky[ w, job, edit_sky ]
+            edit_sky.finish[ scene, 0 ]
+            sky_world = lane.segments.world_id
+        preview = vec Model [] [ edit_sky, ground_grid ]
         if [ game.terrain_mode ]
             for [ model: Model ] in scene.models
                 if [ model.s inherits RailMount || model.s == trim
@@ -2300,7 +2347,7 @@ element RaceView
             lane.segments.changed = false
             return
         cut : Glacier [ net: game.road.canyon, items: game.road.items ]
-        cut.preview[ lane, d ]
+        cut.preview[ lane, span.x, span.y ]
         for [ model: Model ] in scene.models
             if [ model.s inherits MarinerPaint ]
                 preview += model
@@ -2403,6 +2450,15 @@ element RaceView
             if [ game.name_error ] hint = game.name_error
             words[ cv, hint, mid+585*u, 41*u, 19*u, 1, ink ]
             return
+        cv.fill_color[ '#14334d' ]
+        tile[ cv, mid - 92*u, 112*u, 112*u, 19*u ]
+        tile[ cv, mid+148*u, 112*u, 113*u, 19*u ]
+        world : world_label[ editor.world_id ]
+        words[ cv, 'WORLD   {world}   >', mid - 92*u, 112*u,
+            17*u, 0.5, ink ]
+        theme : editor.palette
+        words[ cv, 'PALETTE   {theme}   >', mid+148*u, 112*u,
+            17*u, 0.5, ink ]
         if [ !game.terrain_test ]
             cv.fill_color[ '#14334d' ]
             tile[ cv, mid+364*u, 112*u, 76*u, 19*u ]
@@ -2461,7 +2517,7 @@ element RaceView
             tile[ cv, mid+532*u, 41*u, 76*u, 22*u ]
             words[ cv, 'FOCUS', mid+262*u, 41*u, 19*u, 0.5, ink ]
             words[ cv, 'RESET', mid+388*u, 41*u, 19*u, 0.5, ink ]
-            leave : (game.racing) ? 'BACK TO RACE' : 'WORLDS'
+            leave : (game.racing) ? 'BACK TO RACE' : 'EXIT EDITOR'
             words[ cv, leave, mid+532*u, 41*u, 20*u, 0.5, white ]
             return
         if [ game.path_mode ]
@@ -2472,6 +2528,8 @@ element RaceView
             for [ i: i32 0, i < key, i += 1 ]
                 if [ route.handles[ i ].removed ] number -= 1
             count = 'POINT  {number}  /  {n}'
+            if [ game.path_selection && game.path_selection.count > 1 ]
+                count = '{game.path_selection.count} SELECTED'
             if [ route.head.picked ]
                 pick : route.head.picked
                 count = 'PLACED  {pick}  /  {route.head.tail.count}'
@@ -2479,8 +2537,8 @@ element RaceView
                 added : editor.route.head.tail.count
                 count = 'OPEN    /    {added} PLACED'
             p : game.chart.value[ editor.route, key ]
-            x : round[ p.x*10 ]/10.0
-            y : round[ p.y*10 ]/10.0
+            x : i32[ round[ p.x*10 ] ]/10.0
+            y : i32[ round[ p.y*10 ] ]/10.0
             file = 'X  {x} m     Y  {y} m'
         words[ cv, count, mid, 28*u, 24*u, 0.5, white ]
         words[ cv, file, mid, 56*u, 17*u, 0.5, ink ]
@@ -2504,7 +2562,7 @@ element RaceView
         if [ game.path_mode ]
             title = 'ELEVATION Z'
             p : game.chart.value[ editor.route, game.path_key ]
-            z : round[ p.z*10 ]/10.0
+            z : i32[ round[ p.z*10 ] ]/10.0
             bank = '{z} m'
             if [ game.height_entry != null && !game.editing_roll ]
                 bank = '{game.height_entry}_'
@@ -2514,7 +2572,7 @@ element RaceView
         words[ cv, bank, cx, 53*u, 21*u, 0.5, white ]
         cv.fill_color[ '#214158' ]
         tile[ cv, mid+532*u, 41*u, 76*u, 22*u ]
-        back : (game.racing) ? 'BACK TO RACE' : 'WORLDS'
+        back : (game.racing) ? 'BACK TO RACE' : 'EXIT EDITOR'
         words[ cv, back, mid+532*u, 41*u, 20*u, 0.5, white ]
 
     func path_dot [ cv: Canvas, p: vec2f, u: f32, active: bool ]
@@ -2573,8 +2631,10 @@ element RaceView
         left : moon_point[ f, 0 - RAIL_X, 0 ]
         right : moon_point[ f, RAIL_X, 0 ]
         cv.fill_color[ '#00000000' ]
-        for [ i: i32 0, i < FORECAST_COUNT, i += 1 ]
-            next : road_step[ f, game.step_angles, chart.segment_m ]
+        n : turn_count[ game.preview_turn[] ]
+        if [ !game.preview_turn[] ] n = FORECAST_COUNT
+        for [ i: i32 0, i < n, i += 1 ]
+            next : game.next_turn[ chart.orient, f, i ]
             far_left : moon_point[ next, 0 - RAIL_X, 0 ]
             far_right : moon_point[ next, RAIL_X, 0 ]
             if [ !i ]
@@ -2595,7 +2655,7 @@ element RaceView
             y : chart.project[ far_right ]
             cv.stroke_width[ 1.6*u ]
             cv.stroke_color[ '#75ecffb0' ]
-            if [ !i ]
+            if [ !i || game.preview_turn[] ]
                 cv.stroke_width[ 3.5*u ]
                 cv.stroke_color[ '#ffd271' ]
             if [ !step_fits[ f.centre, next.centre ] ]
@@ -2661,12 +2721,13 @@ element RaceView
                     el cv.line_to[ q.x, q.y ]
                 cv.paint[]
             cv.stroke_width[ 0 ]
-        if [ building && !chart.joining ] forecast[ cv, game ]
+        if [ building && !chart.joining && !game.showing_turns[] ]
+            forecast[ cv, game ]
         p = tip
         for [ i: i32 0, i+1 < head.tail.count, i += 1 ]
             if [ i+1 == head.picked ] continue
-            q : chart.project[ head.tail[ i ].point ]
-            path_dot[ cv, q, u, false ]
+            q : chart.project[ chart.tip_value[ head, i ] ]
+            path_dot[ cv, q, u, has_key[ game.tip_selection, i ] ]
         cv.fill_color[ green ]
         cv.arc[ end.x, end.y, 14*u, 0, 6.283185 ]
         cv.paint[]
@@ -2676,6 +2737,156 @@ element RaceView
         words[ cv, 'JOIN', end.x+22*u, end.y, 18*u, 0, green ]
         path_dot[ cv, p, u, building ]
 
+    func turn_arrow [ cv: Canvas, x: f32, y: f32, dx: f32,
+        dy: f32, u: f32, ink: rgba ]
+        cv.fill_color[ ink ]
+        cv.move_to[ x+8*u*dx, y+8*u*dy ]
+        cv.line_to[ x - (6*dx+9*dy)*u, y - (6*dy - 9*dx)*u ]
+        cv.line_to[ x - (6*dx - 9*dy)*u, y - (6*dy+9*dx)*u ]
+        cv.close_path[]
+        cv.paint[]
+
+    func icon_point [ pick: i32, p: vec3f ] -> vec2f
+        if [ pick >= SPIRAL_UP ]
+            hand : (pick % 2) ? -1.0 : 1.0
+            x : p.x*0.65+hand*0.22*p.y
+            return vec2f [ x, 0 - 0.22*p.y - p.z ]
+        if [ pick >= LOOP_TURN ]
+            hand : (pick % 2) ? -1.0 : 1.0
+            return vec2f [ hand*p.y+0.55*p.x, 0 - p.z ]
+        return vec2f [ p.x, 0 - p.y ]
+
+    func turn_icon [ cv: Canvas, pick: i32, x: f32, y: f32,
+        u: f32, ink: rgba ]
+        f : road_axes[ vec3f [], vec3f [ 0, 1, 0 ], 0 ]
+        tail : icon_point[ pick, vec3f [ 0, -12, 0 ] ]
+        points : vec vec2f [] [ vec2f [] ]
+        low : vec2f [ min[ 0, tail.x ], min[ 0, tail.y ] ]
+        high : vec2f [ max[ 0, tail.x ], max[ 0, tail.y ] ]
+        count : turn_count[ pick ]
+        parts : (pick >= SPIRAL_UP) ? 3 : 1
+        for [ j: i32 0, j < parts, j += 1 ]
+            origin : f
+            for [ i: i32 0, i < count, i += 1 ]
+                f = turn_step[ pick, i, origin, f, 10, vec3f [] ]
+                p : icon_point[ pick, f.centre ]
+                points += p
+                low.x = min[ low.x, p.x ]
+                low.y = min[ low.y, p.y ]
+                high.x = max[ high.x, p.x ]
+                high.y = max[ high.y, p.y ]
+        scale : u/max[ (high.x - low.x)/98, (high.y - low.y)/60 ]
+        cx : x - (low.x+high.x)*scale/2
+        cy : y - (low.y+high.y)*scale/2
+        cv.fill_color[ '#00000000' ]
+        cv.stroke_width[ 5*u ]
+        cv.stroke_color[ ink ]
+        entry : vec2f [ cx+tail.x*scale, cy+tail.y*scale ]
+        cv.move_to[ entry.x, entry.y ]
+        for [ p: vec2f ] in points
+            cv.line_to[ cx+p.x*scale, cy+p.y*scale ]
+        cv.paint[]
+        cv.stroke_width[ 0 ]
+        cv.fill_color[ ink ]
+        cv.arc[ entry.x, entry.y, 5*u, 0, 6.283185 ]
+        cv.paint[]
+        tip : points[ points.count - 1 ]
+        dir : icon_point[ pick, f.ahead ]
+        dx : dir.x
+        dy : dir.y
+        norm : sqrt[ dx*dx+dy*dy ]
+        turn_arrow[ cv, cx+tip.x*scale, cy+tip.y*scale,
+            dx/norm, dy/norm, u, ink ]
+        if [ pick < 23 || (pick >= LOOP_TURN && pick < SPIRAL_UP) ]
+            return
+        sign : (pick % 2) ? 1.0 : -1.0
+        at : x+sign*53*u
+        cv.stroke_width[ 3*u ]
+        cv.stroke_color[ ink ]
+        cv.fill_color[ '#00000000' ]
+        if [ pick <= 26 || pick >= SPIRAL_UP ]
+            climb : pick <= 24
+                || (pick >= SPIRAL_UP && pick < SPIRAL_DOWN)
+            vy : (climb) ? -1.0 : 1.0
+            cv.move_to[ at, y - vy*11*u ]
+            cv.line_to[ at, y+vy*8*u ]
+            cv.paint[]
+            cv.stroke_width[ 0 ]
+            turn_arrow[ cv, at, y+vy*8*u, 0, vy, 0.7*u, ink ]
+        el [ pick <= 28 ]
+            for [ i: i32 -1, i <= 1, i += 1 ]
+                cv.move_to[ at - sign*10*u, y+(7*i+6)*u ]
+                cv.line_to[ at+sign*10*u, y+(7*i - 6)*u ]
+            cv.paint[]
+            cv.stroke_width[ 0 ]
+        el
+            cv.arc[ at, y, 11*u, 0, 5.1 ]
+            cv.paint[]
+            cv.stroke_width[ 0 ]
+            if [ sign > 0 ]
+                turn_arrow[ cv, at+11*u, y, 0, -1, 0.65*u, ink ]
+            el
+                turn_arrow[ cv, at+4*u, y - 10*u, 1, 0, 0.65*u, ink ]
+
+    func turn_menu [ cv: Canvas, game: europaplay ]
+        panel : turn_panel[ game.screen_size, game.turn_slide ]
+        u : panel.w/TURN_WIDTH
+        left : panel.x
+        right : left+panel.w
+        top : panel.y+25*u
+        sky : rgba [ '#74edff' ]
+        lilac : rgba [ '#c6b3ff' ]
+        gold : rgba [ '#ffda89' ]
+        cv.save[]
+        if [ game.turn_hover && !game.chart.joining ]
+            cv.save[]
+            cv.set_opacity[ 0.42 ]
+            forecast[ cv, game ]
+            cv.restore[]
+        cv.set_opacity[ ease_in[ game.turn_slide ] ]
+        bar[ cv, 0, 0, bounds.w, bounds.h, '#050e2270' ]
+        bar[ cv, left+10*u, top - 15*u, 5*u, 30*u, sky ]
+        words[ cv, 'TURNS', left+27*u, top, 33*u, 0, '#ffffff' ]
+        pick : game.preview_turn[]
+        if [ pick ]
+            name : turn_name[ pick ]
+            count : turn_count[ pick ]
+            length : round[ count*game.chart.segment_m*10 ]/10.0
+            label : '{name}   /   {count} points   /   {length} m'
+            if [ pick >= SPIRAL_UP ]
+                rise : spiral_height[ pick, game.chart.segment_m ]
+                label = '{label}   /   {rise}'
+            words[ cv, label, left+panel.w/2, top, 22*u, 0.5, gold ]
+        bar[ cv, right - 200*u, top - 21*u, 130*u, 42*u, '#183858ac' ]
+        words[ cv, 'MANUAL', right - 135*u, top, 19*u, 0.5, sky ]
+        bar[ cv, right - 58*u, top - 21*u, 48*u, 42*u, '#183858ac' ]
+        cv.stroke_width[ 2.5*u ]
+        cv.stroke_color[ '#f1f7ff' ]
+        for [ i: i32 -1, i <= 1, i += 2 ]
+            cv.move_to[ right - 43*u, top+9*i*u ]
+            cv.line_to[ right - 25*u, top - 9*i*u ]
+        cv.paint[]
+        cv.stroke_width[ 0 ]
+        for [ i: i32 1, i <= TURN_CHOICES, i += 1 ]
+            b : turn_tile[ panel, i ]
+            ink : (i % 2) ? sky : lilac
+            bg : rgba [ '#122b4972' ]
+            if [ game.turn_choice == i ]
+                ink = gold
+                bg = rgba [ '#885b1d80' ]
+            if [ game.turn_hover == i ]
+                bg = rgba [ '#337492b0' ]
+                if [ !(i % 2) ] bg = rgba [ '#624883b0' ]
+            bar[ cv, b.x, b.y, b.w, b.h, bg ]
+            if [ i == game.turn_hover || i == game.turn_choice ]
+                bar[ cv, b.x, b.y, b.w, 3*u, ink ]
+            turn_icon[ cv, i, b.x+b.w/2, b.y+37*u, 0.8*u, ink ]
+            if [ i % 2 ] continue
+            words[ cv, turn_shape[ i/2 - 1 ], b.x - 2*u,
+                b.y+77*u, 18*u, 0.5, '#eef7ff' ]
+        cv.set_font[ null ]
+        cv.restore[]
+
     func step_controls [ cv: Canvas, game: europaplay, u: f32 ]
         mid : bounds.w/2
         h : bounds.h
@@ -2683,10 +2894,25 @@ element RaceView
             STEP_PANEL*u, '#060e20' ]
         bar[ cv, 0, h - STEP_PANEL*u, bounds.w, 2*u, '#395371' ]
         span : round[ game.chart.segment_m*10 ]/10.0
-        words[ cv, 'SEGMENT LENGTH', mid+46*u, h - 132*u,
-            19*u, 0, '#78eeff' ]
-        words[ cv, '{span} m', mid+597*u, h - 132*u,
-            21*u, 1, '#ffda89' ]
+        idx : game.turn_choice
+        bx : mid+TURN_BUTTON_X*u
+        by : h - TURN_BUTTON_Y*u
+        bar[ cv, bx - 42*u, by - 35*u, 84*u, 70*u, '#20425c' ]
+        if [ idx ]
+            turn_icon[ cv, idx, bx, by, 0.62*u, '#ffda89' ]
+        el
+            turn_icon[ cv, 9, bx - 18*u, by, 0.62*u, '#74edff' ]
+            turn_icon[ cv, 10, bx+18*u, by, 0.62*u, '#c6b3ff' ]
+        words[ cv, turn_name[ idx ], mid+148*u, h - 105*u,
+            21*u, 0, '#f1f7ff' ]
+        mode : (game.follow_path) ? 'FOLLOWING POINTS' : 'SELECTION'
+        words[ cv, 'MOVE   /   {mode}   [O]', mid+597*u,
+            h - 137*u, 16*u, 1, '#78eeff' ]
+        length : 'STEP   {span} m'
+        if [ idx >= SPIRAL_UP ]
+            rise : spiral_height[ idx, game.chart.segment_m ]
+            length = '{length}   /   {rise}'
+        words[ cv, length, mid+148*u, h - 137*u, 17*u, 0, '#ffda89' ]
         for [ i: i32 1, i <= StepDial.twist, i += 1 ]
             dial : StepDial [ i ]
             pos : dial_centre[ dial ]
@@ -2804,8 +3030,9 @@ element RaceView
         for [ i: i32 0, i < route.points.count, i += 1 ]
             if [ i == key || route.hidden[ i ]
                 || route.head.at_key[ i ] ] continue
-            p : chart.project[ route.points[ i ] ]
-            if [ chart.visible[ p ] ] path_dot[ cv, p, u, false ]
+            p : chart.project[ chart.value[ route, i ] ]
+            if [ chart.visible[ p ] ]
+                path_dot[ cv, p, u, has_key[ chart.selected, i ] ]
         at : chart.project[ chart.value[ route, key ] ]
         if [ !open || route.head.tail.count ]
             z : chart.height_pin
@@ -2813,11 +3040,21 @@ element RaceView
             words[ cv, 'Z', z.x+14*u, z.y, 19*u, 0, '#78ffce' ]
         up_handle[ cv, chart ]
         if [ route.head.active ] open_path[ cv, game, route ]
-        if [ !open && !route.head.picked && game.curve_tools[] ]
+        if [ !open && !route.head.picked ]
             for [ side: i32 -1, side <= 1, side += 2 ]
                 value : (side < 0) ? chart.left : chart.right
                 if [ chart.down ]
                     if [ chart.grip == side ] value = chart.target
+                    el [ chart.grip && chart.controls ]
+                        now : chart.controls[ key ]
+                        old : route.handles[ key ]
+                        v : delta_xyz[ now.incoming, old.incoming ]
+                        if [ side > 0 ]
+                            v = delta_xyz[ now.outgoing, old.outgoing ]
+                        value = shift_xyz[ value, v, 1 ]
+                    el [ chart.rotating ]
+                        value = rotated[ value, chart.pivot,
+                            chart.spin_axis, chart.spin ]
                     el [ !chart.grip ]
                         v : delta_xyz[ chart.target, chart.original ]
                         value = shift_xyz[ value, v, 1 ]
@@ -2825,15 +3062,20 @@ element RaceView
                 path_arm[ cv, at, p, '#cdb3ff', u, true ]
         if [ !open ] path_dot[ cv, at, u, true ]
         bar[ cv, 0, h - 47*u, w, 47*u, '#060e20' ]
-        hint : 'DRAG POINT  /  SHIFT FOR Z  /  CTRL FOR CURVES'
-        if [ game.curve_tools[] ]
-            hint = 'DRAG A SQUARE TO BEND THE CURVE'
+        hint : 'SHIFT SELECT   /   DOUBLE-CLICK INSERT   /   R ROTATE'
+        if [ game.path_selection && game.path_selection.count > 1 ]
+            hint = 'DRAG TO MOVE   /   R ROTATE   /   D OPEN SPAN'
+            if [ game.cut_span[].start < 0 ]
+                hint = 'OPEN A SPAN WITHIN ONE BRANCH'
+        if [ chart.grip ] hint = 'ALT DRAG FOR A FREE HANDLE'
         if [ route.head.active ] hint = 'PATH OPEN  /  ENTER TO RESUME'
         if [ open ]
             step_controls[ cv, game, u ]
             hint = 'PLACE ADDS ONE POINT AT THE GOLD LINE'
-            next : road_step[ chart.orient, game.step_angles,
-                chart.segment_m ]
+            if [ game.turn_choice ]
+                count : turn_count[ game.turn_choice ]
+                hint = 'PLACE ADDS {count} POINTS    /    UNDO AS ONE'
+            next : game.next_turn[ chart.orient, chart.orient, 0 ]
             if [ !chart.segment_m ] hint = 'NO SEGMENT AT THIS POINT'
             el [ !step_fits[ chart.orient.centre, next.centre ] ]
                 hint = 'SEGMENT TOO STEEP    /    ADJUST PITCH'
@@ -2852,7 +3094,14 @@ element RaceView
                 hint = 'TURN TOO TIGHT    /    WIDEN THE BEND'
             if [ chart.preview.invalid ]
                 hint = 'CHECK THE SPACING OR BEND BETWEEN POINTS'
-        roll : 'ROLL  {chart.angle}°    [R]'
+        if [ chart.rotating ]
+            axis : (chart.spin_axis == 88) ? "X" : "Z"
+            if [ chart.spin_axis == 89 ] axis = "Y"
+            amount : i32 [ round[ chart.spin/radians[ 1 ] ] ]
+            hint = '{axis} {amount}°   /   CLICK APPLY   /   ESC CANCEL'
+            if [ route.blocked ]
+                hint = 'BEND TOO TIGHT    /    REDUCE THE ANGLE'
+        roll : 'ROLL  {chart.angle}°    [B]'
         if [ game.height_entry != null ]
             hint = 'TYPE Z IN METRES    /    ENTER TO APPLY'
             if [ game.editing_roll ]
@@ -2866,7 +3115,7 @@ element RaceView
         el [ route.head.picked || removal_gap[ lane, key ].start >= 0 ]
             path_button[ cv, u, 158, 'REMOVE  [DEL]', false ]
         if [ open ]
-            words[ cv, hint, w/2+46*u, h - 67*u, 17*u, 0, '#f1f7ff' ]
+            words[ cv, hint, w/2+148*u, h - 67*u, 17*u, 0, '#f1f7ff' ]
             path_button[ cv, u, 329, 'CANCEL', false ]
             ready : !chart.preview || (chart.connection != null
                 && chart.preview.radius > route.half_width)
@@ -2883,9 +3132,12 @@ element RaceView
                 el
                     if [ drop_point[ lane, key ] ]
                         path_button[ cv, u, 158, 'RESTORE DROP', false ]
-                    edge : edge_after[ lane, key ]
+                    edge : game.cut_span[]
                     if [ edge.start >= 0 ]
-                        path_button[ cv, u, 510, 'DISCONNECT', false ]
+                        label : 'DISCONNECT'
+                        if [ game.path_selection.count >= 2 ]
+                            label = 'OPEN SPAN   [D]'
+                        path_button[ cv, u, 510, label, false ]
         editor_header[ cv, game, route.station[ key ], u ]
         if [ game.exit_edit ] exit_bar[ cv, game, u ]
         cv.set_font[ null ]
@@ -3089,12 +3341,17 @@ element RaceView
         editor.line = palette_row[ lane, slot ]+1
         d : segment_distance[ lane, slot ]
         dirty : editor.changed
+        window : vec2f [ d, 0 ]
+        if [ game.path_mode && !game.terrain_mode ]
+            game.chart.aim[ game ]
+            if [ game.chart.section.y > 0 ] window = game.chart.section
         if [ mariner && !game.terrain_mode ]
             if [ dirty ] mariner.update[ scene ]
             for [ part: MarinerPart ] in mariner.parts
-                part.show[ d, lane.metres, 160 ]
-        if [ !preview || preview_slot != slot || dirty ]
-            make_preview[ game, lane, d ]
+                part.show[ window.x, lane.metres, 160+window.y ]
+        if [ !preview || preview_span.x != window.x
+            || preview_span.y != window.y || dirty ]
+            make_preview[ game, lane, window ]
         terrain : editor.terrain
         if [ game.terrain_mode && terrain.pending.count ]
             scene.sync_fence[]
@@ -3115,7 +3372,6 @@ element RaceView
             reach = game.land_range
             axis = vec3f [ 0, 1, 0 ]
         el [ game.path_mode ]
-            game.chart.aim[ game ]
             p = game.chart.focus
             axis = game.chart.axis
             axis.z = 0
@@ -3216,7 +3472,10 @@ element RaceView
         cv.draw_image[ scene.color, rect [ x: 0, y: 0, w: bounds.w,
             h: bounds.h ] ]
         u : min[ bounds.w/1280, bounds.h/720 ]
-        height : round[ p.z*10 ]/10.0
+        z : p.z
+        if [ game.path_mode && !game.terrain_mode ]
+            z = game.chart.value[ lane.route_data, game.path_key ].z
+        height : round[ z*10 ]/10.0
         label : 'GRID  Z 0 m    /    ROAD  Z {height} m'
         if [ game.terrain_mode ] label = 'GRID  50 m    /    WORLD X Y'
         words[ cv, label, 50*u, 109*u, 16*u, 0, '#91cfdd' ]
@@ -3263,6 +3522,10 @@ element RaceView
         lane : game.road.layout[]
         refresh : built == game.road && lane
             && (!game.editing || (game.terrain_mode
+                && built_world != lane.segments.world_id)
+                || ((lane.mariner[] || game.terrain_mode)
+                && built_palette != lane.segments.palette)
+                || (game.terrain_mode
                 && (!lane.segments.terrain.raw
                     || built_shape != lane.segments.shape)))
             && built_revision != lane.segments.revision
@@ -3365,6 +3628,17 @@ element RaceView
         cv.draw_image[ frame, rect [ x: 0.0, y: 0.0,
             w: bounds.w, h: bounds.h ] ]
         dials[ cv, game ]
+
+element TurnChooser
+    style : CSS {
+        area: l0 t0 r0 b0
+    }
+
+    public func draw [ w: Window ]
+        if [ w.draw_stage != CanvasType.screen ] return
+        game : cast europaplay [ w.app_object ]
+        track : cast RaceView [ game.elements[ 'track' ] ]
+        track.turn_menu[ w.screen, game ]
 
 func relief_edges [ cliff: bool ] -> bool
     rock : ice_relief[ cliff ]

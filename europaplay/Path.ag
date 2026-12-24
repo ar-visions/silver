@@ -93,6 +93,8 @@ class TrackPath
             first: first, last: curve.last, metres: curve.at,
             nominal: curve.at, samples: curve.points, knots: stops,
             stops: stops, guide: copy_points[ curve.points ] ]
+        leg.original_end = leg.last
+        leg.reference = stops
         leg.points = leg.guide
         legs += leg
 
@@ -176,6 +178,8 @@ class TrackPath
             stops : vec PathStop [ keys ]
             expect fread[ @stops[ 0 ], 8, keys, fp ] == keys,
                 'Missing control points in {guide}'
+            leg.original_end = leg.last
+            leg.reference = stops
             leg.knots = stops
             leg.stops = stops
             leg.upper = i > 1 && stops[ 0 ].key == legs[ 0 ].end_key[]
@@ -353,6 +357,7 @@ class TrackPath
             before : PathControl []
             if [ i < base.count ] before = defaults[ i ]
             after : handles[ i ]
+            control_write[ fp, i, 'source_mm', before, after ]
             control_write[ fp, i, 'incoming', before, after ]
             control_write[ fp, i, 'outgoing', before, after ]
             control_write[ fp, i, 'bridge', before, after ]
@@ -368,10 +373,15 @@ class TrackPath
                     key.chars, old, next ]
         head.write[ fp ]
 
-    func delta [ values: vec vec3f, key: i32 ] -> vec3f
-        p : values[ key ]
-        q : home[ key ]
-        return vec3f [ p.x - q.x, p.y - q.y, p.z - q.z ]
+    func reference_point [ leg: CanyonSpline, stop: PathStop ]
+        -> vec3f
+        if [ stop.key < home.count ] return home[ stop.key ]
+        return leg.source_point[ stop.at ]
+
+    func offset_at [ leg: CanyonSpline, stop: PathStop,
+        values: vec vec3f ] -> vec3f
+        return delta_xyz[ values[ stop.key ],
+            reference_point[ leg, stop ] ]
 
     # Keep the original distances for walls and jump lips.
     func reshape [ values: vec vec3f ] -> bool
@@ -384,17 +394,17 @@ class TrackPath
             first : leg.knots[ 0 ].key
             leg.connected = leg.flight && handles[ first ].bridge
             leg.metres = leg.nominal
-            stops : leg.knots
+            stops : leg.reference
             for [ i: i32 1, i < stops.count, i += 1 ]
                 start : stops[ i - 1 ]
                 end : stops[ i ]
                 if [ handles[ start.key ].removed
                     || handles[ end.key ].removed ] continue
-                from : delta[ values, start.key ]
-                to : delta[ values, end.key ]
+                from : offset_at[ leg, start, values ]
+                to : offset_at[ leg, end, values ]
                 left : handles[ start.key ].outgoing
                 right : handles[ end.key ].incoming
-                k : i32 [ start.at*2 ]
+                k : i32 [ ceil[ start.at*2 ] ]
                 while [ k < leg.points.count && k*0.5 <= end.at ]
                     t : (k*0.5 - start.at)/(end.at - start.at)
                     move : blend_point[ from, to, ease_in[ t ] ]
@@ -465,7 +475,8 @@ class TrackPath
         return true
 
     func changed [] -> bool
-        if [ !same_points[ saved, points ]
+        if [ links.count != saved_links.count
+            || !same_points[ saved, points ]
             || !same_controls[ handles, stored ]
             || head.changed[ saved_head ] ] return true
         for [ i: i32 0, i < links.count, i += 1 ]
