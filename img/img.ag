@@ -1294,19 +1294,9 @@ expect func test_exr [] -> bool
     q : @f32 r2.vdata[]
     return rc == 1 && r2.width == 4 && r2.height == 4 && q[20] == pf[20]
 
-expect func test_exr_file [] -> bool
-    root : path.path_startup[]
-    p : path '{root}/avatar/images/forest.exr'
-    if [ !p.exists[] ] return false
-    im : exr_decode[ p ]
-    if [ !im ] return false
-    log 'exr: decoded {im.width}x{im.height}'
-    return im.width > 0 && im.height > 0
-
 expect func test_jpeg [] -> bool
-    root : path.path_startup[]
-    # tracked, so on every machine silver's files go (a phone too)
-    p : path '{root}/img/tests/baseline.jpg'
+    src : path [ __FILE__ ]
+    p : path '{src.parent_dir[]}/tests/baseline.jpg'
     if [ !p.exists[] ] return false
     im : jpeg_decode[ p ]
     if [ !im ] return false

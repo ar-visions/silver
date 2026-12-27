@@ -45,8 +45,8 @@ install: build
 	mkdir -p "$$bin_dir"; \
 	ln -sf "$(BUILD_ROOT)/silver" "$$bin_dir/silver"; \
 	echo "linked $$bin_dir/silver -> $(BUILD_ROOT)/silver"; \
-	ln -sf "$(SILVER)/dbg" "$$bin_dir/dbg"; \
-	echo "linked $$bin_dir/dbg -> $(SILVER)/dbg"; \
+	ln -sf "$(SILVER)/support/dbg" "$$bin_dir/dbg"; \
+	echo "linked $$bin_dir/dbg -> $(SILVER)/support/dbg"; \
 	case ":$$PATH:" in *":$$bin_dir:"*) ;; *) echo "note: add $$bin_dir to your PATH";; esac
 
 CONFIG ?= debug

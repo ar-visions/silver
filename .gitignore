@@ -1,9 +1,6 @@
 *
 !*/
 !*.*
-!europatrack/play
-!europatrack/export-cars
-!europatrack/update-tracks
 import
 install
 dbg.cmd
@@ -38,7 +35,6 @@ wayfarer
 *.sfc
 *.srm
 *.wav
-!europaplay/sounds/Europa-*.wav
 *.spc
 *.txt
 *.ptc
@@ -67,7 +63,6 @@ flightsim/sounds/
 # source data, not output (*.txt is ignored above)
 !terrain/ground/forest-crowns.txt
 !flightsim/tools/hidden_meshes.txt
-!europaplay/tracks/Palettes.txt
 mozart.mp3
 athlete
 n64/reference
@@ -96,7 +91,6 @@ install-sh
 # Downloaded planet maps
 scenes/textures/
 earth/textures/*
-# EuropaPlay links to these four source maps.
 !earth/textures/earth-color-8192x4096.png
 !earth/textures/earth-cloud-8192x4096.png
 !earth/textures/earth-lights-8192x4096.png

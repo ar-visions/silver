@@ -268,15 +268,11 @@ rm -f "$NATIVE/lib/libunwind.dylib"
 ln -sf "$SILVER/src/posix.h" "$NATIVE/include/posix.h"
 ln -sf "$SILVER/src/undefcpp.h" "$NATIVE/include/undefcpp.h"
 
-# dbg — a thin lldb shortcut: `dbg <app> [args...]` launches the app under the
-# vendored lldb, auto-runs it, and drops to the lldb prompt on a crash (so you can
-# `bt`). the Makefile install step symlinks it onto PATH ($bin_dir/dbg -> $SILVER/dbg).
+# The install target links this launcher onto PATH.
 cat > "$SILVER/support/dbg" <<'DBG'
 #!/usr/bin/env bash
-# thin lldb shortcut — run an app (with args) under lldb; on a crash print a backtrace
-# and quit (never sits at an interactive prompt). resolve through the PATH symlink so
-# `here` is the real silver root and we use the vendored lldb.
-here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# Resolve the PATH link before looking up Silver's LLDB.
+here="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 lldb="$here/install/bin/lldb"
 [ -x "$lldb" ] || lldb=lldb
 exec "$lldb" --batch -o run -k "thread backtrace" -k quit -- "$@"

@@ -127,16 +127,19 @@ The folders at the top level are silver modules. Among them:
 - **trinity**: a GPU interface engine on Vulkan. Elements are styled
   with CSS and drawn by its own canvas. An app is declared as
   `element myapp : trinity`.
-- **orbiter**: an editor and desktop shell built on trinity. It edits,
-  builds, runs and debugs modules; each app runs in its own process and
-  shows in a pane.
 - **ai**: tensors, training and inference on the GPU.
 - **spectra** and **speech**: audio, and speech to text.
-- **knes**, **asnes**, **rgen**, **n64**, **psx**, **tg16**: game
-  console emulators.
 - **features**: one test for each language feature.
 
 Changes to the language are checked against these programs.
+
+Orbiter contains the desktop apps and the packages under `featured/`.
+Earth contains the flight simulation and Launch. Keep the projects
+in sibling folders for the imports between them. Build each module
+from the project that contains it using the same Silver installation.
+
+The [console emulators](https://github.com/ar-visions/emulation)
+use the same Silver installation from their own project.
 
 *for Audrey and Rebecca — succinct code, inspiring more to enjoy the craft.*
 

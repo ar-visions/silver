@@ -4294,9 +4294,7 @@ func find_check [ gd: Grad, dir: string, nm: string, y: GTensor,
     log 'grad find op {nm}: worst {w}'
     return w
 
-# find's ops vs pytorch (python3 ai/tests/find_gold.py <dir>, then
-# GRAD_GOLD=<dir>): strided conv2d, group norm, silu, 2x bilinear,
-# softmax at a learned temperature, row means; with gradients
+# Set GRAD_GOLD to Hytrain's find_gold.py output.
 expect func t_grad_find_ops [] -> bool
     ge : cstr [ getenv[ 'GRAD_GOLD' ] ]
     if [ !ge ] return true

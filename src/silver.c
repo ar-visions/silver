@@ -2433,13 +2433,17 @@ static void build_dependents(silver a) {
         char* eol = strchr(ln, '\n');
         if (eol) *eol = 0;
         if (!strstr(ln, tag->chars)) continue;
-        // registry stem is owner-qualified (silver-scenes); the module dir is the tail
+        // Both the owner and the module can contain hyphens.
         char stem[256];
         snprintf(stem, sizeof(stem), "%.*s", (int)(ext - e->d_name), e->d_name);
-        char* dash = strchr(stem, '-');
-        cstr nm = dash ? dash + 1 : stem;
+        cstr nm = stem;
+        while (!file_exists("%o/%s/%s.ag", a->src_loc, nm, nm)) {
+            cstr dash = strchr(nm, '-');
+            if (!dash) { nm = null; break; }
+            nm = dash + 1;
+        }
+        if (!nm || !*nm) continue;
         path mdir = f(path, "%o/%s", a->src_loc, nm);
-        if (!dir_exists("%o", mdir)) continue;
         silver dep = silver(module, mdir, breakpoint, a->breakpoint,
             verbose, a->verbose, is_external, a, is_child, a, release, a->release,
             clean, false, format, a->format,
@@ -13970,6 +13974,12 @@ static void write_struct_schemas(silver a, FILE* module_f) {
     #undef line
 }
 
+static FILE *open_generated_header(path file) {
+    FILE *out = fopen(cstring(file), "wb");
+    verify(out, "cannot write header %o (%s)", file, strerror(errno));
+    return out;
+}
+
 void silver_write_header(silver a) {
     string m           = string(a->autype->ident);
     string module_sym  = silver_symbol_prefix(a);
@@ -13988,12 +13998,12 @@ void silver_write_header(silver a) {
     // we still need to parse aliases where we subclass
     // LA
 
-    FILE *import_f = fopen(cstring(import_path), "wb");
-    FILE *module_f = fopen(cstring(module_path), "wb");
-    FILE *intern_f = fopen(cstring(intern_path), "wb");
-    FILE *  init_f = fopen(cstring(init_path),   "wb");
-    FILE *public_f = fopen(cstring(public_path), "wb");
-    FILE *method_f = fopen(cstring(method_path), "wb");
+    FILE *import_f = open_generated_header(import_path);
+    FILE *module_f = open_generated_header(module_path);
+    FILE *intern_f = open_generated_header(intern_path);
+    FILE *init_f   = open_generated_header(init_path);
+    FILE *public_f = open_generated_header(public_path);
+    FILE *method_f = open_generated_header(method_path);
 
     #undef  line
     #undef  write

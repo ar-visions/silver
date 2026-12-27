@@ -164,6 +164,7 @@ static int broker_build_wait(int block, int* st);
 #endif
 // a module outside silver's folder: the path silver builds
 static const char* g_build_path = NULL;
+static char g_self_source[4096];
 
 typedef int        (*frame_fn)(void);
 typedef void       (*destroy_fn)(void);
@@ -1288,9 +1289,27 @@ static int sources_newer(const char* product, source_watch* srcs, int nsr,
 // NOT run the (stale) product when this fails.
 // spawn the recompile WITHOUT waiting — the frame loop keeps the app live while
 // silver builds; the caller reaps with waitpid(WNOHANG) and reloads on success.
+// The first source belongs to the app itself.
+static void remember_app_source(const char* list, const char* name) {
+    FILE* f = fopen(list, "r");
+    if (!f) return;
+    char file[sizeof(g_self_source)];
+    char* line = fgets(file, sizeof(file), f);
+    fclose(f);
+    if (!line || file[0] != '/') return;
+    file[strcspn(file, "\r\n")] = 0;
+    const char* base = strrchr(file, '/') + 1;
+    size_t len = strlen(name);
+    if (strncmp(base, name, len) || strcmp(base + len, ".ag"))
+        return;
+    memcpy(g_self_source, file, strlen(file) + 1);
+}
+
 static pid_t rebuild_spawn(const char* name, int clean) {
     char cmd[8192];
     const char* what = g_build_path ? g_build_path : name;
+    if (!g_build_path && g_self_source[0] && !strcmp(name, g_app_name))
+        what = g_self_source;
     // a debug build (-O0 -g) when the launch asked for one: per build, nothing sticky
     const char* dbgb = getenv("SILVER_DEBUG_BUILD") ? " --debug" : "";
     const char* covb = getenv("SILVER_COVERAGE_BUILD") ? " --coverage" : "";
@@ -1326,8 +1345,8 @@ static pid_t rebuild_spawn(const char* name, int clean) {
     // and silver would launch it with them instead of building
     snprintf(cmd, sizeof(cmd),
         "unset SILVER_DEBUG SILVER_EXPECT; "
-        "cd \"" SILVER_ROOT "\" && \"" SILVER_ROOT "/install/bin/silver\" --build%s%s%s%s %s",
-        clean ? " --clean" : "", dbgb, covb, verb, what);
+        "cd \"" SILVER_ROOT "\" && \"" SILVER_ROOT "/install/bin/silver\" --build%s%s%s%s \"$1\"",
+        clean ? " --clean" : "", dbgb, covb, verb);
 #endif
     // send the compile output to the app's OWN log so orbiter's console (which tails
     // /tmp/<app>.log) shows the compilation. spawn_slot_app truncated it beforehand,
@@ -1357,7 +1376,7 @@ static pid_t rebuild_spawn(const char* name, int clean) {
     char* sh_argv[] = { shell, "/c", cmd, NULL };
 #else
     char* shell = "/bin/sh";
-    char* sh_argv[] = { shell, "-c", cmd, NULL };
+    char* sh_argv[] = { shell, "-c", cmd, "silver-host", (char*)what, NULL };
 #endif
     pid_t pid = 0;
     int sp = posix_spawn(&pid, shell, &fa, NULL, sh_argv, environ);
@@ -2648,10 +2667,11 @@ static int broker_build_wait(int block, int* st) {
 #endif
 
 // the module's export line `key: [ ... ]` names this word
-static int view_says(const char* app, const char* key, const char* word) {
+static int view_says(const char* prefix, const char* app,
+                     const char* key, const char* word) {
     char f[4300], buf[65536];
-    snprintf(f, sizeof(f), "%s/install/export/silver-%s.agi",
-             SILVER_ROOT, app);
+    snprintf(f, sizeof(f), "%s/install/export/%s%s.agi",
+             SILVER_ROOT, prefix, app);
     FILE* fh = fopen(f, "r");
     if (!fh) return 0;
     size_t n = fread(buf, 1, sizeof(buf) - 1, fh);
@@ -2873,6 +2893,7 @@ int main(int argc, char** argv) {
         build_key);
     if (access(artifacts, F_OK) != 0)
         snprintf(artifacts, sizeof(artifacts), "%s/%s.source", libdir, build_key);
+    remember_app_source(artifacts, name);
 
     // record the launch cwd before we cd to the share, so the app can resolve its
     // config (e.g. orbiter.agi) against where it was started, not the share dir.
@@ -2894,7 +2915,7 @@ int main(int argc, char** argv) {
         if (sv && atoi(sv) > 0 && getppid() != atoi(sv)) _exit(0);
         // `export as_user true`: the user's own, no view;
         // every other app runs as silver, in its view
-        if (!view_says(name, "as_user", "true"))
+        if (!view_says("silver-", name, "as_user", "true"))
             bound_lock(name, argc, argv);
     }
 #endif
@@ -2995,8 +3016,8 @@ int main(int argc, char** argv) {
     // export reload ['tested']: an outside build is taken only once
     // the module's tested mark is newer (silver --test touches it, a
     // release's own tests do; an agent touches it when done)
-    int tested_gate = view_says(name, "reload", "tested")
-                   || view_says(name, "reload", "trust");
+    int tested_gate = view_says("", build_name, "reload", "tested")
+                   || view_says("", build_name, "reload", "trust");
     char tested_f[4300];
     snprintf(tested_f, sizeof(tested_f), "%s/install/tmp/%s.tested",
              SILVER_ROOT, name);

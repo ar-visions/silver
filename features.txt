@@ -106,7 +106,7 @@ FOUNDRY PROJECTS
 - ai: a neural-network library with tensors, a broad op set, and a keras-style model API for building and running networks.
 - neural: training infrastructure — Loss (MSE, cross-entropy), Optimizer (Adam), and a NeuralTrainer loop.
 - gltf: a full glTF model loader (accessors, buffers, materials, animation, skins, PBR metallic-roughness).
-- asnes: an educational SNES emulator (CPU, SPC/DSP audio) built on Au schema.
+- Emulation includes asnes, a SNES emulator built on Au schema.
 - spectra: a real-time audio FFT spectrum analyzer over ALSA capture.
 - random: a xoshiro256++ PRNG (256-bit state, sub-nanosecond, full statistical quality).
 - img: image and font handling (Image, Font) backed by OpenCV, OpenEXR, and libpng, with filter/cap/join/pixel enums.

@@ -14,17 +14,9 @@ import trinity
 import img
 import <zlib.h>
 import <vulkan/vulkan.h>
+    -lvulkan
 import <ai.h>
 import grad
-import Find
-import Hyper
-import HyperData
-import HyperPaint
-import HyperGaze
-import HyperTrain
-import HyperHands
-import HyperGazeFit
-    -lvulkan
 
 intern func fnv1a_hash [ @u8, size_t, u64 ] -> u64
 

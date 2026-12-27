@@ -272,7 +272,8 @@ func agent_state [] -> string
 # such module)
 func agent_make [ nm: string ] -> AgentRun
     lib : path.path_install[]
-    ln : string 'silver-{nm}'
+    ln : string [ agent_catalog[][ nm ] ]
+    if [ !ln ] return null
     so : path '{lib}/build/{path.path_library[ ln.chars ]}'
     agi : path '{lib}/export/{ln}.agi'
     if [ !so.exists[] || !agi.exists[] ] return null
@@ -303,22 +304,40 @@ func agent_make [ nm: string ] -> AgentRun
 # the agent shells installed: each module whose export says agent
 # and whose library is built (the user installs it from the apps
 # view), by module name
-func agent_installed [] -> vec string
-    out : vec string []
+func agent_catalog [] -> map string [ string ]
+    out : map string [ string ] []
     lib : path.path_install[]
     ex : path '{lib}/export'
     if [ !ex.exists[] ] return out
     for [ f: path ] in ex.ls[ null, false ]
         if [ f.ext[] != 'agi' ] continue
         st : f.stem[]
-        if [ !st.starts_with[ 'silver-' ] ] continue
-        nm : st.mid[ 7, st.count - 7 ]
+        if [ st.ends_with[ '.props' ] ] continue
         tx : string [ f.load[ typeid[ string ], null ] ]
         if [ !tx || (!tx.starts_with[ 'agent:' ]
                      && tx.index_of[ '\nagent:' ] < 0) ]
             continue
         so : path '{lib}/build/{path.path_library[ st.chars ]}'
-        if [ so.exists[] ] out.push[ nm ]
+        if [ !so.exists[] ] continue
+        nm : st
+        record : path '{lib}/build/{st}.source'
+        if [ record.exists[] ]
+            list : string record.load[ typeid[ string ], null ]
+            if [ list && list.count > 0 ]
+                paths : list.split[ '\n' ]
+                src : path [ paths[ 0 ] ]
+                nm = src.stem[]
+                if [ !src.exists[] && out.contains[ nm ] ] continue
+        el [ st.starts_with[ 'silver-' ] ]
+            nm = st.mid[ 7, st.count - 7 ]
+        out[ nm ] = st
+    return out
+
+
+func agent_installed [] -> vec string
+    out : vec string []
+    for [ tag: string, name: string ] in agent_catalog[]
+        out.push[ name ]
     return out
 
 func agent_executable [ run: AgentRun ] -> string

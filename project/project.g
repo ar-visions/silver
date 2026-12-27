@@ -1,2 +1,0 @@
-type:       shared
-modules:    Au

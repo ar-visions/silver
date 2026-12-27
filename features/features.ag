@@ -98,8 +98,6 @@ expect func t_resources [] -> bool
     return s == 'hello-from-resource'
 
 expect func t_config_import [] -> bool
-    # greeting was set at the import; scale kept its own default
-    # every line in the import body is a config input
     return cfg_greeting[] == 'set-by-features' && cfg_scale[] == 7
 
 expect func t_url_import [] -> bool
