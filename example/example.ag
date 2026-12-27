@@ -1,5 +1,0 @@
-import trinity
-
-element Example : trinity
-	public i: int
-

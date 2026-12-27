@@ -193,6 +193,22 @@ static string module_identity(aether a) {
     return string(a->autype->ident);
 }
 
+static cstr internal_symbol(aether a, symbol name) {
+    string prefix = symbol_name((Au)a->share_name);
+    string qualified = f(string, "%o__%s", prefix, name);
+    return cstr_copy(qualified->chars);
+}
+
+static symbol storage_id(aether a, Au_t member, symbol name) {
+    if (member->is_c || member->is_system) return llvm_id(a, name);
+    Au_t owner = member->module;
+    if (!owner && member->context) owner = member->context->module;
+    if (a->internal_module && !a->is_Au_import && owner == a->autype &&
+            (!member->alt || !strcmp(member->alt, name)))
+        member->alt = internal_symbol(a, name);
+    return llvm_id(a, member->alt ? member->alt : name);
+}
+
 static string module_initializer_symbol(string identity) {
     return f(string, "%o_initializer", symbol_name((Au)identity));
 }
@@ -8591,6 +8607,10 @@ static void emit_library_late(aether a, Au_t module_base) {
 
 static void build_entrypoint(aether a, efunc module_init_fn) {
     emit_guard;
+    if (a->internal_module) {
+        a->is_library = true;
+        return;
+    }
     Au_t module_base = a->autype;
 
     // check for live_app subclass — builds as .so with exported frame/destroy
@@ -8857,7 +8877,7 @@ static void build_entrypoint(aether a, efunc module_init_fn) {
                                 mem->is_persist || !mem->type || !mem->type->is_class || mem->type->is_struct)
                                 continue;
                             string c_name = f(string, "%s_%s", t->ident, mem->ident);
-                            cstr   c_id   = (cstr)llvm_id(a, c_name->chars);
+                            symbol c_id = storage_id(a, mem, c_name->chars);
                             LLVMValueRef g = LLVMGetNamedGlobal(a->module_ref, c_id);
                             // a core emitted it: reach it as an external of the same name
                             if (!g) g = LLVMAddGlobal(a->module_ref, ptr_ty, c_id);
@@ -9737,7 +9757,7 @@ none etype_implement(etype t, bool w) { sequencer
             bool set_init = !a->is_Au_import && !au->is_imported &&
                 !(au->is_c && au->is_static);
             // set up twice (an enum-typed global): one llvm global
-            ll_global(a, n, mdl, llvm_id(a, (symbol)au->ident),
+            ll_global(a, n, mdl, storage_id(a, au, au->ident),
                 is_external, true, set_init);
             n->loaded = false;
             if (!is_external)
@@ -9762,7 +9782,7 @@ none etype_implement(etype t, bool w) { sequencer
                 evar static_node = instanceof(t, evar);
                 verify(static_node, "expected evar");
                 string c_name = f(string, "%s_%s", au->context->ident, au->ident);
-                cstr  c_id    = (cstr)llvm_id(a, c_name->chars);
+                symbol c_id = storage_id(a, au, c_name->chars);
                 ll_global(a, (enode)static_node, mdl, c_id,
                     a->is_Au_import, true, !a->is_Au_import);
                 static_node->loaded = false;
@@ -9955,7 +9975,7 @@ none etype_implement(etype t, bool w) { sequencer
                         // the other.
                         // named by the declaring class: one global per static
                         string c_name = f(string, "%s_%s", tt->autype->ident, m->ident);
-                        cstr   c_id   = (cstr)llvm_id(a, c_name->chars);
+                        symbol c_id = storage_id(a, m, c_name->chars);
                         evar static_node = u(evar, m) ?
                             u(evar, m) : evar(mod, a, autype, m, loaded, false);
                         ll_global(a, (enode)static_node, u(etype, m->src), c_id,
@@ -10240,6 +10260,12 @@ none etype_implement(etype t, bool w) { sequencer
                 !rt9->autype->is_pointer) {
             etype_implement(rt9, false);
             ll_fn_retype(a, t, rt9);
+        }
+        if (a->internal_module && !a->is_Au_import && fn->has_code
+                && au->module == a->autype && !au->is_c
+                && !(au->traits & AU_TRAIT_MODINIT)) {
+            au->alt = internal_symbol(a, n);
+            n = au->alt;
         }
         ll_func(a, (enode)fn, t, n);
 
@@ -11912,6 +11938,13 @@ void aether_import_Au(aether a, string ident, Au lib) {
 
 }
 
+AU_EXPORT void aether_import_internal(aether a, string name, Au_t child) {
+    if (!a->import_inits) a->import_inits = array(16);
+    if (index_of(a->import_inits, (Au)name) >= 0) return;
+    push(a->import_inits, (Au)hold(name));
+    aether_import_Au(a, name, (Au)child);
+}
+
 AU_EXPORT void aether_llflag(aether a, symbol flag, i32 ival) {
     emit_guard;
     LLVMMetadataRef v = LLVMValueAsMetadata(
@@ -11964,6 +11997,22 @@ AU_EXPORT bool aether_emit(aether a, ARef ref_ll, ARef ref_bc) {
     // but only the core that builds the body fills it in.
     for (int ci = 0; ci < ll_n(a); ci++)
         strip_unbuilt_functions(ll_mod(a, ci));
+
+    if (a->internal_module && !target_is_pe(a)) {
+        for (int i = 0; i < ll_n(a); i++) {
+            LLVMModuleRef m = ll_mod(a, i);
+            for (LLVMValueRef fn = LLVMGetFirstFunction(m); fn;
+                    fn = LLVMGetNextFunction(fn))
+                if (!LLVMIsDeclaration(fn) &&
+                        LLVMGetLinkage(fn) == LLVMExternalLinkage)
+                    LLVMSetVisibility(fn, LLVMHiddenVisibility);
+            for (LLVMValueRef g = LLVMGetFirstGlobal(m); g;
+                    g = LLVMGetNextGlobal(g))
+                if (!LLVMIsDeclaration(g) &&
+                        LLVMGetLinkage(g) == LLVMExternalLinkage)
+                    LLVMSetVisibility(g, LLVMHiddenVisibility);
+        }
+    }
 
     // finalize DWARF debug info before emitting
     if (a->debug)
@@ -12400,6 +12449,8 @@ AU_EXPORT void aether_reinit_startup(aether a) {
     au_space_begin((void*)a);
 
     a->iteration++;
+    a->import_inits   = null;
+    a->import_objects = null;
     a->fn_init        = null;
     a->stack          = array(16);
     a->import_c       = false;

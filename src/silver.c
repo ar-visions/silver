@@ -36,6 +36,7 @@ bool is_explicit_ref(enode);
 enode enode_ref(aether, enode, etype);
 void aether_ensure_terminator(aether, enode);
 void aether_init_listen(aether);
+void aether_import_internal(aether, string, Au_t);
 void aether_emit_listen_entry(aether, const char*);
 void aether_emit_listen_line(aether, const char*);
 bool aether_has_listen(aether);
@@ -44,6 +45,7 @@ void aether_listen_gate_create(aether);
 void aether_listen_gate_store(aether, enode);
 etype evar_type(evar a);
 enode parse_import(silver a);
+static enode parse_import_target(silver a, path *entry);
 static void uninstall_products(silver a);
 static symbol platform_triple(silver a);
 static bool   platform_is_windows(silver a);
@@ -163,7 +165,32 @@ static string silver_ext_tag(silver a) {
     return ext_tag;
 }
 
+static bool module_folder(path dir) {
+    return file_exists("%o/%o.ag", dir, path_filename(dir));
+}
+
+static silver link_owner(silver a) {
+    return a->internal_owner ? a->internal_owner : a;
+}
+
+static bool internal_source(silver a, path file) {
+    path root = link_owner(a)->module_path;
+    path dir = parent_dir(file);
+    string prefix = f(string, "%o/", root);
+    return dir && starts_with((string)dir, prefix->chars)
+        && module_folder(dir);
+}
+
+static string internal_name(silver owner, path dir) {
+    string key = string(dir->chars + len(owner->module_path) + 1);
+    for (int i = 0; i < len(key); i++)
+        if (key->chars[i] == '/') key->chars[i] = '.';
+    return f(string, "%o__%o", owner->share_name, key);
+}
+
 static string silver_install_name(silver a) {
+    if (a->internal_owner)
+        return internal_name(a->internal_owner, a->module_path);
     if (!a->git_owner) return a->name;
     string prefix = is_silver_repo(a)
         ? string("silver") : a->git_owner;
@@ -178,7 +205,15 @@ static string silver_symbol_prefix(silver a) {
     return symbol_name((Au)identity);
 }
 
-static void collect_resource_dirs(silver a, path source) {
+static silver resource_owner(silver a) {
+    if (a->internal_owner) return a;
+    while (a->is_external &&
+            compare(((silver)a->is_external)->install, a->install) == 0)
+        a = (silver)a->is_external;
+    return a;
+}
+
+static void collect_resource_dirs(array resources, path source) {
     DIR *dir = opendir(source->chars);
     if (!dir) return;
     struct dirent *entry;
@@ -186,20 +221,19 @@ static void collect_resource_dirs(silver a, path source) {
         if (entry->d_name[0] == '.') continue;
         if (entry->d_type != DT_DIR) continue;
         path res = form(path, "%o/%s", source, entry->d_name);
-        if (index_of(a->resources, (Au)res) < 0)
-            push(a->resources, (Au)hold(res));
+        if (module_folder(res)) continue;
+        if (!strcmp(entry->d_name, "gen")) {
+            collect_resource_dirs(resources, res);
+            continue;
+        }
+        if (index_of(resources, (Au)res) < 0)
+            push(resources, (Au)hold(res));
     }
     closedir(dir);
 }
 
-// share/<name>/<dir> symlinks for every resource folder. must run on the
-// CACHED path too: a module last built as someone else's dependency deployed
-// its dirs under THAT root's share, so its own bundle can be missing while
-// its product is current — the app then starts with no fonts/models at all
-// a resource deleted or renamed in the module leaves its link behind in
-// the share: drop every link whose source is gone. links only: the share
-// also holds real files the exports bake, and those stay
-static void prune_dangling(path dir) {
+// Keep baked files when a resource becomes a module.
+static void prune_links(path dir, path source, path former) {
     DIR *d = opendir(dir->chars);
     if (!d) return;
     struct dirent *e;
@@ -208,24 +242,35 @@ static void prune_dangling(path dir) {
         path p = form(path, "%o/%s", dir, e->d_name);
         struct stat ls, ts;
         if (lstat(p->chars, &ls) != 0) continue;
+        path origin = former;
+        if (source && (S_ISLNK(ls.st_mode) || S_ISDIR(ls.st_mode))) {
+            path child = f(path, "%o/%s", source, e->d_name);
+            if (module_folder(child)) origin = child;
+        }
         if (S_ISLNK(ls.st_mode)) {
-            if (stat(p->chars, &ts) != 0) unlink(p->chars);
-        } else if (S_ISDIR(ls.st_mode))
-            prune_dangling(p);
+            bool stale = stat(p->chars, &ts) != 0;
+            if (!stale && origin) {
+                char target[4096];
+                ssize_t n = readlink(p->chars, target, sizeof(target));
+                size_t size = strlen(origin->chars);
+                stale = n >= (ssize_t)size &&
+                    !memcmp(target, origin->chars, size) &&
+                    (n == (ssize_t)size || target[size] == '/');
+            }
+            if (stale) unlink(p->chars);
+        } else if (S_ISDIR(ls.st_mode)) {
+            prune_links(p, null, origin);
+        }
     }
     closedir(d);
 }
 
-static void deploy_module_resources(silver a) {
-    path share = f(path, "%o/share/%o", a->install,
-        silver_install_name(a));
+static void link_resource_dirs(path share, path source, array resources) {
     make_dir(share);
-    if (!len(a->resources)) return;
-    // imports first, the module's own last: its file wins a shared name
+    // The module's own files win over imported resources.
     for (int own = 0; own < 2; own++)
-    each(a->resources, path, res) {
-        bool mine = a->module_path &&
-            starts_with(res, a->module_path->chars);
+    each(resources, path, res) {
+        bool mine = source && starts_with(res, source->chars);
         if (mine != (own == 1)) continue;
         path dst = f(path, "%o/%o", share, stem(res));
         // a stale directory symlink must go before the real dir is made
@@ -235,7 +280,12 @@ static void deploy_module_resources(silver a) {
         make_dir(dst);
         symlink_resources(res, dst);
     }
-    prune_dangling(share);
+    prune_links(share, source, null);
+}
+
+static void deploy_module_resources(silver a) {
+    path share = f(path, "%o/share/%o", a->install, silver_install_name(a));
+    link_resource_dirs(share, a->module_path, a->resources);
 }
 
 // a module has one product per platform: the host copy a cross build
@@ -291,7 +341,7 @@ AU_EXPORT void   au_codegen_active_set(aether);
 // transient hand-off for `import M with ext…`: parse_import sets this to the ext path
 // list right before constructing the external silver(), and silver_init reads it at the
 // top into a->extensions (the prop-pair ctor is already at its 22-arg max).
-static array g_import_with = null;
+static _Thread_local array g_import_with = null;
 // thread-local: imports build in parallel, and the child is constructed on
 // the thread that sets this — a process-global would cross between them
 static _Thread_local bool g_host_build = false;
@@ -1640,7 +1690,8 @@ void silver_parse(silver a) {
             bool  is_bin = false;
             path  m = module_exists(a, a(string(nm->chars)), true, &is_bin);
             if (m && !is_bin && eq(ext(m), "ag") &&
-                compare(parent_dir(m), absolute(a->module)) != 0) {
+                compare(parent_dir(m), absolute(a->module)) != 0 &&
+                !internal_source(a, m)) {
                 silver og = a; while (og->is_external) og = og->is_external;
                 bg_build_start(a, og, m, a->defs);
             }
@@ -3495,7 +3546,7 @@ static void silver_run_tests(silver a) {
 // the ABI of what silver emits: bump it when object layouts, method
 // slots, calls or the runtime calls change. a fix that leaves the
 // emitted code as it was keeps it, and nothing rebuilds for it
-#define SILVER_ABI 8
+#define SILVER_ABI 9
 
 // the stamp a product is built under: the number above, and a hash
 // of Au's own headers (its object layout), so that never goes unseen
@@ -3614,11 +3665,51 @@ static path deps_path(path product) {
     return f(path, "%o.deps", product);
 }
 
+// Record nearer locations that would change an import.
+static void record_lookup(FILE *fp, silver a) {
+    path root = link_owner(a)->module_path;
+    each(a->imports, import, im) {
+        path src = im->module_source;
+        if (!src || !is_ag(src->chars)) continue;
+        string name = stem(src);
+        for (path dir = a->module_path; dir; dir = parent_dir(dir)) {
+            path file = f(path, "%o/%o/%o.ag", dir, name, name);
+            if (!compare(file, src)) break;
+            fprintf(fp, "L %s\n", file->chars);
+            if (!compare(dir, root)) break;
+        }
+    }
+}
+
+static path new_internal_module(silver a) {
+    path dp = deps_path(a->product_link);
+    FILE *fp = fopen(dp->chars, "r");
+    if (!fp) return null;
+    char buf[4096];
+    path found = null;
+    while (fgets(buf, sizeof(buf), fp) && buf[0] == 'L') {
+        buf[strcspn(buf, "\n")] = 0;
+        if (file_exists("%s", buf + 2)) {
+            found = path(buf + 2);
+            break;
+        }
+    }
+    fclose(fp);
+    return found;
+}
+
 static void deps_write(silver a) {
     path dp = deps_path(a->product_link);
-    if (a->deps_partial || !a->tree) { unlink(dp->chars); return; }
     FILE* fp = fopen(dp->chars, "w");
     if (!fp) return;
+    record_lookup(fp, a);
+    pairs(a->internal_modules, child)
+        record_lookup(fp, (silver)child->value);
+    if (a->deps_partial || !a->tree) {
+        fputs("P\n", fp);
+        fclose(fp);
+        return;
+    }
     pairs(a->tree, i) {
         map sub = instanceof(i->value, map);
         if (!sub || !len(sub)) continue;
@@ -3658,6 +3749,7 @@ static bool deps_shapes_hold(silver a, silver og, u64 product_m) {
             mod = null;
         }
         if (!more) break;
+        if (buf[0] == 'P') { ok = false; break; }
         if (buf[0] == 'M') {
             char mf[4000];
             unsigned long long w = 0;
@@ -3681,6 +3773,7 @@ static bool deps_shapes_hold(silver a, silver og, u64 product_m) {
     if (!ok) return false;
     // body edits only: those imports are built now, ours stands
     each(stale, string, sm) {
+        if (internal_source(a, path(sm->chars))) return false;
         if (a->base_install) aether_overlay(a->install, a->base_install);
         silver(module, path(sm->chars), breakpoint, a->breakpoint,
             verbose, a->verbose, is_external, og, is_child, a,
@@ -3963,8 +4056,11 @@ AU_EXPORT void silver_init(silver a) {
         : f(path, "%o/build", a->install);
     make_dir(a->build_dir);
 
-    // silver User:Project[:Module]/Commit — run that import alone, then
-    // quit (colon at index 1 is a windows drive, not a spec)
+    cstr src = getenv("SRC");
+    a->src_loc = absolute(path(src ? src : "."));
+    verify(dir_exists("%o", a->src_loc), "SRC path does not exist");
+
+    // A drive letter is not a repository selector.
     if (!a->is_external && a->module) {
         cstr ms  = ((path)a->module)->chars;
         cstr col = strchr(ms, ':');
@@ -4004,21 +4100,29 @@ AU_EXPORT void silver_init(silver a) {
             }
             a->tokens = hold(tokens(target, (Au)a, parser, parse_tokens,
                 input, (Au)import_text));
-            parse_import(a);
-            deploy_module_resources(a);
-            if (!a->url_product) {
-                // local-namespace and cached runs land here
-                path p1 = f(path, "%o/build/%o", a->install, a->name);
-                if (file_exists("%o", p1)) a->url_product = hold(p1);
+            path entry = null;
+            parse_import_target(a, a->build ? &entry : null);
+            if (entry) {
+                a->module = entry;
+                drop(a->module_file);
+                a->module_file = null;
+                drop(a->tokens);
+                a->tokens = null;
+            } else {
+                deploy_module_resources(a);
+                if (!a->url_product) {
+                    path p = f(path, "%o/build/%o", a->install, a->name);
+                    if (exists(p)) a->url_product = hold(p);
+                }
+                if (!a->build && a->url_product && exists(a->url_product)) {
+                    print("[silver] running %o", a->url_product);
+                    fflush(stdout);
+                    char* args[] = { (cstr)a->url_product->chars, NULL };
+                    silver_build_end(0);
+                    execvp(args[0], args);
+                }
+                return;
             }
-            if (a->url_product && file_exists("%o", a->url_product)) {
-                print("[silver] running %o", a->url_product);
-                fflush(stdout);
-                char* argv2[2] = { (cstr)a->url_product->chars, NULL };
-                silver_build_end(0);
-                execvp(argv2[0], argv2);
-            }
-            return;
         }
     }
 
@@ -4097,7 +4201,19 @@ AU_EXPORT void silver_init(silver a) {
         }
     }
 
-    if ((a->project_path = local_project(a->module_path))) {
+    if (a->is_child && internal_source(a->is_child, a->module_file)) {
+        silver owner = link_owner(a->is_child);
+        a->internal_owner = owner;
+        ((aether)a)->internal_module = true;
+        a->project_path = hold(owner->project_path);
+        a->git_owner = hold(owner->git_owner);
+        a->git_project = hold(owner->git_project);
+        a->git_service = hold(owner->git_service);
+        cstr rel = a->module_path->chars + len(owner->module_path);
+        a->build_dir = f(path, "%o/.internal/%o%s%s", a->build_dir,
+            owner->share_name, silver_build_tag(a), rel);
+        make_dir(a->build_dir);
+    } else if ((a->project_path = local_project(a->module_path))) {
         if (eq(a->project_path, SILVER)) {
             a->git_owner = hold(string("ar-visions"));
             a->git_project = hold(string("silver"));
@@ -4145,28 +4261,8 @@ AU_EXPORT void silver_init(silver a) {
     // discover resource folders within module directory and register on the
     // nearest install owner: an overlay build keeps its own share bundle
     {
-        silver og = a;
-        while (og->is_external &&
-               compare(((silver)og->is_external)->install, og->install) == 0)
-            og = (silver)og->is_external;
-        DIR *dir = opendir(a->module_path->chars);
-        if (dir) {
-            struct dirent *entry;
-            while ((entry = readdir(dir)) != NULL) {
-                if (entry->d_name[0] == '.') continue;
-                if (entry->d_type != DT_DIR) continue;
-                path res = form(path, "%o/%s", a->module_path,
-                    entry->d_name);
-                // gen/ holds generated bodies; its folders are resources
-                if (strcmp(entry->d_name, "gen") == 0) {
-                    collect_resource_dirs(og, res);
-                    continue;
-                }
-                if (index_of(og->resources, (Au)res) < 0)
-                    push(og->resources, (Au)hold(res));
-            }
-            closedir(dir);
-        }
+        silver og = resource_owner(a);
+        collect_resource_dirs(og->resources, a->module_path);
         // bundle exists before imports parse: their > commands write into it
         deploy_module_resources(og);
     }
@@ -4252,7 +4348,8 @@ AU_EXPORT void silver_init(silver a) {
         a->module_file);
     push(a->include_paths, (Au)a->module); // add include folder just for our module (this was in aether's init, interfering with our filter logic)
 
-    bool product_exists = file_exists("%o", a->product_link);
+    bool product_exists = !a->internal_owner &&
+        file_exists("%o", a->product_link);
     u64  product_m      = product_exists ? modified_time(a->product_link) : 0;
 
     // a product built under another ABI (silver_abi) is stale; a
@@ -4310,7 +4407,9 @@ AU_EXPORT void silver_init(silver a) {
 
     // the reason so far: the product itself, or a source past it
     if (update_product) {
-        if (!product_exists)
+        if (a->internal_owner)
+            why = f(string, "linked into %o", a->internal_owner->name);
+        else if (!product_exists)
             why = f(string, "no product at %o", a->product_link);
         else if (!abi_ok)
             why = string("the product was built against another compiler (abi)");
@@ -4324,6 +4423,13 @@ AU_EXPORT void silver_init(silver a) {
                 rec_newer);
         else
             why = string("its sources changed");
+    }
+    if (!update_product) {
+        path added = new_internal_module(a);
+        if (added) {
+            update_product = true;
+            why = f(string, "new internal module %o", added);
+        }
     }
     // an uninstall walks the imports for their ledgers: that is a parse
     if (a->clean || a->uninstall) {
@@ -4375,24 +4481,29 @@ AU_EXPORT void silver_init(silver a) {
     // second instance that proceeds on the same module either races into the
     // same output file or hands out a path whose file is mid-relink — which
     // reached dlopen as ENOENT ("cannot open shared object file")
-    if (!silver_compiled) silver_compiled = hold(hold(map(hsize, 16)));
-    pthread_mutex_lock(&compiled_lock);
-    for (;;) {
-        Au done = get(silver_compiled, (Au)compiled_key(a));
-        if (done && instanceof(done, path)) {
-            a->product = hold((path)done);
-            pthread_mutex_unlock(&compiled_lock);
-            // built earlier this run: its importer still needs its tree
-            silver_tree_from_source(a);
-            return;
+    if (!a->internal_owner) {
+        if (!silver_compiled) silver_compiled = hold(hold(map(hsize, 16)));
+        pthread_mutex_lock(&compiled_lock);
+        for (;;) {
+            Au done = get(silver_compiled, (Au)compiled_key(a));
+            if (done && instanceof(done, path)) {
+                a->product = hold((path)done);
+                pthread_mutex_unlock(&compiled_lock);
+                // The importer needs the earlier build's sources.
+                silver_tree_from_source(a);
+                return;
+            }
+            building* owner = building_find(compiled_key(a)->chars);
+            if (!owner) {
+                building_add(compiled_key(a)->chars);
+                break;
+            }
+            // A recursive import cannot wait for itself.
+            if (pthread_equal(owner->owner, pthread_self())) break;
+            pthread_cond_wait(&compiled_cond, &compiled_lock);
         }
-        building* owner = building_find(compiled_key(a)->chars);
-        if (!owner) { building_add(compiled_key(a)->chars); break; }   // we own this build
-        // same thread re-entering (recursive import) must not wait on itself
-        if (pthread_equal(owner->owner, pthread_self())) break;
-        pthread_cond_wait(&compiled_cond, &compiled_lock);
+        pthread_mutex_unlock(&compiled_lock);
     }
-    pthread_mutex_unlock(&compiled_lock);
 
     // the root build says who asked for it and what it is named
     if (!a->is_external) {
@@ -4455,7 +4566,6 @@ AU_EXPORT void silver_init(silver a) {
 
     verify(exists(a->module), "source (%o) does not exist", a->module);
 
-    cstr _SRC    = getenv("SRC");
     cstr _DBG    = getenv("DBG");
     //cstr _IMPORT = getenv("IMPORT");
     //if (!_IMPORT) _IMPORT = cstr_copy(path_cwd()->chars);
@@ -4470,8 +4580,6 @@ AU_EXPORT void silver_init(silver a) {
     a->prepare_record  = (callback)prepare_record_cb;
     void silver_emit_overrides_cb(silver, enode);
     a->emit_overrides  = (callback_extra)silver_emit_overrides_cb;
-    a->src_loc      = absolute(path(_SRC ? _SRC : "."));
-    verify(dir_exists("%o", a->src_loc), "SRC path does not exist");
 
     path install    = (a->platform && len(a->platform) && cmp(a->platform, "native") != 0)
                     ? f(path, "%s/platform/%o", _SILVER, target_dir(a))
@@ -4498,6 +4606,8 @@ AU_EXPORT void silver_init(silver a) {
             drop(a->stack);
             a->stack = null;
             // clear(a->artifacts); [ its best to accumulate with dupe-checking -- otherwise design stage fail can result in less hooks on your workflow]
+            a->internal_modules = null;
+            a->tree = hold(map(hsize, 16));
             reinit_startup(a);
             a->processed_imports = false;
             a->imports = array();
@@ -4579,14 +4689,13 @@ AU_EXPORT void silver_init(silver a) {
             } else {
                 build_product(a);
 
-                // the export registry first: an export func may add to it
-                exporter(a);
-
-                silver_run_exports(a);
-
-                silver_run_tests(a);
-
-                silver_package(a);
+                if (!a->internal_owner) {
+                    // Export functions can add to the registry.
+                    exporter(a);
+                    silver_run_exports(a);
+                    silver_run_tests(a);
+                    silver_package(a);
+                }
             }
 
         }
@@ -4618,13 +4727,14 @@ AU_EXPORT void silver_init(silver a) {
                                         // they handle their own exceptions
 
     unload_libs(a);
-    module_erase(a->autype, null);
+    if (!a->internal_owner) module_erase(a->autype, null);
     au_space_end((void*)a);
 
     // a live app build+runs by default when invoked directly; --run passes extra
     // args to it. libraries and imported sub-modules never auto-run.
     // --export is a task: bake and stop, never launch
-    if (!a->export && !a->build_none) silver_live_run(a);
+    if (!a->internal_owner && !a->export && !a->build_none)
+        silver_live_run(a);
 }
 
 
@@ -10390,7 +10500,7 @@ static path import_build_dir(path install, string owner, string name,
     return build_f;
 }
 
-static none checkout(silver a, path uri, string commit, array prebuild, array postbuild, string conf, string env, string mod_sel, string import_name) {
+static none checkout(silver a, path uri, string commit, array prebuild, array postbuild, string conf, string env, string mod_sel, string import_name, path *entry) {
     // a dependency built for a device belongs to THAT platform: sharing the
     // native prefix would install a windows glfw over the linux one. the
     // SOURCE checkout stays shared — only build and install are per-platform
@@ -10535,7 +10645,10 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
         path self_dir = a->module ? absolute(a->module) : null;
         // a module is never its own dependency (qemu imports qemu)
         bool is_self  = self_dir && strcmp(absolute(src_path)->chars, self_dir->chars) == 0;
-        if (dir_exists("%o", src_path) && !is_self) {
+        bool peer = mod_sel
+            ? file_exists("%o/%o/%o.ag", src_path, mod_sel, mod_sel)
+            : dir_exists("%o", src_path);
+        if (peer && !is_self) {
             checkout_verify(a, label, "symlink", "symlink",
                 f(command, "ln -s %o %o", src_path, project_f));
             project_f = src_path;
@@ -10610,6 +10723,15 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
                 checkout_verify(a, label, "patch", "patch",
                     f(command, "git -C %o apply %o", project_f, diff_f));
         }
+    }
+
+    // A selected app owns its exports and its shared install.
+    if (entry && mod_sel) {
+        if (lock_fd >= 0) { flock(lock_fd, LOCK_UN); (close)(lock_fd); }
+        path file = f(path, "%o/%o/%o.ag", project_f, mod_sel, mod_sel);
+        validate(exists(file), "no Silver module at %o", file);
+        *entry = hold(file);
+        return;
     }
 
     // module-path overlay: <name>/ copies over, <name>.deleted goes.
@@ -11156,6 +11278,20 @@ static void silver_tree_from_source(silver a) {
         if (!*buf) continue;
         path p = path(buf);
         if (!get(a->tree, (Au)p)) set(a->tree, (Au)p, (Au)map(hsize, 8));
+        if (!is_ag(buf)) continue;
+        path dir = parent_dir(p);
+        if (compare(stem(p), path_filename(dir)) != 0) continue;
+        if (!internal_source(a, p)) {
+            // A cached import skips its own imports' builds.
+            if (compare(dir, a->module_path) != 0 &&
+                    !module_folder(parent_dir(dir)))
+                collect_resource_dirs(resource_owner(a)->resources, dir);
+            continue;
+        }
+        array resources = array(4);
+        collect_resource_dirs(resources, dir);
+        path share = f(path, "%o/share/%o", a->install, internal_name(a, dir));
+        link_resource_dirs(share, dir, resources);
     }
     fclose(sf);
 }
@@ -11254,6 +11390,38 @@ static void link_import_lib(silver a) {
 #endif
 }
 
+static bool has_cpp_sources(silver a) {
+    if (a->import_objects && len(a->import_objects)) return true;
+    each(a->implements, path, src)
+        if (is_cpp_source_ext(a, ext(src))) return true;
+    pairs(a->internal_modules, child)
+        if (has_cpp_sources((silver)child->value)) return true;
+    return false;
+}
+
+static void append_objects(silver a, string inputs) {
+    each(a->import_objects, path, cpp)
+        concat(inputs, f(string, " %o", cpp));
+    pairs(a->internal_modules, child) {
+        silver mod = (silver)child->value;
+        concat(inputs, f(string, " %o", mod->internal_inputs));
+    }
+}
+
+static void internal_objects(silver a, path obj, string cores,
+        string native) {
+    a->internal_inputs = hold(f(string, "%o%o %o", obj, cores, native));
+    a->product = hold(obj);
+    set(a->tree, (Au)a->module_file, (Au)map(hsize, 8));
+    each(a->implements, path, p)
+        set(a->tree, (Au)p, (Au)map(hsize, 8));
+    each(a->artifacts, path, p) {
+        if (!get(a->tree, (Au)p) && is_ag(p->chars))
+            set(a->tree, (Au)p, (Au)map(hsize, 8));
+    }
+    deploy_module_resources(a);
+}
+
 none silver_build_product(silver a) {
     path ll = null, bc = null;
     bool emit_ok = emit(a, (ARef)&ll, (ARef)&bc);
@@ -11292,7 +11460,7 @@ none silver_build_product(silver a) {
     
     if (a->product) drop(a->product);
 
-    a->product = hold(product);
+    if (!a->internal_owner) a->product = hold(product);
     // a live app is a library with a host: it ships
     verify(!(a->release && a->is_library && !((aether)a)->is_live && !a->is_external),
         "--release is for apps: %o is a library", a->name);
@@ -11300,6 +11468,11 @@ none silver_build_product(silver a) {
 
     string cflags  = a->asan ? string("-fsanitize=address -shared-libasan") : string("");
     string ccflags = string(cflags->chars);
+    if (a->internal_owner && len(a->implements)) {
+        path inc = f(path, "%o/include", a->build_dir);
+        make_dir(inc);
+        concat(ccflags, f(string, " -I%o/%o -I%o", inc, a->name, inc));
+    }
     if (a->include_paths) {
         each(a->include_paths, string, inc) {
             if (len(ccflags)) append(ccflags, " ");
@@ -11308,6 +11481,8 @@ none silver_build_product(silver a) {
             concat(ccflags, inc);
         }
     }
+    if (a->internal_owner && !platform_is_windows(a))
+        append(ccflags, " -fvisibility=hidden");
     // consumer defines apply to native compiles, same as header parse
     each(a->imports, import, im) {
         for (item it = im->define_map ? im->define_map->first : null; it; it = it->next) {
@@ -11444,6 +11619,12 @@ none silver_build_product(silver a) {
             concat(objs, i_name);
         }
 
+        append_objects(a, objs);
+        if (a->internal_owner) {
+            internal_objects(a, x_obj, x_core, objs);
+            return;
+        }
+
         // windows resolves every symbol at link time, so the runtime must
         // exist for this device before the module can link against it
         // import libraries are named outright; no -L search has to find them
@@ -11472,11 +11653,7 @@ none silver_build_product(silver a) {
         }
 
         // use clang++ when C++ objects are present
-        bool has_cpp_d = false;
-        each(a->implements, path, impl) {
-            string ext_d = ext(impl);
-            if (is_cpp_source_ext(a, ext_d)) { has_cpp_d = true; break; }
-        }
+        bool has_cpp_d = has_cpp_sources(a);
         cstr linker_d  = has_cpp_d ? "clang++" : "clang";
         // a glibc sysroot brings libstdc++, as its cmake imports use
         string cpp_libs_d = string(has_cpp_d && !linux_x ? "-stdlib=libc++" : "");
@@ -11557,20 +11734,13 @@ none silver_build_product(silver a) {
 
     // build compile-only flags
     string objs = compile_implements(a, a->implements, ccflags);
+    append_objects(a, objs);
+    if (a->internal_owner) {
+        internal_objects(a, obj_path, core_objs, objs);
+        return;
+    }
 
-    // link - include the implementation objects; use clang++ when C++ objects are present
-    bool has_cpp = false;
-    each(a->implements, path, impl) {
-        string ext = ext(impl);
-        if (is_cpp_source_ext(a, ext)) { has_cpp = true; break; }
-    }
-    if (a->import_objects && len(a->import_objects)) {
-        has_cpp = true;
-        each(a->import_objects, path, io) {
-            if (len(objs)) append(objs, " ");
-            concat(objs, f(string, "%o", io));
-        }
-    }
+    bool has_cpp = has_cpp_sources(a);
     cstr linker   = has_cpp ? "clang++" : "clang";
 #ifdef __APPLE__
     cstr cpp_pre   = has_cpp ? "-nostdlib++ -L/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib -lc++ -lc++abi" : "";
@@ -11815,21 +11985,56 @@ string expect_alpha(silver a) {
     return string(t->chars);
 }
 
-// when we load silver files, we should look for and bind corresponding .c files that have implementation
-// this is useful for implementing in C or other languages
+// A linked peer can point back into the caller's checkout.
+static path linked_import(silver a, path file) {
+    if (!a->project_path || !a->is_child || !path_is_symlink(file))
+        return null;
+    char target[4096];
+    ssize_t n = readlink(file->chars, target, sizeof(target));
+    if (n <= 0 || n == sizeof(target) || target[0] == '/') return null;
+    target[n] = 0;
+    path dst = path_normalize(f(path, "%o/%s", parent_dir(file), target));
+    path base = parent_dir(a->project_path);
+    for (silver owner = a->is_child; owner; owner = owner->is_child) {
+        path dir = owner->project_path;
+        if (!dir) continue;
+        string prefix = f(string, "%o/%o/", base, path_filename(dir));
+        if (!starts_with((string)dst, prefix->chars)) continue;
+        path src = f(path, "%o/%s", dir, dst->chars + len(prefix));
+        if (file_exists("%o", src)) return absolute(src);
+    }
+    return null;
+}
+
 path module_exists(silver a, array idents, bool binary_finary, bool* is_bin) {
     verify(len(idents), "invalid module 'path");
 
     path to_path = cast(path, join(idents, "/"));
 
-    // part file: same module directory, e.g. orbiter/console.ag with 'part orbiter' at top
-    path pf = absolute(f(path, "%o/%o.ag", a->module, stem(to_path)));
-    if (file_exists("%o", pf)) {
+    path root = link_owner(a)->module_path;
+    if (len(idents) == 1) {
+        path dir = a->module_path;
+        for (;;) {
+            path child = f(path, "%o/%o", dir, to_path);
+            if (module_folder(child)) {
+                *is_bin = false;
+                return f(path, "%o/%o.ag", child, to_path);
+            }
+            if (compare(dir, root) == 0) break;
+            dir = parent_dir(dir);
+        }
+    }
+
+    // Same-folder files extend the current module.
+    path local = f(path, "%o/%o.ag", a->module, stem(to_path));
+    path pf = file_exists("%o", local) ? absolute(local)
+                                      : linked_import(a, local);
+    if (pf) {
         *is_bin = false;
         return pf;
     }
 
-    path sf = absolute(f(path, "%o/../%o/%o.ag", a->module, stem(to_path), stem(to_path)));
+    path sf = absolute(f(path, "%o/../%o/%o.ag", root, stem(to_path), stem(to_path)));
     if (file_exists("%o", sf)) {
         *is_bin = false;
         return sf;
@@ -12906,7 +13111,68 @@ static silver bg_build_take(path module) {
     return r;
 }
 
+static void internal_interface(silver child) {
+    Au_t module = child->autype;
+    module->ident = cstr_copy(child->share_name->chars);
+    module->ident_hash = au_hash_ident(module->ident);
+    // The old index includes private compiler constants.
+    module->member_map = null;
+    i32 count = 0;
+    members(module, mem) {
+        if (mem->is_system || mem->is_schema || mem->is_c) continue;
+        if (mem->access_type == interface_intern) continue;
+        if (mem->member_type == AU_MEMBER_VAR && mem->is_const) continue;
+        module->members.origin[count++] = (Au)mem;
+    }
+    module->members.count = count;
+}
+
+static silver internal_import(silver a, path src, map defs,
+        array extensions) {
+    silver owner = link_owner(a);
+    if (!owner->internal_modules)
+        owner->internal_modules = hold(map(hsize, 8));
+    silver child = (silver)get(owner->internal_modules, (Au)src);
+    if (!child) {
+        for (silver p = a; p; p = p->is_child) {
+            verify(compare(p->module_path, parent_dir(src)) != 0,
+                "circular internal import of %o", src);
+            if (p == owner) break;
+        }
+        if (a->base_install) aether_overlay(a->install, a->base_install);
+        g_import_with = extensions;
+        child = silver(module, src, breakpoint, a->breakpoint,
+            verbose, a->verbose, is_external, owner, is_child, a,
+            release, a->release, clean, false, format, owner->format,
+            defs, defs, debug_type, a->debug_type,
+            debugmember, a->debugmember);
+        verify(child && !child->error && child->internal_owner == owner,
+            "could not compile internal module %o", src);
+        internal_interface(child);
+        set(owner->internal_modules, (Au)src, (Au)hold(child));
+        if (child->frameworks) {
+            if (!owner->frameworks) owner->frameworks = hold(map(16));
+            pairs(child->frameworks, fw)
+                set(owner->frameworks, fw->key, (Au)_bool(true));
+        }
+    }
+    set(a->tree, (Au)src, (Au)child->tree);
+    pairs(child->tree, file) {
+        path p = (path)file->key;
+        if (starts_with((string)p, child->module_path->chars)
+                && index_of(owner->artifacts, (Au)p) < 0)
+            push(owner->artifacts, (Au)hold(p));
+    }
+    pairs(child->libs, li)
+        set(a->libs, (Au)hold(li->key), (Au)_bool(true));
+    return child;
+}
+
 enode parse_import(silver a) {
+    return parse_import_target(a, null);
+}
+
+static enode parse_import_target(silver a, path *entry) {
     sequencer;
 
     validate(next_is(a, "import"), "expected import keyword");
@@ -12923,6 +13189,7 @@ enode parse_import(silver a) {
     token   commit       = null;
     string  uri          = null;
     string  module_lib   = null;
+    silver  embedded     = null;
     array   mpath        = null;
     string  single       = null;
     Au_t    mod          = null;
@@ -13240,7 +13507,7 @@ enode parse_import(silver a) {
                 silver og = a;
                 while (og->is_external) og = (silver)og->is_external;
                 path module_install = parent_dir(parent_dir(m));
-                collect_resource_dirs(og,
+                collect_resource_dirs(og->resources,
                     f(path, "%o/share/%o", module_install, share_name));
                 external_name = hold(share_name);
             }
@@ -13270,7 +13537,7 @@ enode parse_import(silver a) {
 
     // your own namespace IS this repository: owner:project naming the repo
     // we stand in resolves locally — no clone, no overlay, no extra syntax
-    if (user && project && cc && !module_source && !lib_path &&
+    if (!entry && user && project && cc && !module_source && !lib_path &&
         a->git_owner && a->git_project &&
         cmp(user, a->git_owner->chars) == 0 &&
         cmp(project, a->git_project->chars) == 0) {
@@ -13337,7 +13604,8 @@ enode parse_import(silver a) {
                  import_config(all_config),
                  import_env(all_config),
                  cc,
-                 import_address ? import_address : external_name);
+                 import_address ? import_address : external_name, entry);
+        if (entry && *entry) return null;
         // an uninstall walks the imports for their ledgers only
         if (a->uninstall) return e_noop(a, null);
         // the project's .pc names where its headers went (a subfolder)
@@ -13395,6 +13663,9 @@ enode parse_import(silver a) {
         } else {
             if (is_extension) {
                 parse_extension(a, module_source);
+            } else if (ag && internal_source(a, module_source)) {
+                embedded = internal_import(a, module_source, defs, with_exts);
+                external_name = embedded->share_name;
             } else {
                 // artifacts/resources scope to the nearest install owner,
                 // so an overlay build stays inside its own install
@@ -13621,8 +13892,14 @@ enode parse_import(silver a) {
                     itok->line, itok->column, src_file(__FILE__), __LINE__, inc);
                 if (level_err >= fault_level) halt(s, itok);
             }
-            if (ipath)
+            if (ipath) {
                 push(mdl->include_paths, (Au)ipath);
+                if (a->internal_owner) {
+                    string dir = f(string, "%o/", a->module_path);
+                    if (starts_with((string)ipath, dir->chars))
+                        set(a->tree, (Au)ipath, (Au)map(hsize, 8));
+                }
+            }
         }
     }
 
@@ -13636,7 +13913,10 @@ enode parse_import(silver a) {
             mdl->host_product ? mdl->host_product->chars : "(null)",
             mdl->external_product ? mdl->external_product->chars : "(null)",
             is_codegen ? 1 : 0);
-    if (!is_codegen && (import_Au || mod || lib_path)) {
+    if (embedded) {
+        aether_import_internal((aether)a, external_name, embedded->autype);
+        mdl->autype->is_closed = true;
+    } else if (!is_codegen && (import_Au || mod || lib_path)) {
         // its tests run as it loads: from its own project's folder
         path   own = (module_source && eq(ext(module_source), "ag")) ?
             project_of(absolute(module_source)) : null;
@@ -13983,7 +14263,8 @@ static FILE *open_generated_header(path file) {
 void silver_write_header(silver a) {
     string m           = string(a->autype->ident);
     string module_sym  = silver_symbol_prefix(a);
-    path   inc_path    = f(path, "%o/include",    a->install);
+    path   inc_root    = a->internal_owner ? a->build_dir : a->install;
+    path   inc_path    = f(path, "%o/include", inc_root);
     path   module_dir  = f(path, "%o/%o",         inc_path, m);
     path   module_path = f(path, "%o/%o/%o",      inc_path, m, m);
     path   import_path = f(path, "%o/%o/import",  inc_path, m);

@@ -7,6 +7,6 @@ class Thing
         a : Thing [ ]
         b : Thing [ ]
         a = b
-        s : string [ 'hello' ]
+        s : 'hello'
         s = 'world'
         return a.x + s.count

@@ -48,11 +48,21 @@ mymodule/
   mymodule.cc       # C++ companion (optional)
 ```
 
-One module = one `.ag` file = one build unit = one shared library or executable.
+A folder with its own matching source file is an internal module.
+For example, `features/itest/itest.ag` can `import imod` from
+`features/itest/imod/imod.ag`.
 
-- Any folder in the module (`data/`, `images/`) ships to the install's
-  share and a relative path resolves there (linked in debug, copied in
-  release). At run time the working folder is that share.
+- An import first checks the current module's children, then the
+  children of each enclosing module up to the build target. Next
+  it checks extensions in the current folder and external modules.
+- Silver links each imported internal module into the target once.
+  Changing its source rebuilds the target. External modules keep
+  their shared libraries.
+- A nested app can also run directly. From the Silver folder, run
+  `silver features/texttest` or `silver --test features/itest`.
+- Other folders such as `data/` and `images/` supply resources.
+  Each module has its own share folder. Internal module sources
+  stay out of the parent's share.
 - A `.c`, `.cc` or `.rs` companion named for the module implements
   what the `.ag` declares: a func with no body is the companion's.
 - More `.ag` files in the folder are the same module: each starts

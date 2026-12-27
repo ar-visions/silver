@@ -128,12 +128,13 @@ The folders at the top level are silver modules. Among them:
   with CSS and drawn by its own canvas. An app is declared as
   `element myapp : trinity`.
 - **ai**: tensors, training and inference on the GPU.
-- **spectra** and **speech**: audio, and speech to text.
+- **spectra** handles audio playback and recording.
 - **features**: one test for each language feature.
 
 Changes to the language are checked against these programs.
 
-Orbiter contains the desktop apps and the packages under `featured/`.
+Orbiter contains the desktop apps, the packages under `featured/`
+and the Speech module for dictation and text to speech.
 Earth contains the flight simulation and Launch. Keep the projects
 in sibling folders for the imports between them. Build each module
 from the project that contains it using the same Silver installation.

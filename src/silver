@@ -48,6 +48,9 @@ declare_class(Device)
     M(X, Y, i, prop,     opaque,  path,   format) \
     M(X, Y, i, prop,     public,  silver, is_external) \
     M(X, Y, i, prop,     public,  silver, is_child, meta, weak) \
+    M(X, Y, i, prop,     public,  silver, internal_owner, meta, weak) \
+    M(X, Y, i, prop,     intern,  map,    internal_modules) \
+    M(X, Y, i, prop,     intern,  string, internal_inputs) \
     M(X, Y, i, prop,     public,  bool,   host_build) \
     M(X, Y, i, prop,     public,  map,    tree) \
     M(X, Y, i, prop,     public,  bool,   is_project) \

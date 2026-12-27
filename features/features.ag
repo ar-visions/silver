@@ -50,6 +50,10 @@ import bzip2:bzip2/66c46b8c9436613fd81bc5d03f63a61933a4dcc3 <bzlib.h> from gitla
 import vec                          # Au's own vector module: its records come from libAu's tables
 import <cpp.hpp>                    # C++ header: .hpp marks the unit
 import More                         # sibling .ag, headed extend
+import wintest
+import terntest
+import holdtest
+import itest
 import random with RandomExtra as rnd   # add an extension, then alias
 
 # codegen: `using` bodies come from the user's agent
@@ -88,14 +92,29 @@ expect func t_mem_first [] -> bool
     return mem_base.live > 0
 
 expect func t_resources [] -> bool
-    # any FOLDER in the module ships to install/share; a relative
-    # path resolves there — symlinked in debug, copied in release
-    # at RUN time the cwd is the bundle, so 'data/x' resolves; a test
-    # runs from the launch cwd, so name the share dir explicitly
-    p: path '{path.path_share_path[]}/data/greeting.txt'
+    # Internal module sources must stay out of the share.
+    share : path.path_share_path[]
+    folders : vec string [] [
+        'wintest', 'terntest', 'holdtest', 'itest', 'fcfg',
+        'cpptest', 'colortest', 'texttest' ]
+    for [ name: string ] in folders
+        src : path '{share}/{name}/{name}.ag'
+        if [ src.exists[] ] return false
+    p: path '{share}/data/greeting.txt'
     if [ !p.exists[] ] return false
     s: string p.load[ typeid[string], null ]
     return s == 'hello-from-resource'
+
+expect func t_internal_imports [] -> bool
+    thing : Thing []
+    return wintest_answer[] == 42 && thing.probe[] == 5
+        && mk[ 32, true ] == 32 && mk[ 32, false ] == 16
+
+expect func t_nested_import [] -> bool
+    return t_imod[]
+
+expect func t_nested_extension [] -> bool
+    return t_external_intern[]
 
 expect func t_config_import [] -> bool
     return cfg_greeting[] == 'set-by-features' && cfg_scale[] == 7

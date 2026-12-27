@@ -629,9 +629,17 @@ func launch_props_write [] -> none
     cwd  : path.path_cwd[]
     if [ !inst || !cwd ] return
     name : string cwd.stem[]
-    dash : i32 [ name.index_of[ '-' ] ]
-    if [ dash <= 0 ] return
-    mod  : string name.mid[ dash + 1, name.count - dash - 1 ]
+    # The owner and module can both contain hyphens.
+    record : path '{inst}/build/{name}.source'
+    mod : name
+    if [ record.exists[] ]
+        rows : string record.load[ typeid[ string ], null ]
+        if [ rows && rows.count ]
+            end : rows.index_of[ '\n' ]
+            entry : path [ (end < 0) ? rows : rows.mid[ 0, end ] ]
+            mod = entry.stem[]
+    if [ mod == name && name.starts_with[ 'silver-' ] ]
+        mod = name.mid[ 7, name.count - 7 ]
     ty   : Au_t Au.find_type[ mod.chars, null ]
     if [ ty && !Au.inherits[ ty, typeid[ element ] ] ] ty = null
     # an app element named apart from its module: the marked one
