@@ -5,6 +5,7 @@ import ai
 import <stdio.h>
 import <stdlib.h>
 import <math.h>
+    -lm
 import <sys/stat.h>
 
 # the encoder's merges beside speech's vocab (the same files)
@@ -208,6 +209,8 @@ class LmBlock
         return gd.add[ y, gd.conv1d[ up, wdown.t, bdown.t, 1, 0, 1,
                                      1 ] ]
 
+import Signatures
+
 # a small decoder on grad: tokens in, next-token logits out, and
 # a pooled vector per passage for the attribution head
 class Lm
@@ -282,31 +285,40 @@ class Lm
     # from the vocabulary head's distribution at the last state
     func generate [ ids: vec f32, nh: i64, nq: i64, nt: i64 ]
     -> vec f32
+        return respond[ ids, nh, nq, nt, null, false ]
+
+    func respond [ ids: vec f32, nh: i64, nq: i64, nt: i64,
+                   traces: vec AuthorTrace, replay: bool ] -> vec f32
+        if [ nq < 1 || nq > nt || nt > tmax || ids.count != nh * nt
+             || (traces && traces.count != nh) ]
+            fault 'Invalid prompt or response dimensions'
         out : vec f32 [ ids.count ]
-        for [ i: i64 0, i < ids.count, i += 1 ]
-            out[ i ] = ids[ i ]
+        for [ r: i64 0, r < nh, r += 1 ]
+            for [ i: i64 0, i < nq, i += 1 ]
+                at : r * nt + i
+                out[ at ] = ids[ at ]
+                if [ traces ] traces[ r ].observe[ i64[ ids[ at ] ] ]
+        base : vec f64 [ vocab ]
         for [ t: i64 nq, t < nt, t += 1 ]
-            gi : GTensor gd.temp[ vec i64 [] [ nh, nt ] ]
+            gi : gd.temp[ vec i64 [] [ nh, nt ] ]
             gd.upload[ gi, out ]
-            lg : vec f32 gd.download[ logits[ hidden[ gi, null ] ] ]
+            lg : gd.download[ logits[ hidden[ gi, null ] ] ]
             for [ r: i64 0, r < nh, r += 1 ]
-                base : i64 [ r * vocab * nt + t - 1 ]
-                mx : f32 [ -1.0e30 ]
-                for [ c: i64 0, c < vocab, c += 1 ]
-                    v : f32 [ lg[ base + c * nt ] ]
+                start : r * vocab * nt + t - 1
+                mx : lg[ start ]
+                for [ c: i64 1, c < vocab, c += 1 ]
+                    v : lg[ start + c * nt ]
                     if [ v > mx ] mx = v
-                total : f64 [ 0.0 ]
                 for [ c: i64 0, c < vocab, c += 1 ]
-                    total += exp[ f64[ lg[ base + c * nt ] - mx ] ]
-                u : f64 [ total * f64[ rand[] ]
-                          / (f64[ RAND_MAX ] + 1.0) ]
-                pick : i64 [ vocab - 1 ]
-                for [ c: i64 0, c < vocab, c += 1 ]
-                    u -= exp[ f64[ lg[ base + c * nt ] - mx ] ]
-                    if [ u < 0.0 ]
-                        pick = c
-                        break
-                out[ r * nt + t ] = f32[ pick ]
+                    base[ c ] = exp[ lg[ start + c * nt ] - mx ]
+                at : r * nt + t
+                pick : i64 [ -1 ]
+                if [ replay ] pick = i64[ ids[ at ] ]
+                if [ traces ]
+                    pick = traces[ r ].next[ base, pick ]
+                el [ !replay ]
+                    pick = author_draw[ base, 0, vocab ]
+                out[ at ] = pick
             gd.reset_work[]
         return out
 
@@ -926,16 +938,9 @@ expect func t_author_mix [] -> bool
 # WhisperTokenizer on openai/whisper-small): a passage of
 # Austen with quotes, numbers, contractions and runs of spaces
 expect func t_gpt2_encode [] -> bool
-    d : string '{path.path_install[]}/build/silver-author.source'
-    src : path d
-    here : string [ src.load[ typeid[ string ], null ] ]
-    # its first line is the module's own file
-    first : i64 [ here.index_of[ '\n' ] ]
-    if [ first > 0 ] here = here.mid[ 0, first ]
-    own : path [ here.trim[] ]
-    folder : own.parent_dir[]
-    tp : path '{folder}/tests/gpt2_text.txt'
-    gp : path '{folder}/tests/gpt2_ids.txt'
+    folder : path '{path.path_install[]}/share/{share_name}/tests'
+    tp : path '{folder}/gpt2_text.txt'
+    gp : path '{folder}/gpt2_ids.txt'
     text : string [ tp.load[ typeid[ string ], null ] ]
     gold : string [ gp.load[ typeid[ string ], null ] ]
     voc : gpt2_vocab author_vocab[]
@@ -997,3 +1002,6 @@ expect func t_author_sweep [] -> bool
         if [ bias == 0.0 ] low = r[ 2 ]
         if [ bias == 4.0 ] high = r[ 2 ]
     return low < 0.3 && high >= 0.75
+
+import SignatureTests
+import Books

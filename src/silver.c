@@ -2466,46 +2466,71 @@ static void* live_log_tail(void* arg) {
 
 
 
-// a module that exports `dependencies [ 'app' ]` plugs into that app at
-// runtime (the export registry names it, nothing imports it), so the app's
-// build carries it: built here as an external of this instance, the way an
-// import is, and silver's cache returns at once when it is current
+// A first build has no registry to find these modules in.
+static bool depends_on(path file, string app) {
+    FILE* f = fopen(file->chars, "r");
+    if (!f) return false;
+    char line[1024];
+    bool match = false, list = false;
+    while (!match && fgets(line, sizeof(line), f)) {
+        char* p = line;
+        if (!list) {
+            if (strncmp(p, "export", 6)) continue;
+            p += 6;
+            p += strspn(p, " \t");
+            if (strncmp(p, "dependencies", 12)) continue;
+            p += 12;
+            p += strspn(p, " \t");
+            if (*p != '[') continue;
+            list = true;
+        }
+        for (; *p && *p != '#' && *p != ']'; p++) {
+            if (*p != '\'' && *p != '"') continue;
+            char* end = strchr(p + 1, *p);
+            if (!end) break;
+            if (!app || (end - p - 1 == len(app) &&
+                !strncmp(p + 1, app->chars, len(app)))) {
+                match = true;
+                break;
+            }
+            p = end;
+        }
+        if (*p == ']') list = false;
+    }
+    fclose(f);
+    return match;
+}
+
+static bool silver_recover_app(silver a);
+static void silver_run_exports(silver a, bool dependent);
+
 static void build_dependents(silver a) {
     if (a->is_external || a->target) return;
-    path edir = f(path, "%o/export", a->install);
-    DIR* d = opendir(edir->chars);
+    path root = parent_dir(a->module_path);
+    DIR* d = opendir(root->chars);
     if (!d) return;
-    string tag = f(string, "'%o'", a->name);
+    num count = len(a->exports);
     struct dirent* e;
     while ((e = readdir(d))) {
-        char* ext = strrchr(e->d_name, '.');
-        if (!ext || strcmp(ext, ".agi") != 0) continue;
-        path   ef  = f(path, "%o/%s", edir, e->d_name);
-        string txt = (string)load(ef, typeid(string), null);
-        if (!txt) continue;
-        char* ln = strstr(txt->chars, "dependencies:");
-        if (!ln || (ln != txt->chars && ln[-1] != '\n')) continue;
-        char* eol = strchr(ln, '\n');
-        if (eol) *eol = 0;
-        if (!strstr(ln, tag->chars)) continue;
-        // Both the owner and the module can contain hyphens.
-        char stem[256];
-        snprintf(stem, sizeof(stem), "%.*s", (int)(ext - e->d_name), e->d_name);
-        cstr nm = stem;
-        while (!file_exists("%o/%s/%s.ag", a->src_loc, nm, nm)) {
-            cstr dash = strchr(nm, '-');
-            if (!dash) { nm = null; break; }
-            nm = dash + 1;
-        }
-        if (!nm || !*nm) continue;
-        path mdir = f(path, "%o/%s", a->src_loc, nm);
+        cstr nm = e->d_name;
+        if (*nm == '.' || !strcmp(nm, a->name->chars)) continue;
+        if (e->d_type != DT_DIR && e->d_type != DT_LNK &&
+            e->d_type != DT_UNKNOWN) continue;
+        path file = f(path, "%o/%s/%s.ag", root, nm, nm);
+        if (!depends_on(file, a->name)) continue;
+        path mdir = parent_dir(file);
         silver dep = silver(module, mdir, breakpoint, a->breakpoint,
             verbose, a->verbose, is_external, a, is_child, a, release, a->release,
             clean, false, format, a->format,
             debug_type, a->debug_type, debugmember, a->debugmember);
-        if (dep && dep->error) a->error = true;
+        if (!dep) continue;
+        if (dep->error) { a->error = true; continue; }
+        // Runtime plugins install their own assets.
+        silver_recover_app(dep);
+        silver_run_exports(dep, true);
     }
     closedir(d);
+    if (!a->error && len(a->exports) > count) exporter(a);
 }
 
 // --uninstall: everything the build wrote for this module goes — products,
@@ -2530,7 +2555,6 @@ static void uninstall_products(silver a) {
 
 // A plain app is its own product. A live app has a host.
 static bool silver_recover_app(silver a) {
-    if (a->is_external) return false;
     if (((aether)a)->is_live) return true;
     if (a->platform && strstr(a->platform->chars, "ios")) {
         bool live = a->product && exec(false,
@@ -2565,6 +2589,7 @@ static void silver_live_run(silver a) {
         return;
     }
     build_dependents(a);
+    if (a->error) return;
     // one map: the last coverage run's, cleared as this one starts
     if (((aether)a)->coverage && !a->is_external) {
         path lcov = f(path, "%o/tmp/coverage.lcov", a->install);
@@ -2591,7 +2616,7 @@ static void silver_live_run(silver a) {
         verify(cov, "coverage: silver_coverage_run not found in %o", a->product);
         exit(cov());
     }
-    bool runnable = silver_recover_app(a);
+    bool runnable = !a->is_external && silver_recover_app(a);
     if (!a->build && (a->run || runnable)) {
         int n = a->run ? len(a->run) : 0;
         char** argv = calloc(n + 4, sizeof(char*));
@@ -3490,27 +3515,26 @@ static void silver_package(silver a) { }
 // export funcs are installation: run the product under SILVER_EXPORT
 // (module init runs them, then exits 0) and wait — the build is not
 // complete until the module's assets are baked. same launch as --test.
-static void silver_run_exports(silver a) {
-    if (a->error || a->is_external) return;
+static void silver_run_exports(silver a, bool dependent) {
+    if (a->error || (a->is_external && !dependent)) return;
     // a --fix_casts build rewrites source, it installs nothing
     for (silver p = a; p; p = p->is_child) if (p->fix_casts) return;
     // a cross product cannot run here; the native build ran them
     if (a->platform && len(a->platform) && cmp(a->platform, "native") != 0)
         return;
-    bool any = false;
-    members(a->autype, mem)
-        if (mem->member_type == AU_MEMBER_FUNC &&
-            mem->access_type == interface_export) any = true;
     path bin = a->live_binary ? a->live_binary : a->product;
     if (!bin || !file_exists("%o", bin)) return;
     // a cached build never learns is_library: the product's ext says it
     string ex  = ext(bin);
     bool   lib = eq(ex, "dylib") || eq(ex, "so") || eq(ex, "dll");
-    // an app runs its imports' exports too (trinity enumerates the app's
-    // launch members into the export); a library only its own. a cached
-    // build has no parsed members; --export launches regardless
-    // (every product exits 0 under SILVER_EXPORT after module init)
-    if (!any && lib && !a->export) return;
+    // A cached plugin has no members. Its stamps decide.
+    if (lib && !dependent && !a->export) {
+        bool any = false;
+        members(a->autype, mem)
+            if (mem->member_type == AU_MEMBER_FUNC &&
+                mem->access_type == interface_export) any = true;
+        if (!any) return;
+    }
     // exports write into the module's own share bundle
     path share = f(path, "%o/share/%o", a->install,
         silver_install_name(a));
@@ -3868,13 +3892,16 @@ AU_EXPORT void silver_init(silver a) {
                 (map)parse_agi(typeid(map), dtext->chars, null) : null;
             dent = dmap ? get(dmap, (Au)a->device) : null;
         }
-        // else a module ships it: <module>/<alias>.agi (os-bootstrap's fp6)
-        if (!dent) {
-            DIR* sd = opendir(SILVER);
+        // Project modules take precedence over Silver's.
+        const char* roots[] = {here ? here->chars : SILVER, SILVER};
+        for (int i = 0; !dent && i < 2; ++i) {
+            if (i && !strcmp(roots[0], roots[i])) break;
+            DIR* sd = opendir(roots[i]);
             struct dirent* de;
             while (sd && !dent && (de = readdir(sd))) {
                 if (de->d_name[0] == '.') continue;
-                path ship = f(path, "%s/%s/%o.agi", SILVER, de->d_name, a->device);
+                path ship = f(path, "%s/%s/%o.agi", roots[i],
+                    de->d_name, a->device);
                 if (!file_exists("%o", ship)) continue;
                 string st = (string)load(ship, typeid(string), null);
                 map sm = (st && len(st)) ?
@@ -4290,6 +4317,9 @@ AU_EXPORT void silver_init(silver a) {
     {
         silver og = resource_owner(a);
         collect_resource_dirs(og->resources, a->module_path);
+        // A loaded plugin also reads its own share.
+        if (og != a)
+            collect_resource_dirs(a->resources, a->module_path);
         // bundle exists before imports parse: their > commands write into it
         deploy_module_resources(og);
     }
@@ -4458,6 +4488,13 @@ AU_EXPORT void silver_init(silver a) {
             why = f(string, "new internal module %o", added);
         }
     }
+    // Imports can be runtime plugins too.
+    if (!update_product && !a->internal_owner &&
+        !file_exists("%o/export/%o.agi", a->install, install_name) &&
+        depends_on(a->module_file, null)) {
+        update_product = true;
+        why = string("the module registration is missing");
+    }
     // an uninstall walks the imports for their ledgers: that is a parse
     if (a->clean || a->uninstall) {
         update_product = true;
@@ -4554,7 +4591,7 @@ AU_EXPORT void silver_init(silver a) {
         deploy_module_resources(a);
         publish_product(a);
         module_erase(a->autype, null);
-        silver_recover_app(a);
+        if (!a->is_external) silver_recover_app(a);
         // the bundle is re-staged and re-signed even when the product is
         // current: profiles and devices change without a source edit
         if (target_is_mobile(a) && !a->is_external && ((aether)a)->is_live)
@@ -4574,7 +4611,10 @@ AU_EXPORT void silver_init(silver a) {
         // the user link and icon refresh on a cached build too
         silver_user_link(a);
         // --export: run export funcs even on a cached build, no launch
-        if (a->export) { silver_run_exports(a); return; }
+        if (a->export) { silver_run_exports(a, false); return; }
+        if (!a->is_external && !a->target &&
+            depends_on(a->module_file, null))
+            silver_run_exports(a, true);
         silver_run_tests(a);
         silver_package(a);
         // cached build still runs by default (recovers is_live from the host binary)
@@ -4719,7 +4759,7 @@ AU_EXPORT void silver_init(silver a) {
                     if (target_is_mobile(a) && !a->is_external &&
                             ((aether)a)->is_live)
                         silver_mobile_bundle(a);
-                    silver_run_exports(a);
+                    silver_run_exports(a, false);
                     silver_run_tests(a);
                     silver_package(a);
                 }
@@ -16882,6 +16922,89 @@ static void silver_stopped(int sig) {
 }
 #endif
 
+static bool project_folder(cstr name) {
+    if (mkdir(name, 0777) && errno != EEXIST) return false;
+#ifdef _WIN32
+    struct stat st;
+    if (lstat(name, &st)) return false;
+    if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return false; }
+    return chdir(name) == 0;
+#else
+    int fd = open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (fd < 0) return false;
+    int rc = fchdir(fd);
+    (close)(fd);
+    return rc == 0;
+#endif
+}
+
+static bool project_file(cstr file, string content) {
+    // Exclusive creation also protects dangling symlinks.
+    FILE *out = fopen(file, "wbx");
+    if (!out) {
+        struct stat st;
+        if (errno == EEXIST && !lstat(file, &st) && S_ISREG(st.st_mode)) {
+            printf("Kept existing %s\n", file);
+            return true;
+        }
+        perror(file);
+        return false;
+    }
+    bool ok = fwrite(content->chars, 1, len(content), out) == len(content);
+    if (fclose(out) || !ok) {
+        fprintf(stderr, "Could not finish writing %s\n", file);
+        return false;
+    }
+    printf("Created %s\n", file);
+    return true;
+}
+
+static int new_project(cstr name) {
+    if (!name || !au_name_start(name)) goto usage;
+    for (cstr p = name; *p;) {
+        int n = au_name_len(p, p == name);
+        if (!n && *p != '-') goto usage;
+        p += n ? n : 1;
+    }
+    if (!strcmp(name, "silver") || !strcmp(name, "all") ||
+        !strcmp(name, "Makefile")) {
+        fprintf(stderr, "The Makefile reserves the name %s\n", name);
+        return 1;
+    }
+    path mk = path(SILVER "/Makefile.template");
+    path ag = path(SILVER "/support/app.ag.template");
+    string rules = (string)load(mk, typeid(string), null);
+    string body = (string)load(ag, typeid(string), null);
+    if (!rules || !body || !len(rules) || !len(body)) {
+        fprintf(stderr, "Cannot read the project templates in %s\n", SILVER);
+        return 1;
+    }
+    if (!project_folder(name)) { perror(name); return 1; }
+    string src = f(string, "%s.ag", name);
+    string code = join(split(body, "myapp"), name);
+    if (!project_folder(name)) { perror(name); return 1; }
+    if (!project_file(src->chars, code)) return 1;
+    if (chdir("..")) { perror(".."); return 1; }
+    if (!project_file("Makefile", rules)) return 1;
+
+    // A linked worktree has a file at .git.
+    for (path dir = path_cwd(); dir; dir = parent_dir(dir)) {
+        path marker = f(path, "%o/.git", dir);
+        struct stat st;
+        if (!lstat(marker->chars, &st)) {
+            printf("Using the existing Git repository in %s\n", dir->chars);
+            return 0;
+        }
+        if (errno != ENOENT) { perror(marker->chars); return 1; }
+    }
+    execlp("git", "git", "init", (char *)NULL);
+    perror("Cannot start Git");
+    return 1;
+usage:
+    fprintf(stderr, "Usage: silver --new <module-name>\n");
+    return 1;
+}
+
 int main(int argc, cstrs argv) {
     setvbuf(stdout, NULL, _IONBF, 0);   // TEMP
 #ifndef _WIN32
@@ -16902,6 +17025,8 @@ int main(int argc, cstrs argv) {
     // nor that app's slot: its exports would take the slot's view
     unsetenv("SILVER_APP_SLOT");
     unsetenv("SILVER_APP_NAME");
+    // Resolve build arguments from the compiler's own cwd.
+    unsetenv("SILVER_STARTUP");
 #endif
 #ifdef __APPLE__
     // exports and tests fork after Cocoa loads; objc kills the child
@@ -16919,6 +17044,8 @@ int main(int argc, cstrs argv) {
     }
 #endif
     engage(argv);
+    if (argc > 1 && !strcmp(argv[1], "--new"))
+        return new_project(argc == 3 ? argv[2] : null);
 #if defined(_WIN32) || defined(__APPLE__)
     // spawn_product's child: the late entry runs outside DllMain
     // (windows), in a process that never forked (apple: metal)

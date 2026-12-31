@@ -1,0 +1,126 @@
+extend agi
+
+# The last two books train only the shared decoder.
+class BookStudy
+    public cp : Corpus
+    public common : vec Passage
+    public samples : vec Passage
+    public held : vec Passage
+    public sig : AuthorSignatures
+
+    func init []
+        names : vec string [] [ 'austen', 'dickens', 'twain',
+                                'doyle', 'shelley', 'wilde' ]
+        books : vec string []
+        for [ name: string ] in names
+            books.push[ name ]
+        books.push[ 'melville' ]
+        books.push[ 'carroll' ]
+        cp = author_real_corpus[ books, 32, 20000 ]
+        common = vec Passage []
+        held = vec Passage []
+        samples = vec Passage []
+        seen : vec i64 [ books.count ]
+        for [ p: Passage ] in cp.passages
+            who : p.authors[ 0 ]
+            seen[ who ] += 1
+            if [ who >= names.count ]
+                common.push[ p ]
+            el [ seen[ who ] > 500 ]
+                held.push[ p ]
+            el
+                samples.push[ p ]
+        for [ n: i64 ] in seen
+            if [ n != 625 ] fault 'Expected 20000 tokens per book'
+        sig = AuthorSignatures [ names: names, vocab: cp.vocab ]
+        sig.fit[ common, samples, -1 ]
+
+    # Only the evaluation reads the held passage's author.
+    func check_books [] -> bool
+        good : i64 [ 0 ]
+        for [ p: Passage ] in held
+            best : i64 [ -1 ]
+            high : f64 [ 0.0 ]
+            for [ i: i64 0, i < sig.names.count, i += 1 ]
+                score : f64 [ 0.0 ]
+                for [ v: i64 ] in p.tokens
+                    score += log[ 1.0 + sig.lift[ i * cp.vocab + v ] ]
+                if [ score > high ]
+                    best = i
+                    high = score
+            if [ best == p.authors[ 0 ] ] good += 1
+        log 'Matched {good} of {held.count} unseen passages to the right book. Chance is one in six.'
+        return good > held.count / 3
+
+    func encode [ text: string, ids: vec f32 ] -> bool
+        for [ g: i64 ] in author_words.encode[ text ]
+            id : i64 [ 0 ]
+            while [ id < cp.vocab && cp.gpt2[ id ] != g ]
+                id += 1
+            if [ id == cp.vocab ]
+                log 'Token {g} is outside the vocabulary of the eight book excerpts.'
+                return false
+            ids.push[ id ]
+        return true
+
+    func show [ ids: vec f32, nq: i64 ]
+        n : ids.count - nq
+        w : new i32 [ n ]
+        for [ i: i64 0, i < n, i += 1 ]
+            w[ i ] = i32[ cp.gpt2[ i64[ ids[ nq + i ] ] ] ]
+        text : author_words.decode[ cast handle [ @w[ 0 ] ], n ]
+        log 'Response "{text}"'
+
+    func run [ query: string, answer: string, mute: string,
+               after: i64, verify: bool ] -> bool
+        ids : vec f32 []
+        if [ !encode[ query, ids ] ] return false
+        nq : ids.count
+        replay : answer && answer.count > 0
+        if [ replay ]
+            if [ !encode[ answer, ids ] ] return false
+        el
+            for [ i: i64 0, i < 20, i += 1 ]
+                ids.push[ 0.0 ]
+        nt : ids.count
+        if [ nq == 0 || nt == nq || nt > 32 ]
+            log 'Use a prompt and response of up to 32 tokens combined.'
+            return false
+        trace : AuthorTrace [ signatures: sig ]
+        if [ mute && mute.count > 0 ]
+            for [ j: i64 0, j < sig.names.count, j += 1 ]
+                if [ sig.names[ j ] == mute ] trace.mute = j
+            if [ trace.mute < 0 || after < 0 || after >= nt - nq ]
+                log 'Choose an author from {sig.names} and a position within the response.'
+                return false
+            trace.after = after
+            log 'Switching off {mute} after {after} response tokens'
+        lm : author_reference[ common, cp.names.count, cp.vocab,
+                               32, 100 ]
+        rows : vec AuthorTrace [] [ trace ]
+        output : lm.respond[ ids, 1, nq, nt, rows, replay ]
+        log 'Prompt "{query}"'
+        show[ output, nq ]
+        trace.report[]
+        if [ !verify ] return true
+        worst : f64 [ 0.0 ]
+        for [ j: i64 0, j < sig.names.count, j += 1 ]
+            less : AuthorSignatures [ names: sig.names,
+                                      vocab: cp.vocab ]
+            less.fit[ common, samples, j ]
+            test : AuthorTrace [ signatures: less ]
+            rows[ 0 ] = test
+            lm.respond[ output, 1, nq, nt, rows, true ]
+            diff : trace.log_prob - test.log_prob
+            err : fabs[ diff - trace.log_change[ j ] ]
+            if [ err > worst ] worst = err
+            if [ test.share[ j ] != 0.0 ] return false
+        log 'Refit without each author and replayed the same answer. Largest absolute error in log probability {worst}.'
+        return worst < 0.00001
+
+expect func t_signature_books [] -> bool
+    srand[ 107 ]
+    study : BookStudy []
+    matched : study.check_books[]
+    same : study.run[ 'I thought that', '', '', 0, true ]
+    return matched && same

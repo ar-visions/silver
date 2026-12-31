@@ -1,0 +1,142 @@
+extend agi
+
+# Both samples must favor the token over the reference.
+class AuthorSignatures
+    public names : vec string
+    public vocab : i64
+    public lift : vec f64
+
+    func fit [ common: vec Passage, samples: vec Passage,
+               omit: i64 ]
+        size : names.count
+        lift = vec f64 [ size * vocab ]
+        bg : vec f64 [ vocab ]
+        total : f64 [ 0.0 ]
+        for [ p: Passage ] in common
+            for [ i: i64 p.asked, i < p.tokens.count, i += 1 ]
+                bg[ p.tokens[ i ] ] += 1.0
+                total += 1.0
+        if [ total == 0.0 ] fault 'Missing reference text'
+        counts : vec f64 [ 2 * size * vocab ]
+        words : vec f64 [ 2 * size ]
+        part : vec i64 [ size ]
+        seen : vec i64 [ size ]
+        section : i64 [ 0 ]
+        for [ p: Passage ] in samples
+            section += 1
+            for [ i: i64 p.asked, i < p.tokens.count, i += 1 ]
+                who : p.column[ i ]
+                if [ who < 0 || who == omit ] continue
+                if [ seen[ who ] != section ]
+                    seen[ who ] = section
+                    part[ who ] = 1 - part[ who ]
+                row : 2 * who + part[ who ]
+                counts[ row * vocab + p.tokens[ i ] ] += 1.0
+                words[ row ] += 1.0
+        for [ j: i64 0, j < size, j += 1 ]
+            left : words[ j * 2 ]
+            right : words[ j * 2 + 1 ]
+            if [ left == 0.0 || right == 0.0 ] continue
+            n : fmin[ left, right ]
+            for [ v: i64 0, v < vocab, v += 1 ]
+                k : 2 * j * vocab + v
+                rate : fmin[ counts[ k ] / left,
+                             counts[ k + vocab ] / right ]
+                want : n * bg[ v ] / total
+                extra : n * rate - want - sqrt[ want ]
+                if [ extra > 0.0 ]
+                    lift[ j * vocab + v ] = extra / (want + 1.0)
+
+# Each row has its own history, controls and running totals.
+class AuthorTrace
+    public signatures : AuthorSignatures
+    public level : vec f64
+    public mute : i64 [ -1 ]
+    public after : i64
+    public history : vec f64
+    public gain : vec f64
+    public share : vec f64
+    public log_change : vec f64
+    public log_prob : f64
+    public tokens : i64
+    public weights : vec f64
+    public mass : vec f64
+    public draw : vec f64
+    public targets : vec f32
+
+    func init []
+        n : signatures.names.count
+        history = vec f64 [ n ]
+        gain = vec f64 [ n ]
+        share = vec f64 [ n + 1 ]
+        log_change = vec f64 [ n ]
+        mass = vec f64 [ n ]
+        weights = vec f64 [ n ]
+        draw = vec f64 [ signatures.vocab ]
+        level = vec f64 [ n ]
+        for [ i: i64 0, i < n, i += 1 ]
+            level[ i ] = 1.0
+
+    # Only earlier tokens can affect the next weights.
+    func observe [ word: i64 ]
+        for [ i: i64 0, i < level.count, i += 1 ]
+            k : i * signatures.vocab + word
+            cue : signatures.lift[ k ]
+            history[ i ] = 0.75 * history[ i ] + 0.25 * cue
+
+    # Negative word samples, otherwise replay the same word.
+    func next [ base: vec f64, word: i64 ] -> i64
+        n : level.count
+        size : signatures.vocab
+        if [ tokens == after && mute >= 0 ] level[ mute ] = 0.0
+        if [ base.count != size || word >= size ]
+            fault 'The token and model need the same vocabulary'
+        for [ i: i64 0, i < n, i += 1 ]
+            if [ level[ i ] < 0.0 ] fault 'Negative author weight'
+            weights[ i ] = level[ i ] * (1.0 + history[ i ]) / n
+            mass[ i ] = 0.0
+        total : f64 [ 0.0 ]
+        for [ v: i64 0, v < size, v += 1 ]
+            value : base[ v ]
+            for [ i: i64 0, i < n, i += 1 ]
+                k : i * size + v
+                add : base[ v ] * weights[ i ] * signatures.lift[ k ]
+                value += add
+                mass[ i ] += add
+            draw[ v ] = value
+            total += value
+        pick : word
+        if [ pick < 0 ] pick = author_draw[ draw, 0, size ]
+        pr : draw[ pick ] / total
+        log_prob += log[ pr ]
+        left : f64 [ 1.0 ]
+        for [ i: i64 0, i < n, i += 1 ]
+            extra : weights[ i ] * signatures.lift[ i * size + pick ]
+            # Remove this source from both sides of the ratio.
+            rest : draw[ pick ] - base[ pick ] * extra
+            without : rest / (total - mass[ i ])
+            log_change[ i ] += log[ pr / without ]
+            delta : fmax[ 0.0, pr - without ]
+            gain[ i ] += delta
+            share[ i ] += delta / pr
+            left -= delta / pr
+            if [ targets ] targets.push[ delta / pr ]
+        share[ n ] += left
+        if [ targets ] targets.push[ left ]
+        tokens += 1
+        observe[ pick ]
+        return pick
+
+    func report []
+        if [ !tokens ] return
+        names : signatures.names
+        total : f64 [ 0.0 ]
+        for [ g: f64 ] in gain
+            total += g
+        log 'Response length {tokens} tokens'
+        log 'Author    Response %    Positive gains %    Log probability change'
+        for [ i: i64 0, i < names.count, i += 1 ]
+            part : (total > 0.0) ? 100.0 * gain[ i ] / total : 0.0
+            pct : 100.0 * share[ i ] / tokens
+            log '{names[ i ]}    {pct}    {part}    {log_change[ i ]}'
+        log 'Shared or unassigned    {100.0 * share[ names.count ] / tokens}'

@@ -1,147 +1,154 @@
 # silver
 
-![silver-lang](silver-icon.png "silver-lang")
+<img align="right" src="silver-icon.png" width="192" alt="An Ag chip above Earth">
 
-silver began on December 16, 2017 (first commit
-`088d76a3f7ccb579c66c5c3b106dea2a0a6bac0d`).
+silver is a programming language and its own build system. It uses
+LLVM to compile native apps and libraries.
 
-silver is a programming language that is also its own build system. A
-program is a folder with one source file of the same name
-(`myapp/myapp.ag`). That file holds the code and everything needed to
-build it: its dependencies, how to build them, and what to link. There
-is no CMakeLists.txt, Makefile or package file.
+The idea is to say something once, where it belongs. Define a unit
+and you can write it next to a number. Declare a setting and you can
+change it from a terminal or the desktop.
 
-silver compiles through LLVM to native code, with full debug
-information for LLDB. It runs on Linux, macOS and Windows, and builds
-for iOS and Android.
+[Build silver](#build-silver) · [Language guide](LANGUAGE.md) · [Examples](features/features.ag)
 
-## a first module
+## How many frames?
 
-```
-class greeter
-    public name : string
+A shot lasts a tenth of a second. At 24 frames per second that comes
+to 2.4 frames. To cover the whole shot, we need three.
 
-    func hello []
-        log 'hello, {name}'
-
-expect func greets [] -> bool
-    g : greeter [ name: 'world' ]
-    g.hello[]
-    return g.name == 'world'
-```
-
-- `:` declares, `=` assigns.
-- Blocks are set by indentation.
-- Arguments and constructors use `[ ]`.
-- `'{name}'` puts a value into a string.
-- `expect func` is a test (see below).
-
-The full language is in [LANGUAGE.md](LANGUAGE.md).
-
-## dependencies
-
-An import names what the module needs. silver fetches it, builds it with
-that project's own build system (cmake, meson, autotools, cargo or make),
-and links it.
+Save this as `movie/movie.ag`.
 
 ```
-# another silver module in this repository
-import trinity
+import <math.h>
+    -lm
 
-# a git repository at a fixed commit, and the header to read from it
-import madler:zlib/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf <zlib.h>
+scalar sec : f64
+scalar fps : i32
 
-# a release, by version and address
-import libtiff/v4.7.2 from https://gitlab.com/libtiff/libtiff
+func frames [ duration: sec, rate: fps ] -> i32
+    return ceil[ duration * rate ]
 
-# options for the dependency's build go on the lines under it
-import Mbed-TLS:mbedtls/ec4044008d2d069da38288bc76b0fee34ec78646 <mbedtls/ssl.h>
-    -DENABLE_TESTING=0
-
-# a system C header
-import <stdio.h>
+expect func partial_frame [] -> bool
+    return frames[ 24fps 0.1sec ] == 3
 ```
 
-C headers are read by clang. Their functions, types, structs, enums and
-macros can be used directly; no bindings are written or generated.
+We defined `sec` and `fps` ourselves. They’re different types, so
+silver knows which number is the duration even when the rate comes
+first. Commas switch back to matching by position, as in
+`frames[ 0.1sec, 24fps ]`.
 
-## C and C++ together
+`ceil` comes straight from C. silver reads the math header with Clang
+and links the math library because we put `-lm` under the import.
 
-Objects live on **Au**, a small C runtime with reference counting.
-Every type keeps a list of its members at run time: each field
-with its type, place and meta, each method with its arguments. A
-program walks those members to read and write an object by name;
-that is how `.agi` files and launch properties are read and written.
-C, C++ and silver share it. A
-`myapp.c` or `myapp.cc` file next to `myapp.ag` is compiled into the
-same module and sees the same types and fields.
+That’s a complete library. The `expect func` checks that we round up.
+Run `silver --test movie` from the folder containing `movie/`.
 
-## tests
+## Give it a command line
 
-A module-level `expect func` returning `bool` is a test. Its arguments
-are made by the test runner, so a test can ask for a real Vulkan context
-and draw with it:
+Add an `app` to the same file and the library becomes a program.
 
 ```
-expect func renders [ vk: vk_context ] -> bool
-    w : Display [ vk: vk, backbuffer: true, width: 1024, height: 1024 ]
-    # draw a frame, read the pixels back, check them
-    ...
+app movie
+    default title    : string [ 'Moonrise' ]
+    public  duration : sec [ 10sec ]
+    public  rate     : fps [ 24fps ]
+
+    func init []
+        log '{title} needs {frames[ duration, rate ]} frames.'
 ```
 
-`expect` inside a function is an assertion:
-
-```
-expect result == VK_SUCCESS, 'swapchain creation failed'
-```
-
-`silver --test myapp` runs the tests of the module and of everything it
-imports, prints each result and the count passed, and exits 1 if any
-failed. A release build runs these tests before packaging and stops
-if one fails.
-
-## build and run
-
-```bash
-./bootstrap.sh            # the toolchain: LLVM, clang, lld, runtimes
-make                      # the silver compiler
-silver myapp              # build myapp and run it
-silver --build myapp      # build only
-silver --test myapp       # run its tests
-silver --release myapp    # test, then package (.deb, .rpm, .app, ...)
-silver --publish myapp    # test, then tag the module's version locally
+```console
+$ silver movie
+[movie]         Moonrise needs 240 frames.
+$ silver movie --duration 12 --rate 30 First Light
+[movie]         First Light needs 360 frames.
 ```
 
-silver's own flags go before the module name. Everything after the
-module name is passed to the program.
+The two `public` fields give the app its options. silver fills them in
+before `init` runs. Put the title last. A `default` string takes all
+the remaining words, so `First Light` is one title.
 
-Only `--publish` creates a version tag. The named module must export
-a version and have at least one runnable test. When the tests pass,
-Silver creates a local tag such as `myapp-1.2.3` on the current commit.
-It leaves existing tags and imported modules' versions alone.
+## The same idea on the desktop
 
-## in this repository
+[Orbiter’s video player](https://github.com/ar-visions/orbiter/blob/HEAD/player/player.ag#L312)
+plays raw video at 30 frames per second by default.
 
-The folders at the top level are silver modules. Among them:
+```
+public [ Launch ] fps : f64 [ 30.0 ]
+```
 
-- **trinity**: a GPU interface engine on Vulkan. Elements are styled
-  with CSS and drawn by its own canvas. An app is declared as
-  `element myapp : trinity`.
-- **ai**: tensors, training and inference on the GPU.
-- **spectra** handles audio playback and recording.
-- **features**: one test for each language feature.
+You can change the rate with `--fps 24` or set it in Orbiter before
+opening the video. Both controls come from that one line.
 
-Changes to the language are checked against these programs.
+[Au](src/Au.c), silver’s runtime, remembers each type’s fields and
+methods. At build time [Trinity](trinity/trinity.ag) lists the fields
+marked `Launch` in the app’s `.props.agi` file. Orbiter reads that
+file to build the player’s settings.
 
-Orbiter contains the desktop apps, the packages under `featured/`
-and the Speech module for dictation and text to speech.
-Earth contains the flight simulation and Launch. Keep the projects
-in sibling folders for the imports between them. Build each module
-from the project that contains it using the same Silver installation.
+Mark a field `persist` and a Trinity app can keep its value when you
+reload the code while the app is running.
 
-The [console emulators](https://github.com/ar-visions/emulation)
-use the same Silver installation from their own project.
+## Beyond one file
+
+A module starts with a folder and a main file of the same name,
+like `movie/movie.ag`. Its source also tells silver how to build it.
+
+- **Imports** can name a module, a header or a project at a particular
+  release. When [Spectra](spectra/spectra.ag#L22-L25) imports the FAAD2
+  audio decoder, silver fetches it, builds it with FAAD2’s own CMake
+  files and links the library.
+- **C and C++** can share the module’s types and fields. Put `movie.c`
+  or `movie.cc` beside `movie.ag` and silver compiles them together.
+- **Exports** let an app tell the desktop which files it opens.
+  An `export func` runs at build time, so you can prepare a lookup
+  table once and ship it with the app.
+- **Tests** live beside the code they check. silver tests a module
+  and its imports before packaging a release.
+
+## Build silver
+
+On Linux or macOS, run these commands from the root of this repository.
+
+```sh
+make
+export PATH="$PWD/install/bin:$PATH"
+```
+
+`make` prepares the toolchain and builds the compiler. The second line
+makes `silver` available in the current shell. silver also runs on
+Windows and can build apps for iOS and Android.
+
+If you’d like a [project with a Makefile](LANGUAGE.md#using-silver-from-a-separate-project),
+run `silver --new movie` where you keep your projects, then `cd movie`.
+silver creates `movie/movie.ag` and leaves existing files alone. It
+initializes a Git repository only outside an existing one.
+
+| From the project folder | What silver does |
+| --- | --- |
+| `silver movie` | Build and run the app |
+| `silver --build movie` | Build without launching |
+| `silver --debug --build movie` | Build the app and its imports for LLDB |
+| `silver --test movie` | Test the module and its imports |
+
+silver’s options go before the module name. The app’s go after it.
+Once an app has a version and an icon, `--release` tests and packages
+it. Only `--publish` creates a local version tag. The module must
+export a version, have at least one runnable test and pass them all.
+
+## Explore
+
+[Trinity](trinity/) draws native interfaces with Vulkan and CSS.
+[Spectra](spectra/) records and plays audio. [AI](ai/) trains and runs
+models on the GPU. The [language tests](features/features.ag) show
+each feature in use.
+
+[Orbiter IDE](https://github.com/ar-visions/orbiter),
+[Earth’s flight simulator](https://github.com/ar-visions/earth) and the
+[console emulators](https://github.com/ar-visions/emulation) share one
+silver installation. Keep the projects beside silver and build each
+module from the project that contains it.
 
 *for Audrey and Rebecca — succinct code, inspiring more to enjoy the craft.*
 
-MIT License — Copyright (C) 2017 Kalen Novis White
+[First commit, December 16, 2017](https://github.com/ar-visions/silver/commit/088d76a3f7ccb579c66c5c3b106dea2a0a6bac0d)
+· [MIT License](LICENSE) © 2017 Kalen Novis White

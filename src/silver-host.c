@@ -18,6 +18,7 @@
 #include <sys/syscall.h>
 #ifdef __linux__
 #include <sys/prctl.h>
+#include <sys/eventfd.h>
 #include <ucontext.h>
 #endif
 #include <fcntl.h>
@@ -160,6 +161,7 @@ static int rebuild_blocking(const char* name, int clean);
 static void share_serve(int k);
 // a bound app's line to its holder, which runs its builds
 static int g_broker = -1;
+static int source_event = -1;
 static int broker_build_wait(int block, int* st);
 #endif
 // a module outside silver's folder: the path silver builds
@@ -1223,7 +1225,17 @@ static void* reload_dlopen(const char* lib, time_t ts) {
     return try_dlopen(lib);  // fallback
 }
 
-typedef struct { char path[4096]; time_t mtime; } source_watch;
+static int64_t source_stamp(const char* path) {
+#ifdef __linux__
+    struct stat s;
+    if (stat(path, &s)) return 0;
+    return (int64_t)s.st_mtim.tv_sec * 1000000000 + s.st_mtim.tv_nsec;
+#else
+    return file_mtime(path);
+#endif
+}
+
+typedef struct { char path[4096]; int64_t mtime; } source_watch;
 
 static int load_sources(const char* artifacts_path,
                         source_watch* srcs, int* nsr) {
@@ -1234,12 +1246,24 @@ static int load_sources(const char* artifacts_path,
     while (fgets(buf, sizeof(buf), f) && *nsr < MAX_SOURCES) {
         buf[strcspn(buf, "\n")] = '\0';
         if (!*buf) continue;
-        strncpy(srcs[*nsr].path, buf, sizeof(srcs[*nsr].path) - 1);
-        srcs[*nsr].mtime = file_mtime(buf);
+        snprintf(srcs[*nsr].path, sizeof(srcs[*nsr].path), "%s", buf);
+        srcs[*nsr].mtime = source_stamp(buf);
         (*nsr)++;
     }
     fclose(f);
     return 0;
+}
+
+static int scan_sources(const char* name, source_watch* files, int count) {
+    int changed = 0;
+    for (int i = 0; i < count; i++) {
+        int64_t stamp = source_stamp(files[i].path);
+        if (stamp == files[i].mtime) continue;
+        files[i].mtime = stamp;
+        fprintf(stderr, "%s: source changed: %s\n", name, files[i].path);
+        changed = 1;
+    }
+    return changed;
 }
 
 // true if the built product is missing or any watched source/artifact is newer
@@ -2022,9 +2046,49 @@ static void view_signins(const char* app) {
     closedir(d);
 }
 
+// Share links can lead out of Silver into peer modules.
+static void view_resources(const char* sources, const char* name) {
+    char share[4096], row[4096], dir[4096];
+    snprintf(share, sizeof(share), "%s/install/share/%s", SILVER_ROOT, name);
+    FILE* files = fopen(sources, "r");
+    if (!files) return;
+    while (fgets(row, sizeof(row), files)) {
+        row[strcspn(row, "\r\n")] = 0;
+        char* leaf = strrchr(row, '/');
+        if (!leaf || !leaf[1]) continue;
+        *leaf++ = 0;
+        const char* folder = strrchr(row, '/');
+        if (!folder || !*++folder) continue;
+        size_t n = strlen(folder);
+        if (strncmp(leaf, folder, n) || strcmp(leaf + n, ".ag")) continue;
+        if (!realpath(row, dir) || bound_under(dir, SILVER_ROOT)
+            || bound_reaches(dir)) continue;
+        DIR* entries = opendir(share);
+        if (!entries) break;
+        struct dirent* ent;
+        while ((ent = readdir(entries))) {
+            const char* part = ent->d_name;
+            if (*part == '.') continue;
+            struct stat st;
+            if (fstatat(dirfd(entries), part, &st, AT_SYMLINK_NOFOLLOW)
+                || !S_ISDIR(st.st_mode)) continue;
+            char src[4352], test[4650];
+            snprintf(src, sizeof(src), "%s/%s", dir, part);
+            if (lstat(src, &st) || !S_ISDIR(st.st_mode)) continue;
+            snprintf(test, sizeof(test), "%s/%s.ag", src, part);
+            if (access(test, F_OK) == 0) continue;
+            snprintf(test, sizeof(test), VIEW_ROOT "%s", src);
+            if (access(test, F_OK) != 0) view_put(src, src, 0);
+        }
+        closedir(entries);
+    }
+    fclose(files);
+}
+
 // the app's root: read only but its own folders
 static int view_build(const char* home, const char* run,
-                      const char* tmp, const char* log) {
+                      const char* tmp, const char* log,
+                      const char* sources, const char* name) {
     char p[4600], q[4600];
     if (mount("tmpfs", VIEW_ROOT, "tmpfs", MS_NOSUID | MS_NODEV,
               "mode=755") != 0) {
@@ -2078,6 +2142,7 @@ static int view_build(const char* home, const char* run,
     snprintf(p, sizeof(p), "%s/install/tmp", SILVER_ROOT);
     view_tmpfs(p, "mode=755");
     view_put(log, log, 1);
+    view_resources(sources, name);
     view_signins(view_app_name);
     // the covers themselves take no files
     struct mount_attr ro = { .attr_set = MOUNT_ATTR_RDONLY };
@@ -2220,14 +2285,28 @@ static int broker_line(int fd, char* out, size_t cap) {
 
 // the holder: the app's host pid, its builds, its end
 static void view_hold(const char* app, int fd, int status_fd, pid_t init,
-                      const char* sock, const char* run) {
+                      const char* sock, const char* run, const char* sources) {
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &one, sizeof(one));
+    // Only the holder can see source files in peer projects.
+    source_watch files[MAX_SOURCES];
+    int count = 0;
+    int64_t list_stamp = -1;
+    long next_scan = 0;
     pid_t build = 0;
     char in[8192];
     size_t got = 0;
     int st = 0, ended = 0;
     while (!ended) {
+        long now = now_ms();
+        if (source_event >= 0 && now >= next_scan) {
+            next_scan = now + 100;
+            if (scan_sources(app, files, count))
+                eventfd_write(source_event, 1);
+            int64_t stamp = source_stamp(sources);
+            if (stamp != list_stamp && !load_sources(sources, files, &count))
+                list_stamp = stamp;
+        }
         struct pollfd sf = { .fd = status_fd, .events = POLLIN };
         if (poll(&sf, 1, 0) > 0 && (sf.revents & POLLIN) &&
             read(status_fd, &st, sizeof(st)) == sizeof(st)) {
@@ -2428,7 +2507,8 @@ static void view_join(pid_t keep, int status_fd, int broker_fd) {
 }
 
 // an app with no view does not run
-static void bound_lock(const char* app, int argc, char** argv) {
+static void bound_lock(const char* app, int argc, char** argv,
+                       const char* sources, const char* name) {
     uid_t uid = getuid();
     gid_t gid = getgid();
     int slot = atoi(getenv("SILVER_APP_SLOT"));
@@ -2493,6 +2573,10 @@ static void bound_lock(const char* app, int argc, char** argv) {
     const int fwd[] = { SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGUSR1,
                         SIGUSR2 };
     int bp[2], sp[2];
+    if (!getenv("SILVER_NO_RELOAD") || getenv("SILVER_DEFER_RELOAD")) {
+        source_event = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+        if (source_event < 0) perror("silver-host: source notifications");
+    }
     // the launch line's paths, found while the host's tree is seen; a
     // module that edits its files (export edits) has its files writable
     char** found = calloc(argc, sizeof(char*));
@@ -2532,7 +2616,7 @@ static void bound_lock(const char* app, int argc, char** argv) {
             close(bp[1]);
             close(sp[1]);
             fprintf(stderr, "silver-host: %s joins its view\n", app);
-            view_hold(app, bp[0], sp[0], c, sock, run);
+            view_hold(app, bp[0], sp[0], c, sock, run, sources);
         }
         close(bp[0]);
         close(sp[0]);
@@ -2551,7 +2635,7 @@ static void bound_lock(const char* app, int argc, char** argv) {
         mapped = mapped && bound_write("/proc/self/gid_map", map) == 0;
         // the host's new mounts still arrive; ours stay ours
         if (!mapped || mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) != 0 ||
-            view_build(home, run, tmp, log) != 0) {
+            view_build(home, run, tmp, log, sources, name) != 0) {
             fprintf(stderr, "silver-host: %s's view failed: %s\n", app,
                 strerror(errno));
             exit(1);
@@ -2603,7 +2687,7 @@ static void bound_lock(const char* app, int argc, char** argv) {
                 fclose(vw);
             }
             fprintf(stderr, "silver-host: %s has its own root\n", app);
-            view_hold(app, bp[0], sp[0], init, sock, run);
+            view_hold(app, bp[0], sp[0], init, sock, run, sources);
         }
         close(bp[0]);
         close(sp[0]);
@@ -2916,7 +3000,7 @@ int main(int argc, char** argv) {
         // `export as_user true`: the user's own, no view;
         // every other app runs as silver, in its view
         if (!view_says("silver-", name, "as_user", "true"))
-            bound_lock(name, argc, argv);
+            bound_lock(name, argc, argv, artifacts, build_name);
     }
 #endif
     cd_share(bindir, name);
@@ -2935,7 +3019,9 @@ int main(int argc, char** argv) {
         else
             fprintf(stderr, "%s: product %s current, no build at a launch\n",
                 name, product);
-    } else if (sources_newer(product, srcs, nsr, &which)) {
+    // The compiler already chose the product to export.
+    } else if (!getenv("SILVER_EXPORT") &&
+               sources_newer(product, srcs, nsr, &which)) {
         fprintf(stderr, "%s: %s is newer than the product %s: building\n",
             name, which, product);
         if (rebuild_blocking(name, 0) != 0) {
@@ -3013,6 +3099,7 @@ int main(int argc, char** argv) {
     }
 
     time_t last_mtime = file_mtime(product);
+    long next_source_scan = 0;
     // export reload ['tested']: an outside build is taken only once
     // the module's tested mark is newer (silver --test touches it, a
     // release's own tests do; an agent touches it when done)
@@ -3023,6 +3110,7 @@ int main(int argc, char** argv) {
              SILVER_ROOT, name);
     time_t tested_m = file_mtime(tested_f);
     int host_pending = 0;   // defer mode: a source change is staged, awaiting the app's go
+    int pending_edit = 0;
     pid_t compile_pid = 0;  // async recompile in flight — the app keeps running while it builds
     int apply_compile = 0;  // the in-flight compile was user-requested (defer apply)
 
@@ -3103,36 +3191,28 @@ int main(int argc, char** argv) {
         // pending stuck at 0 so the tab could never appear.
         int force = 0;
         int changed = 0;
-        if (!reload_off || defer)
-        for (int i = 0; i < nsr; i++) {
-            if (file_mtime(srcs[i].path) != srcs[i].mtime) {
-                // the mtime is only consumed when we act on it, so a build
-                // already in flight would re-announce this every frame
-                if (!compile_pid)
-                    fprintf(stdout, "%s: source changed: %s\n", name, srcs[i].path);
-                changed = 1;
-            }
+        long now = now_ms();
+        if ((!reload_off || defer) && !compile_pid && !reload_job.state
+                && now >= next_source_scan) {
+            next_source_scan = now + 100;
+#ifdef __linux__
+            if (source_event >= 0) {
+                eventfd_t edits;
+                changed = eventfd_read(source_event, &edits) == 0;
+                if (changed && defer) pending_edit = 1;
+            } else
+#endif
+                changed = scan_sources(name, srcs, nsr);
         }
         if (changed) {
             if (defer) {
-                // refresh all source mtimes so we don't retrigger until the next edit
-                for (int j = 0; j < nsr; j++)
-                    srcs[j].mtime = file_mtime(srcs[j].path);
-                // stage it: signal the app a reload is pending; recompile only on its request
                 host_pending = 1;
                 if (set_pending) set_pending(1);
                 fprintf(stderr, "%s: reload staged — waiting for apply\n", name);
-            } else if (!compile_pid) {
-                // recompile in the BACKGROUND — the app keeps running while silver
-                // builds; the reap below reloads the instant the build lands (the
-                // only pause left is the flash save + dlopen swap).
-                for (int j = 0; j < nsr; j++)
-                    srcs[j].mtime = file_mtime(srcs[j].path);
+            } else {
                 compile_pid = rebuild_spawn(name, 0);
                 if (compile_pid < 0) compile_pid = 0;
             }
-            // else: a compile is already in flight — leave the mtimes stale so this
-            // change retriggers a fresh build as soon as the current one is reaped
         }
 
         // reap an in-flight recompile without blocking the frame loop
@@ -3182,8 +3262,8 @@ int main(int argc, char** argv) {
         // the ready block's to take, not a new apply
         if (defer && host_pending && reload_job.state == 0 && take_apply && take_apply()) {
             host_pending = 0;
-            const char* which = "";
-            if (!sources_newer(product, srcs, nsr, &which)) {
+            const char* which = "project source";
+            if (!pending_edit && !sources_newer(product, srcs, nsr, &which)) {
                 if (set_pending) set_pending(0);
                 fprintf(stderr, "[%s] apply requested — product fresh, reloading\n", name);
                 force = 1;
@@ -3351,6 +3431,7 @@ int main(int argc, char** argv) {
             do_frame  = dlsym(handle, FRAME_SYM);
             do_destroy= dlsym(handle, DESTROY_SYM);
             reload_job.state = 0;
+            pending_edit = 0;
             if (set_pending) set_pending(0);
             fprintf(stderr, "[%s] switch: %ldms\n", name, now_ms() - t0);
             // SILVER_RELOAD_SAVE is set for the reload-path destroy only (the

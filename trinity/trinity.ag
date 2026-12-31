@@ -1245,24 +1245,25 @@ abstract live_app media_app
             ao : element [ cast element [ win.app_object ] ]
             in_pane : bool [ ao && host_slot[] > 0
                            && i32[ ao.display ] <= 1 ]
+            # Submit this frame before waiting on the last copy.
+            queued : bool [ paned && share_fence ]
+            if [ queued ] share_finish[ 0, true ]
             if [ in_pane != paned ]
                 paned = in_pane
                 win.set_shown[ !in_pane ]
-            # the guest display has no ide consumer, and venus faults on
-            # the dma-buf export the share path uses — never share on
-            # kms
+            stream : bool [ false ]
             if [ !w.kms && (isolate_child || in_pane)
                  && !win.ide_active && (drew || !in_pane) ]
                 share_publish[ 0 ]
+                stream = (in_pane && share_fence && win.anim_seen
+                    && !out_of_view && host_sized == 0
+                    && req_us > 0 && epoch_micros[] - req_us < 100000)
+                if [ in_pane && !stream && !queued ]
+                    share_finish[ 0, true ]
             if [ !w.kms ] instr_publish[]
-            # after the frame went out: a resize clears the screen
             if [ in_pane ] attach_pump[]
-            # no present paces a hidden window: the host does. one frame
-            # per frame it draws, so the pane shows every frame once, in
-            # step; its own refresh rate is the fallback when no request
-            # comes
-            if [ in_pane ]
-                frame_req = false
+            # Overlap the copy with the previous frame's request.
+            if [ in_pane && (!stream || queued) ]
                 hz  : i32 [ (frame_hz > 0) ? frame_hz : 60 ]
                 wait_start  : i64 [ epoch_micros[] ]
                 # out of view: a quarter second a frame (it still
@@ -1283,6 +1284,7 @@ abstract live_app media_app
                     if [ !frame_req ]
                         usleep[ (idle) ? 5000 : 250 ]
                 if [ frame_req ]
+                    frame_req = false
                     pane_reqs += 1
                     req_us = epoch_micros[]
                 el                pane_tmo  += 1
@@ -1293,6 +1295,8 @@ abstract live_app media_app
                     pane_sec  = psec
                     pane_reqs = 0
                     pane_tmo  = 0
+            # Deliver the last picture even if the app goes idle.
+            if [ in_pane && queued && !stream ] share_finish[ 0, true ]
             # a Full pane runs in step with this window: one frame per
             # refresh, so its requests go out at the display's rate, not
             # the loop's. a present that waits for the refresh paces it
@@ -1337,6 +1341,19 @@ abstract live_app media_app
         return alive
 
     ifdef [ unix ]
+        func share_finish [ side: i32, wait: bool ] -> bool
+            if [ !share_fence ] return true
+            if [ wait ]
+                vkWaitForFences[ vk.device, 1, @share_fence, VK_TRUE,
+                    UINT64_MAX ]
+            if [ !vk.copy_done[ share_fence, share_cmd ] ] return false
+            share_fence = null
+            share_cmd   = null
+            host_tex_flip_used[ host_slot[], side, share_back,
+                share_uw, share_uh ]
+            share_back = 1 - share_back
+            return true
+
         func share_publish [ side: i32 ]
             if [ headless ] return
             if [ w.kms ] return
@@ -1345,18 +1362,7 @@ abstract live_app media_app
             if [ !scv ] return
             tx : Texture [ scv.color ]
             if [ !tx || !tx.vk_image ] return
-            # log 'WSIZE win={wn.width}x{wn.height}
-            # pend={wn.pending_w}x{wn.pending_h}
-            # scv={scv.width}x{scv.height} tex={tx.width}x{tx.height}' a
-            # copy still in flight: the frame goes on; it flips once
-            # done
-            if [ share_fence ]
-                if [ !vk.copy_done[ share_fence, share_cmd ] ] return
-                share_fence = null
-                share_cmd   = null
-                host_tex_flip_used[ host_slot[], side, share_back,
-                                    share_uw, share_uh ]
-                share_back = 1 - share_back
+            if [ !share_finish[ side, false ] ] return
             # room to spare: a pane dragged larger reuses the pair (new
             # textures cost the host an import and three frames). the
             # host's monitor holds any pane, so a pair that size is
@@ -1392,24 +1398,10 @@ abstract live_app media_app
                                   share_tex1.shared_fd,
                     cw, ch, i32[ tx.vk_format ] ]
             bt : (share_back == 0) ? share_tex0 : share_tex1
-            # in step with the host: the frame it asked for is front
-            # before it draws, so the copy waits here. otherwise it runs
-            # alongside
-            if [ paned ]
-                copy_fence : VkFence [ vk.copy_image_async[ tx, bt ] ]
-                copy_cmd : VkCommandBuffer [ vk.copy_cmd_last ]
-                if [ copy_fence ]
-                    vkWaitForFences[ vk.device, 1, @copy_fence, VK_TRUE,
-                                     UINT64_MAX ]
-                    vk.copy_done[ copy_fence, copy_cmd ]
-                host_tex_flip_used[ host_slot[], side, share_back,
-                                    tx.width, tx.height ]
-                share_back = 1 - share_back
-            el
-                share_fence = vk.copy_image_async[ tx, bt ]
-                share_cmd   = vk.copy_cmd_last
-                share_uw    = tx.width
-                share_uh    = tx.height
+            share_fence = vk.copy_image_async[ tx, bt ]
+            share_cmd   = vk.copy_cmd_last
+            share_uw    = tx.width
+            share_uh    = tx.height
 
         # every instrument this app offers, in a fixed order — its index
         # IS its surface side. nothing is toggled off, so a name never
@@ -1967,20 +1959,6 @@ abstract live_app media_app
                     if [ found ] return found
             return null
 
-        # an element's rect in window space: its parents' origins
-        # summed, each scrolling parent's offset taken back out
-        func agent_world [ e: element ] -> rect
-            r : rect [ x: 0.0, y: 0.0, w: (e.bounds) ? e.bounds.w : 0.0,
-                       h: (e.bounds) ? e.bounds.h : 0.0 ]
-            for [ c: element* e, c, c = c.parent ]
-                if [ c.bounds ]
-                    r.x += c.bounds.x
-                    r.y += c.bounds.y
-                if [ c.parent && !c.no_scroll ]
-                    r.x -= c.parent.scroll.x
-                    r.y -= c.parent.scroll.y
-            return r
-
         func agent_press [ wn: Window, mx: f32, my: f32, btn: i32,
                            st: i32, md: i32 ]
             wn.ev.clear[]
@@ -2371,9 +2349,10 @@ abstract live_app media_app
                 el [ cmd == 'bounds' && parts.count >= 2 ]
                     be : element agent_find[ wn.root, parts[1] ]
                     if [ be && be.bounds ]
-                        br : rect agent_world[ be ]
+                        pos : wn.win_origin[ be ]
+                        br : be.bounds
                         agent_sock_reply[
-                            '{br.x} {br.y} {br.w} {br.h}\n' ]
+                            '{pos.x} {pos.y} {br.w} {br.h}\n' ]
                         continue
                     agent_sock_reply[ 'none\n' ]
                     continue
@@ -2413,6 +2392,8 @@ abstract live_app media_app
     func destroy [ ]
         if [ destroyed ] return
         destroyed = true
+        ifdef [ unix ]
+            if [ paned && share_fence ] share_finish[ 0, true ]
         # a quit, not a reload (which keeps the window): it leaves the
         # screen first, and the process takes its memory back at the end
         ending : bool [ getenv[ 'SILVER_RELOAD_SAVE' ] == null ]
@@ -8322,7 +8303,7 @@ Display Window
             break
         # no_cache: no canvas of its own, it paints onto its parent's.
         # that reaches down: an element under one paints as it does
-        nc : bool [ e.no_cache ]
+        nc : bool [ e.no_cache || e.direct_draw ]
         for [ pe: element* e.parent, pe && !nc, pe = pe.parent ]
             if [ pe.no_cache ] nc = true
         # a faded scroller keeps a canvas: its mask is drawn from one
@@ -9510,6 +9491,11 @@ abstract media_app trinity
             # a frame sent last time still goes on screen
             window.kms_settle[ window.screen ]
             hz : i32 [ max[ window.refresh_hz[], 30 ] ]
+            ifdef [ linux ]
+                if [ fronts_watch && fronts_at ]
+                    host_wait_frames[ fronts_watch, @fronts_at[ 0 ],
+                        1000000 / hz ]
+                    return
             usleep[ u32[ 1000000 / hz ] ]
             return
         woke_note[ window, attach || force_animate, bg_due,

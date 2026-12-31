@@ -4679,6 +4679,7 @@ Render Canvas
                         p.rebind_image[ image_override ]
                         if [ mask_override ]
                             p.rebind_mask[ mask_override ]
+                        el p.rebind_mask[ sdf_tex ]
                         if [ yuv_v ]
                             p.rebind_atlas[ yuv_v ]
                 if [ draw_slot >= 0 && draw_slot < i32 image_dirty.count ]

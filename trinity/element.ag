@@ -358,6 +358,8 @@ ielement element
     # it. a pane of many small controls paints them straight onto its
     # parent
     public  no_cache     : bool
+    # Draw into the screen even under a cached parent.
+    public  direct_draw  : bool
     intern cache_canvas  : Canvas
     intern cache_w       : i32
     intern cache_h       : i32

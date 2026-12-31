@@ -213,11 +213,6 @@ never replace earlier ones. Never drop an item unfinished without
 saying so. Keep the live list in AGENTS.md and update it as items
 land.
 
-## Rule #7 — Never capture the desktop
-
-Never capture the desktop or enumerate desktop windows. Use the
-app's own screenshot socket and app tools for screenshots.
-
 ## Rule #7a — Never end a process the user started
 
 Never kill, pkill or stop a process the user started.

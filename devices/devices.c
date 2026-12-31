@@ -1176,6 +1176,8 @@ struct platform_window {
     xcb_window_t       win;
     int                width, height;
     int                x, y;
+    int                output_x, output_y, output_w, output_h;
+    bool               position_known, output_known;
     xcb_cursor_t       cursor;
     xcb_cursor_t       blank;      // the invisible cursor while the mouse is locked
     xcb_atom_t         wm_delete;
@@ -1196,6 +1198,7 @@ static xcb_screen_t*     g_screen;
 static xcb_keysym_t*     g_syms;
 static int               g_syms_min, g_syms_per, g_syms_count;
 static platform_window*  g_windows;
+static int randr_event, refresh_rate;
 
 // kms: no x server (orbiter-os guest). the display itself is the vulkan
 // surface (VK_KHR_display); input comes straight from evdev
@@ -1553,7 +1556,7 @@ void platform_kms_flip(int slot) {
         g_crtc_set = true;
         if (g_cur_handle && drmModeSetCursor(g_drm_fd, g_drm_crtc, g_cur_handle, g_cur_w, g_cur_h))
             fprintf(stderr, "kms: SetCursor: %s\n", strerror(errno));
-        g_cur_x = g_cur_y = -1 << 20;
+        g_cur_x = g_cur_y = -(1 << 20);
         kms_cursor_put();
         return;
     }
@@ -1592,7 +1595,7 @@ void platform_kms_cursor_image(const uint32_t* argb, int w, int h, int hx, int h
     g_cur_hx = hx; g_cur_hy = hy;
     if (g_crtc_set) {
         drmModeSetCursor(g_drm_fd, g_drm_crtc, g_cur_handle, g_cur_w, g_cur_h);
-        g_cur_x = g_cur_y = -1 << 20;
+        g_cur_x = g_cur_y = -(1 << 20);
         kms_cursor_put();
     }
 }
@@ -2365,7 +2368,16 @@ static void xdnd_receive(platform_window* w, xcb_timestamp_t t) {
 }
 
 static void handle(xcb_generic_event_t* ev) {
-    switch (ev->response_type & ~0x80) {
+    int type = ev->response_type & 0x7f;
+    if (randr_event &&
+        (type == randr_event + XCB_RANDR_SCREEN_CHANGE_NOTIFY ||
+         type == randr_event + XCB_RANDR_NOTIFY)) {
+        refresh_rate = 0;
+        for (platform_window* w = g_windows; w; w = w->next)
+            w->position_known = w->output_known = false;
+        return;
+    }
+    switch (type) {
         case XCB_CLIENT_MESSAGE: {
             xcb_client_message_event_t* e = (void*)ev;
             platform_window* w = find(e->window);
@@ -2418,10 +2430,17 @@ static void handle(xcb_generic_event_t* ev) {
             }
             break;
         }
+        case XCB_REPARENT_NOTIFY: {
+            xcb_reparent_notify_event_t* e = (void*)ev;
+            platform_window* w = find(e->window);
+            if (w) w->position_known = w->output_known = false;
+            break;
+        }
         case XCB_CONFIGURE_NOTIFY: {
             xcb_configure_notify_event_t* e = (void*)ev;
             platform_window* w = find(e->window);
             if (!w) break;
+            w->position_known = w->output_known = false;
             w->x = e->x; w->y = e->y;
             if (e->width != w->width || e->height != w->height) {
                 w->width = e->width; w->height = e->height;
@@ -2574,6 +2593,15 @@ bool platform_init(void) {
     xcb_screen_iterator_t it = xcb_setup_roots_iterator(xcb_get_setup(g_conn));
     for (int i = 0; i < screen_n; i++) xcb_screen_next(&it);
     g_screen = it.data;
+    const xcb_query_extension_reply_t* rr =
+        xcb_get_extension_data(g_conn, &xcb_randr_id);
+    randr_event = rr && rr->present ? rr->first_event : 0;
+    refresh_rate = 0;
+    if (randr_event)
+        xcb_randr_select_input(g_conn, g_screen->root,
+            XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE |
+            XCB_RANDR_NOTIFY_MASK_CRTC_CHANGE |
+            XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE);
     fetch_keymap();
     A_WM_PROTOCOLS = atom("WM_PROTOCOLS");
     A_WM_DELETE = atom("WM_DELETE_WINDOW");
@@ -2707,19 +2735,12 @@ void platform_window_presented(platform_window* w, int pw, int ph) {
 
 static int refresh_hz_query(void);
 
-// the fastest active output's refresh rate (dot clock / total pixels)
-// a server round trip: asked again every two seconds, not per frame
+// RandR notifies us when the display changes.
 int  platform_window_refresh_hz(platform_window* w) {
     if (g_kms) return g_drm_mode.vrefresh > 0 ? (int)g_drm_mode.vrefresh : 60;
-    static int    hz_seen = 0;
-    static double hz_at   = 0;
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    double now = ts.tv_sec + ts.tv_nsec * 1e-9;
-    if (hz_seen > 0 && now - hz_at < 2.0) return hz_seen;
-    hz_seen = refresh_hz_query();
-    hz_at   = now;
-    return hz_seen;
+    if (!randr_event) return 60;
+    if (!refresh_rate) refresh_rate = refresh_hz_query();
+    return refresh_rate;
 }
 
 static int refresh_hz_query(void) {
@@ -2752,7 +2773,13 @@ void platform_screen_rect(platform_window* w, int* x, int* y, int* width, int* h
     *x = *y = 0;
     *width = w->width; *height = w->height;
     if (g_kms) { if (g_drm_w > 0) { *width = g_drm_w; *height = g_drm_h; } return; }
+    if (w->output_known) {
+        *x = w->output_x; *y = w->output_y;
+        *width = w->output_w; *height = w->output_h;
+        return;
+    }
     *width = g_screen->width_in_pixels; *height = g_screen->height_in_pixels;
+    if (!randr_event) return;
     int wx = 0, wy = 0;
     platform_window_get_pos(w, &wx, &wy);
     int cx = wx + w->width / 2, cy = wy + w->height / 2;
@@ -2778,6 +2805,11 @@ void platform_screen_rect(platform_window* w, int* x, int* y, int* width, int* h
         free(ci);
     }
     free(res);
+    if (lit && w->position_known) {
+        w->output_x = *x; w->output_y = *y;
+        w->output_w = *width; w->output_h = *height;
+        w->output_known = true;
+    }
 }
 
 void platform_window_set_title(platform_window* w, const char* t) {
@@ -2808,6 +2840,7 @@ void platform_window_set_size(platform_window* w, int width, int height) {
         return;
     }
     uint32_t v[2] = { width, height };
+    w->output_known = false;
     xcb_configure_window(g_conn, w->win, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, v);
     xcb_flush(g_conn);
 }
@@ -2824,15 +2857,22 @@ float platform_window_scale(platform_window* w) { return g_kms ? g_kms_scale : 1
 
 void platform_window_get_pos(platform_window* w, int* x, int* y) {
     if (g_kms) { if (x) *x = 0; if (y) *y = 0; return; }
-    xcb_translate_coordinates_reply_t* r = xcb_translate_coordinates_reply(g_conn,
-        xcb_translate_coordinates(g_conn, w->win, g_screen->root, 0, 0), NULL);
-    if (r) { w->x = r->dst_x; w->y = r->dst_y; free(r); }
+    if (!w->position_known) {
+        xcb_translate_coordinates_reply_t* r = xcb_translate_coordinates_reply(g_conn,
+            xcb_translate_coordinates(g_conn, w->win, g_screen->root, 0, 0), NULL);
+        if (r) {
+            w->x = r->dst_x; w->y = r->dst_y;
+            w->position_known = true;
+            free(r);
+        }
+    }
     if (x) *x = w->x; if (y) *y = w->y;
 }
 
 void platform_window_set_pos(platform_window* w, int x, int y) {
     if (g_kms) return;
     uint32_t v[2] = { x, y };
+    w->position_known = w->output_known = false;
     xcb_configure_window(g_conn, w->win, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, v);
     xcb_flush(g_conn);
 }
@@ -3394,7 +3434,10 @@ HOST_API void host_app_resume(int s)                             { }
 #include <stdint.h>
 #include <sys/syscall.h>
 #ifdef __linux__
+#include <errno.h>
+#include <linux/futex.h>
 #include <sys/prctl.h>
+#include <time.h>
 #endif
 
 enum {
@@ -3407,7 +3450,8 @@ enum {
     HM_KEY     = 6,   //              a=unicode b=state c=mods
     HM_TEXT    = 7,   //              a=codepoint
     HM_RESIZE  = 9,   //              a=w b=h (render at this size)
-    HM_CLOSE   = 10   // either       overlay/pane closed
+    HM_CLOSE   = 10,  // either       overlay/pane closed
+    HM_FRAME   = 13   // host asks the pane for its next frame
 };
 
 #define HM_SLOTS  1024
@@ -3570,6 +3614,13 @@ HOST_API void host_post2(int slot, int ring, int type, int a, int b, int c) {
     if (!h || slot < 0 || slot >= hs_cap()) return;
     HostRing* r = ring ? &h->app[slot].to_app : &h->app[slot].to_ide;
     uint32_t head = r->head;
+    // The app consumes frame requests as a single flag.
+    if (ring && type == HM_FRAME) {
+        uint32_t count = head - __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+        if (count >= HM_SLOTS ||
+            (count && r->m[(head - 1) % HM_SLOTS].type == HM_FRAME))
+            return;
+    }
     // full: wait for the reader (a second at most), never overwrite
     for (int w = 0; head - __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE)
                     >= HM_SLOTS && w < 10000; w++)
@@ -4094,12 +4145,64 @@ HOST_API int host_tex_gen(int slot, int side) {
     return t->gen;
 }
 
+#ifdef __linux__
+// The kernel checks the front again before sleeping.
+HOST_API void host_wait_frames(int64_t mask, const int32_t *seen, int us) {
+    mask &= ((1LL << 33) - 2);
+    if (!mask || !seen || us <= 0) return;
+    struct timespec delay = {0, us * 1000L};
+    if (!(mask & (mask - 1))) {
+        int slot = __builtin_ctzll(mask);
+        SharedTex *t = host_tex_at(slot, 0);
+        if (t && (syscall(SYS_futex, &t->front, FUTEX_WAIT,
+                          seen[slot], &delay, NULL, 0) == 0 ||
+                  errno == EAGAIN || errno == EINTR || errno == ETIMEDOUT))
+            return;
+    }
+#if defined(SYS_futex_waitv) && defined(FUTEX_32) && __SIZEOF_LONG__ == 8
+    else {
+        struct futex_waitv items[32];
+        int count = 0;
+        for (int slot = 1; slot <= 32; ++slot) {
+            if (!(mask & (1LL << slot))) continue;
+            SharedTex *t = host_tex_at(slot, 0);
+            if (!t) continue;
+            items[count++] = (struct futex_waitv){
+                .uaddr = (uintptr_t)&t->front,
+                .val = (uint32_t)seen[slot], .flags = FUTEX_32
+            };
+        }
+        struct timespec end;
+        clock_gettime(CLOCK_MONOTONIC, &end);
+        end.tv_nsec += delay.tv_nsec;
+        if (end.tv_nsec >= 1000000000) {
+            end.tv_nsec -= 1000000000;
+            ++end.tv_sec;
+        }
+        if (count && (syscall(SYS_futex_waitv, items, count, 0, &end,
+                              CLOCK_MONOTONIC) >= 0 ||
+                      errno == EAGAIN || errno == EINTR || errno == ETIMEDOUT))
+            return;
+    }
+#endif
+    usleep(us);
+}
+#endif
+
+// Publish the dimensions before the front changes.
+static void host_commit(SharedTex *t, int slot, int side, int front) {
+    __atomic_store_n(&t->front, front, __ATOMIC_RELEASE);
+#ifdef __linux__
+    if (slot > 0 && side == 0)
+        syscall(SYS_futex, &t->front, FUTEX_WAKE, 1, NULL, NULL, 0);
+#endif
+}
+
 // producer: this texture now holds a COMPLETE frame — show it
 HOST_API void host_tex_flip(int slot, int side, int front) {
     SharedTex* t = host_tex_at(slot, side);
     if (!t) return;
-    __sync_synchronize();
-    t->front = front;
+    host_commit(t, slot, side, front);
 }
 
 // producer: as host_tex_flip, the frame w x h at the texture's top left
@@ -4109,8 +4212,7 @@ HOST_API void host_tex_flip_used(int slot, int side, int front, int w,
     if (!t || front < 0 || front > 1) return;
     t->used_w[front] = w;
     t->used_h[front] = h;
-    __sync_synchronize();
-    t->front = front;
+    host_commit(t, slot, side, front);
 }
 
 // consumer: the frame's size in texture which (0 or 1); 0 when unknown
@@ -4126,7 +4228,7 @@ HOST_API int host_tex_used(int slot, int side, int which, int* w, int* h) {
 HOST_API int host_tex_front(int slot, int side) {
     SharedTex* t = host_tex_at(slot, side);
     if (!t) return -1;
-    return t->front;
+    return __atomic_load_n(&t->front, __ATOMIC_ACQUIRE);
 }
 
 // duplicate one published texture fd (which = 0/1) out of its owner.

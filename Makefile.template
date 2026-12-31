@@ -1,0 +1,25 @@
+# A module has a main file named after its folder.
+folders := $(patsubst %/,%,$(wildcard */))
+MODULES := $(strip $(foreach dir,$(folders),\
+    $(if $(wildcard $(dir)/$(dir).ag),$(dir))))
+
+SILVER_URL ?= https://github.com/ar-visions/silver.git
+silver_root := $(if $(strip $(SILVER)),$(SILVER),../silver)
+compiler := $(silver_root)/install/bin/silver
+
+.PHONY: all silver $(MODULES)
+all: $(MODULES)
+
+silver:
+ifeq ($(strip $(SILVER)),)
+	@test -x "$(compiler)" || test -f ../silver/Makefile || \
+		git clone -- "$(SILVER_URL)" ../silver
+	@if [ -f ../silver/Makefile ] && [ ! -x "$(compiler)" ]; then \
+		$(MAKE) -C ../silver SILVER="$(abspath ../silver)"; \
+	fi
+endif
+	@test -x "$(compiler)" || { \
+		echo "No executable Silver compiler at $(compiler)" >&2; exit 1; }
+
+$(MODULES): silver
+	"$(compiler)" --build "$@"

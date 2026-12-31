@@ -612,7 +612,10 @@ AU_EXPORT array array_shift(array a) {
 AU_EXPORT string array_join(array a, cstr str) {
     int ln = len(a);
     string res = string(alloc, ln * 32);
+    bool first = true;
     each(a, Au, i) {
+        if (!first && str) append(res, str);
+        first = false;
         string s = cast(string, i);
         concat(res, s);
     }
@@ -3595,7 +3598,12 @@ AU_EXPORT none au_leak_report(void) {
         if (leak_set[i].p && leak_set[i].p->au) {
             // a type in an unloaded image: its descriptor is gone
             Dl_info di;
-            if (!dladdr((void*)leak_set[i].p->au, &di)) continue;
+            Au h = leak_set[i].p;
+            if (!dladdr((void*)h->au, &di)) continue;
+            // Vector elements can come from an unloaded module.
+            if (inherits((Au_t)h->au, typeid(vector)) &&
+                !dladdr((void*)vector_elem_type((vector)&h[1]), &di))
+                continue;
             // made by code in an unloaded image: its file name went with it
             if (leak_set[i].p->source && !dladdr((void*)leak_set[i].p->source, &di))
                 leak_set[i].p->source = null;
@@ -5240,8 +5248,13 @@ AU_EXPORT Au Au_with_cereal(Au a, cereal _cs) {
     sz len = strlen(cs);
     Au        f = header(a);
     Au_t type = (Au_t)f->au;
+    if (type->is_scalar) type = type->src;
     if      (type == typeid(f64)) sscanf(cs, "%lf",  (f64*)a);
     else if (type == typeid(f32)) sscanf(cs, "%f",   (f32*)a);
+    else if (type == typeid(i8))  sscanf(cs, "%hhi", (i8*)a);
+    else if (type == typeid(u8))  sscanf(cs, "%hhu", (u8*)a);
+    else if (type == typeid(i16)) sscanf(cs, "%hi",  (i16*)a);
+    else if (type == typeid(u16)) sscanf(cs, "%hu",  (u16*)a);
     else if (type == typeid(i32)) sscanf(cs, "%i",   (i32*)a);
     else if (type == typeid(u32)) sscanf(cs, "%u",   (u32*)a);
     else if (type == typeid(i64)) sscanf(cs, "%lli", (i64*)a);
@@ -5388,11 +5401,9 @@ Au construct_with(Au_t type, Au data, ctx context) { sequencer
         *((i32*)result) = (i32)v;
     }
 
-    /// check if we may use generic Au from string
-    if (!result)
-    if ((type->traits & AU_TRAIT_PRIMITIVE) && (data_type == typeid(string) ||
-                                               data_type == typeid(cstr)   ||
-                                               data_type == typeid(symbol))) {
+    if (!result && (type->is_primitive || type->is_scalar) &&
+        (data_type == typeid(string) || data_type == typeid(cstr) ||
+         data_type == typeid(symbol))) {
         result = alloc(type, 1, null, null, null, __FILE__, __LINE__, 0);
         if (data_type == typeid(string))
             Au_with_cereal(result, (cereal) { .value = (cstr)((string)data)->chars } );
@@ -8203,14 +8214,9 @@ static void path_norm_sep(cstr s) {
 }
 
 AU_EXPORT none path_init(path a) {
-    cstr arg = (cstr)a->chars;
-    num  len = arg ? strlen(arg) : 0;
-    a->chars = calloc(len + 1, 1);
-    if (arg) {
-        memcpy((cstr)a->chars, arg, len + 1);
-        a->count = len;
-        path_norm_sep((cstr)a->chars);
-    }
+    // string_init already owns the path buffer.
+    if (!a->chars) string_with_cstr((string)a, "");
+    path_norm_sep((cstr)a->chars);
 }
 
 AU_EXPORT string path_mime(path a) {
@@ -8348,9 +8354,8 @@ AU_EXPORT path path_tempfile(symbol tmpl) {
 }
 
 path path_with_string(path a, string s) {
-    a->chars = copy_cstr((s && s->chars) ? (cstr)s->chars : "");
-    a->count   = strlen(a->chars);
-    return a;
+    cstr cs = (s && s->chars) ? (cstr)s->chars : "";
+    return (path)string_with_cstr((string)a, cs);
 }
 
 AU_EXPORT path path_with_tokens(path a, tokens s) {
@@ -8390,17 +8395,11 @@ AU_EXPORT string path_cast_string(path a) {
 }
 
 AU_EXPORT path path_with_cstr(path a, cstr cs) {
-    a->chars = copy_cstr((cstr)cs);
-    path_norm_sep((cstr)a->chars);
-    a->count   = strlen(a->chars);
-    return a;
+    return (path)string_with_cstr((string)a, cs);
 }
 
 AU_EXPORT path path_with_symbol(path a, symbol cs) {
-    a->chars = copy_cstr((cstr)cs);
-    path_norm_sep((cstr)a->chars);
-    a->count   = strlen(a->chars);
-    return a;
+    return path_with_cstr(a, (cstr)cs);
 }
 
 AU_EXPORT bool path_move(path a, path b) {
@@ -8758,21 +8757,15 @@ AU_EXPORT string path_filename(path a) {
 }
 
 AU_EXPORT path path_absolute(path a) {
-    path  result   = new(path);
-    cstr  rpath    = realpath(a->chars, null);
-    // realpath's buffer is ours to free; it was never freed
-    result->chars  = rpath ? cstr_copy(rpath) : copy_cstr("");
-    result->count    = strlen(result->chars);
-    if (rpath) free(rpath);
+    cstr rpath = realpath(a->chars, null);
+    path result = new(path, chars, rpath ? rpath : "");
+    free(rpath);
     return result;
 }
 
 AU_EXPORT path path_directory(path a) {
-    path  result  = new(path);
-    char* cp      = cstr_copy(a->chars);
-    char* temp    = dirname(cp);
-    result->chars = cstr_copy(temp);
-    result->count   = strlen(result->chars);
+    char* cp = cstr_copy(a->chars);
+    path result = new(path, chars, dirname(cp));
     free(cp);
     return result;
 }
@@ -8804,8 +8797,7 @@ AU_EXPORT path path_change_ext(path a, cstr ext) {
             break;
         }
     }
-    path res = new(path);
-    res->chars = calloc(32 + len + e_len, 1);
+    path res = new(path, alloc, len + e_len + 2);
     if (ext_pos >= 0) {
         memcpy( (cstr)res->chars, a->chars, ext_pos + 1);
         if (e_len)
@@ -8819,6 +8811,7 @@ AU_EXPORT path path_change_ext(path a, cstr ext) {
             memcpy((cstr)&res->chars[len + 1], ext, e_len);
         }
     }
+    res->count = strlen(res->chars);
     return res;
 }
 
@@ -9012,8 +9005,7 @@ AU_EXPORT bool path_eq(path a, symbol b) {
 /// public statics are not 'static'
 AU_EXPORT path path_cwd() {
     sz size = MAX_PATH_LEN;
-    path a = new(path);
-    a->chars = calloc(size, 1);
+    path a = new(path, alloc, size);
     char* res = getcwd((cstr)a->chars, size);
     a->count   = strlen(a->chars);
     assert(res != null, "getcwd failure");
@@ -9053,8 +9045,18 @@ AU_EXPORT int au_export_due(const char* key, const char* hash) {
     if (!f) return 1;
     char had[128] = "";
     if (!fgets(had, sizeof(had), f)) had[0] = 0;
+    had[strcspn(had, "\r\n")] = 0;
+    int due = strcmp(had, hash) != 0;
+    // An export may list its files after the source hash.
+    char file[4096];
+    while (!due && fgets(file, sizeof(file), f)) {
+        file[strcspn(file, "\r\n")] = 0;
+        struct stat st;
+        due = stat(file, &st) || !S_ISREG(st.st_mode) || !st.st_size;
+    }
+    due |= ferror(f) != 0;
     fclose(f);
-    return strcmp(had, hash) != 0;
+    return due;
 }
 
 AU_EXPORT void au_export_done(const char* key, const char* hash) {
@@ -9065,9 +9067,13 @@ AU_EXPORT void au_export_done(const char* key, const char* hash) {
     char* sl = strrchr(dir, '/');
     if (sl) { *sl = 0; mkdir(dir, 0755); }
     FILE* f = fopen(sp, "w");
-    if (!f) return;
-    fputs(hash, f);
-    fclose(f);
+    const char* files = getenv("SILVER_EXPORT_OUTPUTS");
+    if (f) {
+        fputs(hash, f);
+        if (files && *files) fprintf(f, "\n%s", files);
+        fclose(f);
+    }
+    if (files) unsetenv("SILVER_EXPORT_OUTPUTS");
 }
 
 // every expect of a module passed (silver --test, a release's own
@@ -9245,9 +9251,8 @@ AU_EXPORT bool path_save(path a, Au content, ctx context) {
     // and the reader opens "rb" -- so the CR came back and broke parse_agi
     FILE* f = fopen(a->chars, "wb");
     if  (!f) return false;
-    bool success = fwrite(s->chars, s->count, 1, f) == 1;
-    fclose(f);
-    return success;
+    bool success = !s->count || fwrite(s->chars, s->count, 1, f) == 1;
+    return fclose(f) == 0 && success;
 }
 
 AU_EXPORT Au parse(Au_t schema, cstr s, ctx context);
@@ -9444,6 +9449,20 @@ AU_EXPORT string json(Au a) {
         push(res, '"');
         concat(res, escape((string)a));
         push(res, '"');
+    } else if (instanceof(a, vector)) {
+        vector v = (vector)a;
+        Au_t elem = vector_elem_type(v);
+        bool managed = vector_managed(v);
+        push(res, '[');
+        for (num i = 0; i < v->count; i++) {
+            if (i) push(res, ',');
+            Au value = vector_getter_num(v, i);
+            if (managed) concat(res, json(value));
+            else if (elem->is_primitive) serialize(elem, res, value);
+            else if (elem->is_enum) serialize(elem->src, res, value);
+            else concat(res, json(primitive(elem, value)));
+        }
+        push(res, ']');
     } else if (instanceof(a, array)) {
         // array with items
         push(res, '[');
@@ -9474,8 +9493,8 @@ AU_EXPORT string json(Au a) {
         bool one = false;
         for (num i = 0; i < type->members.count; i++) {
             Au_t mem = (Au_t)type->members.origin[i];
+            if (mem->member_type != AU_MEMBER_VAR) continue;
             if (one) push(res, ',');
-            if (!(mem->member_type == AU_MEMBER_VAR)) continue;
             concat(res, json((Au)string(mem->ident)));
             push  (res, ':');
             Au value = Au_get_property(a, mem->ident);
@@ -11243,7 +11262,7 @@ AU_EXPORT Au token_get_literal(token a, Au_t of_type) {
 
 
 AU_EXPORT string read_string(cstr cs, bool is_const) {
-    int ln = strlen(cs);
+    int ln = strlen(cs) + 1;
     string res = is_const ? (string)const_string(alloc, ln) : string(alloc, ln);
     char*   cur = cs;
     while (*cur) {

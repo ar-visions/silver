@@ -1,0 +1,117 @@
+extend agi
+
+expect func t_intervention [] -> bool
+    # One shared word and two distinct preferences.
+    sig : AuthorSignatures [ names: vec string [] [ 'Ann', 'Bo' ],
+                             vocab: 3 ]
+    refset : vec Passage [] [
+        Passage [ tokens: vec i64 [] [ 0, 1, 2 ] ] ]
+    texts : vec Passage []
+    for [ i: i64 0, i < 2, i += 1 ]
+        for [ j: i64 0, j < 2, j += 1 ]
+            p : Passage [ tokens: vec i64 [], column: vec i64 [] ]
+            p.asked = 1
+            p.tokens.push[ 2 - j ]
+            p.column.push[ -1 ]
+            for [ k: i64 0, k < 12, k += 1 ]
+                p.tokens.push[ (k < 4) ? 0 : j + 1 ]
+                p.column.push[ j ]
+            texts.push[ p ]
+    sig.fit[ refset, texts, -1 ]
+    flat : vec f64 [] [ 1.0, 1.0, 1.0 ]
+    trace : AuthorTrace [ signatures: sig, targets: vec f32 [] ]
+    trace.observe[ 1 ]
+    trace.next[ flat, 0 ]
+    if [ trace.tokens != 1 || trace.share[ 2 ] != 1.0 ] return false
+    trace.next[ flat, 1 ]
+    if [ trace.share[ 0 ] <= 0.0 || trace.share[ 1 ] != 0.0 ]
+        return false
+    trace.next[ flat, 2 ]
+    if [ trace.share[ 1 ] <= 0.0 || trace.targets.count != 9 ]
+        return false
+    sum : f64 [ 0.0 ]
+    for [ v: f64 ] in trace.share
+        sum += v
+    if [ fabs[ sum - 3.0 ] > 0.000001 ] return false
+    for [ i: i64 0, i < 2, i += 1 ]
+        less : AuthorSignatures [ names: sig.names, vocab: 3 ]
+        less.fit[ refset, texts, i ]
+        test : AuthorTrace [ signatures: less ]
+        test.observe[ 1 ]
+        for [ t: i64 0, t < 3, t += 1 ]
+            test.next[ flat, t ]
+        diff : trace.log_prob - test.log_prob
+        if [ fabs[ diff - trace.log_change[ i ] ] > 0.000001 ]
+            return false
+        if [ test.share[ i ] != 0.0 ] return false
+    trace.level[ 0 ] = 0.0
+    trace.next[ flat, 1 ]
+    if [ trace.draw[ 1 ] != trace.draw[ 0 ] ] return false
+    trace.level[ 0 ] = 1.0
+    trace.next[ flat, 1 ]
+    if [ trace.draw[ 1 ] <= trace.draw[ 0 ] ] return false
+    log 'Checked shared words, mixed authors, live changes and both omissions'
+    return true
+
+# The decoder sees only the reference passages.
+func author_reference [ common: vec Passage, na: i64, vocab: i64,
+                        nt: i64, steps: i64 ] -> Lm
+    vk : vk_context []
+    Au.hold[ vk ]
+    disp : Display [ vk: vk, backbuffer: true, width: 64, height: 64 ]
+    Au.hold[ disp ]
+    gd : Grad [ vk: vk, keep_mb: 64, work_mb: 256, scratch_mb: 256 ]
+    lm : Lm [ gd: gd, vocab: vocab, d: 32, layers: 1, heads: 2,
+              tmax: nt ]
+    nb : i64 [ 16 ]
+    for [ s: i64 0, s < steps, s += 1 ]
+        mark : Au.auto_mark[]
+        gd.reset_work[]
+        gd.tape_cut[ 0 ]
+        gd.record = true
+        bt : author_batch[ common, s * nb, nb, nt, na ]
+        ids : gd.temp[ vec i64 [] [ nb, nt ] ]
+        tg : gd.temp[ vec i64 [] [ nb, nt ] ]
+        gd.upload[ ids, bt.ids ]
+        gd.upload[ tg, bt.next ]
+        loss : lm.loss[ lm.logits[ lm.hidden[ ids, null ] ], tg ]
+        gd.backward[ loss ]
+        gd.rn.finish[]
+        lm.step[ 0.003 ]
+        gd.record = false
+        gd.tape_cut[ 0 ]
+        Au.auto_free_to[ mark ]
+    gd.reset_work[]
+    return lm
+
+expect func t_signature_draw [] -> bool
+    srand[ 71 ]
+    cp : author_random_corpus[ 8, 1024, 16, 64, 2.0 ]
+    refset : author_random_corpus[ 8, 512, 16, 64, 0.0 ]
+    sig : AuthorSignatures [ names: cp.names, vocab: cp.vocab ]
+    sig.fit[ refset.passages, cp.passages, -1 ]
+    lm : author_reference[ refset.passages, 8, cp.vocab, 16, 32 ]
+    rows : vec AuthorTrace []
+    nb : i64 [ 96 ]
+    for [ i: i64 0, i < nb, i += 1 ]
+        rows.push[ AuthorTrace [ signatures: sig,
+                                 targets: vec f32 [] ] ]
+    batch : author_batch[ cp.passages, 0, nb, 16, 8 ]
+    ids : lm.respond[ batch.ids, nb, 4, 16, rows, false ]
+    good : i64 [ 0 ]
+    for [ i: i64 0, i < nb, i += 1 ]
+        trace : rows[ i ]
+        if [ trace.tokens != 12 ] return false
+        for [ t: i64 4, t < 16, t += 1 ]
+            trueword : i64 [ ids[ i * 16 + t ] ]
+            who : author_favoured[ cp, trueword ]
+            best : i64 [ -1 ]
+            high : f32 [ 0.0 ]
+            for [ j: i64 0, j < 8, j += 1 ]
+                val : trace.targets[ (t - 4) * 9 + j ]
+                if [ val > high ]
+                    high = val
+                    best = j
+            if [ best == who ] good += 1
+    log 'Known preferences matched on {good} of {nb * 12} generated tokens. Chance is 12.5%.'
+    return good > nb * 6

@@ -1,0 +1,5 @@
+import agi
+
+app weigh
+    func init []
+        log 'Book test passed {t_signature_books[]}'

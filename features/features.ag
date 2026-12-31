@@ -141,13 +141,17 @@ intern func Au_with_cstrs [ object, @cstr ] -> object
 class ArgApp
     public  depth : i32
     public  fast  : bool
+    public  width : px
+    public  delay : ms
     default rom   : path            # the bare argument
 
 expect func t_argv [] -> bool
-    argv: local cstr [ 6 ] [ "app", "--depth", "4", "--fast", "game.rom", null ]
+    argv: local cstr [ 10 ] [ "app", "--depth", "4", "--fast",
+        "--width", "12.5", "--delay", "16", "game.rom", null ]
     w: ArgApp [ ]
     Au_with_cstrs[ w, @argv[ 0 ] ]  # --name value maps to public members
-    ok : bool [ w.depth == 4 && w.fast && string [ w.rom ] == 'game.rom' ]
+    ok: w.depth == 4 && w.fast && string[ w.rom ] == 'game.rom'
+        && w.width == 12.5px && w.delay == 16ms
     w.drop[]                        # the hold it takes is main's to drop
     return ok
 
@@ -1503,6 +1507,11 @@ expect func t_string_param_eq [] -> bool
     m[ 'brush' ] = 'cells'
     k : m[ 'brush' ]
     return str_param_is[ k ] && str_param_pick[ k ] == 1 && str_param_pick[ 'tholin' ] == 2
+
+expect func t_array_join [] -> bool
+    text : 'left/middle/right'
+    words : text.split[ "/" ]
+    return words.join[ "::" ] == 'left::middle::right'
 
 expect func t_string_methods [] -> bool
     s: 'hello-world'

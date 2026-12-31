@@ -1714,16 +1714,10 @@ class vk_context
             pending_cmds = vec Command []
             qlock.unlock[]
             for [ command: Command ] in pwork
-                still_running : bool [ false ]
-                if [ command.pending ]
-                    still_running = vkGetFenceStatus[ device,
-                            command.fence ] != VK_SUCCESS
-                if [ still_running ]
+                if [ !command.return_fence[] ]
                     qlock.lock[]
                     pending_cmds.push[ command ]
                     qlock.unlock[]
-                el
-                    command.return_fence[]
             pwork.drop[]
         # swap each list out under the lock: expiring entries cascade
         # deallocs that re-enter defer_*, and the flush thread swaps too
@@ -5097,14 +5091,18 @@ class Command
     public func buffer [ ] -> handle
         return cmd
 
-    # the submit is done: return the fence without waiting for a reuse
-    func return_fence [ ]
+    # A new submit can replace the fence under this lock.
+    func return_fence [] -> bool
         lk.lock[]
         if [ pending ]
+            if [ vkGetFenceStatus[ vk.device, fence ] != VK_SUCCESS ]
+                lk.unlock[]
+                return false
             vk.fence_release[ fence ]
             fence   = null
             pending = false
         lk.unlock[]
+        return true
 
     func init [ ]
         lk   = mutex [ ]
