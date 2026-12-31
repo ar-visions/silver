@@ -8849,11 +8849,20 @@ AU_EXPORT cstr path_share_name() {
 }
 
 AU_EXPORT path path_share_path() {
+#ifdef __ANDROID__
+    cstr files = getenv("HOME");
+    if (files && app_share_name[0])
+        return form(path, "%s/share/%s/", files, app_share_name);
+#endif
     path exe    = path_self();
     path parent = path_parent_dir(exe); // verify this folder is bin?
     string n = app_share_name[0]
         ? string(app_share_name) : stem(exe);
-    path res    = form(path, "%o/../share/%o/", parent, n);
+#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+    path res = form(path, "%o/share/%o/", parent, n);
+#else
+    path res = form(path, "%o/../share/%o/", parent, n);
+#endif
     if (dir_exists("%o", res))
         return res;
     // a system install names the share after the app, as the bin is
@@ -9980,12 +9989,10 @@ static Au parse_agi_block(cstr scan, int indent, Au_t schema, Au_t meta, cstr* r
             bool keyword = (vlen == 4 && strncmp(v, "true",  4) == 0) ||
                            (vlen == 5 && strncmp(v, "false", 5) == 0) ||
                            (vlen == 4 && strncmp(v, "null",  4) == 0);
-            // digit-leading text for an object-typed member (shape 32x32x1)
-            // is a constructor string, not a number
+            // Preserve leading zeros in names and device IDs.
             if ((c0 == '-' || (c0 >= '0' && c0 <= '9')) && mem_type &&
-                mem_type != typeid(Au) && mem_type != typeid(string) &&
-                !(mem_type->traits & AU_TRAIT_PRIMITIVE) &&
-                !(mem_type->traits & AU_TRAIT_ENUM))
+                mem_type != typeid(Au) && (mem_type == typeid(string) ||
+                !(mem_type->traits & (AU_TRAIT_PRIMITIVE | AU_TRAIT_ENUM))))
                 structured = false;
             if (vlen == 0) {
                 value = null;

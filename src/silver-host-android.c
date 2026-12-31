@@ -15,6 +15,8 @@
 #include <android/log.h>
 #include "host.h"
 
+extern void path_set_share_name(const char* name);
+
 typedef void (*init_fn)(void);
 typedef int  (*frame_fn)(void);
 typedef void (*au_main_args_fn)(int, char**);
@@ -137,6 +139,8 @@ static int host_main(int argc, char** argv) {
     snprintf(tmp, sizeof(tmp), "%s/cache", dir);
     mkdirs(tmp); mkdir(tmp, 0755);
     setenv("TMPDIR", tmp, 1);
+    setenv("XDG_RUNTIME_DIR", tmp, 1);
+    path_set_share_name(SILVER_SHARE_NAME);
     extract_share(dir);
     char share[1024];
     snprintf(share, sizeof(share), "%s/share/%s", dir, SILVER_SHARE_NAME);

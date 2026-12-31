@@ -632,6 +632,9 @@ enum { CMD_WINDOW = 1, CMD_QUEUE, CMD_FOCUS, CMD_BLUR, CMD_RESIZE, CMD_DESTROY }
 enum { ID_CMD = 1, ID_INPUT, ID_SENSOR };
 
 static ANativeActivity* g_activity;
+static _Thread_local JNIEnv* g_env;
+static _Thread_local jobject g_display;
+static _Thread_local jmethodID g_rotation;
 static ANativeWindow*   g_anw;
 static ANativeWindow*   g_anw_pending;
 static AInputQueue*     g_queue;
@@ -908,11 +911,11 @@ static void pump(int timeout_ms) {
         } else if (ident == ID_SENSOR && g_sensor_q) {
             ASensorEvent e;
             while (ASensorEventQueue_getEvents(g_sensor_q, &e, 1) > 0) {
-                // ASENSOR_STANDARD_GRAVITY normalizes to g, matching the iOS accelerometer
+                // At rest Android reports the opposite of gravity.
                 if (e.type == ASENSOR_TYPE_ACCELEROMETER) {
-                    g_accel[0] = e.acceleration.x / ASENSOR_STANDARD_GRAVITY;
-                    g_accel[1] = e.acceleration.y / ASENSOR_STANDARD_GRAVITY;
-                    g_accel[2] = e.acceleration.z / ASENSOR_STANDARD_GRAVITY;
+                    g_accel[0] = -e.acceleration.x / ASENSOR_STANDARD_GRAVITY;
+                    g_accel[1] = -e.acceleration.y / ASENSOR_STANDARD_GRAVITY;
+                    g_accel[2] = -e.acceleration.z / ASENSOR_STANDARD_GRAVITY;
                     g_motion = true;
                 } else if (e.type == ASENSOR_TYPE_GYROSCOPE) {
                     g_gyro[0] = e.vector.x; g_gyro[1] = e.vector.y; g_gyro[2] = e.vector.z;
@@ -933,7 +936,10 @@ static void* app_thread(void* arg) {
         if (g_sensor_q && g_accel_s) { ASensorEventQueue_enableSensor(g_sensor_q, g_accel_s); ASensorEventQueue_setEventRate(g_sensor_q, g_accel_s, 16667); }
         if (g_sensor_q && g_gyro_s)  { ASensorEventQueue_enableSensor(g_sensor_q, g_gyro_s);  ASensorEventQueue_setEventRate(g_sensor_q, g_gyro_s,  16667); }
     }
+    JavaVM* vm = g_activity->vm;
+    (*vm)->AttachCurrentThread(vm, &g_env, NULL);
     g_main(0, NULL);
+    if (g_env) (*vm)->DetachCurrentThread(vm);
     // the app is done: the activity goes with it, unless it went first
     if (!g_destroyed) ANativeActivity_finish(g_activity);
     pthread_mutex_lock(&g_lock);
@@ -992,9 +998,8 @@ void platform_poll(void) { pump(0); }
 // than tall. NativeActivity has no ndk call for it, so it goes through java
 static void request_orientation(bool landscape) {
     g_landscape_req = landscape;
-    JavaVM* vm = g_activity->vm;
-    JNIEnv* env = NULL;
-    if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK || !env) {
+    JNIEnv* env = g_env;
+    if (!env) {
         __android_log_print(ANDROID_LOG_INFO, "silver", "devices: orientation: no jni env");
         return;
     }
@@ -1004,8 +1009,18 @@ static void request_orientation(bool landscape) {
     if (mid) (*env)->CallVoidMethod(env, g_activity->clazz, mid, landscape ? 6 : 7);
     if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
     __android_log_print(ANDROID_LOG_INFO, "silver", "devices: orientation %s mid=%p", landscape ? "landscape" : "portrait", (void*)mid);
+    if (landscape && !g_display) {
+        jmethodID get = (*env)->GetMethodID(env, cls, "getDisplay",
+            "()Landroid/view/Display;");
+        g_display = (*env)->CallObjectMethod(env, g_activity->clazz, get);
+        if (g_display) {
+            jclass dc = (*env)->GetObjectClass(env, g_display);
+            g_rotation = (*env)->GetMethodID(env, dc, "getRotation", "()I");
+            (*env)->DeleteLocalRef(env, dc);
+        }
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    }
     (*env)->DeleteLocalRef(env, cls);
-    (*vm)->DetachCurrentThread(vm);
 }
 
 platform_window* platform_window_create(int width, int height, const char* title, bool visible) {
@@ -1096,9 +1111,12 @@ bool platform_motion(float* accel, float* gyro) {
     if (gyro)  { gyro[0]  = g_gyro[0];  gyro[1]  = g_gyro[1];  gyro[2]  = g_gyro[2];  }
     return true;
 }
-// android reports orientation through the java layer; the window shape
-// already drives request_orientation, so mirror that decision here
-int platform_orientation(void) { return g_landscape_req ? 2 : 0; }
+int platform_orientation(void) {
+    if (!g_landscape_req || !g_rotation) return 0;
+    int rotation = (*g_env)->CallIntMethod(g_env, g_display, g_rotation);
+    // Display rotation runs opposite the phone's rotation.
+    return rotation == 3 ? 1 : rotation == 1 ? 2 : 0;
+}
 
 const char* platform_device_id(void) { return ""; }
 bool platform_peer_start(const char* service) { return false; }

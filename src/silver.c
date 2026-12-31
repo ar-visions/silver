@@ -284,7 +284,9 @@ static void link_resource_dirs(path share, path source, array resources) {
 }
 
 static void deploy_module_resources(silver a) {
-    path share = f(path, "%o/share/%o", a->install, silver_install_name(a));
+    path root = target_is_android(a)
+        ? f(path, "%s/platform/%o", SILVER, target_dir(a)) : a->install;
+    path share = f(path, "%o/share/%o", root, silver_install_name(a));
     link_resource_dirs(share, a->module_path, a->resources);
 }
 
@@ -2361,7 +2363,9 @@ static path build_silver_host(silver a) {
         silver_build_tag(a), app_ext);
     verify(file_exists("%o", host_src), "silver-host.c not found at %o", host_src);
 #ifdef __APPLE__
-    cstr host_libs = "-isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -lAu -lm -framework Cocoa -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework QuartzCore";
+    cstr host_libs = ((string)f(string, "-isysroot \"%o\" -lAu -lm "
+        "-framework Cocoa -framework IOKit -framework CoreFoundation "
+        "-framework CoreGraphics -framework QuartzCore", a->isysroot))->chars;
 #elif defined(_WIN32)
     // -lAu: the posix shims (dlopen, backtrace, basename, ...) live in posix.obj
     cstr host_libs = "-lAu -luser32 -lkernel32 -lshell32";
@@ -2528,6 +2532,12 @@ static void uninstall_products(silver a) {
 static bool silver_recover_app(silver a) {
     if (a->is_external) return false;
     if (((aether)a)->is_live) return true;
+    if (a->platform && strstr(a->platform->chars, "ios")) {
+        bool live = a->product && exec(false,
+            "xcrun nm -gjU %o | grep -qx _silver_live_init", a->product) == 0;
+        ((aether)a)->is_live = live;
+        return live;
+    }
     path host = f(path, "%o/%o%s%s", a->build_dir, a->name,
         silver_build_tag(a), app_ext);
     if (!file_exists("%o", host)) return false;
@@ -3546,7 +3556,7 @@ static void silver_run_tests(silver a) {
 // the ABI of what silver emits: bump it when object layouts, method
 // slots, calls or the runtime calls change. a fix that leaves the
 // emitted code as it was keeps it, and nothing rebuilds for it
-#define SILVER_ABI 9
+#define SILVER_ABI 10
 
 // the stamp a product is built under: the number above, and a hash
 // of Au's own headers (its object layout), so that never goes unseen
@@ -3803,8 +3813,13 @@ AU_EXPORT void silver_init(silver a) {
     if (!a->is_external && !a->run && au_argv() && au_argv_stop() > 0) {
         cstrs av = au_argv();
         array r  = array(8);
-        for (int i = au_argv_stop(); av[i]; i++)
-            push(r, (Au)string(av[i]));
+        int i = au_argv_stop();
+        if (!a->device && av[i] && !strcmp(av[i], "--device")) {
+            verify(av[i + 1] && *av[i + 1], "--device needs a name");
+            a->device = hold(string(av[i + 1]));
+            i += 2;
+        }
+        for (; av[i]; i++) push(r, (Au)string(av[i]));
         if (len(r))
             a->run = hold(r);
     }
@@ -3895,7 +3910,19 @@ AU_EXPORT void silver_init(silver a) {
         // the device IS the sysroot: the exact libc, headers and library
         // versions the binary will run against. pulled once, then cached —
         // no image, no emulation. --rsync refreshes it
-        path sysroot = f(path, "%s/platform/%o/sysroot", SILVER, target_dir(a));
+        path target = f(path, "%s/platform/%o", SILVER, target_dir(a));
+        make_dir(target);
+        path sysroot = f(path, "%o/sysroot", target);
+        if (strstr(a->platform->chars, "ios") && !dev->fetch &&
+                !dev->sysroot && !is_dir(sysroot)) {
+            cstr sdk = strstr(a->platform->chars, "simulator")
+                ? "iphonesimulator" : "iphoneos";
+            string dir = trim(command_run((command)f(string,
+                "xcrun --sdk %s --show-sdk-path", sdk), false));
+            verify(dir && dir_exists("%o/usr", dir),
+                "Xcode could not locate the %s SDK", sdk);
+            sysroot = path(dir->chars);
+        }
         a->sysroot   = hold(sysroot);
         // posix sysroots carry usr/, a windows SDK carries crt/ — either
         // one standing means the sysroot is already laid out
@@ -3905,7 +3932,7 @@ AU_EXPORT void silver_init(silver a) {
         // a device whose lines changed fetches it again, from clean
         // one fetch at a time: two builds for a device share its
         // sysroot (a second waits, then finds it done)
-        path   lockp   = f(path, "%o/../.sysroot.lock", sysroot);
+        path   lockp   = f(path, "%o/.sysroot.lock", target);
         int    lockfd  = open(lockp->chars, O_CREAT | O_RDWR, 0644);
         if (lockfd >= 0) flock(lockfd, LOCK_EX);
         path   fetched = f(path, "%o/.fetched", sysroot);
@@ -4402,7 +4429,7 @@ AU_EXPORT void silver_init(silver a) {
             if (!newest || newest < product_m)
                 update_product = false;
         } else
-            update_product = false;
+            update_product = target_is_mobile(a);
     }
 
     // the reason so far: the product itself, or a source past it
@@ -4527,6 +4554,7 @@ AU_EXPORT void silver_init(silver a) {
         deploy_module_resources(a);
         publish_product(a);
         module_erase(a->autype, null);
+        silver_recover_app(a);
         // the bundle is re-staged and re-signed even when the product is
         // current: profiles and devices change without a source edit
         if (target_is_mobile(a) && !a->is_external && ((aether)a)->is_live)
@@ -4534,10 +4562,6 @@ AU_EXPORT void silver_init(silver a) {
         // silver-host.c is the LIVE-app launcher ONLY — a plain app has its own
         // main, so never build the host for it (it would overwrite the real exe).
         // recompiled (never cached) for live apps, matching the gated build below.
-        // the host is what tests and ships: know it before either.
-        // --build reaches here with is_live unset, so recover FIRST or the
-        // launcher below is skipped and a silver-host.c edit never takes
-        silver_recover_app(a);
         if (((aether)a)->is_live) {
             // with app_ext missing this never found the host, so a cached build
             // silently SKIPPED recompiling it -- an edit to silver-host.c only
@@ -4692,6 +4716,9 @@ AU_EXPORT void silver_init(silver a) {
                 if (!a->internal_owner) {
                     // Export functions can add to the registry.
                     exporter(a);
+                    if (target_is_mobile(a) && !a->is_external &&
+                            ((aether)a)->is_live)
+                        silver_mobile_bundle(a);
                     silver_run_exports(a);
                     silver_run_tests(a);
                     silver_package(a);
@@ -7940,6 +7967,12 @@ enode parse_statement(silver a)
     a->setter_key_tokens = null;
     a->setter_fn        = null;
     a->statement_origin = hold(peek(a));
+    Au_t top = top_scope(a);
+    // An active ifdef shares the enclosing statement block.
+    if (f && top && top->member_type == AU_MEMBER_NAMESPACE &&
+            top->has_return)
+        validate(next_is(a, "ifdef") || next_is(a, "ifndef"),
+            "unreachable statement after return, break or continue");
     if (f && a->statement_origin && !a->no_build)
         emit_debug_loc((aether)a,
             a->statement_origin->source->chars,
@@ -7965,7 +7998,6 @@ enode parse_statement(silver a)
         aether_emit_listen_line((aether)a, trace_msg);
     }
 #endif
-    Au_t      top       = top_scope(a);
     silver    module    = is_module(top) ? a : null;
     etype     rec_top   = is_rec(top) ? u(etype, top) : null;
 
@@ -7990,8 +8022,11 @@ enode parse_statement(silver a)
             return e_fault(a, msg);
         }
         if (next_is(a, "return")) return parse_return (a);
-        if (next_is(a, "break"))    return parse_break   (a);
-        if (next_is(a, "continue")) return parse_continue(a);
+        if (next_is(a, "break") || next_is(a, "continue")) {
+            if (top && top->member_type == AU_MEMBER_NAMESPACE)
+                top->has_return = true;
+            return next_is(a, "break") ? parse_break(a) : parse_continue(a);
+        }
         if (next_is(a, "expect")) {
             push_current(a);
             consume(a, Syntax__none);
@@ -8387,7 +8422,9 @@ enode parse_statement(silver a)
                 if (access != interface_intern) {
                     arg_list(e->autype, arg) {
                         Au_t src = arg->src;
-                        if (src && src->is_c && !src->is_primitive && !src->is_struct && !src->is_enum && !src->typesize)
+                        if (!arg->is_explicit_ref && src && src->is_c &&
+                            !src->is_primitive && !src->is_struct &&
+                            !src->is_enum && !src->typesize)
                             validate(false,
                                 "public func '%s' exposes C type '%s' in args — use intern func",
                                 e->autype->ident, src->ident ? src->ident : "?");
@@ -8662,18 +8699,8 @@ enode parse_statements(silver a) { sequencer
     statements st = new(statements, mod, (aether)a, autype, def(top_scope(a), null, AU_MEMBER_NAMESPACE, 0));
     push_scope(a, (Au)st, 21);
     enode vr    = null;
-    bool  ended = false;
-    while (peek(a)) {
-        // a return ends its block: anything after it is never
-        // reached, and its code would land past the terminator (only
-        // a statement of this block that is a return: a nested block
-        // hands its last node up, so the node does not tell)
-        validate(!ended,
-            "unreachable: a statement after this block's return");
-        token head = peek(a);
-        vr    = parse_statement(a);
-        ended = head && eq(head, "return");
-    }
+    while (peek(a))
+        vr = parse_statement(a);
     pop_scope(a);
     return vr;
 }
@@ -10030,6 +10057,19 @@ string import_env(array input) {
     return env;
 }
 
+static path import_prefix(silver a) {
+    return a->platform && len(a->platform) && cmp(a->platform, "native")
+        ? f(path, "%s/platform/%o", SILVER, target_dir(a)) : a->install;
+}
+
+static string import_expand(silver a, string value) {
+    path host = a->install;
+    a->install = import_prefix(a);
+    string result = interpolate(value, (Au)a);
+    a->install = host;
+    return result;
+}
+
 string import_libs(silver a, array input, map output, map fw_output) {
     string libs = string(alloc, 128);
     for (int i = 0; i < len(input); i++) {
@@ -10037,7 +10077,7 @@ string import_libs(silver a, array input, map output, map fw_output) {
         if (starts_with(t, "-l")) {
             string n = mid(t, 2, len(t) - 2);
             if (strchr(n->chars, '{'))
-                n = interpolate(n, (Au)a);
+                n = import_expand(a, n);
             set(output, n, _bool(true));
         } else if (starts_with(t, "-framework") && i + 1 < len(input)) {
             string fw = framework_name((string)input->origin[++i]);
@@ -10095,7 +10135,7 @@ static void pc_include_paths(silver a, string pc_file, array output) {
 void import_include_paths(silver a, array input, array output) {
     each(input, string, t) {
         if (starts_with(t, "-I")) {
-            string expanded = interpolate(t, (Au)a);
+            string expanded = import_expand(a, t);
             push(output, (Au)f(path, "%s", expanded->chars + 2));
         }
     }
@@ -10386,7 +10426,7 @@ static none run_import_commands(silver a, string label,
     path cw = path_cwd();
     cd(in_dir);
     each(cmds, string, cmd) {
-        string icmd = interpolate(cmd, (Au)a);
+        string icmd = import_expand(a, cmd);
         checkout_verify(a, label, "command", "command",
             (command)icmd);
     }
@@ -10414,7 +10454,7 @@ static none run_prebuild(silver a, string label, array prebuild,
     path cw = path_cwd();
     cd(project_f);
     each(prebuild, string, cmd) {
-        string icmd = interpolate(cmd, (Au)a);
+        string icmd = import_expand(a, cmd);
         // the import's env lines reach its > commands too
         if (cenv && len(cenv))
             icmd = f(string, "export %o; %o", cenv, icmd);
@@ -10431,6 +10471,7 @@ static bool token_has(path token, string key) {
     if (!key || !file_exists("%o", token)) return false;
     string s = (string)load(token, typeid(string), null);
     if (!s) return false;
+    if (!len(s)) return !len(key);
     cstr  t = s->chars;
     while (*t) {
         cstr e = strchr(t, '\n');
@@ -10504,8 +10545,7 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
     // a dependency built for a device belongs to THAT platform: sharing the
     // native prefix would install a windows glfw over the linux one. the
     // SOURCE checkout stays shared — only build and install are per-platform
-    path    install     = (a->platform && len(a->platform) && cmp(a->platform, "native") != 0)
-                        ? f(path, "%s/platform/%o", SILVER, target_dir(a)) : a->install;
+    path    install     = import_prefix(a);
     string  s           = cast(string, uri);
     num     sl          = rindex_of(s, "/");
     validate(sl >= 0, "invalid uri");
@@ -10539,11 +10579,11 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
         : f(path, "%o/checkout/%o",    a->root_path, name);
     make_dir(parent_dir(project_f));
     bool    debug       = false;
-    string  config      = interpolate(conf, (Au)a);
+    string  config      = import_expand(a, conf);
     // a dependency may invoke windres or clang itself, with flags of its own
     // that our toolchain file never reaches. CPATH is how the target headers
     // still arrive, since clang reads it for every compile it runs
-    env = env ? interpolate(env, (Au)a) : env; // {install} in env lines
+    env = env ? import_expand(a, env) : env; // {install} in env lines
     string  cenv        = (a->sysroot && platform_is_windows(a))
                         ? f(string, "CPATH=%o/include %o ", a->sysroot, env)
                         : env;
@@ -10915,7 +10955,8 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
         // a device build names its own sdk; the host's would override the toolchain file
         bool   x_apple = a->sysroot && target_is_apple(a) && a->platform && cmp(a->platform, "native") != 0;
         string opt = x_apple ? f(string, "-DCMAKE_OSX_SYSROOT=%o", absolute(a->sysroot)) :
-                     a->isysroot ? f(string, "-DCMAKE_OSX_SYSROOT=%o", a->isysroot) : string("");
+                     native_host && a->isysroot ?
+                         f(string, "-DCMAKE_OSX_SYSROOT=%o", a->isysroot) : string("");
 
         // --config below is what picks Release under a multi-config generator
         // a device build hands cmake the target's toolchain; native is ""
@@ -11045,12 +11086,15 @@ static none checkout(silver a, path uri, string commit, array prebuild, array po
                 string xs  = gnu ? f(string,
                     " --sysroot=%o -fuse-ld=lld -Qunused-arguments", a->sysroot) :
                     dro ? f(string, " --sysroot=%o -fuse-ld=lld -Qunused-arguments"
-                        " -L%o/usr/lib/%s/33", a->sysroot, a->sysroot, abi)
-                        : string("");
+                        " -L%o/usr/lib/%s/33", a->sysroot, a->sysroot, abi) :
+                    target_is_apple(a) && a->sysroot ?
+                        f(string, " -isysroot %o", a->sysroot) : string("");
                 string xp  = gnu ? f(string,
                     "PKG_CONFIG_LIBDIR=%o/lib/pkgconfig:%o/usr/lib/%s/pkgconfig:"
                     "%o/usr/share/pkgconfig PKG_CONFIG_SYSROOT_DIR= ",
-                    pr, a->sysroot, tri, a->sysroot) : string("");
+                    pr, a->sysroot, tri, a->sysroot) :
+                    dro ? f(string, "LD=%o/ld.lld NM=%o/llvm-nm "
+                        "STRIP=%o/llvm-strip ", tb, tb, tb) : string("");
                 x_host = f(string, "--host=%s CC='%o/clang --target=%s%o' "
                                    "CXX='%o/clang++ --target=%s%o' AR=%o/llvm-ar "
                                    "RANLIB=%o/llvm-ranlib %o", tri, tb, tri, xs, tb, tri, xs,
@@ -11173,7 +11217,8 @@ string compile_implements(silver a, array files, string cflags) {
     string objs    = string();
 #ifdef __APPLE__
     // _DARWIN_C_SOURCE: an import's _XOPEN_SOURCE would hide u_char
-    cstr   sysroot_flag = "-isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -D_DARWIN_C_SOURCE";
+    cstr sysroot_flag = a->sysroot ? "-D_DARWIN_C_SOURCE" :
+        ((string)f(string, "-isysroot \"%o\" -D_DARWIN_C_SOURCE", a->isysroot))->chars;
 #else
     cstr   sysroot_flag = "";
 #endif
@@ -11339,7 +11384,7 @@ static string late_object(silver a, path install) {
         sym, late_entry_name(a), sym, sym), null);
 #ifdef __APPLE__
     // without the sdk the object names the running os and ld warns
-    cstr sdk = "-isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
+    cstr sdk = ((string)f(string, "-isysroot \"%o\"", a->isysroot))->chars;
 #else
     cstr sdk = "";
 #endif
@@ -11560,7 +11605,8 @@ none silver_build_product(silver a) {
         bool   win      = platform_is_windows(a);
         bool   apple    = target_is_apple(a);
         bool   android  = target_is_android(a);
-        string arch_inc = win || apple || android ? string("") :
+        string arch_inc = apple ? string("-D_DARWIN_C_SOURCE ") :
+            android ? string("-fPIC ") : win ? string("") :
             f(string, "-isystem %o/usr/include/%s ", a->sysroot, triple);
         // an apple sysroot is an sdk, which clang takes as -isysroot
         string tgt   =
@@ -11679,12 +11725,12 @@ none silver_build_product(silver a) {
         // this path linked without /IMPLIB or the crt names, so an
         // extension module (silver-random.RandomExtra) produced a dll
         // its consumers had no import library for
-        string win_lib = win ? f(string, "%s -fms-runtime-lib=dll%s -Wl,/IMPLIB:%o/%o%s",
-            shared, crt_libs, parent_dir(a->product), drop_ext(a->product),
+        string win_lib = win ? f(string, "-shared -fms-runtime-lib=dll%s -Wl,/IMPLIB:%o/%o%s",
+            crt_libs, parent_dir(a->product), drop_ext(a->product),
             lib_static) : string("");
         string shared_d = a->is_library
-            ? (win ? win_lib : (target_is_apple(a) ? string(shared) :
-               f(string, "%s -Wl,-soname,%o", shared, path_filename(a->product))))
+            ? (win ? win_lib : apple ? string("-dynamiclib") :
+               f(string, "-shared -Wl,-soname,%o", path_filename(a->product)))
             : (win ? f(string, "-fms-runtime-lib=dll%s", crt_libs) : string(""));
         if (!win && !android && !linux_x && a->base_install)
             concat(rpaths, f(string, "-L%o/lib -Wl,-rpath,%o/lib ",
@@ -11695,11 +11741,11 @@ none silver_build_product(silver a) {
         path   link_inst = apple || android ? (path)f(path, "%o/usr", a->sysroot) :
                            linux_x ? (path)f(path, "%s/platform/%o", SILVER, target_dir(a)) :
                            install;
-        string x_link = f(string, "%o/%s %o%o%s %s %s %o %o/%o.o%o %o %o-o %o -L%o -L%o/lib %o%o %o %o %o",
+        string x_link = f(string, "%o/%s %o%o%s %s %s %o %o/%o%s.o%o %o %o-o %o -L%o -L%o/lib %o%o %o %o %o",
             tools, linker_d, tgt, ldld,
             shared_d->chars, a->debug ? "-g" : "",
             bsym,
-            isysroot, a->build_dir, a->name, x_core, objs, core_lib,
+            isysroot, a->build_dir, a->name, silver_build_tag(a), x_core, objs, core_lib,
             a->product,
             a->build_dir,
             link_inst, rpaths, libs, cflags, fw_flags_d, cpp_libs_d);
@@ -11717,9 +11763,6 @@ none silver_build_product(silver a) {
             deps_write(a);
             link_import_lib(a);
         }
-        // the root phone app ships as a bundle; libraries stay bare
-        if (target_is_mobile(a) && !a->is_external && ((aether)a)->is_live)
-            silver_mobile_bundle(a);
 
     } else {
 
@@ -11743,7 +11786,8 @@ none silver_build_product(silver a) {
     bool has_cpp = has_cpp_sources(a);
     cstr linker   = has_cpp ? "clang++" : "clang";
 #ifdef __APPLE__
-    cstr cpp_pre   = has_cpp ? "-nostdlib++ -L/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib -lc++ -lc++abi" : "";
+    cstr cpp_pre = has_cpp ? ((string)f(string,
+        "-nostdlib++ -L\"%o/usr/lib\" -lc++ -lc++abi", a->isysroot))->chars : "";
 #else
     cstr cpp_pre   = "";
 #ifdef _WIN32
@@ -13586,7 +13630,7 @@ static enode parse_import_target(silver a, path *entry) {
         {
             array cmds = import_build_commands(all_config, ">");
             each(cmds, string, cmd) {
-                string icmd = interpolate(cmd, (Au)a);
+                string icmd = import_expand(a, cmd);
                 int    rc   = command_exec((command)icmd, a->verbose);
                 verify(rc == 0, "import: command failed (%i): %o", rc, icmd);
             }

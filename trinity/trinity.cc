@@ -329,6 +329,19 @@ HOST_API void agent_sock_reply(const char* s) {
 }
 
 
+#else
+HOST_API int  host_pid_alive(int pid)                            { return 0; }
+HOST_API int  host_pid_stopped(int pid)                          { return 0; }
+HOST_API int  agent_sock_open(const char* name)                  { return 0; }
+HOST_API int  agent_sock_line(char* out, int cap)                { return 0; }
+HOST_API void agent_sock_reply(const char* s)                    { }
+HOST_API int  agent_sock_send(const char* nm, const char* ln)    { return 0; }
+HOST_API int  agent_path_send(const char* p, const char* ln)    { return 0; }
+HOST_API int  agent_sock_ask(const char* nm, const char* ln, char* o, int c) { return 0; }
+HOST_API int  agent_sock_ask_block(const char* nm, const char* ln, char* o, int c) { return 0; }
+#endif
+
+#if !defined(_WIN32) && !defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
 // ---- an agent's process: one run, its output by lines ----
 // the agent modules (claude, codex, gemini) say what to run and
 // read what comes back; this only starts it, feeds its input and
@@ -563,16 +576,6 @@ HOST_API const char* agent_proc_line() {
 HOST_API int agent_proc_exit() { return g_proc.out >= 0 ? -1 : g_proc.exit; }
 
 #else
-// windows stubs: the symbols must exist so the module links. every call reports "nothing there".
-HOST_API int  host_pid_alive(int pid)                            { return 0; }
-HOST_API int  host_pid_stopped(int pid)                          { return 0; }
-HOST_API int  agent_sock_open(const char* name)                  { return 0; }
-HOST_API int  agent_sock_line(char* out, int cap)                { return 0; }
-HOST_API void agent_sock_reply(const char* s)                    { }
-HOST_API int  agent_sock_send(const char* nm, const char* ln)    { return 0; }
-HOST_API int  agent_path_send(const char* p, const char* ln)    { return 0; }
-HOST_API int  agent_sock_ask(const char* nm, const char* ln, char* o, int c) { return 0; }
-HOST_API int  agent_sock_ask_block(const char* nm, const char* ln, char* o, int c) { return 0; }
 HOST_API void agent_proc_stop() { }
 HOST_API void agent_proc_select(int id) { }
 HOST_API void agent_proc_close(int id) { }

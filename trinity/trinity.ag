@@ -66,13 +66,14 @@ import knik0:faac/3aa4c6d3b0d99223dfb8cab922f2db3ff9ce66b8 <faac.h>
 import rnnoise/0.2 from https://github.com/xiph/rnnoise/releases/download/v0.2/rnnoise-0.2.tar.gz
     -lrnnoise
 
-import KhronosGroup:SPIRV-Headers/vulkan-sdk-1.4.341.0
+ifndef [ ios ]
+    import KhronosGroup:SPIRV-Headers/vulkan-sdk-1.4.341.0
 
-import KhronosGroup:SPIRV-Tools/vulkan-sdk-1.4.341.0
-    -DSPIRV-Headers_SOURCE_DIR={root_path}/checkout/KhronosGroup/SPIRV-Headers
+    import KhronosGroup:SPIRV-Tools/vulkan-sdk-1.4.341.0
+        -DSPIRV-Headers_SOURCE_DIR={root_path}/checkout/KhronosGroup/SPIRV-Headers
 
-import KhronosGroup:Vulkan-Utility-Libraries/vulkan-sdk-1.4.341.0
-    -DVULKAN_HEADERS_INSTALL_DIR={install}
+    import KhronosGroup:Vulkan-Utility-Libraries/vulkan-sdk-1.4.341.0
+        -DVULKAN_HEADERS_INSTALL_DIR={install}
 
 ifndef [ ios ]
   ifndef [ android ]
@@ -91,6 +92,7 @@ ifndef [ ios ]
 import KhronosGroup:glslang/715c8500e7cd67f2eba9e60e98852a1ed49d2f15
     -DVULKAN_HEADERS_INSTALL_DIR={install}
     -DENABLE_OPT=0
+    { (ios) ?? -DENABLE_GLSLANG_BINARIES=OFF }
     -lglslang -lSPIRV -lMachineIndependent -lGenericCodeGen -lOSDependent
     -lglslang-default-resource-limits
 
@@ -141,34 +143,10 @@ import freetype:freetype/VER-2-13-3 <ft2build.h, freetype/freetype.h, freetype/t
     -lpng -lz
     -DBUILD_SHARED_LIBS=ON
     -DCMAKE_INSTALL_RPATH={install}/lib
+    { (ios) ?? -DCMAKE_FIND_FRAMEWORK=LAST }
     -DFT_DISABLE_BROTLI=TRUE
     -DFT_DISABLE_BZIP2=TRUE
     -DFT_DISABLE_HARFBUZZ=TRUE
-
-import PixarAnimationStudios:OpenSubdiv/v3_7_0
-    -I{install}/include
-    -losdCPU
-    -DNO_EXAMPLES=1
-    -DNO_TUTORIALS=1
-    -DNO_REGRESSION=1
-    -DNO_DOC=1
-    -DNO_TESTS=1
-    -DNO_OMP=1
-    -DNO_TBB=1
-    -DNO_CUDA=1
-    -DNO_OPENCL=1
-    -DNO_CLEW=1
-    -DNO_OPENGL=1
-    -DNO_METAL=1
-    -DNO_DX=1
-    -DNO_PTEX=1
-    -DNO_GLFW=1
-    -DOSD_PATCH_SHADER_SOURCE_GLSL=OFF
-    -DOSD_PATCH_SHADER_SOURCE_HLSL=OFF
-    -DOSD_PATCH_SHADER_SOURCE_MSL=OFF
-    -DCMAKE_DISABLE_FIND_PACKAGE_OpenGLES=ON
-    -DBUILD_SHARED_LIBS=OFF
-    -DCMAKE_POSITION_INDEPENDENT_CODE=ON
 
 import element
 import Camera

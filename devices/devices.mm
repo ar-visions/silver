@@ -3,7 +3,7 @@
 #include <TargetConditionals.h>
 #import <Foundation/Foundation.h>
 #if !TARGET_OS_IPHONE
-#import <IOKit/IOKitLib.h>
+#import "IOKit/IOKitLib.h"
 #endif
 #import <QuartzCore/CAMetalLayer.h>
 #import <GameController/GameController.h>
@@ -764,13 +764,18 @@ bool platform_motion(float* accel, float* gyro) {
         g_motion_mgr.accelerometerUpdateInterval = 1.0 / 60.0;
         g_motion_mgr.gyroUpdateInterval = 1.0 / 60.0;
         if (g_motion_mgr.accelerometerAvailable) [g_motion_mgr startAccelerometerUpdates];
-        if (g_motion_mgr.gyroAvailable) [g_motion_mgr startGyroUpdates];
     }
+    if (gyro && !g_motion_mgr.gyroActive && g_motion_mgr.gyroAvailable)
+        [g_motion_mgr startGyroUpdates];
     CMAccelerometerData* d = g_motion_mgr.accelerometerData;
     if (!d) return false;
     if (accel) { accel[0] = d.acceleration.x; accel[1] = d.acceleration.y; accel[2] = d.acceleration.z; }
-    CMGyroData* g = g_motion_mgr.gyroData;
-    if (gyro) { gyro[0] = g ? g.rotationRate.x : 0; gyro[1] = g ? g.rotationRate.y : 0; gyro[2] = g ? g.rotationRate.z : 0; }
+    if (gyro) {
+        CMGyroData* g = g_motion_mgr.gyroData;
+        gyro[0] = g ? g.rotationRate.x : 0;
+        gyro[1] = g ? g.rotationRate.y : 0;
+        gyro[2] = g ? g.rotationRate.z : 0;
+    }
     return true;
 }
 
@@ -846,9 +851,6 @@ static bool g_landscape = false;
 @implementation PlatformViewController
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
-// no swipe affordance along the edges: the game owns every gesture, and the
-// system's hint bar sits on top of the frame
-- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
 - (BOOL)shouldAutorotate { return YES; }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     return g_landscape ? UIInterfaceOrientationMaskLandscape
@@ -1045,7 +1047,7 @@ const uint8_t* platform_get_clipboard_png(platform_window* w, int* n) {
     NSData* d = [[UIPasteboard generalPasteboard] dataForPasteboardType:@"public.png"];
     free(g_ios_png); g_ios_png = NULL; *n = 0;
     if (!d) return NULL;
-    g_ios_png = malloc(d.length ? d.length : 1);
+    g_ios_png = (uint8_t*)malloc(d.length ? d.length : 1);
     memcpy(g_ios_png, d.bytes, d.length);
     *n = (int)d.length;
     return g_ios_png;
@@ -1108,7 +1110,7 @@ void platform_mic_close(void) {
 
 // sound devices, each line "uid|name"; the default by uid
 #if !TARGET_OS_IPHONE
-#import <CoreAudio/CoreAudio.h>
+#import "CoreAudio/CoreAudio.h"
 
 static AudioObjectPropertyAddress sound_addr(AudioObjectPropertySelector s,
         AudioObjectPropertyScope sc) {

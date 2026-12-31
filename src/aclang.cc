@@ -1072,6 +1072,7 @@ static Au_t create_fn(FunctionDecl* decl, ASTContext& ctx, aether e, std::string
     // Format attribute handling
     if (decl->hasAttr<FormatAttr>()) {
         for (auto *attr : decl->specific_attrs<FormatAttr>()) {
+            if (!attr->getFirstArg()) continue;
             int idx = attr->getFormatIdx();
             if (idx > 0 && idx <= (int)fn->args.count) {
                 Au_t arg = (Au_t)fn->args.origin[idx - 1];

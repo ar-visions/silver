@@ -11,6 +11,8 @@
 #include <mach-o/dyld.h>
 #include "host.h"
 
+extern void path_set_share_name(const char* name);
+
 typedef void (*init_fn)(void);
 typedef int  (*frame_fn)(void);
 typedef void (*au_main_args_fn)(int, char**);
@@ -42,6 +44,7 @@ static bool tick(void* ctx) {
 
 int main(int argc, char** argv) {
     g_argc = argc; g_argv = argv;
+    path_set_share_name(SILVER_SHARE_NAME);
     // resources sit beside the binary: <App>.app/share/<name>
     char exe[4096]; uint32_t n = sizeof(exe);
     if (_NSGetExecutablePath(exe, &n) == 0) {

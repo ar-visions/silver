@@ -237,8 +237,8 @@ class shader
                     frag_loc_out += 1
 
 
-        scan : type
-        while [ scan != typeid[ shader ] ]
+        # Define inherited helpers before their callers.
+        for [ scan: Au_t ] in chain
             for [ i: 0, i < scan.members.count, i += 1 ]
                 method: Au_t [ scan.members.origin[i] ]
                 if [ method.member_type != 5 ]
@@ -281,7 +281,6 @@ class shader
                 # emit function
                 result = '{result}{ret_name} {method.ident}({arg_str}) {{\n{glsl.body}\n}}\n\n'
             
-            scan = scan.context
                     
         # emit void main() from the stage entry point
         main_result: GLSL Au [ Au.method_call[ main_member, null ] ]
@@ -2334,12 +2333,20 @@ func model_init_pipeline [ m: Model, n: Node, prim: Primitive,
                 member_count += 1
         
         vbo = Gpu [ vk: vk, name: name,
+            direct: m.direct_upload && !m.subdiv,
             members: members, member_count: member_count,
             vertex_size: vertex_size, vertex_count: vertex_count,
             index_size: index_size, index_count: index_count ]
 
-        vdata: @i8 [ vbo.vertex_data ]
-        idata: @i8 [ vbo.index_data ]
+        vdata : @i8
+        idata : @i8
+        if [ vbo.direct ]
+            vbo.sync[ m.w ]
+            vdata = @i8 [ vbo.vertex.data ]
+            idata = @i8 [ vbo.index.data ]
+        el
+            vdata = @i8 [ vbo.vertex_data ]
+            idata = @i8 [ vbo.index_data ]
 
         for [ k: 0, k < member_count, k += 1 ]
             mem:        @members[k]

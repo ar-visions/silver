@@ -107,6 +107,8 @@ static string device_cmake_toolchain(silver a) {
     if (target_is_android(a)) {
         cstr abi = strstr(triple, "x86_64") ? "x86_64-linux-android" : "aarch64-linux-android";
         concat(content, f(string,
+            "set(ANDROID TRUE)\n"
+            "set(ANDROID_PLATFORM_LEVEL 33)\n"
             "set(CMAKE_C_STANDARD_LIBRARIES   \"-lm\" CACHE STRING \"\")\n"
             "set(CMAKE_CXX_STANDARD_LIBRARIES \"-nostdlib++ -L%o/usr/lib/%s -lc++_shared -lm\" CACHE STRING \"\")\n",
             a->sysroot, abi));
@@ -179,6 +181,7 @@ static string device_meson_cross(silver a) {
     string sys_a  = gnu ? f(string,
         ", '--sysroot=%o', '-isystem', '%o/usr/include/%s'",
         a->sysroot, a->sysroot, triple) :
+        strstr(pl, "ios") ? f(string, ", '-isysroot', '%o'", a->sysroot) :
         droid ? f(string, ", '--sysroot=%o'", a->sysroot) : string("");
     // the linker is meson's own setting: a compile flag fails its
     // -Werror header checks as an unused argument
@@ -223,12 +226,19 @@ static string device_meson_cross(silver a) {
 // from the device tree or the build dir rewritten to @rpath/<leaf>
 static void ios_bundle_dylibs(silver a, path bin, path fw, array done) {
     path   root  = f(path, "%s/platform/%o", SILVER, target_dir(a));
-    string out   = command_run((command)f(string, "otool -L %o", bin), false);
+    string out = command_run((command)f(string,
+        "otool -L %o && otool -l %o | grep '^ *path '", bin, bin), false);
     array  lines = split(out, "\n");
     for (int i = 1; i < len(lines); i++) {
         string ln = trim((string)lines->origin[i]);
         int sp = index_of(ln, " (");
         if (sp <= 0) continue;
+        if (starts_with(ln, "path " SILVER "/")) {
+            string dir = mid(ln, 5, sp - 5);
+            verify(exec(false, "install_name_tool -delete_rpath %o %o",
+                dir, bin) == 0, "ios: cannot remove %o from %o", dir, bin);
+            continue;
+        }
         string dep  = mid(ln, 0, sp);
         path   src  = null;
         string leaf = null;
@@ -240,14 +250,17 @@ static void ios_bundle_dylibs(silver a, path bin, path fw, array done) {
         } else if (dep->chars[0] == '/' && starts_with(dep, SILVER)) {
             src  = path(dep->chars);
             leaf = f(string, "%o.%o", stem(src), ext(src));
-            exec(false, "install_name_tool -change %o @rpath/%o %o", dep, leaf, bin);
+            verify(exec(false, "install_name_tool -change %o @rpath/%o %o",
+                dep, leaf, bin) == 0, "ios: cannot update %o in %o", dep, bin);
         }
-        if (!src || !leaf) continue;
+        if (!leaf) continue;
+        verify(src, "ios: missing dependency %o for %o", leaf, bin);
         if (index_of(done, (Au)leaf) >= 0) continue;
         push(done, (Au)leaf);
         path dst = f(path, "%o/%o", fw, leaf);
-        exec(false, "cp -L %o %o && chmod u+w %o", src, dst, dst);
-        exec(false, "install_name_tool -id @rpath/%o %o", leaf, dst);
+        verify(exec(false, "cp -L %o %o && chmod u+w %o && "
+            "install_name_tool -id @rpath/%o %o", src, dst, dst, leaf, dst) == 0,
+            "ios: cannot bundle %o for %o", src, bin);
         ios_bundle_dylibs(a, dst, fw, done);
     }
 }
@@ -272,13 +285,17 @@ static path ios_profile(silver a, string udid, string* team) {
     return null;
 }
 
-// `export landscape: true` in the app's module. read here because the plist
-// is written before a line of the app has run
-static bool ios_landscape(silver a) {
+// The plist needs these flags before the app runs.
+static bool ios_app_flag(silver a, cstr key) {
     silver  og  = a->is_external ? a->is_external : a;
     exports exp = (exports)get(og->exports, (Au)string(a->name->chars));
     array   v   = exp && exp->areas ?
-        (array)get(exp->areas, (Au)string("landscape")) : null;
+        (array)get(exp->areas, (Au)string(key)) : null;
+    if (!exp) {
+        path file = f(path, "%o/export/%o.agi", a->install, silver_install_name(a));
+        map saved = (map)load(file, typeid(map), null);
+        if (saved) v = (array)get(saved, (Au)string(key));
+    }
     return v && len(v) && cmp((string)v->origin[0], "true") == 0;
 }
 
@@ -303,7 +320,8 @@ static void silver_ios_bundle(silver a) {
     // the host: uikit's loop ticks the product's frame
     path   exe    = f(path, "%o/%o", app, name);
     string leaf   = f(string, "%o.%o", stem(a->product), ext(a->product));
-    path   devlib = f(path, "%o/libsilver-devices.dylib", a->build_dir);
+    path   devlib = f(path, "%o/libsilver-devices%s.dylib",
+        a->build_dir, silver_build_tag(a));
     verify(file_exists("%o", devlib), "ios: devices not built for %o (%o)", a->platform, devlib);
     verify(exec(a->verbose, "%o/clang -target %s -isysroot %o -fuse-ld=lld -B%o %s "
         "-I%s/devices -DSILVER_PRODUCT='\"%o\"' -DSILVER_SHARE_NAME='\"%o\"' "
@@ -314,8 +332,10 @@ static void silver_ios_bundle(silver a) {
         "ios: host link failed");
 
     array done = array(alloc, 64);
-    exec(false, "cp -L %o %o/%o && chmod u+w %o/%o", a->product, fw, leaf, fw, leaf);
-    exec(false, "install_name_tool -id @rpath/%o %o/%o", leaf, fw, leaf);
+    verify(exec(false, "cp -L %o %o/%o && chmod u+w %o/%o && "
+        "install_name_tool -id @rpath/%o %o/%o",
+        a->product, fw, leaf, fw, leaf, leaf, fw, leaf) == 0,
+        "ios: cannot bundle %o", a->product);
     push(done, (Au)leaf);
     ios_bundle_dylibs(a, f(path, "%o/%o", fw, leaf), fw, done);
     ios_bundle_dylibs(a, exe, fw, done);
@@ -323,9 +343,14 @@ static void silver_ios_bundle(silver a) {
     path share_src = f(path, "%o/share/%o", a->install, share);
     if (dir_exists("%o", share_src)) {
         make_dir(f(path, "%o/share", app));
-        exec(false, "cp -RL %o %o/share/%o", share_src, app, share);
+        verify(exec(false, "cp -RL %o %o/share/%o", share_src, app, share) == 0,
+            "ios: cannot copy resources from %o", share_src);
     }
 
+    path icon = silver_module_icon(a);
+    if (icon)
+        verify(exec(false, "cp \"%o\" \"%o/icon.png\"", icon, app) == 0,
+            "ios: could not copy %o into %o", icon, app);
     string plist = f(string,
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
@@ -336,6 +361,7 @@ static void silver_ios_bundle(silver a) {
         "  <key>CFBundleIdentifier</key><string>com.silver.%o</string>\n"
         "  <key>CFBundleExecutable</key><string>%o</string>\n"
         "  <key>CFBundlePackageType</key><string>APPL</string>\n"
+        "%s"
         "  <key>CFBundleVersion</key><string>%o</string>\n"
         "  <key>CFBundleShortVersionString</key><string>%o</string>\n"
         "  <key>CFBundleDevelopmentRegion</key><string>en</string>\n"
@@ -350,6 +376,7 @@ static void silver_ios_bundle(silver a) {
         // no console (silver.log, screenshots). without this the container is
         // private and `devicectl device copy from` cannot reach it
         "  <key>UIFileSharingEnabled</key><true/>\n"
+        "%s"
         // MultipeerConnectivity is blocked outright on ios 14+ unless the app
         // declares the bonjour services it browses and why it wants the LAN
         "  <key>NSLocalNetworkUsageDescription</key>"
@@ -362,12 +389,18 @@ static void silver_ios_bundle(silver a) {
         "%s"
         "  </array>\n"
         "</dict></plist>\n",
-        name, name, name, name, ver, ver,
+        name, name, name, name,
+        icon ? "  <key>CFBundleIconFiles</key><array>"
+               "<string>icon.png</string></array>\n" : "",
+        ver, ver,
         sim ? "iPhoneSimulator" : "iPhoneOS", sim ? "iphonesimulator" : "iphoneos",
+        ios_app_flag(a, "motion")
+            ? "  <key>NSMotionUsageDescription</key>"
+              "<string>Tilt your device to steer.</string>\n" : "",
         // uikit intersects the view controller's mask with THIS list, so a
         // landscape app that still names Portrait launches portrait and draws
         // sideways. `export landscape: true` in the module says which it is
-        ios_landscape(a)
+        ios_app_flag(a, "landscape")
             ? "    <string>UIInterfaceOrientationLandscapeLeft</string>\n"
               "    <string>UIInterfaceOrientationLandscapeRight</string>\n"
             : "    <string>UIInterfaceOrientationPortrait</string>\n");
@@ -393,7 +426,10 @@ static void silver_ios_bundle(silver a) {
     }
     exec(false, "cp \"%o\" %o/embedded.mobileprovision", prof, app);
     path ents = f(path, "%o/%o.entitlements", a->build_dir, name);
-    exec(false, "security cms -D -i \"%o\" | plutil -extract Entitlements xml1 -o %o -", prof, ents);
+    verify(exec(false, "security cms -D -i \"%o\" | "
+        "plutil -extract Entitlements xml1 -o %o - && "
+        "plutil -replace application-identifier -string %o.com.silver.%o %o",
+        prof, ents, team, name, ents) == 0, "ios: cannot set signing entitlements");
     string ident = a->sign && len(a->sign) ? a->sign : trim(command_run((command)f(string,
         "security find-identity -v -p codesigning 2>/dev/null | grep 'Apple Development' | "
         "grep '%o' | head -1 | sed 's/.*\"\\(.*\\)\"/\\1/'", team ? team : string("")), false));
@@ -658,7 +694,7 @@ static bool apk_sign(silver a, path root, bytes* zip, bytes* cd, bytes* out, int
     path tmp = f(path, "%o/build", root);
     make_dir(tmp);
     if (!file_exists("%o", key) &&
-        exec(a->verbose, "openssl req -x509 -newkey rsa:2048 -nodes -days 10000 -subj /CN=silver "
+        exec(a->verbose, "umask 077 && openssl req -x509 -newkey rsa:2048 -nodes -days 10000 -subj /CN=silver "
              "-keyout %o -out %o 2>/dev/null", key, crt) != 0) return false;
     bytes der = {0}, pub = {0};
     if (exec(false, "openssl x509 -in %o -outform DER -out %o/sign.der", crt, tmp) != 0 ||
@@ -802,7 +838,7 @@ static void silver_android_bundle(silver a) {
 
     // share/<name>: the asset dir lists no subdirectories, so a list goes
     // with it, and a stamp tells the host when to extract again
-    path share_src = f(path, "%o/share/%o", a->install, share);
+    path share_src = f(path, "%o/share/%o", root, share);
     if (dir_exists("%o", share_src)) {
         string list  = command_run((command)f(string, "cd %o && find -L . -type f | sort | sed 's|^\\./||'", share_src), false);
         array  files = split(list, "\n");
@@ -1059,13 +1095,16 @@ static void device_run(silver a) {
         }
         print("[%o] installing on %o", a->name, dev->host);
         if (exec(a->verbose, "xcrun devicectl device install app --device %o %o", dev->host, app) != 0) {
-            print("[%o] ios: install failed — is the phone unlocked and trusted?", a->name);
+            print("[%o] Xcode could not install the app on the iPhone", a->name);
             a->error = true;
             return;
         }
         print("[%o] starting on %o", a->name, dev->host);
-        exec(a->verbose, "xcrun devicectl device process launch --console --device %o com.silver.%o",
-            dev->host, a->name);
+        if (exec(a->verbose, "xcrun devicectl device process launch "
+                "--console --device %o com.silver.%o", dev->host, a->name) != 0) {
+            print("[%o] Xcode reported an error running the app", a->name);
+            a->error = true;
+        }
         return;
     }
     path root = dev->root ? dev->root : (path)f(path, "~/silver");
@@ -1232,9 +1271,7 @@ static bool build_core_module(silver a, symbol mod, path lib_dir, path objs,
     return file_exists("%o", implib);
 }
 
-// an apple device has no silver on it: Au, its ffi and every core module
-// the app reached for are cross-built once into platform/<device>/lib.
-// core_lib receives the -L that puts that dir ahead of the native one
+// The device libraries must precede the host libraries.
 static bool ensure_apple_runtime(silver a, symbol triple, string tgt,
                                  string tools, string core_lib) {
     path root    = f(path, "%s/platform/%o", SILVER, target_dir(a));
@@ -1244,17 +1281,6 @@ static bool ensure_apple_runtime(silver a, symbol triple, string tgt,
     make_dir(objs);
     // the device libs, then the sdk's own, ahead of the host's install/lib
     concat(core_lib, f(string, "-L%o -L%o/usr/lib ", lib_dir, a->sysroot));
-
-    // libffi is autotools: an out-of-tree configure against our clang
-    if (!file_exists("%o/libffi.a", lib_dir)) {
-        print("[ffi] building for %s", triple);
-        path ffi_b = f(path, "%o/libffi", objs);
-        make_dir(ffi_b);
-        if (exec(a->verbose, "cd %o && %s/checkout/libffi/configure --host=aarch64-apple-darwin "
-                 "--prefix=%o --disable-shared --disable-docs --disable-multi-os-directory "
-                 "CC='%o/clang %o' CXX='%o/clang++ %o' && make -j8 install",
-                 ffi_b, SILVER, root, tools, tgt, tools, tgt) != 0) return false;
-    }
 
     string inc = f(string,
         "-I %s/install/build/src/silver -I %s/src -I %s/install/build/src "
@@ -1274,8 +1300,8 @@ static bool ensure_apple_runtime(silver a, symbol triple, string tgt,
         if (exec(a->verbose, "%o/clang++ %o %o -std=c++17 -stdlib=libc++ -DMODULE='\"posix\"' -I %s/install/build/src/posix %o -c %s/src/posix.cc -o %o",
                  tools, tgt, base, SILVER, inc, SILVER, po_o) != 0) return false;
         if (exec(a->verbose, "%o/clang++ %o -fuse-ld=lld -B%o -dynamiclib %o %o -o %o/libAu.dylib "
-                 "-L%o -lffi -lc++ -install_name @rpath/libAu.dylib",
-                 tools, tgt, tools, au_o, po_o, lib_dir, lib_dir) != 0) return false;
+                 "-lc++ -install_name @rpath/libAu.dylib",
+                 tools, tgt, tools, au_o, po_o, lib_dir) != 0) return false;
     }
 
     pairs(a->libs, li) {

@@ -127,6 +127,7 @@ class Render
     # and skip the depth texture entirely — halving texture churn on
     # resize.
     public  use_depth                      : bool
+    public  sample_depth                   : bool
     # One draw per submission can share its fence slot.
     public  single_draw                    : bool
     # Each screen range follows its last submitted fence.
@@ -206,6 +207,8 @@ class Render
     # current slot (= [ring_i])
     intern  vk_fence                       : VkFence
     intern  vk_semaphore                   : VkSemaphore
+    intern  acquire_image                  : i32 [ -1 ]
+    intern  acquire_slot                   : i32
     intern  vk_image_available_semaphore   : VkSemaphore
     intern  vk_render_finished_semaphore   : VkSemaphore
     intern  vk_framebuffer                 : vec VkFramebuffer [2]
@@ -322,14 +325,7 @@ class Render
                     vk_format: w.surface_format.format,
                     swap: !backbuffer, tag: 'rreduce' ]
         
-        if [ !backbuffer ]
-            color.transition[ VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ]
-            # the reduce pass writes it too; it is attachment 0 of pass
-            # 1
-            if [ reduce ]
-                reduction.transition[
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ]
-        el
+        if [ backbuffer ]
             color.transition[ VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ]
             if [ reduce ]
                 reduction.transition[
@@ -615,6 +611,8 @@ class Render
         if [ pass_open ]
             vkCmdEndRenderPass[ vk_command_buffer ]
             pass_open = false
+        if [ sample_depth ]
+            depth.vk_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
         ts_end[ vk_command_buffer, s ]
         vkEndCommandBuffer[ vk_command_buffer ]
         submitInfo: VkSubmitInfo [
@@ -821,7 +819,7 @@ class Render
                 flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
             ] ]
             if [ i == 0 ] ts_begin[ frame, s ]
-            if [ i == 0 && bool[ color ]
+            if [ i == 0 && bool[ color ] && !vk_swap_image
                 && color.vk_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ]
                 color.transition_in[ frame,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ]
@@ -922,6 +920,8 @@ class Render
                     p.draw[ frame ]
 
             vkCmdEndRenderPass[ frame ]
+            if [ vk_swap_image ]
+                color.vk_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
             if [ i == 0 ] ts_end[ frame, s ]
             vkEndCommandBuffer[ frame ]
             s_flags: VkPipelineStageFlags [
@@ -937,7 +937,7 @@ class Render
                 pWaitDstStageMask:    (vk_swap_image) ? @s_flags : null,
                 signalSemaphoreCount: (vk_swap_image) ? 1 : 0,
                 pSignalSemaphores:    (vk_swap_image)
-                ? @w.semaphore_frame.vk_render_finished_semaphore : null
+                ? @vk_render_finished_semaphore : null
             ]
             vk.qlock.lock[]
             vkQueueSubmit[ vk.queue, 1, @submitInfo, vk_fence ]
@@ -1250,6 +1250,23 @@ class Render
                 dependencyFlags: VK_DEPENDENCY_BY_REGION_BIT
             ]
         ]
+
+        if [ vk_swap_image ]
+            present : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+            attachments[ 0 ].finalLayout = present
+        if [ sample_depth ]
+            expect use_depth, "Sampling depth requires a depth buffer"
+            read_only : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+            attachments[ 1 ].finalLayout = read_only
+            tests : VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+            tests |= VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+            writes : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+            frag : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+            dependencies[ 1 ].srcStageMask |= tests
+            dependencies[ 1 ].srcAccessMask |= writes
+            dependencies[ 1 ].dstStageMask = frag
+            dependencies[ 1 ].dstAccessMask = VK_ACCESS_SHADER_READ_BIT
+            dependencies[ 1 ].dependencyFlags = 0
 
         render_pass_info : VkRenderPassCreateInfo [
             sType:           VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
@@ -3397,6 +3414,7 @@ class Gpu
     intern vk_sampler    : VkSampler
     intern vma_alloc     : VmaAllocation
     public compute       : bool
+    intern direct        : bool
     # externally-owned vbo/ibo (e.g. a compute pass's out_pos): when
     # set, the draw binds these instead of building buffers from
     # vertex_data/index_data
@@ -3415,17 +3433,20 @@ class Gpu
         # vbo/ibo maintained on init only
         if [ vertex_size && !vertex ]
             comp: compute
-            i : Au.header[ vertex_data ]
+            vertices : @i8 [ null ]
+            if [ !direct ] vertices = vertex_data.origin
             vertex = Buffer [ vk: vk, size: vertex_size * vertex_count,
                 u_storage: comp, u_vertex: !comp, u_dst: !comp,
                 u_shader: !comp,
                 m_host_visible: true, m_host_coherent: true,
-                data: vertex_data ]
+                data: vertices ]
             if [ index_size ]
+                indices : @i8 [ null ]
+                if [ !direct ] indices = index_data.origin
                 index = Buffer [ vk: vk, size: index_size * index_count,
                     u_index: true, u_dst: true, u_shader: true,
                     m_host_visible: true, m_host_coherent: true,
-                    data: index_data ]
+                    data: indices ]
         if [ sampler && !tx ]
             type : typeid[sampler]
             img:  sampler inherits Image
@@ -3495,6 +3516,10 @@ class Gpu
         if [ n > 0 ] index.update_part[ d, i64[ n ] * i64[ index_size ] ]
 
     func init [ ]
+        if [ direct ]
+            vertex_data = null
+            index_data = null
+            return
         # external buffers draw directly: no host copy to fill
         if [ vertex_size && !ext_vertex ]
             vbytes : i32 [ vertex_size * vertex_count ]
@@ -4626,6 +4651,8 @@ class Model
     public nodes            : vec gltf_node
     public s                : shader
     mutable samplers        : map Au[string] [ ]
+    # Static meshes can skip the editable CPU copy.
+    public direct_upload    : bool
     # gltf material textures loaded once per model (keyed by file path)
     # — primitives sharing a material reuse the same Texture
     mutable tex_cache       : map Au[string] [ ]
@@ -6061,6 +6088,11 @@ class Texture
                     compareOp:               VK_COMPARE_OP_ALWAYS,
                     mipmapMode:            VK_SAMPLER_MIPMAP_MODE_LINEAR
                 ]
+                if [ is_depth ]
+                    samplerInfo.magFilter = VK_FILTER_NEAREST
+                    samplerInfo.minFilter = VK_FILTER_NEAREST
+                    mode : VK_SAMPLER_MIPMAP_MODE_NEAREST
+                    samplerInfo.mipmapMode = mode
                 r: vkCreateSampler[ vk.device, samplerInfo, null,
                                     @vk_sampler ]
                 expect r == VK_SUCCESS, "Failed to create VkSampler"
@@ -6189,6 +6221,7 @@ class Texture
 
 Texture Display
     intern semaphore_frame      : Render
+    intern acquire_index        : u32
     intern pwin                 : handle
     public mouse                : vec2f
     # borderless fullscreen state — saved windowed pos/size so we can
@@ -6226,7 +6259,6 @@ Texture Display
     intern vk_swapchain         : VkSwapchainKHR
     
     intern surface_caps         : vec VkSurfaceCapabilitiesKHR
-    intern swap_render_current  : Render
     intern surface_format       : VkSurfaceFormatKHR
     intern present_mode         : VkPresentModeKHR
     intern extent               : VkExtent2D
@@ -6648,8 +6680,8 @@ Texture Display
                     models:        [ im ]
                 ]
                 swap_renders += r
+            acquire_index = 0
             semaphore_frame = swap_renders.first[]
-            swap_render_current = swap_renders[0]
         return a
 
         
@@ -6867,6 +6899,11 @@ Texture Display
         # stall every frame while the app shows in orbiter's pane
         # instead
         if [ swap_renders && !hidden ]
+            # Reuse only after the prior draw consumed the signal.
+            prior : semaphore_frame.acquire_image
+            if [ prior >= 0 ]
+                swap_renders[ prior ].wait_slot[
+                    semaphore_frame.acquire_slot ]
             result: vkAcquireNextImageKHR[ vk.device, vk_swapchain,
                     UINT64_MAX,
                 semaphore_frame.vk_image_available_semaphore, null,
@@ -6879,11 +6916,9 @@ Texture Display
                 swap_needs_recreate = true
             el
                 expect result == VK_SUCCESS, "failed to acquire swapchain image"
-                swap_render_current = swap_renders[swap_image_current]
+                acquired : swap_renders[ swap_image_current ]
                 last_render[].color.transition[
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ]
-                swap_render_current.color.transition[
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ]
 
                 # shell presentation switch: sample orbiter's imported
                 # frame instead of the app's final render while the
@@ -6896,7 +6931,7 @@ Texture Display
                     rebind_swap = false
                     for [ sr: Render ] in swap_renders
                         sr.models[ 0 ].samplers = map Au[string] [ ]
-                cm : swap_render_current.models[ 0 ]
+                cm : acquired.models[ 0 ]
                 if [ cm.samplers.count == 0
                      || cm.samplers[ "color" ] != shell_src ]
                     cm.samplers = map Au[string] [ "color": shell_src ]
@@ -6906,20 +6941,18 @@ Texture Display
                     shell_tex.transition[
                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ]
 
-                info : Au.header[swap_render_current]
-                swap_render_current.draw[]
-                last_render[].color.transition[
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ]
+                acquired.draw[]
+                semaphore_frame.acquire_image = swap_image_current
+                semaphore_frame.acquire_slot = acquired.ring_last
                 presentInfo: VkPresentInfoKHR [
                     sType:           VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
                     swapchainCount:     1,
                     pSwapchains:        @vk_swapchain,
                     pImageIndices:      @swap_image_current,
                     waitSemaphoreCount: 1,
-                    pWaitSemaphores:    @semaphore_frame.vk_render_finished_semaphore
+                    pWaitSemaphores:
+                        @acquired.vk_render_finished_semaphore
                 ]
-                swap_render_current.color.transition[
-                    VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ]
                 vk.qlock.lock[]
                 result = vkQueuePresentKHR[ vk.queue, presentInfo ]
                 vk.qlock.unlock[]
@@ -6927,16 +6960,8 @@ Texture Display
                 if [ result == VK_SUCCESS && pwin ]
                     platform_window_presented[ pwin, i32[ extent.width ],
                                                i32[ extent.height ] ]
-                swap_render_current.color.transition[
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ]
-                # rotate over EVERY swapchain image, not just two. this
-                # used a bool index (first[] ? 1 : 0), which is correct
-                # only when the driver hands back 2 images -- a real
-                # iphone backs the surface with CAMetalLayer's 3
-                # drawables, and the third acquire then re-signalled a
-                # semaphore belonging to another in-flight frame
-                semaphore_frame = swap_renders[
-                    (swap_image_current + 1) % swap_image_count ]
+                acquire_index = (acquire_index + 1) % swap_image_count
+                semaphore_frame = swap_renders[ acquire_index ]
                 expect result == VK_SUCCESS ||
                     result == VK_SUBOPTIMAL_KHR ||
                         result == VK_ERROR_OUT_OF_DATE_KHR, "present"
@@ -6949,7 +6974,7 @@ Texture Display
                     # first frame waits here, so the window shows with
                     # real pixels
                     if [ !shown && !hidden && pwin ]
-                        swap_render_current.sync_fence[]
+                        acquired.sync_fence[]
                         shown = true
                         platform_window_show[ pwin ]
                         if [ prof_log ] log 'SHOWN t={epoch_millis[]}'

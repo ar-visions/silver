@@ -9,6 +9,7 @@ import glennrp:libpng/3061454d980de7d53608f594194cfac722721d2a <png.h>
 import <string.h>
 import <stdlib.h>
 import libtiff/v4.7.2 from https://gitlab.com/libtiff/libtiff
+    { (ios) ?? -Dtiff-framework=OFF }
     -Dtiff-tools=OFF
     -Dtiff-tests=OFF
     -Dtiff-contrib=OFF

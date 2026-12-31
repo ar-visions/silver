@@ -193,7 +193,7 @@ seen; never copy the same lines into style after style.
 ## Rule #5d — Design exclusions
 
 Never generate anything named after or based on a mantis or
-a manta ray. Never use shark fins in any design.
+a manta ray.
 
 ## Rule #6 — Get details first
 

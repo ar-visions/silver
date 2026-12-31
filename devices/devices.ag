@@ -11,7 +11,9 @@ ifdef [ apple ]
             -framework UIKit -framework QuartzCore -framework GameController -framework Foundation -framework AudioToolbox
     ifndef [ ios ]
         import <host.h>
-            -framework Cocoa -framework QuartzCore -framework GameController -framework AudioToolbox -framework CoreAudio
+            -framework Cocoa -framework QuartzCore -framework IOKit
+            -framework GameController -framework AudioToolbox
+            -framework CoreAudio
 
 ifdef [ linux ]
     import <host.h>

@@ -3403,18 +3403,13 @@ AU_EXPORT enode aether_e_expect_end(aether a, enode ctx, enode msg) {
         LLVMValueRef fputs_fn = LLVMGetNamedFunction(a->module_ref, "fputs");
         if (!fputs_fn)
             fputs_fn = LLVMAddFunction(a->module_ref, "fputs", fputs_ty);
-    #ifdef __APPLE__
-        cstr stderr_sym = "__stderrp";
-    #else
-        cstr stderr_sym = "stderr";
-    #endif
+        cstr stderr_sym = strstr(a->target_triple, "apple")
+            ? "__stderrp" : "stderr";
         LLVMValueRef stderr_fn = LLVMGetNamedGlobal(a->module_ref, stderr_sym);
         if (!stderr_fn)
             stderr_fn = LLVMAddGlobal(a->module_ref, i8ptr, llvm_id(a, stderr_sym));
-#ifdef _WIN32
-            // the ucrt has no such symbol of its own; posix.cc exports one
+        if (target_is_pe(a))
             LLVMSetDLLStorageClass(stderr_fn, LLVMDLLImportStorageClass);
-#endif
         LLVMValueRef stderr_val = LLVMBuildLoad2(B, i8ptr, stderr_fn, "stderr_val");
         LLVMValueRef args[] = { _llvalue((enode)cstr_val), stderr_val };
         LLVMBuildCall2(B, fputs_ty, fputs_fn, args, 2, "");
@@ -12609,20 +12604,19 @@ AU_EXPORT none aether_init(aether a) {
     a->sys_inc_paths = a(f(path, "/usr/include"), f(path, multi));
     a->lib_paths     = array(alloc, 32);
 #elif defined(__APPLE__)
-    string sdk          = run(false, "xcrun --show-sdk-path");
-    string toolchain    = f(string, "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain"); // run("xcrun --show-toolchain-path");
-    // the builtin headers sit under a version dir that moves with xcode
-    string clang_ver    = run(false, "ls %o/usr/lib/clang | sort -V | tail -1", toolchain);
+    string sdk = run(false, "xcrun --sdk macosx --show-sdk-path");
+    string toolchain = run(false, "xcrun --sdk macosx --show-toolchain-path");
+    string resource = run(false, "xcrun --sdk macosx clang -print-resource-dir");
     a->isystem          =   f(path, "%o/usr/include", toolchain);
     a->sys_inc_paths    = a(f(path, "%o/usr/include", toolchain),
                             f(path, "%o/usr/local/include", sdk),
-                            f(path, "%o/usr/lib/clang/%o/include", toolchain, clang_ver));
+                            f(path, "%o/include", resource));
     a->sys_exc_paths    = a(f(path, "%o/usr/include", sdk),
                             f(path, "%o/usr/include", toolchain));
     a->lib_paths        = a(f(path, "%o/usr/lib", sdk));
     a->framework_paths  = a(f(path, "%o/System/Library/Frameworks", sdk));
     a->isysroot         =   f(path, "%o/", sdk);
-    a->resource_dir     =   f(path, "%o/usr/lib/clang/%o", toolchain, clang_ver);
+    a->resource_dir     =   path(resource->chars);
 #endif
 
     //push(a->include_paths, f(path, "%o/lib/clang/22/include", a->install));
